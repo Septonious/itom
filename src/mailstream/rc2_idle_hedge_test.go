@@ -40,7 +40,11 @@ func TestRC2IdleHedgeDistinctAndBounded(t *testing.T) {
 	run(2, 1)
 	l.lastInteractive.Store(time.Now().Add(-time.Second).UnixNano())
 	l.lastBulk.Store(time.Now().UnixNano())
-	run(3, 2)
+	run(3, 3)
+	l.mobileFeedback.Store(true)
+	l.lastInteractive.Store(time.Now().Add(-time.Second).UnixNano())
+	run(30, 2)
+	l.mobileFeedback.Store(false)
 	l.lastInteractive.Store(time.Now().Add(-time.Second).UnixNano())
 	l.lastBulk.Store(time.Now().Add(-2 * time.Second).UnixNano())
 	l.accounts[1].ready = false

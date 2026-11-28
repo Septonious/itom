@@ -39,11 +39,11 @@ func TestRC3ModerateControlTailDoesNotWaitForIdle(t *testing.T) {
 	l := &IMAPLink{}
 	l.lastBulk.Store(time.Now().UnixNano())
 	a := &mailAccountState{link: l, spent: 2 << 20, reserved: 2 << 20}
-	a.maintenance.initialMessages = 1023
+	a.maintenance.initialMessages = controlCollectionMessages - 1
 	if !a.deferMaintenanceLocked() {
 		t.Fatal("small tail preempted DATA")
 	}
-	a.maintenance.initialMessages = 1024
+	a.maintenance.initialMessages = controlCollectionMessages
 	if a.deferMaintenanceLocked() {
 		t.Fatal("large tail deferred indefinitely")
 	}

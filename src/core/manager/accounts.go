@@ -154,7 +154,7 @@ func (u *UI) purgeAllAccounts(cfg servercfg.Config) error {
 		purgeErr := u.purgeAccountRetry(ctx, account.Mail)
 		cancel()
 		if purgeErr == nil {
-			fmt.Fprintf(u.Out, "%s — purge confirmed\n", account.Mail.Username)
+			fmt.Fprintf(u.Out, "%s — accessible non-protected purge confirmed\n", account.Mail.Username)
 			continue
 		}
 		failures = append(failures, account.Mail.Username+": "+purgeErr.Error())
@@ -210,6 +210,23 @@ func (u *UI) purgeAccountRetry(ctx context.Context, cfg mailbox.Config) error {
 			fmt.Fprintln(u.Out)
 		}
 		if purgeErr == nil && closeErr == nil && report.Verified {
+			// "Verified" is deliberately scoped to accessible folders. The
+			// provider-broken protected legacy folders are not empty/deleted
+			// proof. Do not make an operator believe they disappeared.
+			remaining := make(map[string]bool, len(report.Remaining))
+			for _, name := range report.Remaining {
+				remaining[name] = true
+			}
+			protected := 0
+			for _, item := range report.Items {
+				if item.Outcome == "SKIPPED_PROTECTED" && remaining[item.Name] {
+					protected++
+					delete(remaining, item.Name)
+				}
+			}
+			if protected > 0 {
+				fmt.Fprintf(u.Out, "%s — %d protected legacy folder(s) remain unverified; not a completely empty account\n", cfg.Username, protected)
+			}
 			return nil
 		}
 		last = errors.Join(purgeErr, closeErr)

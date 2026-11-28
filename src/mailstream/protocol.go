@@ -14,10 +14,12 @@ import (
 const (
 	maxPayload = 64 << 10
 	maxWire    = maxPayload + 128
-	headerSize = 29
-	hello      = byte(1)
-	accept     = byte(2)
-	sealed     = byte(3)
+	// MaxRecordWireBytes bounds one immutable retransmission, before MIME encoding.
+	MaxRecordWireBytes = maxWire
+	headerSize         = 29
+	hello              = byte(1)
+	accept             = byte(2)
+	sealed             = byte(3)
 )
 
 var (

@@ -15,6 +15,8 @@ const elasticGrantCooldown = 10 * time.Second
 type grantDemandWatch struct {
 	at, lastChange          time.Time
 	healthy, quiet, bad     int
+	peerHealthy             int
+	peer                    mailstream.SenderDemand
 	demand                  bool
 	sent, received, retries uint64
 }
@@ -71,21 +73,43 @@ func (a *sessionAdmission) observeDemand(id string, mail mailstream.MailSnapshot
 	minimumProgress = max(minimumProgress, 1)
 	outgoingProgress := contiguous && s.BulkDelivered-w.sent >= minimumProgress
 	incomingProgress := contiguous && s.ReceivedPayload-w.received >= minimumProgress
-	retries := contiguous && s.Retransmissions > w.retries
+	// Do not treat a single late or repaired record as evidence that all
+	// paths are congested. Bound retransmitted wire bytes conservatively
+	// using the largest possible record; historical counters include control
+	// retries too. Permit at most 5% of new outgoing delivered bytes. A
+	// stalled sender still fails this test on the very first retry.
+	retryPressure := contiguous && s.Retransmissions-w.retries > (s.BulkDelivered-w.sent)/(20*mailstream.MaxRecordWireBytes)
 	localPending := s.BulkOutstanding >= 128<<10
 	peerPending := s.PeerDemandFresh && s.PeerBulkPending >= 128<<10
-	// Peer-reported pending is retained as activity protection, not as proof
-	// of unsent demand or writer pressure until the directional report is wired.
+	// Legacy peer pending is activity protection, not proof of saturation.
 	expanding := localPending && s.UnsentBulkBytes >= 64<<10 && queued >= 64<<10 && outgoingProgress
-	pending := localPending || peerPending
+	// Distinct fresh authenticated client reports can demonstrate upload
+	// pressure. A reported backlog alone is not evidence: require actual
+	// incoming progress at the ingress, and bounded retry amplification.
+	peerNew := s.PeerUploadFresh && s.PeerUpload.Sequence > w.peer.Sequence
+	peerValid := peerNew && w.peer.Sequence != 0 && s.PeerUpload.Delivered >= w.peer.Delivered && s.PeerUpload.Retries >= w.peer.Retries
+	peerExpanding := peerValid && incomingProgress && s.PeerUpload.Unsent >= 64<<10 && s.PeerUpload.Queued >= 64<<10 &&
+		s.PeerUpload.Delivered-w.peer.Delivered >= minimumProgress &&
+		s.PeerUpload.Retries-w.peer.Retries <= (s.PeerUpload.Delivered-w.peer.Delivered)/10
+	if peerNew {
+		w.peer = s.PeerUpload
+	}
+	pending := localPending || peerPending || (s.PeerUploadFresh && s.PeerUpload.Unsent >= 64<<10)
 	progressing := outgoingProgress || incomingProgress
 	w.demand = pending || progressing
 	w.at, w.sent, w.received, w.retries = now, s.BulkDelivered, s.ReceivedPayload, s.Retransmissions
 	// The peer's receipt RTT reflects the end-to-end mail path; a fast server
 	// IMAP command by itself is not proof of healthy cellular bandwidth.
 	controlHealthy := s.InteractiveReceiptRTTMS > 0 && s.InteractiveReceiptRTTMS <= max(450, 2*s.InteractiveReceiptMinRTTMS) && s.InteractiveReceiptRTTMS < 700
-	pressure := s.MobileDraining || s.PeerDemandFresh && s.PeerDraining || s.InteractiveQueueLimited || badPath || retries
-	healthy := contiguous && expanding && fresh >= min(3, active) && active == len(grant) && controlHealthy && !pressure
+	commonPressure := s.MobileDraining || s.PeerDemandFresh && s.PeerDraining || s.InteractiveQueueLimited || badPath
+	pressure := commonPressure || retryPressure
+	healthyPaths := contiguous && fresh >= min(3, active) && active == len(grant) && controlHealthy && !commonPressure
+	healthy := healthyPaths && expanding && !retryPressure
+	if !healthyPaths || !s.PeerUploadFresh || (peerNew && !peerExpanding) {
+		w.peerHealthy = 0
+	} else if peerExpanding {
+		w.peerHealthy++
+	}
 	if healthy {
 		w.healthy++
 	} else {
@@ -130,9 +154,10 @@ func (a *sessionAdmission) observeDemand(id string, mail mailstream.MailSnapshot
 		a.grants[id] = slices.Delete(next, reclaim, reclaim+1)
 		w.lastChange = now
 		w.healthy = 0
+		w.peerHealthy = 0
 		return true
 	}
-	if w.healthy < 3 || len(grant) >= n {
+	if max(w.healthy, w.peerHealthy) < 3 || len(grant) >= n {
 		return false
 	}
 	// First prefer an unassigned account; only borrow an account from another
@@ -143,7 +168,7 @@ func (a *sessionAdmission) observeDemand(id string, mail mailstream.MailSnapshot
 				continue
 			}
 			l, ok := byID[account]
-			if !ok || !l.Ready || l.Failure != "" || l.BulkBlocked || l.PeerUnavailable || l.PeerStoragePressure || l.BulkHeadroomBytes < storageGrantMinimumHeadroom {
+			if !ok || !l.Ready || l.Failure != "" || l.BulkBlocked || l.PeerUnavailable || l.StoragePressure || l.PeerStoragePressure || l.BulkHeadroomBytes < storageGrantMinimumHeadroom {
 				continue
 			}
 			occupied, allowed := false, true
@@ -163,6 +188,7 @@ func (a *sessionAdmission) observeDemand(id string, mail mailstream.MailSnapshot
 			a.grants[id] = append(slices.Clone(grant), account)
 			w.lastChange = now
 			w.healthy = 0
+			w.peerHealthy = 0
 			return true
 		}
 	}

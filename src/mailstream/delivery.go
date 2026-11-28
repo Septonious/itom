@@ -36,9 +36,16 @@ type deliveryWindow struct {
 	controlSlowUntil        time.Time
 	horizon                 time.Duration
 	adaptive                bool
+	latencyFirst            bool
 }
 
 const initialDeliveryWindow = 512 << 10
+
+// Experimental latency-first desktop envelope: leave capacity for CONTROL
+// rather than filling all available pending storage. Measured rate adaptation
+// still operates below this ceiling; cellular keeps its independent policy.
+const latencyFirstMaxFlight = 10 << 20
+const latencyFirstMaxRate = 34e6 // authenticated wire bytes per second
 
 // Leave 250 ms of the two-second loaded-RTT budget for protocol/control.
 // This is a ceiling on measured-rate headroom, never an initial flight grant.
@@ -51,6 +58,9 @@ func (w *deliveryWindow) allowanceAt(now time.Time) int {
 	}
 	if w.limit == 0 {
 		return initialDeliveryWindow
+	}
+	if w.latencyFirst && w.adaptive {
+		return min(w.limit, latencyFirstMaxFlight)
 	}
 	return w.limit
 }
@@ -84,6 +94,22 @@ func (w *deliveryWindow) observeInteractive(sample time.Duration, now time.Time)
 		// Small DATA and pings use the independent control carrier. Their
 		// queued receipts expose a shared access-link backlog, unlike a
 		// slow full-body FETCH. Drain bulk before browsing stalls.
+		// RC2 field replay: a 214ms CONTROL receipt and a 554ms bulk
+		// receipt on a 275ms saturated baseline were ignored by the old
+		// 750ms alarm. On an already measured desktop flight, require both
+		// independent delay signals before reducing the queue allowance.
+		// Keep the learned saturated BDP, not the tiny initial window.
+		bulkBase := max(w.base, w.saturatedBase)
+		if !w.mobile.enabled && w.adaptive && w.rate > 0 && bulkBase > 0 &&
+			w.bulkFlight >= initialDeliveryWindow &&
+			sample >= max(200*time.Millisecond, w.controlBase+75*time.Millisecond) &&
+			w.bulkRTT >= bulkBase+150*time.Millisecond {
+			w.pacer.guarded = true
+			w.controlSlowUntil = now.Add(2 * time.Second)
+			budget := min(750*time.Millisecond, max(350*time.Millisecond, bulkBase+150*time.Millisecond))
+			w.limit = min(w.allowance(), max(initialDeliveryWindow, int(w.rate*budget.Seconds())))
+			return
+		}
 		if sample > max(750*time.Millisecond, 2*w.controlBase+250*time.Millisecond) {
 			// A control-provider tail alone does not prove that bulk filled
 			// the shared access queue. Keep immediate flight protection below,

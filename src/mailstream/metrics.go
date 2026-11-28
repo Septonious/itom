@@ -10,11 +10,12 @@ func measuredMillis(d time.Duration) int64 {
 }
 
 type deliverySample struct {
-	id       SessionID
-	sequence uint64
-	started  time.Time
-	retried  bool
-	bulk     bool
+	id                             SessionID
+	sequence                       uint64
+	started                        time.Time
+	appendStarted, appendConfirmed time.Time
+	retried                        bool
+	bulk                           bool
 }
 
 // The route belongs to the actual account chosen by Send, not an estimate
@@ -35,8 +36,30 @@ func (a *mailAccountState) sentPacketLocked(packet []byte, bulk bool) {
 	prior := &a.delivery[seq%replaySlots]
 	if prior.id == id && prior.sequence == seq && !prior.started.IsZero() {
 		prior.retried = true
+		prior.appendStarted, prior.appendConfirmed = time.Time{}, time.Time{}
 	} else {
 		*prior = deliverySample{id: id, sequence: seq, started: time.Now(), bulk: bulk}
+	}
+}
+
+// Called under account.mu. Keep timing on the same sequence/session entry
+// used for authenticated receipts. Late callbacks cannot recreate retired
+// records or overwrite an entry for a different session.
+func (a *mailAccountState) markBulkPublicationLocked(packets [][]byte, at time.Time, confirmed bool) {
+	for _, packet := range packets {
+		kind, id, seq, err := parseHeader(packet)
+		if err != nil || kind != sealed {
+			continue
+		}
+		p := &a.delivery[seq%replaySlots]
+		if p.id != id || p.sequence != seq || !p.bulk || p.retried || p.started.IsZero() || at.Before(p.started) {
+			continue
+		}
+		if confirmed {
+			p.appendConfirmed = at
+		} else {
+			p.appendStarted = at
+		}
 	}
 }
 

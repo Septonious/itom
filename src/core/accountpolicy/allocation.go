@@ -5,7 +5,9 @@ package accountpolicy
 
 import "slices"
 
+// MinimumAccounts is the normal physical readiness floor, not a user grant.
 const MinimumAccounts = 3
+const MinimumGrantAccounts = 5
 const SharedProfileMaximum = 10
 
 // BaselineCount distributes the remainder in admission order. A lone user
@@ -21,13 +23,13 @@ func BaselineCount(n, users, index int) int {
 	if index < n%users {
 		k++
 	}
-	return max(MinimumAccounts, k)
+	return max(MinimumGrantAccounts, k)
 }
 
 // Plan returns deterministic account assignments for distinct online users.
 // A single user receives ceil(N/2); multiple users split the remainder fairly.
-// At ten or fewer accounts the controller is disabled, and when the three-account
-// minimum exceeds capacity users share physical accounts on distinct lanes.
+// At ten or fewer accounts the controller is disabled, and when the five-account
+// grant minimum exceeds capacity users share physical accounts on distinct lanes.
 // Inputs are not mutated. Empty and duplicate identities are ignored.
 func Plan(accounts, online []string) map[string][]string {
 	accounts, online = unique(accounts), unique(online)
@@ -70,7 +72,7 @@ func InitialGrant(accounts []string, existing map[string][]string) []string {
 	if n <= SharedProfileMaximum {
 		return accounts
 	}
-	count := max(MinimumAccounts, n/u)
+	count := max(MinimumGrantAccounts, n/u)
 	if u == 1 {
 		count = (n + 1) / 2
 	}
@@ -93,7 +95,7 @@ func InitialGrant(accounts []string, existing map[string][]string) []string {
 
 // Rebalance preserves as many existing exclusive assignments as possible,
 // allocating the remainder in stable admission order. Shared mailboxes are
-// used only when the three-account minimum requires them.
+// used only when the five-account grant minimum requires them.
 func Rebalance(accounts, online []string, previous map[string][]string) map[string][]string {
 	accounts = orderedUnique(accounts)
 	n := len(accounts)

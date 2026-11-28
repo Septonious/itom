@@ -90,6 +90,7 @@ type Session struct {
 	openWaits                                                                        atomic.Uint64
 	exitOpens                                                                        exitOpenCounters
 	retransmissions                                                                  uint64
+	retransmittedBulkBytes                                                           uint64
 	repairCredit                                                                     int
 	repairRequests, repairAdmitted, repairBytes, repairCancelled, repairAckAfter     uint64
 	gapReportsSent                                                                   atomic.Uint64
@@ -108,6 +109,8 @@ type Session struct {
 	peerBulkPending, peerBulkDelivered                                               uint64
 	peerDemandAt                                                                     time.Time
 	peerDraining                                                                     bool
+	peerUpload                                                                       SenderDemand
+	peerUploadAt                                                                     time.Time
 	accountPings                                                                     map[uint64]accountProbe
 	err                                                                              error
 	wg                                                                               sync.WaitGroup
@@ -118,9 +121,16 @@ func newSession(parent context.Context, link Link, cipher *cipherPair, server bo
 	if dial == nil {
 		dial = publicDial
 	}
-	s := &Session{ctx: ctx, cancel: cancel, link: link, cipher: cipher, server: server, dial: dial, streams: map[uint32]*Stream{}, nextStream: 1, pending: map[uint64]*pendingPacket{}, changed: make(chan struct{}), wake: make(chan struct{}, 1), input: make(chan []byte, 512), receipts: newReceiptQueue(4096, 256), windows: newWindowQueue(), pings: map[uint64]chan struct{}{}}
+	inputCapacity := 512
+	if _, ok := link.(*IMAPLink); ok {
+		// Keep the final handoff shallow so a bulk backlog cannot undo the
+		// carrier receive scheduler's control priority.
+		inputCapacity = 2
+	}
+	s := &Session{ctx: ctx, cancel: cancel, link: link, cipher: cipher, server: server, dial: dial, streams: map[uint32]*Stream{}, nextStream: 1, pending: map[uint64]*pendingPacket{}, changed: make(chan struct{}), wake: make(chan struct{}, 1), input: make(chan []byte, inputCapacity), receipts: newReceiptQueue(4096, 256), windows: newWindowQueue(), pings: map[uint64]chan struct{}{}}
 	s.repairCredit = maxWire
 	s.delivery.adaptive = true // Both directions use compression-safe bulk feedback.
+	s.delivery.latencyFirst = true
 	s.closedStreams = map[uint32]*terminalStream{}
 	s.lastInbound.Store(time.Now().UnixNano())
 	// Sequence zero was the authenticated READY/READY_ACK. It must never
@@ -255,7 +265,7 @@ func (s *Session) enqueue(ctx context.Context, f frame, priority, wait bool) err
 			return ErrClosed
 		}
 		limit := maxPendingPackets
-		byteLimit := pendingByteLimit(s.delivery.allowance(), s.delivery.mobile.enabled && !s.server)
+		byteLimit := pendingByteLimit(s.delivery.allowance(), (s.delivery.mobile.enabled && !s.server) || (s.delivery.latencyFirst && !s.delivery.mobile.enabled))
 		if priority {
 			limit += controlReserve
 			byteLimit = maxPendingBytes + interactiveReserveBytes
@@ -492,8 +502,11 @@ func (s *Session) dispatchLoop() {
 			if selected.kind == frameData && !selected.priority {
 				lastBulkStream = selected.stream
 				s.delivery.pacer.admitted(len(wire))
-				if selected.attempts > 0 && s.delivery.mobile.enabled {
-					s.delivery.mobile.noteBulkRetry(time.Now())
+				if selected.attempts > 0 {
+					s.retransmittedBulkBytes += uint64(len(wire))
+					if s.delivery.mobile.enabled {
+						s.delivery.mobile.noteBulkRetry(time.Now())
+					}
 				}
 			}
 			if early {
@@ -718,10 +731,15 @@ func (s *Session) apply(f frame) error {
 		}
 	}
 	if f.kind == framePing || f.kind == framePong {
-		if f.stream != 0 || (len(f.data) != 0 && (f.kind != framePong || s.server || f.offset&bearerDemand == 0 || len(f.data) != 17)) {
+		if f.stream != 0 || (len(f.data) != 0 && !((f.kind == framePing && s.server && len(f.data) == senderDemandSize) || (f.kind == framePong && !s.server && f.offset&bearerDemand != 0 && len(f.data) == 17))) {
 			return ErrProtocol
 		}
 		if f.kind == framePing {
+			if len(f.data) > 0 {
+				if err := s.observeSenderDemand(f.offset, f.data, time.Now()); err != nil {
+					return err
+				}
+			}
 			s.observePeerBearer(f.offset)
 			var data []byte
 			if s.server && f.offset&bearerMarker != 0 && f.offset&bearerDemand != 0 {
@@ -933,9 +951,20 @@ func (s *Session) Ping(ctx context.Context) (time.Duration, error) {
 	}
 	done := make(chan struct{})
 	s.pings[id] = done
+	carrier, report := s.link.(*IMAPLink)
+	report = report && !s.server
+	var demand SenderDemand
+	if report {
+		demand = s.senderDemandLocked()
+	}
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.pings, id); s.mu.Unlock() }()
-	if err := s.send(ctx, frame{kind: framePing, offset: id}, true); err != nil {
+	var data []byte
+	if report {
+		demand.Queued = carrier.queuedUploadMIME(s.cipher.id)
+		data = demand.encode()
+	}
+	if err := s.send(ctx, frame{kind: framePing, offset: id, data: data}, true); err != nil {
 		return 0, err
 	}
 	select {
@@ -960,6 +989,8 @@ type Snapshot struct {
 	ReceivedPayload            uint64           `json:"received_payload_bytes"`
 	PeerBulkPending            uint64           `json:"peer_bulk_pending_bytes"`
 	PeerBulkDelivered          uint64           `json:"peer_bulk_delivered_bytes"`
+	PeerUpload                 SenderDemand     `json:"peer_upload"`
+	PeerUploadFresh            bool             `json:"peer_upload_fresh"`
 	PeerDemandFresh            bool             `json:"peer_demand_fresh"`
 	PeerDraining               bool             `json:"peer_draining"`
 	MobilePacing               bool             `json:"mobile_pacing"`
@@ -988,6 +1019,7 @@ type Snapshot struct {
 	ReceiptBackpressure        uint64           `json:"receipt_backpressure"`
 	ReceiptQueueRefusals       uint64           `json:"receipt_queue_refusals"`
 	ReceiptQueueDepth          int              `json:"receipt_queue_depth"`
+	RetransmittedBulkBytes     uint64           `json:"retransmitted_bulk_wire_bytes"`
 	Retransmissions            uint64           `json:"retransmissions"`
 	BulkOutstanding            uint64           `json:"bulk_outstanding_bytes"`
 	ReceiveBuffered            int64            `json:"receive_buffered_bytes"`
@@ -1024,9 +1056,14 @@ func (s *Session) Snapshot() Snapshot {
 	if s.receipts != nil {
 		snapshot.ReceiptQueueDepth = s.receipts.size()
 	}
+	snapshot.RetransmittedBulkBytes = s.retransmittedBulkBytes
 	snapshot.ReceiptQueueRefusals = s.receiptRefusals.Load()
 	snapshot.GapReportsSent = s.gapReportsSent.Load()
 	snapshot.RepairRequests, snapshot.RepairAdmitted, snapshot.RepairWireBytes, snapshot.RepairCancelled, snapshot.RepairAckAfter = s.repairRequests, s.repairAdmitted, s.repairBytes, s.repairCancelled, s.repairAckAfter
+	snapshot.PeerUploadFresh = !s.peerUploadAt.IsZero() && time.Since(s.peerUploadAt) < 5*time.Second
+	if snapshot.PeerUploadFresh {
+		snapshot.PeerUpload = s.peerUpload
+	}
 	snapshot.PeerDemandFresh = !s.peerDemandAt.IsZero() && time.Since(s.peerDemandAt) < 6*time.Second
 	if snapshot.PeerDemandFresh {
 		snapshot.PeerBulkPending = s.peerBulkPending

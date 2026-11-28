@@ -170,6 +170,8 @@ type IMAPLink struct {
 	feedbackAt          time.Time
 	changed             chan struct{}
 	incoming            chan []byte
+	controlIncoming     chan []byte
+	dataIncoming        chan []byte
 	wg                  sync.WaitGroup
 	closeOnce           sync.Once
 	login               chan struct{}
@@ -221,7 +223,7 @@ func newIMAPLink(ctx context.Context, identity string, accounts []MailAccount, c
 		physical[key] = true
 	}
 	lifetime, cancel := context.WithCancel(ctx)
-	l := &IMAPLink{ctx: lifetime, cancel: cancel, identity: identity, client: client, changed: make(chan struct{}), incoming: make(chan []byte, 512), login: make(chan struct{}, 4)}
+	l := &IMAPLink{ctx: lifetime, cancel: cancel, identity: identity, client: client, changed: make(chan struct{}), incoming: make(chan []byte, 1), controlIncoming: make(chan []byte, 128), dataIncoming: make(chan []byte, 128), login: make(chan struct{}, 4)}
 	l.store = store
 	l.reclaimer = accounts[0].Reclamation
 	if l.reclaimer == nil {
@@ -250,6 +252,8 @@ func newIMAPLink(ctx context.Context, identity string, accounts []MailAccount, c
 		}
 		l.accounts = append(l.accounts, a)
 	}
+	l.wg.Add(1)
+	go func() { defer l.wg.Done(); mergeIncoming(l.ctx, l.controlIncoming, l.dataIncoming, l.incoming) }()
 	for _, a := range l.accounts {
 		l.wg.Add(1)
 		go func() { defer l.wg.Done(); defer close(a.stopped); a.run() }()
@@ -317,10 +321,11 @@ func (l *IMAPLink) SendInteractive(ctx context.Context, body []byte) error {
 	// doubles provider command pressure during MULTI startup.
 	if len(l.accounts) > 1 && (last == 0 || now-last >= int64(20*time.Millisecond)) {
 		second, err := l.send(ctx, body, true, first)
-		// Only an isolated request on an otherwise idle carrier may spend a
-		// third publication. Never hedge a sustained interactive/bulk train.
+		// A quiet interactive interval permits a third publication on desktop
+		// even during DATA traffic; the independent control writers avoid
+		// bulk queues. Preserve the existing cellular bandwidth budget.
 		bulk := l.lastBulk.Load()
-		if err == nil && len(l.accounts) >= 3 && (last == 0 || now-last >= int64(100*time.Millisecond)) && (bulk == 0 || now-bulk >= int64(time.Second)) {
+		if err == nil && len(l.accounts) >= 3 && (last == 0 || now-last >= int64(100*time.Millisecond)) && (bulk == 0 || now-bulk >= int64(time.Second) || !l.mobileFeedback.Load()) {
 			_, _ = l.sendClassMode(ctx, body, true, first, false, false, false, second)
 		}
 	}
@@ -870,7 +875,7 @@ func (a *mailAccountState) attach(id SessionID) error {
 	a.mu.Unlock()
 	go func() {
 		defer close(done)
-		if err := p.receive(a.ctx, a.link.incoming); err != nil && a.ctx.Err() == nil {
+		if err := p.receive(a.ctx, a.link.readerInput(true)); err != nil && a.ctx.Err() == nil {
 			a.mu.Lock()
 			current := a.data == p
 			a.mu.Unlock()
@@ -1504,6 +1509,9 @@ func (a *mailAccountState) run() {
 		appendStarted := time.Now()
 		if segment != nil {
 			a.bulkInFlight.Add(int64(len(encoded)))
+			a.mu.Lock()
+			a.markBulkPublicationLocked(packets, appendStarted, false)
+			a.mu.Unlock()
 		}
 		cmd, startErr := target.startAppend(folder, encoded)
 		if work.control {
@@ -1540,6 +1548,7 @@ func (a *mailAccountState) run() {
 				if segment != nil {
 					a.mu.Lock()
 					segment.appendPending--
+					a.markBulkPublicationLocked(packets, time.Now(), true)
 					if result == nil || result.UID == 0 || result.UIDValidity == 0 || segment.validity != 0 && segment.validity != result.UIDValidity {
 						segment.proofUnknown = true
 					} else {

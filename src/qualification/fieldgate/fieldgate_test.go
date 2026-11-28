@@ -180,12 +180,12 @@ func TestReadResultDeduplicatesRotationsAndIgnoresUnready(t *testing.T) {
 	line := `{"Event":"client_runtime","SampledAtMS":1,"Client":{"RTTMillis":72,"ActiveLines":32,"TotalLines":32,"GrantNegotiated":true}}` + "\n"
 	unready := strings.ReplaceAll(strings.ReplaceAll(line, `"SampledAtMS":1`, `"SampledAtMS":2`), `"ActiveLines":32`, `"ActiveLines":4`)
 	for _, suffix := range []string{"", ".1"} {
-		if e := os.WriteFile(filepath.Join(dir, "candidate-client-trace.jsonl"+suffix), []byte(line+unready), 0600); e != nil {
+		if e := os.WriteFile(filepath.Join(dir, "candidate-client-trace.jsonl"+suffix), []byte(line+unready+strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(line, `"SampledAtMS":1`, `"SampledAtMS":3`), `"RTTMillis":72`, `"RTTMillis":240`), `:32`, `:36`)), 0600); e != nil {
 			t.Fatal(e)
 		}
 	}
 	_, v, e := ReadResult(dir)
-	if e != nil || len(v) != 1 || v[0] != 72 {
+	if e != nil || len(v) != 2 || v[0] != 72 || v[1] != 240 {
 		t.Fatal(v, e)
 	}
 }
@@ -203,6 +203,11 @@ func TestRecordedFieldQualification(t *testing.T) {
 	}
 	if want := os.Getenv("ITOM_FIELD_REVISION"); want == "" || r.Diagnostics.Revision != want {
 		t.Fatalf("unexpected revision %q, expected %q", r.Diagnostics.Revision, want)
+	}
+	if want := os.Getenv("ITOM_FIELD_EXIT_RTT_MS"); want != "" {
+		if e := CheckExitTopology(dir, r, want); e != nil {
+			t.Fatal(e)
+		}
 	}
 	a := Assess(r, v, os.Getenv("ITOM_FIELD_CELLULAR") == "1", os.Getenv("ITOM_FIELD_NORMAL") == "1")
 	b, _ := json.Marshal(a)

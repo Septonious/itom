@@ -142,6 +142,7 @@ type result struct {
 	InitialRecoveredClientBytes  int64          `json:"initial_recovered_client_bytes,omitempty"`
 	Inventory                    int            `json:"configured_accounts"`
 	EncryptedExit                bool           `json:"encrypted_exit"`
+	ExitRTTMS                    int64          `json:"exit_rtt_ms"`
 	Granted                      []string       `json:"granted_accounts"`
 	Version                      string         `json:"version"`
 	Success                      bool           `json:"success"`
@@ -225,7 +226,7 @@ func run() (err error) {
 		}
 		defer func() { pprof.StopCPUProfile(); f.Close() }()
 	}
-	r := result{Version: *label, Stage: "configuration", EncryptedExit: *encryptedExit}
+	r := result{Version: *label, Stage: "configuration", EncryptedExit: *encryptedExit, ExitRTTMS: exitRTT.Milliseconds()}
 	// Preserve bounded local fixture traces on functional failure as well.
 	defer func() {
 		for _, side := range []string{"server", "client"} {

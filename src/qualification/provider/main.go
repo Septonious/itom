@@ -65,6 +65,9 @@ type session struct {
 	appendService              time.Duration
 	mutationRowCost            time.Duration
 	appendOrdinal              uint64
+	fieldService               bool
+	fieldLateVisibility        bool
+	fieldServer                bool
 	rejectSelectedStatus       bool
 	mutated                    bool
 	existingCreateStall        time.Duration
@@ -165,7 +168,16 @@ func (s *session) Append(folder string, r imap.LiteralReader, o *imap.AppendOpti
 		time.Sleep(s.bulkDelay)
 	}
 	size := r.Size()
+	var timing appendTiming
+	if s.fieldService {
+		s.appendOrdinal++
+		timing = fieldAppendTiming(s.fieldServer, isControlFolder(folder), s.user, s.appendOrdinal, s.fieldLateVisibility)
+		r = &delayedLiteral{LiteralReader: r, remaining: size, delay: timing.visibility}
+	}
 	data, err := s.Session.Append(folder, r, o)
+	if err == nil && timing.confirmation > 0 {
+		time.Sleep(timing.confirmation)
+	}
 	if err == nil {
 		bucket := "over_64k"
 		for _, limit := range []int64{1024, 4096, 16384, 65536} {
@@ -495,6 +507,8 @@ func run() error {
 	missingControlDelay := flag.Duration("missing-control-delay", 0, "missing control SELECT/STATUS stall; LIST and creation remain available")
 	unavailableControlAccounts := flag.Int("unavailable-control-accounts", 0, "first N accounts refuse control lookup while healthy accounts continue")
 	mutationRowCost := flag.Duration("mutation-row-cost", 0, "per UID STORE service time; independent of APPEND and NOOP")
+	fieldService := flag.String("field-service", "", "RC2 home provider service hypothesis: rc2-home-service-v1")
+	fieldLateVisibility := flag.Bool("field-late-visibility", false, "hold out all modeled APPEND service before visibility")
 	appendService := flag.Duration("append-service", 0, "all APPEND per-command provider cost, with independent bounded jitter")
 	rejectSelected := flag.Bool("reject-selected-status", false, "reject selected STATUS after EXPUNGE, while SELECT and other account operations work")
 	clientMbps := flag.Int64("client-mbps", 500, "shared client rate across sockets and both directions")
@@ -510,6 +524,15 @@ func run() error {
 	early := flag.Bool("early-store-expunge", false, "provider emits EXPUNGE during UID STORE")
 	literalMinus := flag.Bool("literal-minus", false, "advertise LITERAL- with synchronizing literals over 4096 bytes")
 	flag.Parse()
+	if *fieldService != "" && *fieldService != rc2HomeService {
+		return errors.New("unknown field service profile")
+	}
+	if *fieldService != "" && (*appendService != 0 || *bulkDelay != 0) {
+		return errors.New("field service and legacy APPEND delays are mutually exclusive")
+	}
+	if *fieldLateVisibility && *fieldService == "" {
+		return errors.New("field visibility holdout requires field service")
+	}
 	var historyBytes []uint64
 	if *historyVector != "" {
 		parts := strings.Split(*historyVector, ",")
@@ -570,10 +593,12 @@ func run() error {
 	}
 	provider := imapserver.New(&imapserver.Options{Caps: caps, Logger: log.New(io.Discard, "", 0), NewSession: func(conn *imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
 		delay := *downloadFetchDelay
+		serverSide := false
 		if addr, ok := conn.NetConn().LocalAddr().(*net.TCPAddr); ok && int32(addr.Port) == uploadReaderPort.Load() {
 			delay = *uploadFetchDelay
+			serverSide = true
 		}
-		return &session{historyBytes: historyBytes, freshControlAccounts: *freshControlAccounts, missingControlDelay: *missingControlDelay, unavailableControlAccounts: *unavailableControlAccounts, oversizedExpungeDelay: *oversizedDelay, maxExpungeBytes: *maxExpungeMiB * (1 << 20), largeDataDelayOnly: *largeDataDelayOnly, mutationRowCost: *mutationRowCost, appendService: *appendService, rejectSelectedStatus: *rejectSelected, existingCreateStall: *existingStall, selectRefusals: *selectRefusals, dataFetchDelay: delay, Session: backend.NewSession(), counts: stats, bulkDelay: *bulkDelay, prefill: *prefill, earlyExpunge: *early, metadataDelay: *metadataDelay, historyFolders: *historyFolders}, nil, nil
+		return &session{fieldService: *fieldService != "", fieldLateVisibility: *fieldLateVisibility, fieldServer: serverSide, historyBytes: historyBytes, freshControlAccounts: *freshControlAccounts, missingControlDelay: *missingControlDelay, unavailableControlAccounts: *unavailableControlAccounts, oversizedExpungeDelay: *oversizedDelay, maxExpungeBytes: *maxExpungeMiB * (1 << 20), largeDataDelayOnly: *largeDataDelayOnly, mutationRowCost: *mutationRowCost, appendService: *appendService, rejectSelectedStatus: *rejectSelected, existingCreateStall: *existingStall, selectRefusals: *selectRefusals, dataFetchDelay: delay, Session: backend.NewSession(), counts: stats, bulkDelay: *bulkDelay, prefill: *prefill, earlyExpunge: *early, metadataDelay: *metadataDelay, historyFolders: *historyFolders}, nil, nil
 	}})
 	defer provider.Close()
 	clientNet := &network{start: time.Now(), bitsPerSecond: *clientMbps * 1_000_000, step: 500 * time.Millisecond, rtts: []time.Duration{0}}
@@ -697,7 +722,7 @@ func run() error {
 	web := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
 	defer web.Close()
 	go web.Serve(control)
-	ready := map[string]any{"client_port": ports[0], "server_port": ports[1], "root": certPath, "key": keyPath, "metrics": "http://" + control.Addr().String() + "/metrics", "accounts": *accounts, "variable": *variable, "cellular_cycle": *cellularCycle, "client_upload_mbps": *clientUpload, "client_download_mbps": *clientDownload, "client_shared_mbps": *clientMbps, "server_shared_mbps": 1000}
+	ready := map[string]any{"client_port": ports[0], "server_port": ports[1], "root": certPath, "key": keyPath, "metrics": "http://" + control.Addr().String() + "/metrics", "accounts": *accounts, "variable": *variable, "cellular_cycle": *cellularCycle, "client_upload_mbps": *clientUpload, "client_download_mbps": *clientDownload, "client_shared_mbps": *clientMbps, "server_shared_mbps": 1000, "field_service": *fieldService, "field_late_visibility": *fieldLateVisibility, "client_latency_profile": *clientLatencyProfile, "download_fetch_delay_ms": downloadFetchDelay.Milliseconds(), "upload_fetch_delay_ms": uploadFetchDelay.Milliseconds()}
 	body, _ := json.MarshalIndent(ready, "", "  ")
 	if err = os.WriteFile(filepath.Join(*dir, "provider.json"), body, 0600); err != nil {
 		return err

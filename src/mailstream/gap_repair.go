@@ -121,16 +121,25 @@ func (l *IMAPLink) SendRepair(ctx context.Context, body []byte) error {
 	}
 	var previous *mailAccountState
 	var at time.Time
+	eligible := false
+	now := time.Now()
 	for _, a := range l.accounts {
 		a.mu.Lock()
 		sample := a.delivery[seq%replaySlots]
-		a.mu.Unlock()
 		if sample.id == id && sample.sequence == seq && sample.started.After(at) {
 			previous = a
 			at = sample.started
+			// Admission is not publication. When the original still waits in
+			// a healthy local writer queue, a gap hint must not duplicate it.
+			// A lost/slow tagged response is not proof of delivery: permit
+			// repair after bounded publication service time, or on path loss.
+			wait := min(500*time.Millisecond, max(150*time.Millisecond, 2*a.bulkService.mean+2*a.bulkService.jitter))
+			eligible = a.failed || !a.ready || a.writer == nil ||
+				!sample.appendConfirmed.IsZero() || !sample.appendStarted.IsZero() && now.Sub(sample.appendStarted) >= wait
 		}
+		a.mu.Unlock()
 	}
-	if previous == nil {
+	if previous == nil || !eligible {
 		return ErrCapacity
 	}
 	_, err = l.send(ctx, body, false, previous)

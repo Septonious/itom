@@ -70,16 +70,18 @@ type NativeCounters struct {
 	DNSFailures     int `json:"DNSFailures"`
 }
 type Result struct {
-	Light       []LightPhase    `json:"light"`
-	Granted     []string        `json:"granted_accounts"`
-	Accounts    []AccountSample `json:"account_samples"`
-	Success     bool            `json:"success"`
-	Stage       string          `json:"stage"`
-	Error       string          `json:"error"`
-	Idle        []float64       `json:"IdleMS"`
-	After       []float64       `json:"AfterMS"`
-	Phases      []Phase         `json:"Phases"`
-	Diagnostics struct {
+	EncryptedExit bool            `json:"encrypted_exit"`
+	ExitRTTMS     int64           `json:"exit_rtt_ms"`
+	Light         []LightPhase    `json:"light"`
+	Granted       []string        `json:"granted_accounts"`
+	Accounts      []AccountSample `json:"account_samples"`
+	Success       bool            `json:"success"`
+	Stage         string          `json:"stage"`
+	Error         string          `json:"error"`
+	Idle          []float64       `json:"IdleMS"`
+	After         []float64       `json:"AfterMS"`
+	Phases        []Phase         `json:"Phases"`
+	Diagnostics   struct {
 		Revision string
 		Native   *NativeCounters
 	} `json:"diagnostics"`
@@ -138,7 +140,7 @@ func ReadResult(dir string) (Result, []float64, error) {
 				f.Close()
 				return r, nil, fmt.Errorf("%s: %w", p, e)
 			}
-			if x.Event == "client_runtime" && x.Client != nil && x.Client.GrantNegotiated && x.Client.ActiveLines == x.Client.TotalLines && x.Client.TotalLines == 32 {
+			if x.Event == "client_runtime" && x.Client != nil && x.Client.GrantNegotiated && x.Client.ActiveLines == x.Client.TotalLines && x.Client.TotalLines > 0 {
 				if x.SampledAtMS <= 0 {
 					f.Close()
 					return r, nil, fmt.Errorf("invalid trace timestamp")
