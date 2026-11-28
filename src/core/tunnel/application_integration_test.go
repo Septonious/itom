@@ -123,9 +123,9 @@ func TestNativeVPNProcessUsesReplacement(t *testing.T) {
 	if _, err = rand.Read(key); err != nil {
 		t.Fatal(err)
 	}
-	u := servercfg.User{ID: "12345678", Name: "native fixture", Key: hex.EncodeToString(key), Up: "itom-native-up", Down: "itom-native-down", Enabled: true}
+	u := servercfg.User{ID: "a7K9", Name: "native fixture", Key: hex.EncodeToString(key), Up: "itom-native-up", Down: "itom-native-down", Enabled: true}
 	other := u
-	other.ID, other.Name, other.Up, other.Down = "87654321", "other device", "itom-other-up", "itom-other-down"
+	other.ID, other.Name, other.Up, other.Down = "B0x2", "other device", "itom-other-up", "itom-other-down"
 	if _, err = rand.Read(key); err != nil {
 		t.Fatal(err)
 	}

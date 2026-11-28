@@ -3,6 +3,8 @@ package org.itom.domain
 import java.util.Base64
 
 object Validation {
+    fun validUserID(value: String): Boolean = value.matches(Regex("[A-Za-z0-9]{4}"))
+
     fun validDialIP(value: String): Boolean {
         if (value.isEmpty()) return true
         var bytes = Addresses.ip(value) ?: return false
@@ -16,7 +18,7 @@ object Validation {
         demand(p.profileId.matches(Regex("[A-Za-z0-9_-]{1,64}")), "PROFILE_ID")
         demand(p.name.isNotBlank() && p.name.length <= 80 && p.name.none(Char::isISOControl), "PROFILE_NAME")
         demand(p.serverId.matches(Regex("[a-f0-9]{32}")), "SERVER_ID")
-        demand(p.userId.matches(Regex("[1-9][0-9]{7}")), "USER_ID")
+        demand(validUserID(p.userId), "USER_ID")
         demand(p.providerId.matches(Regex("[a-z0-9][a-z0-9_-]{0,63}")), "PROVIDER_ID")
         demand(p.encryptionKeyRef.matches(Regex("keystore:[A-Za-z0-9_-]{1,96}")), "KEY_REF")
         demand(p.mailboxNamespace.matches(Regex("[A-Za-z0-9][A-Za-z0-9_./-]{1,127}")) &&

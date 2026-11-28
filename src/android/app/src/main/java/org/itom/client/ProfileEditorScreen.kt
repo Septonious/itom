@@ -142,7 +142,7 @@ class ProfileEditorViewModel : ViewModel() {
                     InfoCard(Modifier.fillMaxWidth()) {
                         Text("Profile", style = MaterialTheme.typography.titleMedium)
                         ProfileField("Name", draft.name, 80, !state.saving) { value -> editor.change { it.copy(name = value) } }
-                        ProfileField("User ID · 8 digits", draft.userId, 8, !state.saving, KeyboardType.Number) { value -> editor.change { it.copy(userId = value) } }
+                        ProfileField("User ID · 4 characters", draft.userId, 4, !state.saving, KeyboardType.Text) { value -> editor.change { it.copy(userId = value) } }
                         ProfileField("Mail provider", draft.providerId, 64, !state.saving, help = "Use one provider for all accounts, for example rambler or mailru.") { value -> editor.change { it.copy(providerId = value) } }
                         ProfileField("Pinned IMAP IP · entire server profile", draft.imapDialIP, 45, !state.saving, KeyboardType.Uri) { value ->
                             editor.change { it.copy(imapDialIP = value) }

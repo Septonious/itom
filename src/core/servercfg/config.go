@@ -6,12 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	bolt "go.etcd.io/bbolt"
 	"io"
 	"itom.local/core/mailbox"
 	"itom.local/core/wire"
-	"math/big"
+	"itom.local/mailstream/v160"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -139,13 +138,8 @@ func (c Config) Validate() error {
 	ids := map[string]bool{}
 	folders := map[string]bool{}
 	for _, u := range c.Users {
-		if len(u.ID) != 8 || u.ID[0] == '0' || ids[u.ID] || !clean(u.Name, 80) {
+		if !v160.UserID(u.ID).Valid() || ids[u.ID] || !clean(u.Name, 80) {
 			return ErrConfig
-		}
-		for _, x := range u.ID {
-			if x < '0' || x > '9' {
-				return ErrConfig
-			}
 		}
 		key, e := hex.DecodeString(u.Key)
 		if e != nil || len(key) != 32 {
@@ -168,13 +162,8 @@ func (c Config) Validate() error {
 		}
 	}
 	for _, u := range c.RetiredUsers {
-		if len(u.ID) != 8 || u.ID[0] == '0' || ids[u.ID] {
+		if !v160.UserID(u.ID).Valid() || ids[u.ID] {
 			return ErrConfig
-		}
-		for _, x := range u.ID {
-			if x < '0' || x > '9' {
-				return ErrConfig
-			}
 		}
 		ids[u.ID] = true
 		for _, f := range []string{u.Up, u.Down} {
@@ -210,11 +199,11 @@ func (c *Config) AddUser(name string) (User, error) {
 	}
 	var u User
 	for {
-		n, e := rand.Int(rand.Reader, big.NewInt(90000000))
+		id, e := v160.RandomUser()
 		if e != nil {
 			return u, e
 		}
-		u.ID = fmt.Sprint(n.Int64() + 10000000)
+		u.ID = string(id)
 		used := false
 		for _, x := range c.Users {
 			if x.ID == u.ID {
