@@ -18,27 +18,12 @@ func (a *mailAccountState) publishInteractive() {
 			case work = <-a.interactive:
 			}
 		}
-		batch := []mailWork{work}
-		if work.feedback {
-			_, id, _, _ := parseHeader(work.body)
-			size := 10 + len(work.body)
-		collect:
-			for len(batch) < 16 {
-				select {
-				case next := <-a.interactive:
-					_, nextID, _, err := parseHeader(next.body)
-					if !next.feedback || next.target != work.target || err != nil || nextID != id || size+4+len(next.body) > maxMailPlain {
-						carry = &next
-						break collect
-					}
-					size += 4 + len(next.body)
-					batch = append(batch, next)
-				default:
-					break collect
-				}
-			}
-		}
-		if err := a.writeInteractiveBatch(batch); err != nil && a.ctx.Err() == nil {
+		// Coalesce already queued small records rather than issuing one APPEND
+		// per OPEN, TLS fragment, or response. No waiting for a new packet:
+		// an isolated request still publishes immediately.
+		var err error
+		carry, err = a.writeInteractiveQueued(work, a.interactive)
+		if err != nil && a.ctx.Err() == nil {
 			a.failedStage("interactive_append", err)
 			// Leave the charge for an uncertain publication intact. Closing
 			// this socket wakes the ordinary writer's recovery owner.
@@ -47,12 +32,41 @@ func (a *mailAccountState) publishInteractive() {
 	}
 }
 
-func (a *mailAccountState) writeInteractive(work mailWork) error {
-	return a.writeInteractiveBatch([]mailWork{work})
+// Keep small interactive bundles bounded and preserve the order of records
+// on each writer. Never mix sessions, physical writers or recovery traffic.
+// Feedback and ordinary records share the same publisher and bounded FIFO
+// container. The first packet determines the batch bound.
+func collectInteractiveBatch(first mailWork, queue <-chan mailWork) ([]mailWork, *mailWork) {
+	batch := []mailWork{first}
+	kind, id, _, err := parseHeader(first.body)
+	if err != nil || kind != sealed || first.recovery {
+		return batch, nil
+	}
+	limit, byteLimit := 8, 32<<10
+	if first.feedback {
+		limit, byteLimit = 16, maxMailPlain
+	}
+	size := 6 + 4 + len(first.body)
+	for len(batch) < limit {
+		select {
+		case next, ok := <-queue:
+			if !ok {
+				return batch, nil
+			}
+			nextKind, nextID, _, err := parseHeader(next.body)
+			if err != nil || nextKind != sealed || nextID != id || next.target != first.target || next.recovery || size+4+len(next.body) > byteLimit {
+				return batch, &next
+			}
+			batch = append(batch, next)
+			size += 4 + len(next.body)
+		default:
+			return batch, nil
+		}
+	}
+	return batch, nil
 }
 
-func (a *mailAccountState) writeInteractiveBatch(batch []mailWork) error {
-	work := batch[0]
+func (a *mailAccountState) writeInteractiveQueued(work mailWork, queue <-chan mailWork) (carry *mailWork, err error) {
 	p := work.target
 	dequeued := time.Now()
 	if !work.queuedAt.IsZero() {
@@ -63,17 +77,16 @@ func (a *mailAccountState) writeInteractiveBatch(batch []mailWork) error {
 	select {
 	case p.interactiveTags <- struct{}{}:
 	case <-p.done:
-		for _, w := range batch {
-			a.dropInteractive(w)
-		}
-		return nil
+		a.dropInteractive(work)
+		return nil, nil
 	case <-a.ctx.Done():
-		for _, w := range batch {
-			a.dropInteractive(w)
-		}
-		return nil
+		a.dropInteractive(work)
+		return nil, nil
 	}
 	a.interactiveTagUS.Store(time.Since(dequeued).Microseconds())
+	// Form the container only after obtaining a real tag; include arrivals
+	// during the tag wait without adding delay to a free writer.
+	batch, carry := collectInteractiveBatch(work, queue)
 	inFlight := false
 	defer func() {
 		if !inFlight {
@@ -82,14 +95,14 @@ func (a *mailAccountState) writeInteractiveBatch(batch []mailWork) error {
 	}()
 	_, id, _, err := parseHeader(work.body)
 	if err != nil {
-		return err
+		return carry, err
 	}
 	packets := make([][]byte, 0, len(batch))
 	charge, total := 0, 0
 	for _, w := range batch {
 		_, packetID, _, err := parseHeader(w.body)
 		if err != nil || packetID != id {
-			return ErrProtocol
+			return carry, ErrProtocol
 		}
 		packets = append(packets, w.body)
 		charge += w.charge
@@ -104,20 +117,20 @@ func (a *mailAccountState) writeInteractiveBatch(batch []mailWork) error {
 	if a.id != id || a.controlWriter != p || a.parking.Load() || a.ctx.Err() != nil {
 		a.controlQueued -= len(batch)
 		a.mu.Unlock()
-		return nil
+		return carry, nil
 	}
 	select {
 	case <-p.done:
 		a.controlQueued -= len(batch)
 		a.mu.Unlock()
-		return nil
+		return carry, nil
 	default:
 	}
 	a.reserveControlPublicationLocked(len(batch))
 	err = a.chargeLocked(len(encoded))
 	a.mu.Unlock()
 	if err != nil {
-		return err
+		return carry, err
 	}
 	for _, packet := range packets {
 		a.link.note("append", a.config.ID, packet, 0, true)
@@ -125,7 +138,7 @@ func (a *mailAccountState) writeInteractiveBatch(batch []mailWork) error {
 	started := time.Now()
 	cmd, err := p.startAppend(a.link.controlFolder(true), encoded)
 	if err != nil {
-		return err
+		return carry, err
 	}
 	// Once the literal is written, the next small request can be submitted
 	// without waiting a provider round trip for this command's tagged result.
@@ -153,7 +166,7 @@ func (a *mailAccountState) writeInteractiveBatch(batch []mailWork) error {
 		a.appendCompleted(true, len(encoded), started)
 		a.upBytes.Add(uint64(total))
 	}()
-	return nil
+	return carry, nil
 }
 
 func (a *mailAccountState) dropInteractive(work mailWork) {

@@ -20,6 +20,7 @@ type Stream struct {
 	cancel                               context.CancelFunc
 	session                              *Session
 	id                                   uint32
+	createdAt                            time.Time
 	readMu, writeMu                      sync.Mutex
 	mu                                   sync.Mutex
 	changed                              chan struct{}
@@ -49,7 +50,7 @@ func (s *Stream) StreamID() uint64 { return uint64(s.id) }
 
 func newStream(session *Session, id uint32) *Stream {
 	ctx, cancel := context.WithCancel(session.ctx)
-	return &Stream{ctx: ctx, cancel: cancel, session: session, id: id, changed: make(chan struct{}), opened: make(chan struct{}), receiveLimit: initialStreamWindow, peerWindow: initialStreamWindow}
+	return &Stream{ctx: ctx, cancel: cancel, session: session, id: id, createdAt: time.Now(), changed: make(chan struct{}), opened: make(chan struct{}), receiveLimit: initialStreamWindow, peerWindow: initialStreamWindow}
 }
 func (s *Stream) notifyLocked() { close(s.changed); s.changed = make(chan struct{}) }
 func (s *Stream) markOpen() {

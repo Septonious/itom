@@ -154,10 +154,11 @@ type result struct {
 	TransportIdleFailures        uint64    `json:"transport_idle_failures,omitempty"`
 	Phases                       []map[string]any
 	Provider                     any
-	Diagnostics                  json.RawMessage `json:"diagnostics,omitempty"`
-	Light                        []lightPhase    `json:"light,omitempty"`
-	AccountSamples               []accountSample `json:"account_samples,omitempty"`
-	Targets                      map[string]bool `json:"targets"`
+	Diagnostics                  json.RawMessage   `json:"diagnostics,omitempty"`
+	FieldBursts                  []fieldBurstPhase `json:"field_bursts,omitempty"`
+	Light                        []lightPhase      `json:"light,omitempty"`
+	AccountSamples               []accountSample   `json:"account_samples,omitempty"`
+	Targets                      map[string]bool   `json:"targets"`
 }
 
 func main() {
@@ -189,6 +190,7 @@ func run() (err error) {
 	postProbes := flag.Int("post-probes", 12, "small HTTPS messages after load")
 	cpu := flag.String("cpu", "", "CPU profile")
 	minimumReadyAccounts := flag.Int("minimum-ready-accounts", 0, "explicit degraded fixture only: minimum ready account roles before transferring")
+	fieldBursts := flag.Int("field-bursts", 0, "RC3 trace-derived TLS open bursts; no bulk workload")
 	lightCycles := flag.Int("light-cycles", 0, "cycles of simultaneous TCP opens, bidirectional bursts and true application idle")
 	activeGrant := flag.Int("active-grant", 0, "number of provisioned accounts in the fixed qualification grant; zero uses all")
 	productionGrant := flag.Bool("production-grant", false, "exercise production grant negotiation with the complete profile")
@@ -206,6 +208,9 @@ func run() (err error) {
 	}
 	if *exitRTT < 0 || *exitRTT > 500*time.Millisecond || *exitRTT > 0 && !*encryptedExit {
 		return errors.New("invalid exit RTT")
+	}
+	if *fieldBursts < 0 || *fieldBursts > 6 || *fieldBursts > 0 && (*frontend != "native-tun" || *lightCycles != 0 || *transportIdle != 0 || *handoverOutage != 0) {
+		return errors.New("invalid field burst fixture")
 	}
 	if *lightCycles < 0 || *lightCycles > 5 {
 		return errors.New("invalid light workload cycle count")
@@ -714,7 +719,7 @@ func run() (err error) {
 		r.Targets = targets(r)
 		return nil
 	}
-	if *lightCycles > 0 {
+	if *lightCycles > 0 || *fieldBursts > 0 {
 		dial := func(ctx context.Context) (net.Conn, error) {
 			raw, e := open(ctx, uint16(echo.Addr().(*net.TCPAddr).Port))
 			if e != nil {
@@ -726,6 +731,15 @@ func run() (err error) {
 				return nil, e
 			}
 			return t, nil
+		}
+		if *fieldBursts > 0 {
+			r.Stage = "field_bursts"
+			if err = runFieldBursts(ctx, *fieldBursts, dial, ping, client.Diagnostics, &r.FieldBursts); err != nil {
+				return err
+			}
+			r.Stage = "field_bursts_complete"
+			r.Success = true
+			return nil
 		}
 		if err = lightWorkload(ctx, *lightCycles, dial, ping, func(s string) { r.Stage = s; probePhase.Store(s) }, &r.Light); err != nil {
 			return err

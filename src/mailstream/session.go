@@ -48,6 +48,7 @@ type pendingPacket struct {
 	offset                         uint64
 	payloadBytes                   int
 	repairRequested, earlyRepaired bool
+	responsive, setup              bool
 }
 
 type Session struct {
@@ -289,7 +290,8 @@ func (s *Session) enqueue(ctx context.Context, f frame, priority, wait bool) err
 		if room {
 			wire, seq, err := s.cipher.seal(plain)
 			if err == nil {
-				s.pending[seq] = &pendingPacket{wire: wire, priority: priority, kind: f.kind, stream: f.stream, offset: f.offset, payloadBytes: len(f.data)}
+				responsive, setup := s.interactiveLaneLocked(f, priority)
+				s.pending[seq] = &pendingPacket{wire: wire, priority: priority, kind: f.kind, stream: f.stream, offset: f.offset, payloadBytes: len(f.data), responsive: responsive, setup: setup}
 				s.pendingBytes += len(wire)
 				s.notifyLocked()
 			}
@@ -390,6 +392,12 @@ func (s *Session) dispatchLoop() {
 				}
 				return 1
 			}
+			if a.packet.responsive != b.packet.responsive {
+				if a.packet.responsive {
+					return -1
+				}
+				return 1
+			}
 			return cmp.Compare(a.sequence, b.sequence)
 		})
 		fairBulkOrder(batch, lastBulkStream, ranks, used)
@@ -474,6 +482,14 @@ func (s *Session) dispatchLoop() {
 				SendFeedback(context.Context, []byte) error
 			}); ok && selected.kind == frameWindow {
 				err = feedback.SendFeedback(s.ctx, wire)
+			} else if path, ok := s.link.(interface {
+				SendResponsive(context.Context, []byte) error
+			}); ok && interactive && selected.responsive {
+				err = path.SendResponsive(s.ctx, wire)
+			} else if path, ok := s.link.(interface {
+				SendSetup(context.Context, []byte) error
+			}); ok && interactive && selected.setup {
+				err = path.SendSetup(s.ctx, wire)
 			} else if interactive && hasFast {
 				err = fast.SendInteractive(s.ctx, wire)
 			} else {

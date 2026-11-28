@@ -28,7 +28,7 @@ import (
 	mailstream "itom.local/mailstream"
 )
 
-const TransportRevision = "itom-1-6-0-rc3-dev"
+const TransportRevision = "itom-1-6-0-rc4-dev"
 
 var ErrInsufficientAccounts = errors.New("MAILSTREAM_MINIMUM_THREE_ACCOUNTS")
 

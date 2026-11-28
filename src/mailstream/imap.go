@@ -141,6 +141,7 @@ type IMAPLink struct {
 	mobileFeedback      atomic.Bool
 	lastBulk            atomic.Int64
 	lastInteractive     atomic.Int64
+	lastSetup           atomic.Int64
 	reclaimer           *ReclamationCoordinator
 	ctx                 context.Context
 	cancel              context.CancelFunc
@@ -419,6 +420,9 @@ func (l *IMAPLink) sendClass(ctx context.Context, body []byte, priority bool, ex
 	return l.sendClassMode(ctx, body, priority, exclude, recovery, false, false)
 }
 func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool, exclude *mailAccountState, recovery, feedback, negotiation bool, additionalExcludes ...*mailAccountState) (*mailAccountState, error) {
+	return l.sendClassLane(ctx, body, priority, exclude, recovery, feedback, negotiation, false, false, additionalExcludes...)
+}
+func (l *IMAPLink) sendClassLane(ctx context.Context, body []byte, priority bool, exclude *mailAccountState, recovery, feedback, negotiation, responsive, onlyIdle bool, additionalExcludes ...*mailAccountState) (*mailAccountState, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -436,6 +440,12 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	for i, a := range l.accounts {
 		preferred[i] = preferTarget && l.healthTarget[a.config.ID]
 		peerAllowed[i] = ((!l.client && priority) || !matched || l.peerSession != packetID || len(l.peers) == 0 || l.peers[a.config.ID]) && (!matched || l.grantSession != packetID || l.grant[a.config.ID]) && (!matched || l.remoteActive == nil || l.remoteActive[a.config.ID]) && (!matched || !l.remoteUnavailable[a.config.ID])
+	}
+	// During connection setup, reserve a small portion of the existing
+	// CONTROL writers for already established application traffic. Bulk DATA,
+	// authenticated storage recovery and grant negotiation keep their routes.
+	if matched && priority && !recovery && !negotiation && !l.mobileFeedback.Load() {
+		peerAllowed = l.availableControlLane(peerAllowed, responsive, packetID)
 	}
 	start := int(l.roundRobin % uint64(len(l.accounts)))
 	rankBulk := false
@@ -500,7 +510,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	preferIdle := matched && priority && !feedback && !recovery
 	count := len(l.accounts)
 	scans := count
-	if preferIdle {
+	if preferIdle && !onlyIdle {
 		scans += count
 	}
 	for n := 0; n < scans; n++ {
@@ -530,7 +540,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if !priority {
 			budget -= reservationQuantum
 		} // preserve control and retirement capacity
-		independent := matched && priority && (!feedback || l.mobileFeedback.Load()) && !recovery && a.controlWriter != nil && !a.parking.Load() && a.interactive != nil
+		independent := matched && priority && !recovery && a.controlWriter != nil && !a.parking.Load() && a.interactive != nil
 		available := a.ready && !a.failed && !a.writerRecovering && (!a.reclaiming.Load() || independent) && (priority || a.id != (SessionID{}) && a.writer != nil && !a.parking.Load() && !a.bulkBlocked) && a.spent+a.queuedBytes+work.charge <= budget
 		messageBudget := uint64(controlMessageLimit)
 		if recovery {
