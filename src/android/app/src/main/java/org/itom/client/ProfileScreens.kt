@@ -34,7 +34,6 @@ import java.io.ByteArrayOutputStream
         if (uri != null && profile != null) scope.launch {
             try {
                 withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(Codec.exportPublic(profile).toByteArray()) } ?: throw DomainError("EXPORT_FAILED") }
-                onMessage("Metadata exported without passwords or the encryption key.")
             } catch (e: CancellationException) { throw e } catch (_: Exception) { onMessage("Could not export the profile.") }
         }
     }

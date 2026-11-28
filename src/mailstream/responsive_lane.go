@@ -96,15 +96,22 @@ func (l *IMAPLink) SendResponsive(ctx context.Context, body []byte) error {
 	if l.mobileFeedback.Load() {
 		return l.SendInteractive(ctx, body)
 	}
-	first, e := l.sendClassLane(ctx, body, true, nil, false, false, false, true, false)
+	// Use the entire authenticated grant only when the chosen writer is
+	// actually idle. Preserve the reserved lane for queueing under pressure.
+	first, e := l.sendClassLane(ctx, body, true, nil, false, false, false, true, true)
 	if errors.Is(e, ErrCapacity) {
-		return l.SendInteractive(ctx, body)
+		first, e = l.sendClassLane(ctx, body, true, nil, false, false, false, true, false)
 	}
 	if e != nil {
 		return e
 	}
-	// Never add redundant work to a busy publisher. Different established
-	// streams can still hedge when independent slots are genuinely free.
+	// A stream's age does not make every application fragment an isolated
+	// request. Bound redundant publications across all established flows.
+	now := time.Now().UnixNano()
+	last := l.lastResponsive.Swap(now)
+	if last != 0 && now-last < int64(100*time.Millisecond) {
+		return nil
+	}
 	second, err := l.sendClassLane(ctx, body, true, first, false, false, false, true, true)
 	if err == nil {
 		_, _ = l.sendClassLane(ctx, body, true, first, false, false, false, true, true, second)

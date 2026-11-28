@@ -49,7 +49,6 @@ import org.itom.domain.*
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: throw DomainError("FILE_UNAVAILABLE")
                 }
-                onMessage("Custom rules exported.")
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { onMessage("Could not export rules.") }
         }
@@ -97,7 +96,6 @@ import org.itom.domain.*
                 scope.launch {
                     try {
                         updated = withContext(Dispatchers.IO) { NativeRouting.updateLists(context, policy); NativeRouting.updatedLabel(context) }
-                        onMessage("Routing lists updated. Apply on next connection.")
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { onMessage("Update failed. Previous lists retained.") }
                     finally { updating = false }

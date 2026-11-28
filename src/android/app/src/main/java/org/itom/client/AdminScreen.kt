@@ -108,7 +108,6 @@ private enum class AdminSection(val label: String, val description: String, val 
                             }
                         } ?: throw DomainError("EXPORT_FAILED")
                     }
-                    onMessage("Server diagnostics saved.")
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { onMessage("Export incomplete. Retry when connected; the partial file may need to be removed.") }
                 finally { busy = false; exportID = ""; exportProgress = 0f }
@@ -120,7 +119,6 @@ private enum class AdminSection(val label: String, val description: String, val 
         if (uri != null && text.isNotEmpty()) scope.launch {
             try {
                 withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: throw DomainError("EXPORT_FAILED") }
-                onMessage("Client invitation saved.")
                 form = null; invitation = ""
             } catch (e: CancellationException) { throw e } catch (_: Exception) { onMessage("Could not save the invitation.") }
         }
@@ -278,7 +276,7 @@ private enum class AdminSection(val label: String, val description: String, val 
         if (dialog.fields.isEmpty()) AlertDialog(onDismissRequest = { form = null; invitation = "" }, title = { Text(dialog.title) }, text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) { SmallNote("This invitation contains credentials. Share it only with the intended client."); SelectionContainer { Text(invitation, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) } } }, confirmButton = { TextButton(onClick = { saveInvitation.launch("ITOM-invitation.txt") }) { Text("Save invitation") } }, dismissButton = { TextButton(onClick = { form = null; invitation = "" }) { Text("Done") } })
         else AdminFormDialog(dialog, dismiss = { form = null }, submit = { values -> form = null; dialog.submit(values) })
     }
-    confirmation?.let { change -> AlertDialog(onDismissRequest = { confirmation = null }, title = { Text(change.title) }, text = { Text(change.detail) }, confirmButton = { TextButton(onClick = { confirmation = null; call(change.request) { onMessage("Change accepted. Keep ITOM connected while it verifies recovery.") } }, enabled = canChange) { Text("Apply with rollback") } }, dismissButton = { TextButton(onClick = { confirmation = null }) { Text("Cancel") } }) }
+    confirmation?.let { change -> AlertDialog(onDismissRequest = { confirmation = null }, title = { Text(change.title) }, text = { Text(change.detail) }, confirmButton = { TextButton(onClick = { confirmation = null; call(change.request) }, enabled = canChange) { Text("Apply with rollback") } }, dismissButton = { TextButton(onClick = { confirmation = null }) { Text("Cancel") } }) }
 }
 
 @Composable private fun AdminCategoryRow(first: AdminSection, second: AdminSection, onSelect: (AdminSection) -> Unit) {

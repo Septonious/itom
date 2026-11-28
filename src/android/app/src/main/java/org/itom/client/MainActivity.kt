@@ -121,17 +121,17 @@ fun errorText(code: String) = when (code) {
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var editingProfileId by rememberSaveable { mutableStateOf<String?>(null) }
     var orbit by rememberSaveable { mutableFloatStateOf(35f) }
-    val snackbar = remember { SnackbarHostState() }
+    var operationIssue by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    fun message(text: String) { scope.launch { snackbar.showSnackbar(text) } }
+    fun message(text: String) { operationIssue = text }
     fun perform(block: suspend () -> Unit) {
         if (busy) return
         busy = true
         scope.launch {
             try { block() } catch (e: CancellationException) { throw e }
-            catch (e: DomainError) { snackbar.showSnackbar(errorText(e.code)) }
-            catch (_: Exception) { snackbar.showSnackbar("The operation failed. Please try again.") }
+            catch (e: DomainError) { message(errorText(e.code)) }
+            catch (_: Exception) { message("The operation failed. Please try again.") }
             finally { busy = false }
         }
     }
@@ -174,12 +174,17 @@ fun errorText(code: String) = when (code) {
     BackHandler(page !in listOf(Page.HOME, Page.PROFILES, Page.RULES, Page.SETTINGS)) { back() }
     ItomTheme {
       ItomBackdrop {
+        operationIssue?.let { issue ->
+            AlertDialog(onDismissRequest = { operationIssue = null },
+                title = { Text("ITOM") }, text = { Text(issue) },
+                confirmButton = { TextButton(onClick = { operationIssue = null }) { Text("OK") } })
+        }
         Scaffold(containerColor = Color.Transparent, contentColor = Ink, contentWindowInsets = WindowInsets.safeDrawing, topBar = {
             if (page !in listOf(Page.APPS, Page.EDIT_PROFILE)) ItomTopBar(page, ::back, session)
         }, bottomBar = {
             // Editors own their header, Back handling and save bar.
             if (page !in listOf(Page.APPS, Page.EDIT_PROFILE)) ItomBottomBar(page) { page = it }
-        }, snackbarHost = { SnackbarHost(snackbar) }) { padding ->
+        }) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                 when {
                     config.loading -> CircularProgressIndicator(Modifier.padding(24.dp))
@@ -200,28 +205,27 @@ fun errorText(code: String) = when (code) {
                                 val invitation = withContext(Dispatchers.Default) { Codec.invitation(raw.trim(), System.currentTimeMillis() / 1000) }
                                 graph.vault.importInvitation(invitation)
                                 restartIfActive()
-                                message("Profile imported.")
                             } },
                             onMessage = ::message)
                         Page.RULES -> RulesScreen(config.settings.routing, config.settings.appRouting, busy, { page = Page.APPS },
                             { policy -> perform { graph.vault.routingOptions(policy) } },
                             updateApps = { enabled -> perform { val catalog = graph.catalog.load(); graph.vault.apps(AppRouting.migrate(config.settings.appRouting, catalog).copy(autoRussian = enabled), catalog) } },
-                            importRules = { rules -> perform { graph.vault.importRules(rules); message("Rules imported. Apply on next connection.") } },
-                            onMessage = ::message) { action, entries -> perform { graph.vault.rules(action, entries); message("${routeName(action)} rules saved.") } }
+                            importRules = { rules -> perform { graph.vault.importRules(rules) } },
+                            onMessage = ::message) { action, entries -> perform { graph.vault.rules(action, entries) } }
                         Page.APPS -> AppsScreen(config.settings.appRouting, graph.catalog, busy, ::back) { policy, _ -> perform { graph.vault.apps(policy, graph.catalog.load()); if (graph.backend.snapshot.value.phase == Phase.CONNECTING) restartIfActive(); page = Page.RULES } }
                         Page.EDIT_PROFILE -> {
                             val id = editingProfileId
                             if (id == null) LaunchedEffect(Unit) { page = Page.PROFILES }
                             else ProfileEditorScreen(id, graph, close = { editingProfileId = null; page = Page.PROFILES }, saved = { restartFailed ->
                                 editingProfileId = null; page = Page.PROFILES
-                                message(if (restartFailed) "Profile saved. Reconnect to apply it." else "Profile saved.")
+                                if (restartFailed) message("Profile saved. Reconnect to apply it.")
                             })
                         }
-                        Page.DASHBOARD, Page.DIAGNOSTICS -> DiagnosticsScreen(config, session, if (session.phase == Phase.CONNECTED && !config.settings.diagnosticsEnabled) session.transport else diagnostics, { enabled -> perform { graph.vault.diagnostics(enabled); restartIfActive(); message(if (enabled) "Logs and tracing enabled." else "Logs and tracing disabled.") } }, ::message)
+                        Page.DASHBOARD, Page.DIAGNOSTICS -> DiagnosticsScreen(config, session, if (session.phase == Phase.CONNECTED && !config.settings.diagnosticsEnabled) session.transport else diagnostics, { enabled -> perform { graph.vault.diagnostics(enabled); restartIfActive() } }, ::message)
                         Page.SETTINGS -> SettingsScreen(graph.backend, session, ::message) { page = it }
-                        Page.NETWORKS -> NetworkScreen(config, busy) { policy -> perform { graph.vault.networks(policy); message("Network selection saved.") } }
-                        Page.DNS -> DNSScreen(config, busy) { value -> perform { graph.vault.dns(value); restartIfActive(); page = Page.SETTINGS; message("DNS settings saved.") } }
-                        Page.SOCKS -> SocksScreen(graph, onSaved = { restartIfActive(); page = Page.SETTINGS; message("SOCKS5 settings saved.") })
+                        Page.NETWORKS -> NetworkScreen(config, busy) { policy -> perform { graph.vault.networks(policy) } }
+                        Page.DNS -> DNSScreen(config, busy) { value -> perform { graph.vault.dns(value); restartIfActive(); page = Page.SETTINGS } }
+                        Page.SOCKS -> SocksScreen(graph, onSaved = { restartIfActive(); page = Page.SETTINGS })
                         Page.NOTIFICATION -> NotificationScreen()
                     }
                 }

@@ -142,6 +142,7 @@ type IMAPLink struct {
 	lastBulk            atomic.Int64
 	lastInteractive     atomic.Int64
 	lastSetup           atomic.Int64
+	lastResponsive      atomic.Int64
 	reclaimer           *ReclamationCoordinator
 	ctx                 context.Context
 	cancel              context.CancelFunc
@@ -445,7 +446,12 @@ func (l *IMAPLink) sendClassLane(ctx context.Context, body []byte, priority bool
 	// CONTROL writers for already established application traffic. Bulk DATA,
 	// authenticated storage recovery and grant negotiation keep their routes.
 	if matched && priority && !recovery && !negotiation && !l.mobileFeedback.Load() {
-		peerAllowed = l.availableControlLane(peerAllowed, responsive, packetID)
+		// A responsive idle-only scan may borrow an unused writer from the
+		// authenticated grant. It cannot enqueue behind that writer's work.
+		// Ordinary traffic and queued responsive work retain the partition.
+		if !responsive || !onlyIdle {
+			peerAllowed = l.availableControlLane(peerAllowed, responsive, packetID)
+		}
 	}
 	start := int(l.roundRobin % uint64(len(l.accounts)))
 	rankBulk := false
@@ -553,7 +559,8 @@ func (l *IMAPLink) sendClassLane(ctx context.Context, body []byte, priority bool
 		if negotiation {
 			available = available && independent
 		}
-		if !available || idlePass && (!independent || len(a.interactive) != 0 || len(a.controlWriter.interactiveTags) >= cap(a.controlWriter.interactiveTags)) {
+		if !available || idlePass && (!independent || len(a.interactive) != 0 || len(a.controlWriter.interactiveTags) >= cap(a.controlWriter.interactiveTags)) ||
+			onlyIdle && (!independent || a.controlQueued != 0 || len(a.controlWriter.interactiveTags) != 0) {
 			a.mu.Unlock()
 			continue
 		}
