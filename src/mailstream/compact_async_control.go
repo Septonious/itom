@@ -11,13 +11,14 @@ import (
 // The owner retains protocol state; workers execute only a prepared APPEND.
 // Raw control and application publishers share physical writer busy bits.
 type compactAsyncControl struct {
-	ctx          context.Context
-	cancel       context.CancelFunc
-	io           *compactSessionIO
-	wake         chan struct{}
-	ready        chan compactControlResult
-	wg           sync.WaitGroup
-	feedbackBusy bool
+	ctx              context.Context
+	cancel           context.CancelFunc
+	io               *compactSessionIO
+	wake             chan struct{}
+	ready            chan compactControlResult
+	wg               sync.WaitGroup
+	feedbackInFlight int
+	feedbackDue      time.Time
 }
 type compactControlResult struct {
 	lane     int
@@ -87,9 +88,24 @@ func (c *compactAsyncControl) collect() (bool, error) {
 func (c *compactAsyncControl) stop() { c.cancel(); c.wg.Wait() }
 func (s *compactSessionIO) flushAsync(ctx context.Context) error {
 	c := s.asyncControl
-	// One detached receipt inventory at a time, other writers remain free.
-	if c.feedbackBusy || (len(s.acks) == 0 && len(s.receipts) == 0) {
+	// Detach a bounded number of receipt inventories on independent CONTROL
+	// writers. Leave at least one lane outside the feedback limit when possible.
+	// Receipt frames are idempotent, and only the owner changes these counters.
+	limit := min(max(1, s.tuning.feedbackPaths), max(1, len(s.lanes)/2-1))
+	if len(s.receipts) == 0 {
+		c.feedbackDue = time.Time{}
+	}
+	if c.feedbackInFlight >= limit || (len(s.acks) == 0 && len(s.receipts) == 0) {
 		return nil
+	}
+	if len(s.acks) == 0 && len(s.receipts) < 32 && s.tuning.feedbackCoalesce > 0 {
+		now := time.Now()
+		if c.feedbackDue.IsZero() {
+			c.feedbackDue = now.Add(s.tuning.feedbackCoalesce)
+		}
+		if now.Before(c.feedbackDue) {
+			return nil
+		}
 	}
 	lane, err := s.choose(ctx, 0, true)
 	if err != nil {
@@ -98,14 +114,14 @@ func (s *compactSessionIO) flushAsync(ctx context.Context) error {
 	if len(s.acks) > 0 {
 		wire := s.acks[0]
 		err = c.submit(ctx, lane, wire, true, func(e error) error {
-			c.feedbackBusy = false
+			c.feedbackInFlight--
 			if e != nil {
 				s.acks = append([][]byte{wire}, s.acks...)
 			}
 			return nil
 		})
 		if err == nil {
-			c.feedbackBusy = true
+			c.feedbackInFlight++
 			s.acks[0] = nil
 			s.acks = s.acks[1:]
 		}
@@ -123,7 +139,7 @@ func (s *compactSessionIO) flushAsync(ctx context.Context) error {
 		return err
 	}
 	err = c.submit(ctx, lane, wire, true, func(e error) error {
-		c.feedbackBusy = false
+		c.feedbackInFlight--
 		if e != nil {
 			for _, seq := range ids {
 				s.receipts[seq] = struct{}{}
@@ -132,7 +148,8 @@ func (s *compactSessionIO) flushAsync(ctx context.Context) error {
 		return nil
 	})
 	if err == nil {
-		c.feedbackBusy = true
+		c.feedbackInFlight++
+		c.feedbackDue = time.Time{}
 		for _, seq := range ids {
 			delete(s.receipts, seq)
 		}

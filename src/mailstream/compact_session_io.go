@@ -41,9 +41,9 @@ type compactSessionIO struct {
 // Zero values retain the original checkpoint behavior. All variants preserve
 // provider hard caps and the single authenticated replay/receipt owner.
 type compactTuning struct {
-	readPage, bulkBody, bulkPaths, controlBatch, rotateBytes, bulkRecords, initialFlight                      int
-	overlapIO, asyncRead, asyncWrite, batchLedger, warmSlots, asyncControl, reserveInteractive, asyncRotation bool
-	bulkCoalesce                                                                                              time.Duration
+	readPage, bulkBody, bulkPaths, controlBatch, rotateBytes, bulkRecords, initialFlight, feedbackPaths                          int
+	overlapIO, asyncRead, asyncWrite, batchLedger, warmSlots, asyncControl, reserveInteractive, asyncRotation, feedbackPiggyback bool
+	bulkCoalesce, pollDataBackoff, pollControlBackoff, feedbackCoalesce                                                          time.Duration
 }
 
 // This is the selected compact-carrier experiment, not an accepted field

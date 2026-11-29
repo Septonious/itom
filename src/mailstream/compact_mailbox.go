@@ -468,6 +468,25 @@ func (m *compactMailbox) readCompactSelected(ctx context.Context, f v160.Folder,
 	return messages[0], nil
 }
 
+// compactReadReady is only a scheduling hint, not inventory/ownership proof.
+// A closed or invalidated reader is scheduled immediately for normal error handling.
+func (m *compactMailbox) compactReadReady(f v160.Folder, sequence uint32) bool {
+	if m.pipe.invalid.Load() {
+		return true
+	}
+	select {
+	case <-m.pipe.done:
+		return true
+	default:
+	}
+	name, err := f.Name()
+	if err != nil {
+		return true
+	}
+	box := m.pipe.client.Mailbox()
+	return box != nil && box.Name == name && box.NumMessages >= sequence
+}
+
 func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, sequence, expectedValidity uint32, maxBody int, reuse bool, page int) (messages []compactMessage, readErr error) {
 	started := time.Now()
 	defer func() {

@@ -108,7 +108,7 @@ func runCompactCarrier(t *testing.T, tune compactTuning, payloadSize int, delay 
 	runCompactCarrierWithSkew(t, tune, payloadSize, delay, 0, loaded, accountCount, mode)
 }
 
-func runCompactCarrierWithSkew(t *testing.T, tune compactTuning, payloadSize int, delay, skew time.Duration, loaded bool, accountCount int, mode string) {
+func runCompactCarrierWithSkew(t *testing.T, tune compactTuning, payloadSize int, delay, skew time.Duration, loaded bool, accountCount int, mode string, extra ...rc11CarrierConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	var wrap func(imapserver.Session) imapserver.Session
@@ -119,6 +119,9 @@ func runCompactCarrierWithSkew(t *testing.T, tune compactTuning, payloadSize int
 			}
 			return compactDelaySession{s, delay}
 		}
+	}
+	if len(extra) > 0 && extra[0].wrap != nil {
+		wrap = extra[0].wrap
 	}
 	accounts, _ := applicationMailServerAccounts(t, true, false, wrap, nil, accountCount)
 	r := compactRegistry(t, filepath.Join(t.TempDir(), "server.db"))
@@ -172,6 +175,31 @@ func runCompactCarrierWithSkew(t *testing.T, tune compactTuning, payloadSize int
 	tr.ForceAttemptHTTP2 = false
 	defer tr.CloseIdleConnections()
 	hc := &http.Client{Transport: tr, Timeout: 45 * time.Second}
+	if len(extra) > 0 && extra[0].idle {
+		time.Sleep(200 * time.Millisecond)
+		count := func() uint64 {
+			var n uint64
+			for _, p := range []*compactSessionIO{cIO, sIO} {
+				for i := range p.lanes {
+					n += p.lanes[i].reader.trace.noop.n.Load()
+				}
+			}
+			return n
+		}
+		before := count()
+		begin := time.Now()
+		var samples []time.Duration
+		for i := 0; i < 24; i++ {
+			pctx, stop := context.WithTimeout(ctx, 2*time.Second)
+			rtt, e := client.Ping(pctx)
+			stop()
+			compactMust(t, e)
+			samples = append(samples, rtt)
+			time.Sleep(30 * time.Millisecond)
+		}
+		t.Logf("idle_noop_per_second=%.3f", float64(count()-before)/time.Since(begin).Seconds())
+		rc11LogSamples(t, "idle", samples)
+	}
 	// Independent application ping producer: sample while the transfer is live.
 	// Its cancellation and join happen before retiring provider ownership.
 	stopPing := make(chan struct{})

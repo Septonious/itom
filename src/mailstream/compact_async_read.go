@@ -14,15 +14,16 @@ import (
 // receipts, transitions, or mutable lane state. A slow lane cannot delay
 // another lane's ready result. Writers are still committed before consumption.
 type compactAsyncReaders struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	io      *compactSessionIO
-	wake    chan struct{}
-	busy    []bool
-	due     []time.Time
-	slotDue []time.Time
-	ready   chan compactAsyncResult
-	wg      sync.WaitGroup
+	ctx        context.Context
+	cancel     context.CancelFunc
+	io         *compactSessionIO
+	wake       chan struct{}
+	busy       []bool
+	due        []time.Time
+	slotDue    []time.Time
+	emptyDelay []time.Duration
+	ready      chan compactAsyncResult
+	wg         sync.WaitGroup
 }
 
 type compactAsyncResult struct {
@@ -33,7 +34,7 @@ type compactAsyncResult struct {
 func newCompactAsyncReaders(ctx context.Context, io *compactSessionIO, wake chan struct{}) *compactAsyncReaders {
 	ctx, cancel := context.WithCancel(ctx)
 	n := len(io.lanes)
-	return &compactAsyncReaders{ctx: ctx, cancel: cancel, io: io, wake: wake, busy: make([]bool, n), due: make([]time.Time, n), slotDue: make([]time.Time, n), ready: make(chan compactAsyncResult, n)}
+	return &compactAsyncReaders{ctx: ctx, cancel: cancel, io: io, wake: wake, busy: make([]bool, n), due: make([]time.Time, n), slotDue: make([]time.Time, n), emptyDelay: make([]time.Duration, n), ready: make(chan compactAsyncResult, n)}
 }
 
 func (r *compactAsyncReaders) start() {
@@ -43,10 +44,22 @@ func (r *compactAsyncReaders) start() {
 	now := time.Now()
 	page := min(max(1, r.io.tuning.readPage), max(1, (32<<20)/(len(r.io.lanes)*v160.MaxContainer)))
 	for _, i := range r.io.pollOrder() {
-		if r.busy[i] || now.Before(r.due[i]) {
+		if r.busy[i] {
 			continue
 		}
 		l := &r.io.lanes[i]
+		if now.Before(r.due[i]) {
+			cap := r.io.tuning.pollDataBackoff
+			if i%2 == 0 {
+				cap = r.io.tuning.pollControlBackoff
+			}
+			// Mailbox() is a decoder-owned immutable snapshot. A new EXISTS
+			// observation may bypass a local timer; correctness remains with
+			// readCompactRange, including UIDVALIDITY and ownership checks.
+			if cap <= 0 || !l.reader.compactReadReady(l.in.folder, uint32(len(l.in.uids)+1)) {
+				continue
+			}
+		}
 		reader, folder, sequence, validity := l.reader, l.in.folder, uint32(len(l.in.uids)+1), l.in.validity
 		probe := validity != 0 && sequence > 1 && !now.Before(r.slotDue[i]) && (sequence > uint32(folder.Type.OrdinaryLimit()) || i%2 == 1 && r.io.tuning.rotateBytes > 0)
 		r.busy[i] = true
@@ -101,7 +114,19 @@ func (r *compactAsyncReaders) consume(ctx context.Context, apply func([]v160.Fra
 				r.slotDue[item.lane] = time.Now().Add(100 * time.Millisecond)
 			}
 			if len(item.result.messages) == 0 {
-				r.due[item.lane] = time.Now().Add(2 * time.Millisecond)
+				delay := 2 * time.Millisecond
+				cap := r.io.tuning.pollDataBackoff
+				if item.lane%2 == 0 {
+					cap = r.io.tuning.pollControlBackoff
+				}
+				if cap > delay && item.result.successor == nil && errors.Is(item.result.err, errCompactNotYetPublished) {
+					delay = min(cap, max(delay, 2*r.emptyDelay[item.lane]))
+				}
+				r.emptyDelay[item.lane] = delay
+				r.due[item.lane] = time.Now().Add(delay)
+			} else {
+				r.emptyDelay[item.lane] = 0
+				r.due[item.lane] = time.Time{}
 			}
 		default:
 			draining = false

@@ -128,6 +128,7 @@ func (l *compactApplicationLink) bulkBodyLimit() int {
 // the session owner. No receive/rotation/replay state is mutated by workers.
 type compactPublishJob struct {
 	active   []compactApplicationWork
+	feedback []uint64
 	lane     int
 	body     []byte
 	recovery bool
@@ -162,6 +163,30 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 	if err != nil {
 		return nil, err
 	}
+	// A ready CONTROL record may carry a separate authenticated receipt
+	// record in the same physical container. The session owner detaches IDs
+	// only after the lane and complete packed body have been validated.
+	if class == 0 && l.io.tuning.feedbackPiggyback && l.io.asyncControl != nil && len(l.io.receipts) > 0 {
+		ids := make([]uint64, 0, min(256, len(l.io.receipts)))
+		for seq := range l.io.receipts {
+			ids = append(ids, seq)
+			if len(ids) == cap(ids) {
+				break
+			}
+		}
+		wire, _, e := l.io.channel.Feedback(ids)
+		if e != nil {
+			return nil, e
+		}
+		if packed, e := v160.Pack(append(wires, wire)); e == nil {
+			j.feedback = ids
+			body = packed
+			for _, seq := range ids {
+				delete(l.io.receipts, seq)
+			}
+			l.io.asyncControl.feedbackDue = time.Time{}
+		} // If the combined body cannot fit, leave receipts for standalone delivery.
+	}
 	j.lane, j.body = lane, body
 	return j, nil
 }
@@ -183,6 +208,9 @@ func (l *compactApplicationLink) completePublication(j *compactPublishJob) error
 		return nil
 	}
 	if j.err != nil {
+		for _, seq := range j.feedback {
+			l.io.receipts[seq] = struct{}{}
+		}
 		for _, w := range j.active {
 			delete(l.io.publishing, w.seq)
 		}
