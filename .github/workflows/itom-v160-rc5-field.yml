@@ -36,46 +36,7 @@ jobs:
       - name: Compact transport correctness and diagnostic checks
         working-directory: src/mailstream
         run: |
-          go test -race . -run 'TestRC5Compact(DiscoveredEndpointSameUserDevices|LiveCarrier|RotationAtHardCaps|SessionIOInterleavedRotation|SessionIOTwoDeviceIsolation|SessionIOMultipathGrantAndReceipts|BatchPartialAcceptance|UnknownAppendAndUnstartedTail|RejectsForeignCreateAndReplacedUIDValidity|RestartCleanupAllTouchedAccounts|BootstrapSameUserDevices|OwnedProviderCapsAndSessionCleanup|ReceiptBeforeAppendResult|ControlWriterIsolation|AsyncRotationOwner|SustainedTunedCarrier|TraceConcurrentHistogram|TraceBoundedRing)
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.3.1'
-      - name: Ensure pinned Android SDK and NDK
-        run: |
-          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
-          test -x "$manager"
-          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
-          "$manager" --sdk_root="$sdk" --channel=3 'platforms;android-29' 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
-          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$sdk/ndk/28.2.13676358" >> "$GITHUB_ENV"
-      - name: Compile matching ARM64 native AAR
-        working-directory: src/native
-        run: |
-          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
-          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
-          export PATH="$(go env GOPATH)/bin:$PATH"
-          mkdir -p "$(go env GOPATH)/pkg/gomobile" ../android/app/libs
-          gomobile bind -trimpath -target=android/arm64 -androidapi=29 -javapkg=org.itom.nativecore -o ../android/app/libs/itom.aar .
-      - name: Build testing APK
-        working-directory: src/android
-        run: gradle --no-daemon :domain:test :app:testDebugUnitTest :app:assembleDebug
-      - name: Stage single APK
-        run: |
-          mkdir -p dist
-          cp src/android/app/build/outputs/apk/debug/app-debug.apk dist/itom-1.6.0-rc5-field-diag-testing.apk
-          sha256sum dist/itom-1.6.0-rc5-field-diag-testing.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: itom-1.6.0-rc5-field-diag-testing.apk
-          path: dist/itom-1.6.0-rc5-field-diag-testing.apk
-          if-no-files-found: error
-          compression-level: 0
- -count=1
+          go test -race . -run 'TestRC5Compact(DiscoveredEndpointSameUserDevices|LiveCarrier|RotationAtHardCaps|SessionIOInterleavedRotation|SessionIOTwoDeviceIsolation|SessionIOMultipathGrantAndReceipts|BatchPartialAcceptance|UnknownAppendAndUnstartedTail|RejectsForeignCreateAndReplacedUIDValidity|RestartCleanupAllTouchedAccounts|BootstrapSameUserDevices|OwnedProviderCapsAndSessionCleanup|ReceiptBeforeAppendResult|ControlWriterIsolation|AsyncRotationOwner|SustainedTunedCarrier|TraceConcurrentHistogram|TraceBoundedRing)$' -count=1
           go test -race ./v160
           go vet ./...
       - name: Build matching Linux AMD64 binary
