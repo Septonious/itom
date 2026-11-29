@@ -1,0 +1,459 @@
+diff --git a/src/mailstream/compact_application.go b/src/mailstream/compact_application.go
+index 08d66f3..972a7d1 100644
+--- a/src/mailstream/compact_application.go
++++ b/src/mailstream/compact_application.go
+@@ -128,6 +128,7 @@ func (l *compactApplicationLink) bulkBodyLimit() int {
+ // the session owner. No receive/rotation/replay state is mutated by workers.
+ type compactPublishJob struct {
+ 	active   []compactApplicationWork
++	feedback []uint64
+ 	lane     int
+ 	body     []byte
+ 	recovery bool
+@@ -162,6 +163,30 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	// A ready CONTROL record may carry a separate authenticated receipt
++	// record in the same physical container. The session owner detaches IDs
++	// only after the lane and complete packed body have been validated.
++	if class == 0 && l.io.tuning.feedbackPiggyback && l.io.asyncControl != nil && len(l.io.receipts) > 0 {
++		ids := make([]uint64, 0, min(256, len(l.io.receipts)))
++		for seq := range l.io.receipts {
++			ids = append(ids, seq)
++			if len(ids) == cap(ids) {
++				break
++			}
++		}
++		wire, _, e := l.io.channel.Feedback(ids)
++		if e != nil {
++			return nil, e
++		}
++		if packed, e := v160.Pack(append(wires, wire)); e == nil {
++			j.feedback = ids
++			body = packed
++			for _, seq := range ids {
++				delete(l.io.receipts, seq)
++			}
++			l.io.asyncControl.feedbackDue = time.Time{}
++		} // If the combined body cannot fit, leave receipts for standalone delivery.
++	}
+ 	j.lane, j.body = lane, body
+ 	return j, nil
+ }
+@@ -183,6 +208,9 @@ func (l *compactApplicationLink) completePublication(j *compactPublishJob) error
+ 		return nil
+ 	}
+ 	if j.err != nil {
++		for _, seq := range j.feedback {
++			l.io.receipts[seq] = struct{}{}
++		}
+ 		for _, w := range j.active {
+ 			delete(l.io.publishing, w.seq)
+ 		}
+diff --git a/src/mailstream/compact_application_test.go b/src/mailstream/compact_application_test.go
+index ba23c35..c6b38ff 100644
+--- a/src/mailstream/compact_application_test.go
++++ b/src/mailstream/compact_application_test.go
+@@ -108,7 +108,7 @@ func runCompactCarrier(t *testing.T, tune compactTuning, payloadSize int, delay
+ 	runCompactCarrierWithSkew(t, tune, payloadSize, delay, 0, loaded, accountCount, mode)
+ }
+ 
+-func runCompactCarrierWithSkew(t *testing.T, tune compactTuning, payloadSize int, delay, skew time.Duration, loaded bool, accountCount int, mode string) {
++func runCompactCarrierWithSkew(t *testing.T, tune compactTuning, payloadSize int, delay, skew time.Duration, loaded bool, accountCount int, mode string, extra ...rc11CarrierConfig) {
+ 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+ 	defer cancel()
+ 	var wrap func(imapserver.Session) imapserver.Session
+@@ -120,6 +120,9 @@ func runCompactCarrierWithSkew(t *testing.T, tune compactTuning, payloadSize int
+ 			return compactDelaySession{s, delay}
+ 		}
+ 	}
++	if len(extra) > 0 && extra[0].wrap != nil {
++		wrap = extra[0].wrap
++	}
+ 	accounts, _ := applicationMailServerAccounts(t, true, false, wrap, nil, accountCount)
+ 	r := compactRegistry(t, filepath.Join(t.TempDir(), "server.db"))
+ 	owner := compactOwner(t, ctx, accounts[0], r, false)
+@@ -172,6 +175,31 @@ func runCompactCarrierWithSkew(t *testing.T, tune compactTuning, payloadSize int
+ 	tr.ForceAttemptHTTP2 = false
+ 	defer tr.CloseIdleConnections()
+ 	hc := &http.Client{Transport: tr, Timeout: 45 * time.Second}
++	if len(extra) > 0 && extra[0].idle {
++		time.Sleep(200 * time.Millisecond)
++		count := func() uint64 {
++			var n uint64
++			for _, p := range []*compactSessionIO{cIO, sIO} {
++				for i := range p.lanes {
++					n += p.lanes[i].reader.trace.noop.n.Load()
++				}
++			}
++			return n
++		}
++		before := count()
++		begin := time.Now()
++		var samples []time.Duration
++		for i := 0; i < 24; i++ {
++			pctx, stop := context.WithTimeout(ctx, 2*time.Second)
++			rtt, e := client.Ping(pctx)
++			stop()
++			compactMust(t, e)
++			samples = append(samples, rtt)
++			time.Sleep(30 * time.Millisecond)
++		}
++		t.Logf("idle_noop_per_second=%.3f", float64(count()-before)/time.Since(begin).Seconds())
++		rc11LogSamples(t, "idle", samples)
++	}
+ 	// Independent application ping producer: sample while the transfer is live.
+ 	// Its cancellation and join happen before retiring provider ownership.
+ 	stopPing := make(chan struct{})
+diff --git a/src/mailstream/compact_async_control.go b/src/mailstream/compact_async_control.go
+index 0518a9a..754f0c4 100644
+--- a/src/mailstream/compact_async_control.go
++++ b/src/mailstream/compact_async_control.go
+@@ -11,13 +11,14 @@ import (
+ // The owner retains protocol state; workers execute only a prepared APPEND.
+ // Raw control and application publishers share physical writer busy bits.
+ type compactAsyncControl struct {
+-	ctx          context.Context
+-	cancel       context.CancelFunc
+-	io           *compactSessionIO
+-	wake         chan struct{}
+-	ready        chan compactControlResult
+-	wg           sync.WaitGroup
+-	feedbackBusy bool
++	ctx              context.Context
++	cancel           context.CancelFunc
++	io               *compactSessionIO
++	wake             chan struct{}
++	ready            chan compactControlResult
++	wg               sync.WaitGroup
++	feedbackInFlight int
++	feedbackDue      time.Time
+ }
+ type compactControlResult struct {
+ 	lane     int
+@@ -87,10 +88,25 @@ func (c *compactAsyncControl) collect() (bool, error) {
+ func (c *compactAsyncControl) stop() { c.cancel(); c.wg.Wait() }
+ func (s *compactSessionIO) flushAsync(ctx context.Context) error {
+ 	c := s.asyncControl
+-	// One detached receipt inventory at a time, other writers remain free.
+-	if c.feedbackBusy || (len(s.acks) == 0 && len(s.receipts) == 0) {
++	// Detach a bounded number of receipt inventories on independent CONTROL
++	// writers. Leave at least one lane outside the feedback limit when possible.
++	// Receipt frames are idempotent, and only the owner changes these counters.
++	limit := min(max(1, s.tuning.feedbackPaths), max(1, len(s.lanes)/2-1))
++	if len(s.receipts) == 0 {
++		c.feedbackDue = time.Time{}
++	}
++	if c.feedbackInFlight >= limit || (len(s.acks) == 0 && len(s.receipts) == 0) {
+ 		return nil
+ 	}
++	if len(s.acks) == 0 && len(s.receipts) < 32 && s.tuning.feedbackCoalesce > 0 {
++		now := time.Now()
++		if c.feedbackDue.IsZero() {
++			c.feedbackDue = now.Add(s.tuning.feedbackCoalesce)
++		}
++		if now.Before(c.feedbackDue) {
++			return nil
++		}
++	}
+ 	lane, err := s.choose(ctx, 0, true)
+ 	if err != nil {
+ 		return err
+@@ -98,14 +114,14 @@ func (s *compactSessionIO) flushAsync(ctx context.Context) error {
+ 	if len(s.acks) > 0 {
+ 		wire := s.acks[0]
+ 		err = c.submit(ctx, lane, wire, true, func(e error) error {
+-			c.feedbackBusy = false
++			c.feedbackInFlight--
+ 			if e != nil {
+ 				s.acks = append([][]byte{wire}, s.acks...)
+ 			}
+ 			return nil
+ 		})
+ 		if err == nil {
+-			c.feedbackBusy = true
++			c.feedbackInFlight++
+ 			s.acks[0] = nil
+ 			s.acks = s.acks[1:]
+ 		}
+@@ -123,7 +139,7 @@ func (s *compactSessionIO) flushAsync(ctx context.Context) error {
+ 		return err
+ 	}
+ 	err = c.submit(ctx, lane, wire, true, func(e error) error {
+-		c.feedbackBusy = false
++		c.feedbackInFlight--
+ 		if e != nil {
+ 			for _, seq := range ids {
+ 				s.receipts[seq] = struct{}{}
+@@ -132,7 +148,8 @@ func (s *compactSessionIO) flushAsync(ctx context.Context) error {
+ 		return nil
+ 	})
+ 	if err == nil {
+-		c.feedbackBusy = true
++		c.feedbackInFlight++
++		c.feedbackDue = time.Time{}
+ 		for _, seq := range ids {
+ 			delete(s.receipts, seq)
+ 		}
+diff --git a/src/mailstream/compact_async_read.go b/src/mailstream/compact_async_read.go
+index 96a6df4..ac03b20 100644
+--- a/src/mailstream/compact_async_read.go
++++ b/src/mailstream/compact_async_read.go
+@@ -14,15 +14,16 @@ import (
+ // receipts, transitions, or mutable lane state. A slow lane cannot delay
+ // another lane's ready result. Writers are still committed before consumption.
+ type compactAsyncReaders struct {
+-	ctx     context.Context
+-	cancel  context.CancelFunc
+-	io      *compactSessionIO
+-	wake    chan struct{}
+-	busy    []bool
+-	due     []time.Time
+-	slotDue []time.Time
+-	ready   chan compactAsyncResult
+-	wg      sync.WaitGroup
++	ctx        context.Context
++	cancel     context.CancelFunc
++	io         *compactSessionIO
++	wake       chan struct{}
++	busy       []bool
++	due        []time.Time
++	slotDue    []time.Time
++	emptyDelay []time.Duration
++	ready      chan compactAsyncResult
++	wg         sync.WaitGroup
+ }
+ 
+ type compactAsyncResult struct {
+@@ -33,7 +34,7 @@ type compactAsyncResult struct {
+ func newCompactAsyncReaders(ctx context.Context, io *compactSessionIO, wake chan struct{}) *compactAsyncReaders {
+ 	ctx, cancel := context.WithCancel(ctx)
+ 	n := len(io.lanes)
+-	return &compactAsyncReaders{ctx: ctx, cancel: cancel, io: io, wake: wake, busy: make([]bool, n), due: make([]time.Time, n), slotDue: make([]time.Time, n), ready: make(chan compactAsyncResult, n)}
++	return &compactAsyncReaders{ctx: ctx, cancel: cancel, io: io, wake: wake, busy: make([]bool, n), due: make([]time.Time, n), slotDue: make([]time.Time, n), emptyDelay: make([]time.Duration, n), ready: make(chan compactAsyncResult, n)}
+ }
+ 
+ func (r *compactAsyncReaders) start() {
+@@ -43,10 +44,22 @@ func (r *compactAsyncReaders) start() {
+ 	now := time.Now()
+ 	page := min(max(1, r.io.tuning.readPage), max(1, (32<<20)/(len(r.io.lanes)*v160.MaxContainer)))
+ 	for _, i := range r.io.pollOrder() {
+-		if r.busy[i] || now.Before(r.due[i]) {
++		if r.busy[i] {
+ 			continue
+ 		}
+ 		l := &r.io.lanes[i]
++		if now.Before(r.due[i]) {
++			cap := r.io.tuning.pollDataBackoff
++			if i%2 == 0 {
++				cap = r.io.tuning.pollControlBackoff
++			}
++			// Mailbox() is a decoder-owned immutable snapshot. A new EXISTS
++			// observation may bypass a local timer; correctness remains with
++			// readCompactRange, including UIDVALIDITY and ownership checks.
++			if cap <= 0 || !l.reader.compactReadReady(l.in.folder, uint32(len(l.in.uids)+1)) {
++				continue
++			}
++		}
+ 		reader, folder, sequence, validity := l.reader, l.in.folder, uint32(len(l.in.uids)+1), l.in.validity
+ 		probe := validity != 0 && sequence > 1 && !now.Before(r.slotDue[i]) && (sequence > uint32(folder.Type.OrdinaryLimit()) || i%2 == 1 && r.io.tuning.rotateBytes > 0)
+ 		r.busy[i] = true
+@@ -101,7 +114,19 @@ func (r *compactAsyncReaders) consume(ctx context.Context, apply func([]v160.Fra
+ 				r.slotDue[item.lane] = time.Now().Add(100 * time.Millisecond)
+ 			}
+ 			if len(item.result.messages) == 0 {
+-				r.due[item.lane] = time.Now().Add(2 * time.Millisecond)
++				delay := 2 * time.Millisecond
++				cap := r.io.tuning.pollDataBackoff
++				if item.lane%2 == 0 {
++					cap = r.io.tuning.pollControlBackoff
++				}
++				if cap > delay && item.result.successor == nil && errors.Is(item.result.err, errCompactNotYetPublished) {
++					delay = min(cap, max(delay, 2*r.emptyDelay[item.lane]))
++				}
++				r.emptyDelay[item.lane] = delay
++				r.due[item.lane] = time.Now().Add(delay)
++			} else {
++				r.emptyDelay[item.lane] = 0
++				r.due[item.lane] = time.Time{}
+ 			}
+ 		default:
+ 			draining = false
+diff --git a/src/mailstream/compact_mailbox.go b/src/mailstream/compact_mailbox.go
+index 7fd74d9..a33d698 100644
+--- a/src/mailstream/compact_mailbox.go
++++ b/src/mailstream/compact_mailbox.go
+@@ -468,6 +468,25 @@ func (m *compactMailbox) readCompactSelected(ctx context.Context, f v160.Folder,
+ 	return messages[0], nil
+ }
+ 
++// compactReadReady is only a scheduling hint, not inventory/ownership proof.
++// A closed or invalidated reader is scheduled immediately for normal error handling.
++func (m *compactMailbox) compactReadReady(f v160.Folder, sequence uint32) bool {
++	if m.pipe.invalid.Load() {
++		return true
++	}
++	select {
++	case <-m.pipe.done:
++		return true
++	default:
++	}
++	name, err := f.Name()
++	if err != nil {
++		return true
++	}
++	box := m.pipe.client.Mailbox()
++	return box != nil && box.Name == name && box.NumMessages >= sequence
++}
++
+ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, sequence, expectedValidity uint32, maxBody int, reuse bool, page int) (messages []compactMessage, readErr error) {
+ 	started := time.Now()
+ 	defer func() {
+diff --git a/src/mailstream/compact_rc11_experiment_test.go b/src/mailstream/compact_rc11_experiment_test.go
+new file mode 100644
+index 0000000..7a7eba2
+--- /dev/null
++++ b/src/mailstream/compact_rc11_experiment_test.go
+@@ -0,0 +1,124 @@
++package mailstream
++
++import (
++	imap "github.com/emersion/go-imap/v2"
++	"github.com/emersion/go-imap/v2/imapserver"
++	"os"
++	"slices"
++	"strconv"
++	"testing"
++	"time"
++)
++
++type rc11CarrierConfig struct {
++	wrap func(imapserver.Session) imapserver.Session
++	idle bool
++}
++
++func rc11LogSamples(t *testing.T, name string, samples []time.Duration) {
++	t.Helper()
++	slices.Sort(samples)
++	var sum time.Duration
++	for _, s := range samples {
++		sum += s
++	}
++	t.Logf("%s_ping_samples=%d mean_ms=%.3f p95_ms=%.3f max_ms=%.3f", name, len(samples), float64(sum)/float64(len(samples))/float64(time.Millisecond), float64(samples[(95*len(samples)+99)/100-1])/float64(time.Millisecond), float64(samples[len(samples)-1])/float64(time.Millisecond))
++}
++
++// RC10 field measurements motivate the costs, but this is a controlled
++// synthetic provider, not a claim that the provider's visibility is known.
++// The late fixture delays commit, the early fixture delays confirmation.
++type rc11DelaySession struct {
++	imapserver.Session
++	early bool
++}
++
++func (s rc11DelaySession) Append(n string, r imap.LiteralReader, o *imap.AppendOptions) (*imap.AppendData, error) {
++	if !s.early {
++		time.Sleep(45 * time.Millisecond)
++	}
++	d, e := s.Session.Append(n, r, o)
++	if s.early {
++		time.Sleep(45 * time.Millisecond)
++	}
++	return d, e
++}
++func (s rc11DelaySession) Fetch(w *imapserver.FetchWriter, n imap.NumSet, o *imap.FetchOptions) error {
++	time.Sleep(10 * time.Millisecond)
++	return s.Session.Fetch(w, n, o)
++}
++func (s rc11DelaySession) Poll(w *imapserver.UpdateWriter, expunge bool) error {
++	time.Sleep(5 * time.Millisecond)
++	return s.Session.Poll(w, expunge)
++}
++
++func TestRC11CarrierExperiment(t *testing.T) {
++	profile := os.Getenv("ITOM_RC11_PROFILE")
++	mode := os.Getenv("ITOM_RC11_MODE")
++	if mode == "" {
++		mode = "upload"
++	}
++	size := 64 << 20
++	accounts := 6
++	delay := 3 * time.Millisecond
++	config := rc11CarrierConfig{idle: true}
++	if profile == "early" || profile == "late" {
++		size = 24 << 20
++		accounts = 8
++		config.wrap = func(s imapserver.Session) imapserver.Session { return rc11DelaySession{s, profile == "early"} }
++	}
++	if n, err := strconv.Atoi(os.Getenv("ITOM_RC11_SIZE_MIB")); err == nil && n > 0 && n <= 128 {
++		size = n << 20
++	}
++	variants := []string{"baseline", "backoff", "ledger", "reserve", "coalesce", "combined", "dataonly", "feedback2", "feedback_coalesce", "data_feedback_coalesce", "piggyback", "piggyback_coalesce", "mixed", "mixed_ledger"}
++	for _, name := range variants {
++		if v := os.Getenv("ITOM_RC11_VARIANT"); v != "" && name != v {
++			continue
++		}
++		t.Run(name, func(t *testing.T) {
++			tune := compactDefaultTuning()
++			switch name {
++			case "backoff":
++				tune.pollDataBackoff = 16 * time.Millisecond
++				tune.pollControlBackoff = 6 * time.Millisecond
++			case "ledger":
++				tune.batchLedger = true
++			case "reserve":
++				tune.reserveInteractive = true
++			case "coalesce":
++				tune.bulkCoalesce = 2 * time.Millisecond
++			case "dataonly":
++				tune.pollDataBackoff = 16 * time.Millisecond
++			case "feedback2":
++				tune.feedbackPaths = 2
++			case "feedback_coalesce":
++				tune.feedbackPaths = 2
++				tune.bulkCoalesce = 2 * time.Millisecond
++			case "data_feedback_coalesce":
++				tune.pollDataBackoff = 16 * time.Millisecond
++				tune.feedbackPaths = 2
++				tune.bulkCoalesce = 2 * time.Millisecond
++			case "piggyback":
++				tune.feedbackPiggyback = true
++				tune.feedbackCoalesce = 2 * time.Millisecond
++			case "piggyback_coalesce":
++				tune.feedbackPiggyback = true
++				tune.feedbackCoalesce = 2 * time.Millisecond
++				tune.bulkCoalesce = 2 * time.Millisecond
++			case "mixed", "mixed_ledger":
++				tune.feedbackPiggyback = true
++				tune.feedbackCoalesce = 2 * time.Millisecond
++				tune.bulkCoalesce = 2 * time.Millisecond
++				tune.feedbackPaths = 2
++				tune.pollDataBackoff = 16 * time.Millisecond
++				tune.batchLedger = name == "mixed_ledger"
++			case "combined":
++				tune.pollDataBackoff = 16 * time.Millisecond
++				tune.pollControlBackoff = 6 * time.Millisecond
++				tune.batchLedger = true
++				tune.bulkCoalesce = 2 * time.Millisecond
++			}
++			runCompactCarrierWithSkew(t, tune, size, delay, 0, true, accounts, mode, config)
++		})
++	}
++}
+diff --git a/src/mailstream/compact_session_io.go b/src/mailstream/compact_session_io.go
+index e5c7a3e..a295d0a 100644
+--- a/src/mailstream/compact_session_io.go
++++ b/src/mailstream/compact_session_io.go
+@@ -41,9 +41,9 @@ type compactSessionIO struct {
+ // Zero values retain the original checkpoint behavior. All variants preserve
+ // provider hard caps and the single authenticated replay/receipt owner.
+ type compactTuning struct {
+-	readPage, bulkBody, bulkPaths, controlBatch, rotateBytes, bulkRecords, initialFlight                      int
+-	overlapIO, asyncRead, asyncWrite, batchLedger, warmSlots, asyncControl, reserveInteractive, asyncRotation bool
+-	bulkCoalesce                                                                                              time.Duration
++	readPage, bulkBody, bulkPaths, controlBatch, rotateBytes, bulkRecords, initialFlight, feedbackPaths                          int
++	overlapIO, asyncRead, asyncWrite, batchLedger, warmSlots, asyncControl, reserveInteractive, asyncRotation, feedbackPiggyback bool
++	bulkCoalesce, pollDataBackoff, pollControlBackoff, feedbackCoalesce                                                          time.Duration
+ }
+ 
+ // This is the selected compact-carrier experiment, not an accepted field
