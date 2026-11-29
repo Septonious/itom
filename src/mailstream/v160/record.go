@@ -45,6 +45,8 @@ const (
 	Retire
 	Datagram
 	SequenceFloor
+	AccountPing
+	AccountPong
 )
 
 type Frame struct {
@@ -69,15 +71,21 @@ func schema(k Kind) (int, int) {
 		return fieldPayload, 4096
 	case Open:
 		return fieldStream | fieldPayload, 1024
-	case OpenOK, Reset:
+	case OpenOK:
 		return fieldStream, 0
+	case Reset:
+		return fieldStream | fieldOffset, 0
 	case Data:
 		return fieldStream | fieldOffset | fieldPayload, MaxData
 	case Window, Gap:
 		return fieldStream | fieldOffset | fieldValue, 0
 	case FIN:
 		return fieldStream | fieldOffset, 0
-	case Ping, Pong, GrantAck, SlotAck, Retire, SequenceFloor:
+	case AccountPing, AccountPong:
+		return fieldOffset, 0
+	case Ping, Pong:
+		return fieldOffset | fieldPayload, 128
+	case GrantAck, SlotAck, Retire, SequenceFloor:
 		return fieldOffset, 0
 	case Receipt:
 		return fieldPayload, 8192
@@ -205,7 +213,9 @@ func DecodeFrames(b []byte) ([]Frame, error) {
 			if e != nil || n > uint64(limit) || n > uint64(len(b)) {
 				return nil, ErrProtocol
 			}
-			f.Payload = b[:int(n)]
+			if n != 0 {
+				f.Payload = b[:int(n)]
+			}
 			b = b[int(n):]
 		}
 		if !f.valid() {

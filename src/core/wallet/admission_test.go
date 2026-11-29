@@ -13,14 +13,14 @@ import (
 
 func walletAt(t *testing.T, path string) *wallet.Wallet {
 	t.Helper()
-	w, e := wallet.Open(path, "12345678", wire.ID{1})
+	w, e := wallet.Open(path, "a7K9", wire.ID{1})
 	if e != nil {
 		t.Fatal(e)
 	}
 	return w
 }
 func offer(w *wallet.Wallet, grant, capacity, messages uint64) wire.StorageGrant {
-	return wire.StorageGrant{Key: wire.QuotaKey{Store: wire.ID{1}, Epoch: 1, Grant: grant, Session: w.Session(), User: "12345678", Account: "account1"}, Limit: wire.Quota{Bytes: capacity, Messages: messages}}
+	return wire.StorageGrant{Key: wire.QuotaKey{Store: wire.ID{1}, Epoch: 1, Grant: grant, Session: w.Session(), User: "a7K9", Account: "account1"}, Limit: wire.Quota{Bytes: capacity, Messages: messages}}
 }
 
 // Size is deliberately independent of MIME formatting. The runtime must supply

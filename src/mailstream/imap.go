@@ -309,7 +309,7 @@ func (l *IMAPLink) Send(ctx context.Context, body []byte, priority bool) error {
 // receiver replay handling applies it once. Bulk and credit/receipt traffic
 // never use this path. An unavailable second account never delays the first.
 func (l *IMAPLink) SendInteractive(ctx context.Context, body []byte) error {
-	if len(body) > 4096+13+headerSize+16 {
+	if len(body) > 4096+maxFrameOverhead+headerSize+16 {
 		return l.Send(ctx, body, true)
 	}
 	first, err := l.send(ctx, body, true, nil)
@@ -502,7 +502,7 @@ func (l *IMAPLink) sendClassLane(ctx context.Context, body []byte, priority bool
 				}
 			}
 		}
-	} else if matched && priority && !feedback && !recovery && !negotiation && len(body) <= 4096+13+headerSize+16 {
+	} else if matched && priority && !feedback && !recovery && !negotiation && len(body) <= 4096+maxFrameOverhead+headerSize+16 {
 		order = l.idleInteractiveOrder(start, peerAllowed, exclude)
 	}
 	work := mailWork{body: bytes.Clone(body), control: priority, feedback: feedback, recovery: recovery, charge: len(body)*3/2 + 512}
@@ -604,7 +604,7 @@ func (l *IMAPLink) sendClassLane(ctx context.Context, body []byte, priority bool
 				if l.bulkAccount != index {
 					l.bulkAccount, l.bulkBytes, l.bulkPackets = index, 0, 0
 				}
-				l.bulkBytes += len(body) + 4
+				l.bulkBytes += containerPacketSize(body)
 				l.bulkPackets++
 				// Fill by actual packet size, including bundle framing. TLS
 				// records are often much smaller than maxPayload; a fixed
@@ -617,7 +617,7 @@ func (l *IMAPLink) sendClassLane(ctx context.Context, body []byte, priority bool
 					quantum = 64 << 10
 					l.bulkStartupBytes -= len(body)
 				}
-				if l.bulkPackets >= 16 || l.bulkBytes+len(body)+4+6 > quantum {
+				if l.bulkPackets >= maxContainerPackets || l.bulkBytes+containerPacketSize(body)+containerHeaderSize > quantum {
 					l.bulkAccount = (index + 1) % uint64(len(l.accounts))
 					l.bulkBytes, l.bulkPackets = 0, 0
 				}
@@ -1361,7 +1361,7 @@ func (a *mailAccountState) run() {
 		// their already-bounded MIME container to amortize provider command cost.
 		packets := [][]byte{work.body}
 		queuedCharge := work.charge
-		batchBytes := 6 + 4 + len(work.body)
+		batchBytes := containerHeaderSize + containerPacketSize(work.body)
 		q := a.bulk
 		if work.control {
 			q = a.fast
@@ -1384,7 +1384,7 @@ func (a *mailAccountState) run() {
 			coalesced = coalesce.C
 		}
 	collect:
-		for len(packets) < 16 && carry == nil {
+		for len(packets) < maxContainerPackets && carry == nil {
 			var next mailWork
 			select {
 			case next = <-q:
@@ -1409,13 +1409,13 @@ func (a *mailAccountState) run() {
 				}
 				return
 			}
-			if next.feedback != work.feedback || next.recovery != work.recovery || batchBytes+4+len(next.body) > maxMailPlain || !work.control && firstID != nextID {
+			if next.feedback != work.feedback || next.recovery != work.recovery || batchBytes+containerPacketSize(next.body) > maxMailPlain || !work.control && firstID != nextID {
 				carry = &next
 				break collect
 			}
 			packets = append(packets, next.body)
 			queuedCharge += next.charge
-			batchBytes += 4 + len(next.body)
+			batchBytes += containerPacketSize(next.body)
 		}
 		if coalesce != nil {
 			coalesce.Stop()
@@ -2282,7 +2282,7 @@ func readMailLiteral(literal imap.LiteralReader) ([]byte, error) {
 	return raw, err
 }
 
-func decodeMail(raw []byte) ([][]byte, error) {
+func decodeMailBody(raw []byte) ([]byte, error) {
 	if len(raw) > 2*maxMailPlain {
 		return nil, ErrCapacity
 	}
@@ -2311,32 +2311,50 @@ func decodeMail(raw []byte) ([][]byte, error) {
 			return nil, ErrProtocol
 		}
 	}
-	if bytes.HasPrefix(body, []byte("ITM3")) {
+	return body, nil
+}
+
+func decodeMail(raw []byte) ([][]byte, error) {
+	body, err := decodeMailBody(raw)
+	if err != nil {
+		return nil, err
+	}
+	if bytes.HasPrefix(body, []byte("ITM6")) {
 		if _, _, _, err = parseHeader(body); err != nil {
 			return nil, err
 		}
 		return [][]byte{body}, nil
 	}
-	if len(body) < 6 || !bytes.Equal(body[:4], []byte("ITB3")) {
+	return unpackMail(body)
+}
+
+const containerHeaderSize = 5 // magic plus one-byte bounded record count
+const maxContainerPackets = 16
+
+func containerPacketSize(packet []byte) int {
+	var scratch [binary.MaxVarintLen64]byte
+	return len(packet) + binary.PutUvarint(scratch[:], uint64(len(packet)))
+}
+
+// Only a canonical bounded record length is accepted. The parser never
+// allocates using an attacker-controlled size; slices refer to the MIME body.
+func unpackMail(body []byte) ([][]byte, error) {
+	if len(body) < containerHeaderSize || len(body) > maxMailPlain || !bytes.Equal(body[:4], []byte("ITB6")) {
 		return nil, ErrProtocol
 	}
-	n := int(binary.BigEndian.Uint16(body[4:6]))
-	if n < 2 || n > 16 {
+	n := int(body[4])
+	if n < 2 || n > maxContainerPackets {
 		return nil, ErrProtocol
 	}
-	body = body[6:]
+	body = body[containerHeaderSize:]
 	packets := make([][]byte, 0, n)
 	for range n {
-		if len(body) < 4 {
+		size, err := takeCanonicalVarint(&body)
+		if err != nil || size < headerSize || size > maxWire || size > uint64(len(body)) {
 			return nil, ErrProtocol
 		}
-		size := int(binary.BigEndian.Uint32(body[:4]))
-		body = body[4:]
-		if size > len(body) {
-			return nil, ErrProtocol
-		}
-		packet := body[:size]
-		body = body[size:]
+		packet := body[:int(size)]
+		body = body[int(size):]
 		if _, _, _, err = parseHeader(packet); err != nil {
 			return nil, err
 		}
@@ -2351,14 +2369,14 @@ func packMail(packets [][]byte) []byte {
 	if len(packets) == 1 {
 		return packets[0]
 	}
-	size := 6 + 4*len(packets)
+	size := containerHeaderSize
 	for _, packet := range packets {
-		size += len(packet)
+		size += containerPacketSize(packet)
 	}
 	body := make([]byte, 0, size)
-	body = append(body, 'I', 'T', 'B', '3', 0, byte(len(packets)))
+	body = append(body, 'I', 'T', 'B', '6', byte(len(packets)))
 	for _, packet := range packets {
-		body = binary.BigEndian.AppendUint32(body, uint32(len(packet)))
+		body = binary.AppendUvarint(body, uint64(len(packet)))
 		body = append(body, packet...)
 	}
 	return body

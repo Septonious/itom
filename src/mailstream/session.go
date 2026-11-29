@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"itom.local/mailstream/v160"
 )
 
 // Link is a bounded mailbox message service, not an authenticated connection.
@@ -33,7 +35,7 @@ const (
 	// otherwise exhaust 512 slots with only a few MiB actually in flight.
 	maxPendingPackets       = 2048
 	controlReserve          = 64
-	interactiveReserveBytes = controlReserve * (4096 + 13 + headerSize + 16)
+	interactiveReserveBytes = controlReserve * (4096 + maxFrameOverhead + headerSize + 16)
 	replaySlots             = 4096
 )
 
@@ -132,12 +134,15 @@ func newSession(parent context.Context, link Link, cipher *cipherPair, server bo
 	s.repairCredit = maxWire
 	s.delivery.adaptive = true // Both directions use compression-safe bulk feedback.
 	s.delivery.latencyFirst = true
+	if compact, ok := link.(*compactApplicationLink); ok {
+		s.delivery.startupFlight = compact.io.tuning.initialFlight
+	}
 	s.closedStreams = map[uint32]*terminalStream{}
 	s.lastInbound.Store(time.Now().UnixNano())
 	// Sequence zero was the authenticated READY/READY_ACK. It must never
 	// enter the application engine as a replayed session transition.
 	s.seen[0], s.seenValid[0] = 0, true
-	if !server {
+	if !server && cipher.compact == nil {
 		s.grantRequests = make(chan grantRequest, 1)
 		s.wg.Add(1)
 		go func() { defer s.wg.Done(); s.grantWorker() }()
@@ -146,13 +151,19 @@ func newSession(parent context.Context, link Link, cipher *cipherPair, server bo
 			go func() { defer s.wg.Done(); s.reportAccountHealth(carrier) }()
 		}
 	}
-	s.wg.Add(6)
+	s.wg.Add(4)
 	go func() { defer s.wg.Done(); <-ctx.Done(); s.fail(ErrClosed) }()
-	go func() { defer s.wg.Done(); s.receiveLoop() }()
 	go func() { defer s.wg.Done(); s.dispatchLoop() }()
-	go func() { defer s.wg.Done(); s.receiptLoop() }()
 	go func() { defer s.wg.Done(); s.windowLoop() }()
 	go func() { defer s.wg.Done(); s.gapLoop() }()
+	if compact, ok := link.(*compactApplicationLink); ok {
+		s.wg.Add(1)
+		go func() { defer s.wg.Done(); compact.run(s) }()
+	} else {
+		s.wg.Add(2)
+		go func() { defer s.wg.Done(); s.receiveLoop() }()
+		go func() { defer s.wg.Done(); s.receiptLoop() }()
+	}
 	if routes, ok := link.(accountAnnouncer); ok {
 		s.wg.Add(1)
 		go func() { defer s.wg.Done(); s.announceRoutes(routes) }()
@@ -295,8 +306,10 @@ func (s *Session) enqueue(ctx context.Context, f frame, priority, wait bool) err
 				s.pendingBytes += len(wire)
 				s.notifyLocked()
 			}
-			s.mu.Unlock()
-			return err
+			if !errors.Is(err, ErrCapacity) || !wait {
+				s.mu.Unlock()
+				return err
+			}
 		}
 		change := s.changed
 		s.mu.Unlock()
@@ -464,7 +477,9 @@ func (s *Session) dispatchLoop() {
 			maintenance, storage := s.link.(interface {
 				SendHousekeeping(context.Context, []byte) error
 			})
-			if early {
+			if compact, ok := s.link.(*compactApplicationLink); ok {
+				err = compact.sendRecord(s.ctx, wire, selected.kind == frameData, priority)
+			} else if early {
 				if repair, ok := s.link.(interface {
 					SendRepair(context.Context, []byte) error
 				}); ok {
@@ -579,88 +594,14 @@ func (s *Session) receiveLoop() {
 				continue
 			}
 			if f.kind == frameReceipt {
-				if f.stream != 0 || f.offset != 0 || len(f.data) == 0 || len(f.data) > 256 || len(f.data)%8 != 0 {
+				acknowledged, decodeErr := v160.DecodeReceipts(f.data)
+				if f.stream != 0 || f.offset != 0 || decodeErr != nil || len(acknowledged) > 32 {
 					s.fail(ErrProtocol)
 					return
 				}
-				var acknowledged, firstAttempts []uint64
-				var creditErr error
-				s.mu.Lock()
-				for at := 0; at < len(f.data); at += 8 {
-					id := binary.BigEndian.Uint64(f.data[at:])
-					acknowledged = append(acknowledged, id)
-					p := s.pending[id]
-					if p == nil {
-						continue
-					}
-					if p.kind == frameData && p.attempts > 0 {
-						if !p.priority {
-							s.repairCredit = min(4*maxWire, s.repairCredit+len(p.wire)/16)
-						}
-						if p.repairRequested {
-							s.repairCancelled++
-						}
-						if p.earlyRepaired {
-							s.repairAckAfter++
-						}
-						sample := time.Duration(0)
-						if p.attempts == 1 {
-							sample = time.Since(p.sent)
-						}
-						s.delivery.delivered(len(p.wire), sample, time.Now(), !p.priority, p.deliveryMark)
-					}
-					if p.attempts == 1 && !p.sent.IsZero() {
-						if !negotiationControl(p.kind) {
-							firstAttempts = append(firstAttempts, id)
-						}
-						sample := time.Since(p.sent)
-						if p.kind == framePing || p.kind == framePong {
-							s.delivery.observeInteractive(sample, time.Now())
-						}
-						if s.rtt == 0 {
-							s.rtt, s.variation = sample, sample/2
-						} else {
-							delta := s.rtt - sample
-							if delta < 0 {
-								delta = -delta
-							}
-							s.variation = (3*s.variation + delta) / 4
-							s.rtt = (7*s.rtt + sample) / 8
-						}
-					}
-					s.pendingBytes -= len(p.wire)
-					if p.kind == frameReset {
-						creditErr = errors.Join(creditErr, s.releaseTerminalLocked(p.stream))
-					}
-					delete(s.pending, id)
-				}
-				s.notifyLocked()
-				s.mu.Unlock()
-				if creditErr != nil {
-					s.fail(creditErr)
+				if err := s.applyReceipts(acknowledged); err != nil {
+					s.fail(err)
 					return
-				}
-				if evidence, ok := s.link.(interface {
-					AcknowledgeBatchEvidence(SessionID, []uint64, []uint64) error
-				}); ok {
-					if err := evidence.AcknowledgeBatchEvidence(s.cipher.id, acknowledged, firstAttempts); err != nil {
-						s.fail(err)
-						return
-					}
-				} else if batchStorage, ok := s.link.(interface {
-					AcknowledgeBatch(SessionID, []uint64) error
-				}); ok {
-					if err := batchStorage.AcknowledgeBatch(s.cipher.id, acknowledged); err != nil {
-						s.fail(err)
-						return
-					}
-				} else if storage, ok := s.link.(StorageLink); ok {
-					for _, id := range acknowledged {
-						if err := storage.Acknowledge(s.cipher.id, id); err != nil {
-							s.fail(err)
-							return
-						}
-					}
 				}
 				continue
 			}
@@ -692,6 +633,84 @@ func (s *Session) receiveLoop() {
 			}
 		}
 	}
+}
+
+func (s *Session) applyReceipts(acknowledged []uint64) error {
+	var firstAttempts []uint64
+	var creditErr error
+	s.mu.Lock()
+	for _, id := range acknowledged {
+		p := s.pending[id]
+		if p == nil {
+			continue
+		}
+		if p.kind == frameData && p.attempts > 0 {
+			if !p.priority {
+				s.repairCredit = min(4*maxWire, s.repairCredit+len(p.wire)/16)
+			}
+			if p.repairRequested {
+				s.repairCancelled++
+			}
+			if p.earlyRepaired {
+				s.repairAckAfter++
+			}
+			sample := time.Duration(0)
+			if p.attempts == 1 {
+				sample = time.Since(p.sent)
+			}
+			s.delivery.delivered(len(p.wire), sample, time.Now(), !p.priority, p.deliveryMark)
+		}
+		if p.attempts == 1 && !p.sent.IsZero() {
+			if !negotiationControl(p.kind) {
+				firstAttempts = append(firstAttempts, id)
+			}
+			sample := time.Since(p.sent)
+			if p.kind == framePing || p.kind == framePong {
+				s.delivery.observeInteractive(sample, time.Now())
+			}
+			if s.rtt == 0 {
+				s.rtt, s.variation = sample, sample/2
+			} else {
+				delta := s.rtt - sample
+				if delta < 0 {
+					delta = -delta
+				}
+				s.variation = (3*s.variation + delta) / 4
+				s.rtt = (7*s.rtt + sample) / 8
+			}
+		}
+		s.pendingBytes -= len(p.wire)
+		if p.kind == frameReset {
+			creditErr = errors.Join(creditErr, s.releaseTerminalLocked(p.stream))
+		}
+		delete(s.pending, id)
+	}
+	s.notifyLocked()
+	s.mu.Unlock()
+	if creditErr != nil {
+		return creditErr
+	}
+	if evidence, ok := s.link.(interface {
+		AcknowledgeBatchEvidence(SessionID, []uint64, []uint64) error
+	}); ok {
+		if err := evidence.AcknowledgeBatchEvidence(s.cipher.id, acknowledged, firstAttempts); err != nil {
+			return err
+		}
+	} else if batchStorage, ok := s.link.(interface {
+		AcknowledgeBatch(SessionID, []uint64) error
+	}); ok {
+		if err := batchStorage.AcknowledgeBatch(s.cipher.id, acknowledged); err != nil {
+			return err
+		}
+	} else if storage, ok := s.link.(StorageLink); ok {
+		for _, id := range acknowledged {
+			if err := storage.Acknowledge(s.cipher.id, id); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }
 
 func (s *Session) apply(f frame) error {

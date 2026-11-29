@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,9 +27,10 @@ import (
 	"itom.local/core/socks"
 	"itom.local/core/wire"
 	mailstream "itom.local/mailstream"
+	"itom.local/mailstream/v160"
 )
 
-const TransportRevision = "itom-1-6-0-rc4-dev"
+const TransportRevision = "itom-1-6-0-rc5-field-diag"
 
 var ErrInsufficientAccounts = errors.New("MAILSTREAM_MINIMUM_THREE_ACCOUNTS")
 
@@ -93,7 +95,8 @@ type ProbeSnapshot struct {
 }
 type Client struct {
 	session     *mailstream.Session
-	link        *mailstream.IMAPLink
+	link        *mailstream.CompactConnection
+	registry    *v160.Registry
 	profile     servercfg.Profile
 	cancel      context.CancelFunc
 	workers     sync.WaitGroup
@@ -105,6 +108,7 @@ type Client struct {
 	snapshotMu  sync.Mutex
 	closeOnce   sync.Once
 	networkType string
+	diagnostics bool
 }
 
 func profileIdentity(p servercfg.Profile) string {
@@ -144,7 +148,7 @@ func profileAccounts(p servercfg.Profile, d Dial, roots *tls.Config) ([]mailstre
 	limits := p.Transport.Effective()
 	// Each peer bootstraps on one control socket. An admitted pair adds
 	// six sockets, giving four real lines per account at each endpoint.
-	if limits.AccountSessions < 2*limits.Participants+6 || limits.EndpointConnections < (limits.Participants+3)*len(p.Accounts) {
+	if limits.AccountSessions < 8 || limits.EndpointConnections < len(p.Accounts)+3*accountpolicy.BaselineCount(len(p.Accounts), 1, 0) {
 		return nil, nil, errors.New("MAILSTREAM_SOCKET_BUDGET")
 	}
 	if roots != nil && roots.InsecureSkipVerify {
@@ -178,11 +182,10 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 		return nil, err
 	}
 	stage := "PROFILE"
-	identity := profileIdentity(p)
 	configHash := profileConfigHash(p)
 	var progressMu sync.Mutex
 	var observedSession *mailstream.Session
-	report := func(failure string, link *mailstream.IMAPLink) {
+	report := func(failure string, link *mailstream.CompactConnection) {
 		progressMu.Lock()
 		defer progressMu.Unlock()
 		n := 0
@@ -221,48 +224,61 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 	life, cancel := context.WithCancel(ctx)
 	stage = "STORAGE"
 	report("", nil)
-	link, err := mailstream.NewStoredIMAPLink(life, identity, accounts, true, dir)
+	registry, err := v160.OpenRegistry(filepath.Join(dir, "compact-registry.db"))
 	if err != nil {
 		cancel()
 		return nil, err
 	}
 	owned := false
+	var link *mailstream.CompactConnection
 	defer func() {
 		if !owned {
+			if link != nil {
+				_ = link.Close()
+			}
 			cancel()
-			link.Close()
+			_ = registry.Close()
 		}
 	}()
 	startup, stop := context.WithTimeout(life, 45*time.Second)
 	defer stop()
-	stage = "NOISE"
-	report("", link)
-	status, stopStatus := context.WithCancel(startup)
-	statusDone := make(chan struct{})
-	go func() {
-		defer close(statusDone)
-		tick := time.NewTicker(100 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			select {
-			case <-status.Done():
-				return
-			case <-tick.C:
-				report("", link)
-			}
-		}
-	}()
-	defer func() { stopStatus(); <-statusDone }()
-	session, err := mailstream.Connect(startup, link, identity, key)
-	if err != nil {
-		if link.Snapshot().Ready == 0 {
-			progressMu.Lock()
-			stage = "IMAP"
-			progressMu.Unlock()
-		}
-		return nil, err
+	fenced, e := registry.FencedSessions()
+	if e != nil {
+		return nil, e
 	}
-	client = &Client{session: session, link: link, profile: p, cancel: cancel, trace: trace}
+	if e := mailstream.RecoverCompactRegistry(startup, registry, accounts, true); e != nil {
+		return nil, e
+	}
+	stage = "NOISE"
+	report("", nil)
+	for retry := 0; ; retry++ {
+		boot := 0
+		if accountpolicy.ControllerEnabled(len(accounts)) {
+			boot = retry % len(accounts)
+		}
+		ordered := append(append([]mailstream.MailAccount(nil), accounts[boot:]...), accounts[:boot]...)
+		link, err = mailstream.ConnectCompactEndpoint(startup, life, registry, v160.UserID(p.User.ID), key, ordered)
+		if err == nil {
+			break
+		}
+		retries := 2
+		if len(fenced) > 0 {
+			retries = 5
+		}
+		if accountpolicy.ControllerEnabled(len(accounts)) {
+			retries = len(accounts) - 1
+		}
+		if !errors.Is(err, mailstream.ErrBusy) || retry >= retries {
+			return nil, err
+		}
+		select {
+		case <-startup.Done():
+			return nil, startup.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	session := link.Session
+	client = &Client{session: session, link: link, registry: registry, profile: p, cancel: cancel, trace: trace, diagnostics: o.Diagnostics}
 	progressMu.Lock()
 	observedSession = session
 	stage = "PATH"
@@ -303,11 +319,13 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 			event["Native"] = o.FrontendDiagnostics()
 		}
 		_ = trace.record(event)
+		if metrics := link.TraceSnapshot(); metrics != nil {
+			_ = trace.record(map[string]any{"Event": "compact_metrics", "Revision": TransportRevision, "User": p.User.ID, "Metrics": metrics, "SampledAtMS": time.Now().UnixMilli()})
+		}
 	}
 	recordRuntime()
 	owned = true
-	client.workers.Add(1)
-	go client.accountController(life)
+	// Compact live physical grants are not implemented yet. Do not send legacy account-set frames.
 	client.workers.Add(1)
 	go func() {
 		defer client.workers.Done()
@@ -325,12 +343,28 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 				probe, done := context.WithTimeout(life, 5*time.Second)
 				_, _ = client.samplePing(probe)
 				done()
-				if o.Diagnostics {
-					recordRuntime()
-				}
 			}
 		}
 	}()
+	// Sample independently of the ping worker: a five-second ping timeout
+	// must not suppress the evidence explaining that very stall.
+	if o.Diagnostics {
+		client.workers.Add(1)
+		go func() {
+			defer client.workers.Done()
+			ticker := time.NewTicker(2 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-life.Done():
+					recordRuntime()
+					return
+				case <-ticker.C:
+					recordRuntime()
+				}
+			}
+		}()
+	}
 	return client, nil
 }
 
@@ -381,7 +415,15 @@ func (c *Client) Close() error {
 	if c == nil {
 		return nil
 	}
-	c.closeOnce.Do(func() { c.cancel(); c.session.Close(); c.link.Close(); c.workers.Wait() })
+	c.closeOnce.Do(func() {
+		c.session.Close()
+		c.link.Close()
+		c.cancel()
+		c.workers.Wait()
+		if c.registry != nil {
+			c.registry.Close()
+		}
+	})
 	return nil
 }
 func (c *Client) samplePing(ctx context.Context) (time.Duration, error) {
@@ -474,6 +516,9 @@ func (c *Client) RecordNetworkEvent(code string, _ int64) {
 		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_') {
 			return
 		}
+	}
+	if c.diagnostics && strings.HasPrefix(code, "NETWORK_") {
+		_ = c.trace.record(map[string]any{"Event": "network_transition", "Revision": TransportRevision, "Code": code, "SampledAtMS": time.Now().UnixMilli(), "Session": c.link.Key().Session.String()})
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

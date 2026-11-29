@@ -11,7 +11,7 @@ class AccountScaleTest {
                     credentialRef = "keystore:scale-a$number", providerId = "scale")
             }
             val profile = ServerProfile(profileId = "scale", name = "Scale", serverId = "a".repeat(32),
-                userId = "12345678", providerId = "scale", encryptionKeyRef = "keystore:scale-key",
+                userId = "a7K9", providerId = "scale", encryptionKeyRef = "keystore:scale-key",
                 mailboxNamespace = "itom-scale", accounts = accounts)
             Validation.profile(profile)
             assertEquals(count * 4, profile.totalLines)

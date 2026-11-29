@@ -11,7 +11,7 @@ import (
 )
 
 func config() journal.Config {
-	return journal.Config{Accounts: []journal.Account{{ID: "account1", Provider: "imap.example", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Users: []journal.User{{ID: "12345678", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Folders: []string{"fast", "bulk"}}}}}, MaxGrants: 20, MaxAttempts: 20}
+	return journal.Config{Accounts: []journal.Account{{ID: "account1", Provider: "imap.example", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Users: []journal.User{{ID: "a7K9", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Folders: []string{"fast", "bulk"}}}}}, MaxGrants: 20, MaxAttempts: 20}
 }
 func open(t *testing.T, path string) *journal.Store {
 	t.Helper()
@@ -23,7 +23,7 @@ func open(t *testing.T, path string) *journal.Store {
 }
 func enable(t *testing.T, s *journal.Store) {
 	t.Helper()
-	if e := s.EnableAfterInventory("account1", "12345678", s.Run()); e != nil {
+	if e := s.EnableAfterInventory("account1", "a7K9", s.Run()); e != nil {
 		t.Fatal(e)
 	}
 }
@@ -31,7 +31,7 @@ func TestLostAppendReplyRemainsChargedAcrossRestartAndInventory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.db")
 	s := open(t, path)
 	enable(t, s)
-	scope := journal.Scope{Account: "account1", User: "12345678", Session: wire.ID{1}}
+	scope := journal.Scope{Account: "account1", User: "a7K9", Session: wire.ID{1}}
 	grant, e := s.Issue(scope, pool.Amount{Bytes: 10000, Messages: 10})
 	if e != nil {
 		t.Fatal(e)
@@ -65,7 +65,7 @@ func TestUnownedBodyOrChangedUIDValidityCannotAuthorizeRefund(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "journal.db"))
 	defer s.Close()
 	enable(t, s)
-	g, e := s.Issue(journal.Scope{Account: "account1", User: "12345678", Session: wire.ID{1}}, pool.Amount{Bytes: 10000, Messages: 10})
+	g, e := s.Issue(journal.Scope{Account: "account1", User: "a7K9", Session: wire.ID{1}}, pool.Amount{Bytes: 10000, Messages: 10})
 	if e != nil {
 		t.Fatal(e)
 	}

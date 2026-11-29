@@ -123,9 +123,9 @@ func TestNativeVPNProcessUsesReplacement(t *testing.T) {
 	if _, err = rand.Read(key); err != nil {
 		t.Fatal(err)
 	}
-	u := servercfg.User{ID: "12345678", Name: "native fixture", Key: hex.EncodeToString(key), Up: "itom-native-up", Down: "itom-native-down", Enabled: true}
+	u := servercfg.User{ID: "a7K9", Name: "native fixture", Key: hex.EncodeToString(key), Up: "itom-native-up", Down: "itom-native-down", Enabled: true}
 	other := u
-	other.ID, other.Name, other.Up, other.Down = "87654321", "other device", "itom-other-up", "itom-other-down"
+	other.ID, other.Name, other.Up, other.Down = "b8L0", "other device", "itom-other-up", "itom-other-down"
 	if _, err = rand.Read(key); err != nil {
 		t.Fatal(err)
 	}
@@ -220,28 +220,40 @@ func TestNativeVPNProcessUsesReplacement(t *testing.T) {
 	if err != nil || len(trace) == 0 {
 		t.Fatal("server omitted initial trace", err)
 	}
-	// The first identity still owns its admitted DATA pair until authenticated
-	// replacement or lease expiry. Another identity must receive BUSY without
-	// opening a DATA socket; replacing the admitted identity must still work.
-	profile.Kind, profile.User = "itom-imap-probe", other
-	busy, err := StartClient(ctx, profile, filepath.Join(root, "other-phone"), &net.Dialer{})
-	if busy != nil {
-		busy.Close()
-		t.Fatal("over-budget second identity was admitted")
+	// A closed native session releases its grant after verified retirement.
+	// Neither another identity nor a same-user device may evict an admitted
+	// session when the physical account budget cannot fit another pair.
+	profile.Kind, profile.User = "itom-imap-probe", u
+	replacementDir := filepath.Join(root, "replacement-phone")
+	var replacement *Client
+	recoveryDeadline := time.Now().Add(15 * time.Second)
+	for {
+		replacement, err = StartClient(ctx, profile, replacementDir, &net.Dialer{})
+		if err == nil {
+			break
+		}
+		if time.Now().After(recoveryDeadline) || err.Error() != "MAILSTREAM_SERVER_BUSY" {
+			t.Fatal("closed identity failed to restart", err)
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
-	if err == nil || err.Error() != "MAILSTREAM_SERVER_BUSY" {
-		t.Fatal("expected authenticated capacity refusal", err)
+	defer replacement.Close()
+	for _, identity := range []servercfg.User{other, u} {
+		profile.User = identity
+		busy, err := StartClient(ctx, profile, filepath.Join(root, "busy-"+identity.ID), &net.Dialer{})
+		if busy != nil {
+			busy.Close()
+			t.Fatal("over-budget device was admitted")
+		}
+		if err == nil || err.Error() != "MAILSTREAM_SERVER_BUSY" {
+			t.Fatal("expected authenticated capacity refusal", err)
+		}
 	}
 	profile.User = u
-	replacementDir := filepath.Join(root, "replacement-phone")
-	replacement, err := StartClient(ctx, profile, replacementDir, &net.Dialer{})
-	if err != nil {
-		t.Fatal("same identity could not replace its session", err)
-	}
 	replacement.Close()
 	// Missing metadata in an existing store must not become a fresh zero
 	// balance. Exercise the actual startup API and preserve the damaged file.
-	files, err := filepath.Glob(filepath.Join(replacementDir, "mailstream-*-c2s.db"))
+	files, err := filepath.Glob(filepath.Join(replacementDir, "compact-registry.db"))
 	if err != nil || len(files) != 1 {
 		t.Fatal("missing private retention store", err)
 	}
@@ -249,7 +261,7 @@ func TestNativeVPNProcessUsesReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.Update(func(tx *bolt.Tx) error { return tx.DeleteBucket([]byte("mailstream-retention-v1")) }); err != nil {
+	if err = db.Update(func(tx *bolt.Tx) error { return tx.DeleteBucket([]byte("accounts")) }); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.Close(); err != nil {

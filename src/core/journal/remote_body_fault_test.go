@@ -21,15 +21,15 @@ func TestAtomicBodyReceiptSurvivesLostCommitAcknowledgmentAndRollsBackPrecommitF
 		}
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "journal.db")
-			cfg := Config{Accounts: []Account{{ID: "account1", Provider: "fixture", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Users: []User{{ID: "12345678", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Folders: []string{"fast", "bulk"}}}}}, MaxGrants: 32, MaxAttempts: 32}
+			cfg := Config{Accounts: []Account{{ID: "account1", Provider: "fixture", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Users: []User{{ID: "a7K9", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Folders: []string{"fast", "bulk"}}}}}, MaxGrants: 32, MaxAttempts: 32}
 			store, e := Open(path, cfg, time.Second)
 			if e != nil {
 				t.Fatal(e)
 			}
-			if e = store.EnableAfterInventory("account1", "12345678", store.Run()); e != nil {
+			if e = store.EnableAfterInventory("account1", "a7K9", store.Run()); e != nil {
 				t.Fatal(e)
 			}
-			grant, e := store.IssueRemote(Scope{Account: "account1", User: "12345678", Session: wire.ID{7}}, pool.Amount{Bytes: 8000, Messages: 8})
+			grant, e := store.IssueRemote(Scope{Account: "account1", User: "a7K9", Session: wire.ID{7}}, pool.Amount{Bytes: 8000, Messages: 8})
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -48,7 +48,7 @@ func TestAtomicBodyReceiptSurvivesLostCommitAcknowledgmentAndRollsBackPrecommitF
 			} else {
 				store.beforeCommit = fault
 			}
-			if _, _, e = store.AcceptRemoteBody("12345678", store.Run(), report, proof); e == nil {
+			if _, _, e = store.AcceptRemoteBody("a7K9", store.Run(), report, proof); e == nil {
 				t.Fatal("injected IO ambiguity returned success")
 			}
 			store.Close()
@@ -81,11 +81,11 @@ func TestAtomicBodyReceiptSurvivesLostCommitAcknowledgmentAndRollsBackPrecommitF
 					t.Fatal("precommit failure left an attempt row", e)
 				}
 			}
-			held, e := store.Held("account1", "12345678")
+			held, e := store.Held("account1", "a7K9")
 			if e != nil || held != grant.Limit {
 				t.Fatal("failed acknowledgment refunded reserved quota", held, e)
 			}
-			if _, _, e = store.AcceptRemoteBody("12345678", store.Run(), report, proof); e != nil {
+			if _, _, e = store.AcceptRemoteBody("a7K9", store.Run(), report, proof); e != nil {
 				t.Fatal("positive scoped inventory could not reconcile exact body", e)
 			}
 			current, e := store.GetGrant(grant.Ref)

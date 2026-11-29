@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"itom.local/core/servercfg"
@@ -63,12 +64,12 @@ func writeTraceBundle(dir, path string) (err error) {
 	}()
 	// Keep descriptors open through rotation and copy only the snapshotted length.
 	names := []string{"transport-trace.jsonl.2", "transport-trace.jsonl.1", "transport-trace.jsonl"}
-	current, err := filepath.Glob(filepath.Join(dir, "mailstream-????????.json"))
+	current, err := filepath.Glob(filepath.Join(dir, "mailstream-????.json"))
 	if err != nil {
 		return err
 	}
-	// At most two configured users. Bound bundle size even with unexpected files.
-	for _, path := range current[:min(2, len(current))] {
+	// At most ten configured users; each current JSON snapshot is bounded.
+	for _, path := range current[:min(10, len(current))] {
 		names = append(names, filepath.Base(path))
 	}
 	for _, name := range names {
@@ -84,7 +85,11 @@ func writeTraceBundle(dir, path string) (err error) {
 			f.Close()
 			return e
 		}
-		sources = append(sources, source{name, f, min(st.Size(), 16<<20)})
+		limit := int64(12 << 20)
+		if strings.HasPrefix(name, "mailstream-") {
+			limit = 512 << 10
+		}
+		sources = append(sources, source{name, f, min(st.Size(), limit)})
 	}
 	if len(sources) == 0 {
 		return fmt.Errorf("no trace available; start the service")

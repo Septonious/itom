@@ -13,7 +13,7 @@ func TestPolicyGrantScanUsesCurrentCommittedRowsAndDetachedValues(t *testing.T) 
 	s := open(t, filepath.Join(t.TempDir(), "journal.db"))
 	defer s.Close()
 	enable(t, s)
-	g, err := s.Issue(journal.Scope{Account: "account1", User: "12345678", Session: wire.ID{1}}, pool.Amount{Bytes: 9000, Messages: 9})
+	g, err := s.Issue(journal.Scope{Account: "account1", User: "a7K9", Session: wire.ID{1}}, pool.Amount{Bytes: 9000, Messages: 9})
 	if err != nil {
 		t.Fatal(err)
 	}

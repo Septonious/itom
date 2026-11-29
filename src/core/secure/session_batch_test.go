@@ -9,7 +9,7 @@ import (
 
 func batchEpochs(t *testing.T) (*Epoch, *Epoch) {
 	t.Helper()
-	b := Binding{Server: wire.ID{1}, User: "12345678", Pair: wire.ID{2}, Session: wire.ID{3}, Handshake: wire.ID{4}, Epoch: 1, ConfigHash: [32]byte{5}}
+	b := Binding{Server: wire.ID{1}, User: "a7K9", Pair: wire.ID{2}, Session: wire.ID{3}, Handshake: wire.ID{4}, Epoch: 1, ConfigHash: [32]byte{5}}
 	client, err := NewSessionHandshake(b, bytes.Repeat([]byte{6}, 32), true)
 	if err != nil {
 		t.Fatal(err)

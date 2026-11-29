@@ -281,9 +281,12 @@ func (s *Stream) Write(p []byte) (int, error) {
 			}
 			continue
 		}
-		payloadLimit := maxPayload - 13
+		payloadLimit := maxPayload - maxFrameOverhead
 		if s.session.delivery.mobile.enabled {
 			payloadLimit = mobilePayloadLimit(s.session.delivery.mobile.pacing(time.Now()))
+		}
+		if s.session.cipher != nil && s.session.cipher.compact != nil {
+			payloadLimit = min(payloadLimit, v160.MaxData)
 		}
 		n := min(len(p), payloadLimit, int(room))
 		offset := s.sendOffset
@@ -469,7 +472,9 @@ func streamSendRoom(peerWindow int, outstanding uint64, mobile bool) uint64 {
 	}
 	return uint64(peerWindow) - outstanding
 }
-func mobilePayloadLimit(rate float64) int { return min(maxPayload-13, max(16<<10, int(rate*.075))) }
+func mobilePayloadLimit(rate float64) int {
+	return min(maxPayload-maxFrameOverhead, max(16<<10, int(rate*.075)))
+}
 
 // Limit cellular application read-ahead even when the peer advertised a large
 // window. A cap reduction never revokes accepted data, only blocks new writes.

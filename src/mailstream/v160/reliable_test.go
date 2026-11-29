@@ -160,3 +160,20 @@ func FuzzV160ReceiptRanges(f *testing.F) {
 		}
 	})
 }
+
+func TestV160ControlReserveCannotCarryBulk(t *testing.T) {
+	c, _ := pair(t)
+	a := NewReliableChannel(c)
+	data := Frame{Kind: Data, Stream: 1, Payload: []byte{1}}
+	for range ReliableRecords {
+		if _, _, err := a.Send([]Frame{data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := a.Send([]Frame{{Kind: Ping, Offset: 1}, data}); !errors.Is(err, ErrCapacity) {
+		t.Fatal("mixed record escaped DATA budget", err)
+	}
+	if _, _, err := a.Send([]Frame{{Kind: Ping, Offset: 1}}); err != nil {
+		t.Fatal("essential CONTROL reserve unavailable", err)
+	}
+}

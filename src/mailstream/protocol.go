@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/flynn/noise"
+	"itom.local/mailstream/v160"
 )
 
 const (
@@ -34,7 +35,7 @@ type SessionID [16]byte
 
 func header(kind byte, id SessionID, sequence uint64) []byte {
 	b := make([]byte, headerSize)
-	copy(b, "ITM3")
+	copy(b, "ITM6")
 	b[4] = kind
 	copy(b[5:21], id[:])
 	binary.BigEndian.PutUint64(b[21:], sequence)
@@ -43,7 +44,7 @@ func header(kind byte, id SessionID, sequence uint64) []byte {
 
 func parseHeader(b []byte) (byte, SessionID, uint64, error) {
 	var id SessionID
-	if len(b) < headerSize || len(b) > maxWire || !bytes.Equal(b[:4], []byte("ITM3")) {
+	if len(b) < headerSize || len(b) > maxWire || !bytes.Equal(b[:4], []byte("ITM6")) {
 		return 0, id, 0, ErrProtocol
 	}
 	copy(id[:], b[5:21])
@@ -62,7 +63,7 @@ func newHandshake(psk []byte, identity string, id SessionID, client bool) (*hand
 	if len(psk) != 32 || len(identity) == 0 || len(identity) > 64 || id == (SessionID{}) {
 		return nil, ErrProtocol
 	}
-	prologue := append([]byte("ITOM-mailstream-v3\x00"+identity+"\x00"), id[:]...)
+	prologue := append([]byte("ITOM-mailstream-v160-transitional\x00"+identity+"\x00"), id[:]...)
 	s, err := noise.NewHandshakeState(noise.Config{CipherSuite: noise.NewCipherSuite(noise.DH25519, noise.CipherChaChaPoly, noise.HashSHA256), Pattern: noise.HandshakeNN, Initiator: client, PresharedKey: psk, PresharedKeyPlacement: 0, Prologue: prologue})
 	if err != nil {
 		return nil, ErrAuth
@@ -123,6 +124,7 @@ func (h *handshake) finish(b []byte) (*cipherPair, error) {
 // different plaintext under a reused nonce. A new VPN session has new Noise
 // ephemeral keys and a fresh random session ID. No cipher state is restored.
 type cipherPair struct {
+	compact  *v160.ReliableChannel
 	id       SessionID
 	mu       sync.Mutex
 	send     noise.Cipher
@@ -134,6 +136,18 @@ func newCipherPair(id SessionID, send, recv *noise.CipherState) *cipherPair {
 	return &cipherPair{id: id, send: send.Cipher(), recv: recv.Cipher()}
 }
 func (c *cipherPair) seal(body []byte) ([]byte, uint64, error) {
+	if c.compact != nil {
+		f, err := decodeFrame(body)
+		if err != nil {
+			return nil, 0, err
+		}
+		cf, err := toCompactFrame(f)
+		if err != nil {
+			return nil, 0, err
+		}
+		w, seq, err := c.compact.Send([]v160.Frame{cf})
+		return w, seq, compactError(err)
+	}
 	if len(body) == 0 || len(body) > maxPayload {
 		return nil, 0, ErrCapacity
 	}
@@ -148,6 +162,9 @@ func (c *cipherPair) seal(body []byte) ([]byte, uint64, error) {
 	return c.send.Encrypt(h, seq, h, body), seq, nil
 }
 func (c *cipherPair) open(b []byte) ([]byte, uint64, error) {
+	if c.compact != nil {
+		return nil, 0, ErrProtocol
+	} // compact receiver owns authenticated delivery
 	kind, id, seq, err := parseHeader(b)
 	if err != nil || kind != sealed || id != c.id {
 		return nil, 0, ErrProtocol
@@ -199,20 +216,155 @@ type frame struct {
 	data   []byte
 }
 
+// The active transport uses kind-specific canonical varints. Fixed-width
+// maintenance payloads that still belong to the legacy carrier are removed
+// with that carrier, not silently reinterpreted in the new format.
+const maxFrameOverhead = 1 + 5 + 10 + 3
+
+const (
+	hasStream = 1 << iota
+	hasOffset
+	hasPayload
+	hasWindow
+	hasGapEnd
+)
+
+func frameFields(kind byte) int {
+	switch kind {
+	case frameReady, frameBusy, frameRouteReady:
+		return 0
+	case frameReadyAck, frameReceipt, frameControlRead, frameControlCollected, frameStorageRecovered:
+		return hasPayload
+	case frameOpen:
+		return hasStream | hasPayload
+	case frameOpenOK:
+		return hasStream
+	case frameData:
+		return hasStream | hasOffset | hasPayload
+	case frameWindow:
+		return hasStream | hasOffset | hasWindow
+	case frameGap:
+		return hasStream | hasOffset | hasGapEnd
+	case frameFIN, frameReset:
+		return hasStream | hasOffset
+	case framePing, framePong, frameRetired, frameCollect, frameCollected, frameSegment,
+		frameStoragePressure, frameAccountPing, frameAccountPong, frameAccountSet, frameGrantUpdate, frameAccountHealth:
+		return hasOffset | hasPayload
+	case frameAccountSetAck, frameGrantAck:
+		return hasOffset
+	default:
+		return -1
+	}
+}
+
+func takeCanonicalVarint(b *[]byte) (uint64, error) {
+	value, n := binary.Uvarint(*b)
+	if n <= 0 {
+		return 0, ErrProtocol
+	}
+	var canonical [10]byte
+	if binary.PutUvarint(canonical[:], value) != n {
+		return 0, ErrProtocol
+	}
+	*b = (*b)[n:]
+	return value, nil
+}
+
 func (f frame) encode() ([]byte, error) {
-	if f.kind < frameReady || f.kind > frameGap || len(f.data) > maxPayload-13 {
+	fields := frameFields(f.kind)
+	if fields < 0 || (fields&hasStream == 0) != (f.stream == 0) ||
+		fields&hasOffset == 0 && f.offset != 0 ||
+		fields&(hasPayload|hasWindow|hasGapEnd) == 0 && len(f.data) != 0 ||
+		len(f.data) > maxPayload {
 		return nil, ErrProtocol
 	}
-	b := make([]byte, 13+len(f.data))
+	if f.kind == frameData && (len(f.data) == 0 || f.offset > math.MaxUint64-uint64(len(f.data))) ||
+		f.kind == frameOpen && (len(f.data) == 0 || len(f.data) > 256) {
+		return nil, ErrProtocol
+	}
+	b := make([]byte, 1, min(maxPayload, maxFrameOverhead+len(f.data)))
 	b[0] = f.kind
-	binary.BigEndian.PutUint32(b[1:], f.stream)
-	binary.BigEndian.PutUint64(b[5:], f.offset)
-	copy(b[13:], f.data)
+	if fields&hasStream != 0 {
+		b = binary.AppendUvarint(b, uint64(f.stream))
+	}
+	if fields&hasOffset != 0 {
+		b = binary.AppendUvarint(b, f.offset)
+	}
+	switch {
+	case fields&hasWindow != 0:
+		if len(f.data) != 4 {
+			return nil, ErrProtocol
+		}
+		b = binary.AppendUvarint(b, uint64(binary.BigEndian.Uint32(f.data)))
+	case fields&hasGapEnd != 0:
+		if len(f.data) != 8 {
+			return nil, ErrProtocol
+		}
+		end := binary.BigEndian.Uint64(f.data)
+		if end <= f.offset {
+			return nil, ErrProtocol
+		}
+		b = binary.AppendUvarint(b, end)
+	case fields&hasPayload != 0:
+		b = binary.AppendUvarint(b, uint64(len(f.data)))
+		if len(b)+len(f.data) > maxPayload {
+			return nil, ErrCapacity
+		}
+		b = append(b, f.data...)
+	}
 	return b, nil
 }
+
 func decodeFrame(b []byte) (frame, error) {
-	if len(b) < 13 || b[0] < frameReady || b[0] > frameGap {
+	if len(b) == 0 || len(b) > maxPayload {
 		return frame{}, ErrProtocol
 	}
-	return frame{kind: b[0], stream: binary.BigEndian.Uint32(b[1:]), offset: binary.BigEndian.Uint64(b[5:]), data: b[13:]}, nil
+	f := frame{kind: b[0]}
+	fields := frameFields(f.kind)
+	if fields < 0 {
+		return frame{}, ErrProtocol
+	}
+	b = b[1:]
+	var err error
+	if fields&hasStream != 0 {
+		stream, e := takeCanonicalVarint(&b)
+		if e != nil || stream == 0 || stream > math.MaxUint32 {
+			return frame{}, ErrProtocol
+		}
+		f.stream = uint32(stream)
+	}
+	if fields&hasOffset != 0 {
+		f.offset, err = takeCanonicalVarint(&b)
+		if err != nil {
+			return frame{}, err
+		}
+	}
+	switch {
+	case fields&hasWindow != 0:
+		value, e := takeCanonicalVarint(&b)
+		if e != nil || value > math.MaxUint32 {
+			return frame{}, ErrProtocol
+		}
+		f.data = binary.BigEndian.AppendUint32(nil, uint32(value))
+	case fields&hasGapEnd != 0:
+		value, e := takeCanonicalVarint(&b)
+		if e != nil || value <= f.offset {
+			return frame{}, ErrProtocol
+		}
+		f.data = binary.BigEndian.AppendUint64(nil, value)
+	case fields&hasPayload != 0:
+		n, e := takeCanonicalVarint(&b)
+		if e != nil || n != uint64(len(b)) {
+			return frame{}, ErrProtocol
+		}
+		if n != 0 {
+			f.data = b
+		}
+		b = nil
+	}
+	if len(b) != 0 || f.kind == frameData && (len(f.data) == 0 || f.offset > math.MaxUint64-uint64(len(f.data))) ||
+		f.kind == frameOpen && (len(f.data) == 0 || len(f.data) > 256) {
+		return frame{}, ErrProtocol
+	}
+	return f, nil
 }

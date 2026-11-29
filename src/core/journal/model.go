@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"itom.local/mailstream/v160"
 	"sort"
 	"strings"
 	"unicode"
@@ -154,17 +155,7 @@ func validID(s string) bool {
 	}
 	return true
 }
-func validUser(s string) bool {
-	if len(s) != 8 || s[0] == '0' {
-		return false
-	}
-	for _, c := range []byte(s) {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
-}
+func validUser(s string) bool { return v160.UserID(s).Valid() }
 func validFolder(s string) bool {
 	if len(s) == 0 || len(s) > 255 || !utf8.ValidString(s) || strings.EqualFold(s, "INBOX") {
 		return false

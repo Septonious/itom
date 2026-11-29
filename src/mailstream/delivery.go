@@ -37,6 +37,7 @@ type deliveryWindow struct {
 	horizon                 time.Duration
 	adaptive                bool
 	latencyFirst            bool
+	startupFlight           int // experimental compact-only desktop startup cap
 }
 
 const initialDeliveryWindow = 512 << 10
@@ -51,13 +52,22 @@ const latencyFirstMaxRate = 34e6 // authenticated wire bytes per second
 // This is a ceiling on measured-rate headroom, never an initial flight grant.
 const maxBulkDeliveryHorizon = 1750 * time.Millisecond
 
+// A compact endpoint may experiment with a bounded initial desktop flight.
+// Cellular always retains the original policy; no measured-rate limit changes.
+func (w *deliveryWindow) startupWindow() int {
+	if w.mobile.enabled {
+		return initialDeliveryWindow
+	}
+	return min(2<<20, max(initialDeliveryWindow, w.startupFlight))
+}
+
 func (w *deliveryWindow) allowance() int { return w.allowanceAt(time.Now()) }
 func (w *deliveryWindow) allowanceAt(now time.Time) int {
 	if w.mobile.enabled {
 		return w.mobile.window(w.base, w.saturatedBase, now)
 	}
 	if w.limit == 0 {
-		return initialDeliveryWindow
+		return w.startupWindow()
 	}
 	if w.latencyFirst && w.adaptive {
 		return min(w.limit, latencyFirstMaxFlight)
@@ -136,7 +146,7 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 	activeMobileFlight := w.mobile.enabled && (w.bulkFlight > n || w.limited || w.pacer.deferrals > w.mobile.lastDeferrals)
 	if w.last.IsZero() || !activeMobileFlight && now.Sub(w.last) > max(time.Second, 4*w.base) {
 		w.start, w.acked, w.rate = now, 0, 0
-		w.limit = initialDeliveryWindow
+		w.limit = w.startupWindow()
 		w.bulkRTT, w.horizon = 0, 0
 		w.rateSampleMax = 0
 		w.ratePeak, w.ratePeakAt = 0, time.Time{}
@@ -200,7 +210,7 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 	}
 	w.acked += n
 	if w.limit == 0 {
-		w.limit = initialDeliveryWindow
+		w.limit = w.startupWindow()
 	}
 	// Grow on delivered bytes while real queued work was flight-limited.
 	// Waiting for a 250 ms estimator interval wastes several fast receipt
@@ -298,6 +308,14 @@ func (s *Session) abandonStream(stream uint32) {
 	}
 	s.notifyLocked()
 	s.mu.Unlock()
+	if s.cipher != nil && s.cipher.compact != nil {
+		for _, seq := range sequences {
+			if err := s.cipher.compact.Abandon(seq); err != nil {
+				s.fail(err)
+				return
+			}
+		}
+	}
 	if storage, ok := s.link.(interface{ Abandon(SessionID, uint64) }); ok {
 		for _, seq := range sequences {
 			storage.Abandon(s.cipher.id, seq)

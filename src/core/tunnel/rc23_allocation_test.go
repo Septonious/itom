@@ -9,7 +9,7 @@ import (
 )
 
 func TestRC23SharedProfileAndSequentialGrant(t *testing.T) {
-	for _, n := range []int{3, 10, 11, 15, 20} {
+	for _, n := range []int{3, 9, 10, 11, 15, 20} {
 		a := &sessionAdmission{limit: 2, owners: map[string]int{}}
 		for i := 1; i <= n; i++ {
 			a.accounts = append(a.accounts, fmt.Sprintf("a%02d", i))
@@ -22,7 +22,7 @@ func TestRC23SharedProfileAndSequentialGrant(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if n <= 10 {
+		if n < 10 {
 			for _, id := range []string{"first", "second"} {
 				if !slices.Equal(a.grant(id), a.accounts) {
 					t.Fatal(n, id, a.grant(id))

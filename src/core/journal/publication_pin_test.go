@@ -13,7 +13,7 @@ func TestLiveLocalPublicationCannotLoseItsObservedRowBeforeCompletion(t *testing
 	s := open(t, filepath.Join(t.TempDir(), "journal.db"))
 	defer s.Close()
 	enable(t, s)
-	scope := journal.Scope{Account: "account1", User: "12345678", Session: wire.ID{1}}
+	scope := journal.Scope{Account: "account1", User: "a7K9", Session: wire.ID{1}}
 	g, err := s.Issue(scope, pool.Amount{Bytes: 10000, Messages: 10})
 	if err != nil {
 		t.Fatal(err)

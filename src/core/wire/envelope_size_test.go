@@ -8,7 +8,7 @@ import (
 )
 
 func TestAdmissionSizeMatchesActualAuthenticatedEnvelopeAndCanonicalMIME(t *testing.T) {
-	key := wire.QuotaKey{Store: wire.ID{1}, Epoch: 9, Grant: 3, Session: wire.ID{2}, User: "12345678", Account: "account_123"}
+	key := wire.QuotaKey{Store: wire.ID{1}, Epoch: 9, Grant: 3, Session: wire.ID{2}, User: "a7K9", Account: "account_123"}
 	for _, n := range []int{1, 16, 33, 34, 49, 50, 56, 57, 58, 76, 114, 1024, 65536} {
 		for _, folder := range []string{"fast", "different scoped bulk folder"} {
 			predicted, e := wire.DataEnvelopeSize(key, folder, n)

@@ -229,3 +229,63 @@ func TestV160SlotReuseFence(t *testing.T) {
 		t.Fatal("stale callback accepted", e)
 	}
 }
+
+// Force a capacity failure within concurrent grouped callbacks. Bolt may retry
+// successful callbacks, so no rolled-back reservation ID may escape twice.
+func TestV160DurablePublicationBatchRollback(t *testing.T) {
+	r, l, p := ledger(t)
+	r.SetPublicationBatching(true)
+	fl := makeSlot(t, r, l, DataUp, "acct")
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	ids := map[uint64]bool{}
+	for range 32 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 12 {
+				rs, e := r.Reserve(fl, []int{100}, false)
+				if errors.Is(e, ErrCapacity) {
+					continue
+				}
+				if e != nil {
+					t.Error(e)
+					continue
+				}
+				if len(rs) != 1 {
+					t.Errorf("invalid replayed reservation count: %d", len(rs))
+					continue
+				}
+				mu.Lock()
+				if ids[rs[0].ID] {
+					t.Error("duplicate reservation")
+				}
+				ids[rs[0].ID] = true
+				mu.Unlock()
+				if e = r.ConfirmAppend(rs[0], 1, uint32(rs[0].ID)); e != nil {
+					t.Error(e)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if len(ids) != 256 {
+		t.Fatal("reservation cap", len(ids))
+	}
+	u, e := r.Usage(fl)
+	if e != nil || u.Confirmed != 256 || u.Bytes != 25600 {
+		t.Fatal(u, e)
+	}
+	if e = r.Close(); e != nil {
+		t.Fatal(e)
+	}
+	reopened, e := OpenRegistry(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer reopened.Close()
+	u, e = reopened.Usage(fl)
+	if e != nil || u.Confirmed != 256 || u.Bytes != 25600 {
+		t.Fatal("durable confirmation", u, e)
+	}
+}

@@ -44,9 +44,9 @@ func collectInteractiveBatch(first mailWork, queue <-chan mailWork) ([]mailWork,
 	}
 	limit, byteLimit := 8, 32<<10
 	if first.feedback {
-		limit, byteLimit = 16, maxMailPlain
+		limit, byteLimit = maxContainerPackets, maxMailPlain
 	}
-	size := 6 + 4 + len(first.body)
+	size := containerHeaderSize + containerPacketSize(first.body)
 	for len(batch) < limit {
 		select {
 		case next, ok := <-queue:
@@ -54,11 +54,11 @@ func collectInteractiveBatch(first mailWork, queue <-chan mailWork) ([]mailWork,
 				return batch, nil
 			}
 			nextKind, nextID, _, err := parseHeader(next.body)
-			if err != nil || nextKind != sealed || nextID != id || next.target != first.target || next.recovery || size+4+len(next.body) > byteLimit {
+			if err != nil || nextKind != sealed || nextID != id || next.target != first.target || next.recovery || size+containerPacketSize(next.body) > byteLimit {
 				return batch, &next
 			}
 			batch = append(batch, next)
-			size += 4 + len(next.body)
+			size += containerPacketSize(next.body)
 		default:
 			return batch, nil
 		}

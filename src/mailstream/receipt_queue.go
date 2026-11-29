@@ -2,10 +2,11 @@ package mailstream
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"sync"
 	"time"
+
+	"itom.local/mailstream/v160"
 )
 
 // One receive owner reserves feedback capacity before applying a record.
@@ -131,9 +132,14 @@ func (s *Session) receiptLoop() {
 				}
 			}
 		}
-		body := make([]byte, 0, 8*len(batch))
+		ids := make([]uint64, 0, len(batch))
 		for _, r := range batch {
-			body = binary.BigEndian.AppendUint64(body, r.sequence)
+			ids = append(ids, r.sequence)
+		}
+		body, e := v160.EncodeReceipts(ids)
+		if e != nil {
+			s.fail(e)
+			return
 		}
 		plain, e := (frame{kind: frameReceipt, data: body}).encode()
 		if e != nil {

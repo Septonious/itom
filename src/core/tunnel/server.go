@@ -21,6 +21,7 @@ import (
 	"itom.local/core/servercfg"
 	"itom.local/core/wire"
 	mailstream "itom.local/mailstream"
+	"itom.local/mailstream/v160"
 )
 
 func Serve(ctx context.Context, c servercfg.Config, dir string, log func(string)) error {
@@ -60,20 +61,36 @@ func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, l
 	defer stopTraffic()
 	done := make(chan error, len(c.Users))
 	limits := c.TransportForUsers()
-	// Each identity reserves one standing control socket at each endpoint.
-	// An admitted pair adds six sockets: DATA read and two APPEND owners each.
-	// Before admission neither endpoint opens a writer, so a refused identity
-	// stays within the configured provider budget while receiving BUSY.
-	slots := min(limits.Participants, (limits.AccountSessions-2*limits.Participants)/6,
-		(limits.EndpointConnections/len(c.Accounts)-limits.Participants)/3)
-	if slots < 1 {
-		return errors.New("MAILSTREAM_SOCKET_BUDGET")
+	registry, err := v160.OpenRegistry(filepath.Join(dir, "compact-registry.db"))
+	if err != nil {
+		return err
 	}
-	admission := &sessionAdmission{limit: slots, owners: map[string]int{}, grants: map[string][]string{}}
-	for _, account := range c.Accounts {
-		admission.accounts = append(admission.accounts, account.ID)
+	defer registry.Close()
+	var accounts []mailstream.MailAccount
+	for _, u := range c.Users {
+		if u.Enabled {
+			p := servercfg.Profile{Schema: 1, Kind: "itom-imap-probe", Server: c.Server, Provider: c.Provider, User: u, Accounts: c.Accounts, Transport: limits}
+			var key []byte
+			accounts, key, err = profileAccounts(p, &net.Dialer{Timeout: 15 * time.Second}, nil)
+			clear(key)
+			break
+		}
 	}
-	reclaimer := mailstream.NewReclamationCoordinator()
+	if err != nil {
+		return err
+	}
+	recovery, stopRecovery := context.WithTimeout(ctx, 45*time.Second)
+	err = mailstream.RecoverCompactRegistry(recovery, registry, accounts, false)
+	stopRecovery()
+	if err != nil {
+		return err
+	}
+	discovery, err := mailstream.OpenCompactDiscovery(ctx, registry, accounts, limits.LoginParallelism)
+	if err != nil {
+		return err
+	}
+	defer discovery.Close()
+	admission := newCompactAdmission(accounts, limits)
 	active := 0
 	for _, u := range c.Users {
 		if !u.Enabled {
@@ -82,7 +99,7 @@ func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, l
 		active++
 		p := servercfg.Profile{Schema: 1, Kind: "itom-imap-probe", Server: c.Server, Provider: c.Provider, User: u, Accounts: c.Accounts, Transport: c.TransportForUsers()}
 		go func() {
-			done <- serveProfile(ctx, p, trace, traffic[u.ID], admission, reclaimer, log, managed, upstream)
+			done <- serveProfile(ctx, p, trace, traffic[u.ID], admission, registry, discovery, log, managed, upstream)
 		}()
 	}
 	if active == 0 {
@@ -97,22 +114,13 @@ func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, l
 	}
 	return result
 }
-func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *sessionAdmission, reclaimer *mailstream.ReclamationCoordinator, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream *relay.Dialer) error {
+func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *compactAdmission, registry *v160.Registry, discovery *mailstream.CompactDiscovery, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream *relay.Dialer) error {
 	accounts, key, err := profileAccounts(p, &net.Dialer{Timeout: 15 * time.Second}, nil)
 	if err != nil {
 		return err
 	}
 	defer clear(key)
-	for i := range accounts {
-		accounts[i].Reclamation = reclaimer
-	}
-	identity := profileIdentity(p)
-	link, err := mailstream.NewStoredIMAPLink(ctx, identity, accounts, false, filepath.Dir(trace.path))
-	if err != nil {
-		return err
-	}
-	defer link.Close()
-	var current atomic.Pointer[mailstream.Session]
+	var current sync.Map
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -162,25 +170,32 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 				return
 			case <-ticker.C:
 				var session any
-				var snap mailstream.Snapshot
-				if s := current.Load(); s != nil {
-					snap = s.Snapshot()
-					session = snap
-				}
-				mail := link.Snapshot()
-				if current.Load() != nil && !snap.Closed {
-					now := time.Now()
-					if admission.observeStorage(p.User.ID, mail, now) {
-						if log != nil {
-							log("event=storage_grant_replacement user=" + p.User.ID)
+				mail := discovery.Snapshot()
+				var sessions []map[string]any
+				current.Range(func(k, v any) bool {
+					conn := v.(*mailstream.CompactConnection)
+					select {
+					case <-conn.Session.Done():
+						if metrics := conn.TraceSnapshot(); metrics != nil {
+							_ = trace.record(map[string]any{"Event": "compact_metrics_final", "Revision": TransportRevision, "User": p.User.ID, "Metrics": metrics, "Session": conn.Session.Snapshot(), "SampledAtMS": time.Now().UnixMilli()})
 						}
-					} else if admission.observeDemand(p.User.ID, mail, snap, now) {
-						if log != nil {
-							log("event=adaptive_grant_changed user=" + p.User.ID)
-						}
+						current.Delete(k)
+						return true
+					default:
 					}
-				}
-				snapshot := map[string]any{"Event": "runtime", "Revision": TransportRevision, "User": p.User.ID, "Mail": mail, "Session": session, "EncryptedExit": upstream != nil, "ExitUploadBytes": traffic.upload.Load(), "ExitDownloadBytes": traffic.download.Load(), "SampledAtMS": time.Now().UnixMilli()}
+					ms := conn.Snapshot()
+					if metrics := conn.TraceSnapshot(); metrics != nil {
+						_ = trace.record(map[string]any{"Event": "compact_metrics", "Revision": TransportRevision, "User": p.User.ID, "Metrics": metrics, "SampledAtMS": time.Now().UnixMilli()})
+					}
+					ss := conn.Session.Snapshot()
+					sessions = append(sessions, map[string]any{"Key": k.(v160.Key).Session.String(), "Mail": ms, "Session": ss})
+					if session == nil {
+						mail = ms
+						session = ss
+					}
+					return true
+				})
+				snapshot := map[string]any{"Event": "runtime", "Revision": TransportRevision, "User": p.User.ID, "Mail": mail, "Session": session, "Sessions": sessions, "EncryptedExit": upstream != nil, "ExitUploadBytes": traffic.upload.Load(), "ExitDownloadBytes": traffic.download.Load(), "SampledAtMS": time.Now().UnixMilli()}
 				if upstream != nil {
 					snapshot["RelayNegotiation"] = upstream.NegotiationCounts()
 				}
@@ -192,11 +207,9 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 		}
 	}()
 	defer func() { stop(); <-joined }()
-	return mailstream.ServeWithOptions(ctx, link, identity, key, dial, mailstream.ServerOptions{Admit: func() (func(), error) {
-		return admission.acquirePreferred(p.User.ID, sequentialGrantPreferences(admission.accounts, link.Snapshot().Lines))
-	}, InitialAccountGrant: func() []string { return admission.grant(p.User.ID) }, LiveAccountGrant: func() []string { return admission.grant(p.User.ID) }, IdleTimeout: 30 * time.Second, Connected: func(s *mailstream.Session) {
-		current.Store(s)
-		_ = trace.record(map[string]any{"Event": "session_ready", "Revision": TransportRevision, "User": p.User.ID, "Mail": link.Snapshot(), "SampledAtMS": time.Now().UnixMilli()})
+	return mailstream.ServeCompactEndpoint(ctx, registry, v160.UserID(p.User.ID), key, accounts, dial, mailstream.CompactEndpointOptions{Admit: admission.acquire, ReserveCandidate: admission.reserve, Discovery: discovery, IdleTimeout: 30 * time.Second, ConnectedConnection: func(conn *mailstream.CompactConnection) {
+		current.Store(conn.Key(), conn)
+		_ = trace.record(map[string]any{"Event": "session_ready", "Revision": TransportRevision, "User": p.User.ID, "Mail": conn.Snapshot(), "SampledAtMS": time.Now().UnixMilli()})
 		if log != nil {
 			log("event=mailstream_session state=ready user=" + p.User.ID)
 		}

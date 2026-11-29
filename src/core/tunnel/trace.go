@@ -31,12 +31,12 @@ func (t *traceWriter) record(value any) error {
 	if err != nil {
 		return err
 	}
-	if len(raw) > 128<<10 {
+	if len(raw) > 512<<10 {
 		return errors.New("MAILSTREAM_DIAGNOSTIC_LIMIT")
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if info, e := os.Stat(t.path); e == nil && info.Size()+int64(len(raw)+1) > 2<<20 {
+	if info, e := os.Stat(t.path); e == nil && info.Size()+int64(len(raw)+1) > 12<<20 {
 		_ = os.Remove(t.path + ".2")
 		_ = os.Rename(t.path+".1", t.path+".2")
 		if err = os.Rename(t.path, t.path+".1"); err != nil {

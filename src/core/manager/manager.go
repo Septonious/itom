@@ -164,7 +164,7 @@ func (u *UI) status() error {
 	if e != nil {
 		return e
 	}
-	fmt.Fprintf(u.Out, "Provider: %s; configured accounts: %d; clients: %d/2\n", c.Provider, len(c.Accounts), len(c.Users))
+	fmt.Fprintf(u.Out, "Provider: %s; configured accounts: %d; clients: %d/%d\n", c.Provider, len(c.Accounts), len(c.Users), servercfg.MaxUsers)
 	if g, e := servercfg.GuardStatus(u.db()); e == nil && g.Active() {
 		fmt.Fprintf(u.Out, "Pending app-admin change %s (%s); connection rollback protection is active.\n", g.ID, g.State)
 	}

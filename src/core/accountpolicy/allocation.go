@@ -8,12 +8,15 @@ import "slices"
 // MinimumAccounts is the normal physical readiness floor, not a user grant.
 const MinimumAccounts = 3
 const MinimumGrantAccounts = 5
-const SharedProfileMaximum = 10
+const MinimumManagedAccounts = 10
+
+// ControllerEnabled is shared by every grant and path-activation policy.
+func ControllerEnabled(n int) bool { return n >= MinimumManagedAccounts }
 
 // BaselineCount distributes the remainder in admission order. A lone user
 // gets the rounded-up first half; each additional user gets its fair share.
 func BaselineCount(n, users, index int) int {
-	if n <= SharedProfileMaximum {
+	if !ControllerEnabled(n) {
 		return n
 	}
 	if users <= 1 {
@@ -28,7 +31,7 @@ func BaselineCount(n, users, index int) int {
 
 // Plan returns deterministic account assignments for distinct online users.
 // A single user receives ceil(N/2); multiple users split the remainder fairly.
-// At ten or fewer accounts the controller is disabled, and when the five-account
+// Below ten accounts the controller is disabled, and when the five-account
 // grant minimum exceeds capacity users share physical accounts on distinct lanes.
 // Inputs are not mutated. Empty and duplicate identities are ignored.
 func Plan(accounts, online []string) map[string][]string {
@@ -69,7 +72,7 @@ func unique(values []string) []string {
 func InitialGrant(accounts []string, existing map[string][]string) []string {
 	accounts = unique(accounts)
 	n, u := len(accounts), len(existing)+1
-	if n <= SharedProfileMaximum {
+	if !ControllerEnabled(n) {
 		return accounts
 	}
 	count := max(MinimumGrantAccounts, n/u)
@@ -111,7 +114,7 @@ func Rebalance(accounts, online []string, previous map[string][]string) map[stri
 	if len(users) == 0 {
 		return out
 	}
-	if n <= SharedProfileMaximum {
+	if !ControllerEnabled(n) {
 		for _, u := range users {
 			out[u] = slices.Clone(accounts)
 		}

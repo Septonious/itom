@@ -18,8 +18,8 @@ class DomainTest {
         assertEquals(32, m.state.value.metrics.activeLines)
         assertTrue(m.sample(g, Metrics(activeLines = 16, totalLines = 32), "recovered", 4))
     }
-    private fun profile() = ServerProfile(profileId = "local", name = "Server", serverId = "1234567890abcdef1234567890abcdef", userId = "12345678", providerId = "test",
-        encryptionKeyRef = "keystore:pair", mailboxNamespace = "ITOM/12345678/unique",
+    private fun profile() = ServerProfile(profileId = "local", name = "Server", serverId = "1234567890abcdef1234567890abcdef", userId = "a7K9", providerId = "test",
+        encryptionKeyRef = "keystore:pair", mailboxNamespace = "ITOM/a7K9/unique",
         accounts = listOf(MailAccount("mail", "Mail", "imap.example.invalid", credentialRef = "keystore:mail", providerId = "test")))
     private fun invitation() = Invitation(2, profile(), "abcdef1234567890abcdef1234567890", Base64.getEncoder().encodeToString(ByteArray(32) { it.toByte() }),
         mapOf("keystore:mail" to MailCredential("test@example.invalid", "TEST_ONLY_PASSWORD")), expires = 2_100_000_000L)
@@ -287,15 +287,15 @@ class DomainTest {
         val v = editorVault().copy(settings = settings)
         val edit = ProfileEditing.open(v, "local")
         val key = Base64.getEncoder().encodeToString(ByteArray(32) { 42 })
-        val draft = edit.initial.copy(name = "Changed", serverId = "abcdefabcdefabcdefabcdefabcdefab", userId = "87654321",
-            providerId = "NEW_MAIL", mailboxNamespace = "ITOM/87654321/new", pairId = "fedcba9876543210fedcba9876543210", pskBase64 = key,
+        val draft = edit.initial.copy(name = "Changed", serverId = "abcdefabcdefabcdefabcdefabcdefab", userId = "b8L0",
+            providerId = "NEW_MAIL", mailboxNamespace = "ITOM/b8L0/new", pairId = "fedcba9876543210fedcba9876543210", pskBase64 = key,
             accounts = listOf(edit.initial.accounts.single().copy(id = "renamed_mail", name = "Primary", host = "imap.new.example.invalid", port = "1993",
                 username = "new@example.invalid", password = "  NEW_PASSWORD  ")))
         val next = ProfileEditing.apply(v, edit.profileId, edit.revision, draft)
         val loaded = Codec.vault(Codec.encode(next))
         val p = loaded.profiles.single()
         assertEquals("local", p.profileId); assertEquals(v.selectedProfileId, loaded.selectedProfileId)
-        assertEquals("87654321", p.userId); assertEquals(draft.serverId, p.serverId); assertEquals("Changed", p.name)
+        assertEquals("b8L0", p.userId); assertEquals(draft.serverId, p.serverId); assertEquals("Changed", p.name)
         assertEquals(draft.mailboxNamespace, p.mailboxNamespace); assertEquals("new_mail", p.providerId)
         assertEquals("new_mail", p.accounts.single().providerId); assertEquals(1993, p.accounts.single().port)
         assertEquals("renamed_mail", p.accounts.single().id); assertEquals(draft.accounts.single().host, p.accounts.single().host)
@@ -304,7 +304,7 @@ class DomainTest {
         assertEquals("new@example.invalid", loaded.credentials.getValue(p.accounts.single().credentialRef).username)
         assertEquals("  NEW_PASSWORD  ", loaded.credentials.getValue(p.accounts.single().credentialRef).password)
         assertEquals(v.settings, loaded.settings)
-        assertEquals("12345678", v.profiles.single().userId); assertEquals("TEST_ONLY_PASSWORD", v.credentials.values.single().password)
+        assertEquals("a7K9", v.profiles.single().userId); assertEquals("TEST_ONLY_PASSWORD", v.credentials.values.single().password)
         assertFalse(Codec.exportPublic(p).contains("NEW_PASSWORD")); assertFalse(Codec.exportPublic(p).contains(key))
     }
 

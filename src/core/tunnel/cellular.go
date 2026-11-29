@@ -158,7 +158,7 @@ func (c *Client) accountController(ctx context.Context) {
 		}
 		desired := 0
 		target := mail.AllocatedAccounts
-		if mobile && mail.Accounts > accountpolicy.SharedProfileMaximum {
+		if mobile && accountpolicy.ControllerEnabled(mail.Accounts) {
 			sort.Float64s(latency)
 			var sample float64
 			if len(latency) > 0 {

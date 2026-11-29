@@ -26,7 +26,7 @@ func (a *sessionAdmission) observeDemand(id string, mail mailstream.MailSnapshot
 	defer a.mu.Unlock()
 	n := len(a.accounts)
 	grant := a.grants[id]
-	if n <= accountpolicy.SharedProfileMaximum || a.owners[id] == 0 || !mail.GrantNegotiated || mail.GrantChanging || mail.AllocatedAccounts != len(grant) || s.Closed {
+	if !accountpolicy.ControllerEnabled(n) || a.owners[id] == 0 || !mail.GrantNegotiated || mail.GrantChanging || mail.AllocatedAccounts != len(grant) || s.Closed {
 		return false
 	}
 	index := slices.Index(a.order, id)

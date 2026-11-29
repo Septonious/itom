@@ -2,10 +2,14 @@ package v160
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -50,6 +54,7 @@ const (
 	Prepared SlotStage = iota + 1
 	Writing
 	Sealed
+	Draining // append fence; receipts and terminal results may still arrive
 )
 
 type FolderLease struct {
@@ -73,12 +78,15 @@ type publication struct {
 	Receipted bool
 }
 type slotState struct {
-	Lease    FolderLease
-	Stage    SlotStage
-	Validity uint32
-	Next     uint64
-	Bytes    int
-	Items    map[uint64]publication
+	Lease       FolderLease
+	Stage       SlotStage
+	Validity    uint32
+	Drained     bool
+	DrainCount  uint32
+	DrainDigest [32]byte
+	Next        uint64
+	Bytes       int
+	Items       map[uint64]publication
 }
 type accountState struct{ Bytes, Folders int }
 type Reservation struct {
@@ -92,16 +100,35 @@ type Usage struct{ Messages, Reserved, Confirmed, Uncertain, Bytes int }
 // audited UID inventory and a stopped/fenced producer, never a name match.
 // Bolt's exclusive file lock prevents concurrent local owners. On reopening,
 // all previously live leases are fenced, and pending appends remain uncertain.
-type Registry struct{ db *bolt.DB }
+type Registry struct {
+	db                *bolt.DB
+	batchPublications atomic.Bool
+	recoveredBytes    atomic.Int64
+}
 
 func OpenRegistry(path string) (*Registry, error) {
+	info, statErr := os.Stat(path)
+	existing := statErr == nil
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return nil, statErr
+	}
+	if existing && info.Size() == 0 {
+		return nil, ErrState
+	}
 	db, e := bolt.Open(path, 0600, &bolt.Options{Timeout: time.Second})
 	if e != nil {
 		return nil, e
 	}
-	r := &Registry{db}
+	// A short group-commit window is optional; all callers still wait for
+	// the durable commit before APPEND or before releasing a publication.
+	db.MaxBatchDelay = 250 * time.Microsecond
+	db.MaxBatchSize = 32
+	r := &Registry{db: db}
 	e = db.Update(func(tx *bolt.Tx) error {
 		for _, b := range [][]byte{usersBucket, sessionsBucket, foldersBucket, accountsBucket} {
+			if existing && tx.Bucket(b) == nil {
+				return ErrState
+			}
 			if _, e := tx.CreateBucketIfNotExists(b); e != nil {
 				return e
 			}
@@ -150,6 +177,25 @@ func OpenRegistry(path string) (*Registry, error) {
 	return r, nil
 }
 func (r *Registry) Close() error { return r.db.Close() }
+
+// RecoveredBytes counts only verified deletion refunds from restart recovery.
+func (r *Registry) RecoveredBytes() int { return int(r.recoveredBytes.Load()) }
+func (r *Registry) RecordRecovery(n int) {
+	if n > 0 {
+		r.recoveredBytes.Add(int64(n))
+	}
+}
+
+// SetPublicationBatching enables bounded durable group commit for concurrent
+// reservations and outcome updates. No sync or ownership checks are skipped.
+func (r *Registry) SetPublicationBatching(enabled bool) { r.batchPublications.Store(enabled) }
+
+func (r *Registry) publicationUpdate(fn func(*bolt.Tx) error) error {
+	if r.batchPublications.Load() {
+		return r.db.Batch(fn)
+	}
+	return r.db.Update(fn)
+}
 func load(b *bolt.Bucket, k []byte, v any) error {
 	raw := b.Get(k)
 	if raw == nil {
@@ -407,7 +453,10 @@ func (r *Registry) Reserve(fl FolderLease, sizes []int, recovery bool) ([]Reserv
 		total += n
 	}
 	var out []Reservation
-	e := r.db.Update(func(tx *bolt.Tx) error {
+	e := r.publicationUpdate(func(tx *bolt.Tx) error {
+		// Bolt may replay a batch after another callback fails. Never return
+		// reservation IDs accumulated in an aborted transaction.
+		out = out[:0]
 		st, e := slot(tx, fl)
 		if e != nil {
 			return e
@@ -455,7 +504,7 @@ func (r *Registry) Reserve(fl FolderLease, sizes []int, recovery bool) ([]Reserv
 	return out, nil
 }
 func (r *Registry) resolve(res Reservation, state AppendState, validity, uid uint32) error {
-	return r.db.Update(func(tx *bolt.Tx) error {
+	return r.publicationUpdate(func(tx *bolt.Tx) error {
 		st, e := slot(tx, res.Folder)
 		if e != nil {
 			return e
@@ -561,7 +610,7 @@ func (r *Registry) Seal(fl FolderLease, producerStopped bool) error {
 		if st.Stage == Sealed {
 			return nil
 		}
-		if st.Stage != Writing {
+		if st.Stage != Writing && st.Stage != Draining {
 			return ErrState
 		}
 		for id, p := range st.Items {
@@ -638,4 +687,175 @@ func (r *Registry) Usage(fl FolderLease) (Usage, error) {
 		return nil
 	})
 	return u, e
+}
+
+// FolderProof is a durable ownership snapshot, not a provider observation.
+// A Prepared slot has no established UIDVALIDITY and cannot authorize DELETE.
+type FolderProof struct {
+	Lease                                    FolderLease
+	Stage                                    SlotStage
+	UIDValidity                              uint32
+	Messages, Confirmed, Reserved, Uncertain int
+	Bytes                                    int
+	Drained                                  bool
+	DrainCount                               uint32
+	DrainDigest                              [32]byte
+}
+
+func folderProof(st slotState) FolderProof {
+	p := FolderProof{Lease: st.Lease, Stage: st.Stage, UIDValidity: st.Validity, Messages: len(st.Items), Bytes: st.Bytes, Drained: st.Drained, DrainCount: st.DrainCount, DrainDigest: st.DrainDigest}
+	for _, item := range st.Items {
+		switch item.State {
+		case Confirmed:
+			p.Confirmed++
+		case Reserved:
+			p.Reserved++
+		case Uncertain:
+			p.Uncertain++
+		}
+	}
+	return p
+}
+
+func (r *Registry) Proof(fl FolderLease) (FolderProof, error) {
+	var p FolderProof
+	err := r.db.View(func(tx *bolt.Tx) error {
+		st, err := slot(tx, fl)
+		if err != nil {
+			return err
+		}
+		p = folderProof(st)
+		return nil
+	})
+	return p, err
+}
+
+// OwnedFolders enumerates the durable set of all ever-touched accounts/slots
+// for this lease. It must not be reconstructed from mailbox name patterns.
+func (r *Registry) OwnedFolders(l Lease) ([]FolderProof, error) {
+	var out []FolderProof
+	err := r.db.View(func(tx *bolt.Tx) error {
+		s, err := session(tx, l)
+		if err != nil {
+			return err
+		}
+		if err := tx.Bucket(foldersBucket).ForEach(func(_, raw []byte) error {
+			var st slotState
+			if err := json.Unmarshal(raw, &st); err != nil {
+				return err
+			}
+			if st.Lease.Lease == l {
+				out = append(out, folderProof(st))
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		if len(out) != s.Folders {
+			return ErrState
+		}
+		return nil
+	})
+	return out, err
+}
+
+// FencedSessions is the restart recovery worklist. No active lease is returned.
+func (r *Registry) FencedSessions() ([]Lease, error) {
+	var out []Lease
+	err := r.db.View(func(tx *bolt.Tx) error {
+		return tx.Bucket(sessionsBucket).ForEach(func(_, raw []byte) error {
+			var st sessionState
+			if err := json.Unmarshal(raw, &st); err != nil {
+				return err
+			}
+			if st.Stage == Fenced {
+				out = append(out, st.Lease)
+			}
+			return nil
+		})
+	})
+	return out, err
+}
+
+// StopPublication is the durable write fence for normal rotation. The single
+// physical producer must have joined every APPEND before calling it. Delayed
+// acknowledgements may still update the retired slot, but new reservations
+// cannot be issued after this transition.
+func (r *Registry) StopPublication(fl FolderLease) error {
+	return r.db.Update(func(tx *bolt.Tx) error {
+		st, err := slot(tx, fl)
+		if err != nil {
+			return err
+		}
+		if st.Stage == Draining {
+			return nil
+		}
+		if st.Stage != Writing {
+			return ErrState
+		}
+		for _, item := range st.Items {
+			if item.State == Reserved {
+				return ErrState
+			}
+		}
+		st.Stage = Draining
+		return putSlot(tx, st)
+	})
+}
+
+// AcknowledgeDrain records an authenticated peer's exact physical drain proof
+// for a stopped slot. The caller must verify the proof against provider STATUS,
+// the successor marker and the peer's authenticated SlotAck before invoking it.
+// This proof covers feedback-only records as well as reliable records, without
+// inventing an ACK-of-ACK loop. It does not refund bytes or release the name.
+func DigestUIDs(uids []uint32) ([32]byte, error) {
+	if len(uids) > 512 {
+		return [32]byte{}, ErrCapacity
+	}
+	b := make([]byte, 0, len(uids)*4)
+	var previous uint32
+	for _, uid := range uids {
+		if uid <= previous {
+			return [32]byte{}, ErrProtocol
+		}
+		b = binary.BigEndian.AppendUint32(b, uid)
+		previous = uid
+	}
+	return sha256.Sum256(b), nil
+}
+
+func (r *Registry) AcknowledgeDrain(fl FolderLease, validity uint32, uids []uint32) error {
+	digest, err := DigestUIDs(uids)
+	if err != nil {
+		return err
+	}
+	return r.db.Update(func(tx *bolt.Tx) error {
+		st, err := slot(tx, fl)
+		if err != nil {
+			return err
+		}
+		count := len(uids)
+		if st.Stage != Draining || st.Validity != validity || validity == 0 || count > len(st.Items) {
+			return ErrConflict
+		}
+		if st.Drained && (st.DrainCount != uint32(count) || st.DrainDigest != digest) {
+			return ErrConflict
+		}
+		present := make(map[uint32]bool, count)
+		for _, uid := range uids {
+			present[uid] = true
+		}
+		for id, p := range st.Items {
+			if p.State == Reserved {
+				return ErrState
+			}
+			if p.State == Confirmed && !present[p.UID] {
+				return ErrConflict
+			}
+			p.Receipted = true
+			st.Items[id] = p
+		}
+		st.Drained, st.DrainCount, st.DrainDigest = true, uint32(count), digest
+		return putSlot(tx, st)
+	})
 }

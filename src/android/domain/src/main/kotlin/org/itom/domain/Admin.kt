@@ -19,7 +19,7 @@ object AdminCodec {
         Codec.preflight(raw, 1 shl 20)
         json.decodeFromString<AdminView>(raw).let { view ->
             val uid = view.status?.current_uid.orEmpty()
-            view.copy(authorized = view.authorized && view.status?.admin == true && uid.length == 8 && uid[0] != '0' && uid.all { it in '0'..'9' })
+            view.copy(authorized = view.authorized && view.status?.admin == true && uid.matches(Regex("[A-Za-z0-9]{4}")))
         }
     }.getOrDefault(AdminView())
     fun reply(raw: String): AdminReply {

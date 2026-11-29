@@ -3,6 +3,7 @@ package wire
 import (
 	"bytes"
 	"encoding/binary"
+	"itom.local/mailstream/v160"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -109,13 +110,8 @@ func validQuotaFolder(s string) bool {
 }
 func (k QuotaKey) valid() bool {
 	if k.Store == (ID{}) || k.Session == (ID{}) || k.Epoch == 0 || k.Grant == 0 ||
-		len(k.User) != 8 || k.User[0] == '0' || !validQuotaAccount(k.Account) {
+		!v160.UserID(k.User).Valid() || !validQuotaAccount(k.Account) {
 		return false
-	}
-	for _, c := range []byte(k.User) {
-		if c < '0' || c > '9' {
-			return false
-		}
 	}
 	return true
 }
@@ -132,16 +128,16 @@ func encodeQuotaKey(k QuotaKey) ([]byte, error) {
 }
 func decodeQuotaKey(p []byte) (QuotaKey, []byte, error) {
 	var k QuotaKey
-	if len(p) < 58 || p[56] == 0 || p[56] > 64 || len(p) < 57+int(p[56]) {
+	if len(p) < 54 || p[52] == 0 || p[52] > 64 || len(p) < 53+int(p[52]) {
 		return k, nil, ErrFormat
 	}
-	n := 57 + int(p[56])
+	n := 53 + int(p[52])
 	copy(k.Store[:], p[:16])
 	k.Epoch = binary.BigEndian.Uint64(p[16:])
 	k.Grant = binary.BigEndian.Uint64(p[24:])
 	copy(k.Session[:], p[32:48])
-	k.User = string(p[48:56])
-	k.Account = string(p[57:n])
+	k.User = string(p[48:52])
+	k.Account = string(p[53:n])
 	if !k.valid() {
 		return QuotaKey{}, nil, ErrFormat
 	}

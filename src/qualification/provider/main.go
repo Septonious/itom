@@ -33,6 +33,7 @@ import (
 	imap "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapserver"
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
+	"itom.local/mailstream/v160"
 )
 
 type counts struct {
@@ -132,7 +133,7 @@ func (s *session) accountWork(metadata bool) func() {
 func (s *session) List(w *imapserver.ListWriter, ref string, patterns []string, o *imap.ListOptions) error {
 	s.count("LIST")
 	for _, pattern := range patterns {
-		if strings.HasPrefix(pattern, "itom-") && strings.Contains(pattern, "-c-") {
+		if (strings.HasPrefix(pattern, "itom-") && strings.Contains(pattern, "-c-")) || (len(pattern) == 11 && strings.HasSuffix(pattern, "-CU-*-0")) {
 			s.count("CONTROL_BOOTSTRAP_LIST")
 		}
 	}
@@ -209,6 +210,9 @@ func compactControl(folder string) bool {
 	return strings.HasPrefix(folder, "itom-") && len(folder) == 31 && folder[27:30] == "-c-" && (folder[30] == 'u' || folder[30] == 'd')
 }
 func isControlFolder(folder string) bool {
+	if f, e := v160.ParseFolder(folder); e == nil {
+		return f.Type == v160.ControlUp || f.Type == v160.ControlDown
+	}
 	return compactControl(folder) || strings.Contains(folder, "-control-")
 }
 func fixturePrefix(folder string) string {

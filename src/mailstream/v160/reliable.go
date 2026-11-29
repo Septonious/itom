@@ -93,7 +93,21 @@ func (c *ReliableChannel) floorLocked() uint64 {
 func (c *ReliableChannel) Send(frames []Frame) ([]byte, uint64, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	if len(frames) == 0 || len(frames) >= MaxFrames || len(c.pending) >= ReliableRecords {
+	if len(frames) == 0 || len(frames) >= MaxFrames {
+		return nil, 0, ErrCapacity
+	}
+	limit, byteLimit := ReliableRecords, ReliableBytes
+	control := true
+	for _, f := range frames {
+		if f.Kind == Data || f.Kind == Datagram {
+			control = false
+		}
+	}
+	if control {
+		limit += 128
+		byteLimit += 512 << 10
+	}
+	if len(c.pending) >= limit {
 		return nil, 0, ErrCapacity
 	}
 	for _, f := range frames {
@@ -112,7 +126,7 @@ func (c *ReliableChannel) Send(frames []Frame) ([]byte, uint64, error) {
 	if e != nil {
 		return nil, 0, e
 	}
-	if len(plain)+RecordOverhead > ReliableBytes-c.pendingBytes {
+	if len(plain)+RecordOverhead > byteLimit-c.pendingBytes {
 		return nil, 0, ErrCapacity
 	}
 	w, seq, e := c.cipher.sealPlain(plain, false)
@@ -147,6 +161,27 @@ func (c *ReliableChannel) Repair(seq uint64) ([]byte, bool) {
 	w, ok := c.pending[seq]
 	return bytes.Clone(w), ok
 }
+
+// HasPending is a metadata check; unlike Repair it does not copy ciphertext.
+func (c *ReliableChannel) HasPending(seq uint64) bool {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	_, ok := c.pending[seq]
+	return ok
+}
+
+// Abandon is reserved for records made obsolete by an application terminal
+// transition. It is not a receipt and must never refund physical storage.
+func (c *ReliableChannel) Abandon(seq uint64) error {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if w, ok := c.pending[seq]; ok {
+		delete(c.pending, seq)
+		c.pendingBytes -= len(w)
+	}
+	return c.cipher.AdvanceSendFloor(c.floorLocked())
+}
+
 func (c *ReliableChannel) Pending() (int, int) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()

@@ -24,7 +24,7 @@ func (t Transport) Validate() error {
 	if t.EndpointConnections != 0 && (t.EndpointConnections < 2 || t.EndpointConnections > 4096) {
 		return ErrConfig
 	}
-	if t.LoginParallelism < 0 || t.LoginParallelism > 32 || t.Participants < 0 || t.Participants > 2 {
+	if t.LoginParallelism < 0 || t.LoginParallelism > 32 || t.Participants < 0 || t.Participants > MaxUsers {
 		return ErrConfig
 	}
 	if t.AccountSessions > 0 && t.Participants > 0 && t.AccountSessions < 2*t.Participants {

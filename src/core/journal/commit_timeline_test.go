@@ -12,13 +12,13 @@ import (
 
 func TestCommitTimelineRemainsObservableDuringBlockedUpdateAndRetainsFailure(t *testing.T) {
 	limit := pool.Amount{Bytes: 10000, Messages: 10}
-	cfg := Config{Accounts: []Account{{ID: "account1", Provider: "fixture", Limit: limit, Users: []User{{ID: "12345678", Limit: limit, Folders: []string{"fast", "bulk"}}}}}, MaxGrants: 20, MaxAttempts: 20}
+	cfg := Config{Accounts: []Account{{ID: "account1", Provider: "fixture", Limit: limit, Users: []User{{ID: "a7K9", Limit: limit, Folders: []string{"fast", "bulk"}}}}}, MaxGrants: 20, MaxAttempts: 20}
 	s, err := Open(filepath.Join(t.TempDir(), "issuer.db"), cfg, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if err = s.EnableAfterInventory("account1", "12345678", s.Run()); err != nil {
+	if err = s.EnableAfterInventory("account1", "a7K9", s.Run()); err != nil {
 		t.Fatal(err)
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -29,7 +29,7 @@ func TestCommitTimelineRemainsObservableDuringBlockedUpdateAndRetainsFailure(t *
 	}
 	done := make(chan result, 1)
 	go func() {
-		g, err := s.Issue(Scope{Account: "account1", User: "12345678", Session: wire.ID{1}}, limit)
+		g, err := s.Issue(Scope{Account: "account1", User: "a7K9", Session: wire.ID{1}}, limit)
 		done <- result{g, err}
 	}()
 	<-entered
@@ -71,7 +71,7 @@ func TestCommitTimelineRemainsObservableDuringBlockedUpdateAndRetainsFailure(t *
 	if err = s.CloseGrant(r.g.Ref); err != nil {
 		t.Fatal(err)
 	}
-	scope := Scope{Account: "account1", User: "12345678", Session: wire.ID{1}}
+	scope := Scope{Account: "account1", User: "a7K9", Session: wire.ID{1}}
 	for range 20 {
 		g, err := s.Issue(scope, limit)
 		if err != nil {

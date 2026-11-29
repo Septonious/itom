@@ -21,7 +21,7 @@ func TestMobileFragmentSizeFollowsMeasuredRate(t *testing.T) {
 	for _, tc := range []struct {
 		rate float64
 		want int
-	}{{0, 16 << 10}, {100000, 16 << 10}, {500000, 37500}, {1000000, maxPayload - 13}} {
+	}{{0, 16 << 10}, {100000, 16 << 10}, {500000, 37500}, {1000000, maxPayload - maxFrameOverhead}} {
 		if got := mobilePayloadLimit(tc.rate); got != tc.want {
 			t.Fatalf("%+v: %d", tc, got)
 		}

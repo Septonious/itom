@@ -18,7 +18,7 @@ func TestLocalBodyCorrelationSurvivesRestartWithoutReleasingPhysicalDebt(t *test
 	path := filepath.Join(t.TempDir(), "issuer.db")
 	s := open(t, path)
 	enable(t, s)
-	scope := journal.Scope{Account: "account1", User: "12345678", Session: wire.ID{1}}
+	scope := journal.Scope{Account: "account1", User: "a7K9", Session: wire.ID{1}}
 	g, err := s.Issue(scope, pool.Amount{Bytes: 10000, Messages: 10})
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +43,7 @@ func TestLocalBodyCorrelationSurvivesRestartWithoutReleasingPhysicalDebt(t *test
 	if err != nil || ref != a.Ref {
 		t.Fatal("original index not recovered", ref, err)
 	}
-	for _, change := range []func(*wire.QuotaKey){func(k *wire.QuotaKey) { k.Store[0]++ }, func(k *wire.QuotaKey) { k.Epoch++ }, func(k *wire.QuotaKey) { k.Account = "other" }, func(k *wire.QuotaKey) { k.User = "87654321" }, func(k *wire.QuotaKey) { k.Session[0]++ }} {
+	for _, change := range []func(*wire.QuotaKey){func(k *wire.QuotaKey) { k.Store[0]++ }, func(k *wire.QuotaKey) { k.Epoch++ }, func(k *wire.QuotaKey) { k.Account = "other" }, func(k *wire.QuotaKey) { k.User = "b8L0" }, func(k *wire.QuotaKey) { k.Session[0]++ }} {
 		wrong := k
 		change(&wrong)
 		if _, err = s.LocalAttempt(wrong, a.Batch); err == nil {
@@ -84,7 +84,7 @@ func TestLocalBodyCorrelationRejectsAmbiguousBatchesAndRemoteGrants(t *testing.T
 	s := open(t, filepath.Join(t.TempDir(), "issuer.db"))
 	defer s.Close()
 	enable(t, s)
-	scope := journal.Scope{Account: "account1", User: "12345678", Session: wire.ID{1}}
+	scope := journal.Scope{Account: "account1", User: "a7K9", Session: wire.ID{1}}
 	g, err := s.Issue(scope, pool.Amount{Bytes: 5000, Messages: 5})
 	if err != nil {
 		t.Fatal(err)

@@ -14,12 +14,12 @@ func TestInitialInvitationCommitFailureNeverReturnsPermissionAndReopenKeepsDebt(
 	for _, after := range []bool{false, true} {
 		t.Run(map[bool]string{false: "before_commit", true: "lost_commit_ack"}[after], func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "control.db")
-			cfg := Config{Accounts: []Account{{ID: "account1", Provider: "fixture", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Users: []User{{ID: "12345678", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Folders: []string{"fast", "bulk"}}}}}, MaxGrants: 20, MaxAttempts: 20}
+			cfg := Config{Accounts: []Account{{ID: "account1", Provider: "fixture", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Users: []User{{ID: "a7K9", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Folders: []string{"fast", "bulk"}}}}}, MaxGrants: 20, MaxAttempts: 20}
 			s, err := Open(path, cfg, time.Second)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = s.EnableAfterInventory("account1", "12345678", s.Run()); err != nil {
+			if err = s.EnableAfterInventory("account1", "a7K9", s.Run()); err != nil {
 				t.Fatal(err)
 			}
 			fault := func() error { return errors.New("injected lost persistence acknowledgement") }
@@ -28,7 +28,7 @@ func TestInitialInvitationCommitFailureNeverReturnsPermissionAndReopenKeepsDebt(
 			} else {
 				s.beforeCommit = fault
 			}
-			scope := Scope{Account: "account1", User: "12345678", Session: wire.ID{61}}
+			scope := Scope{Account: "account1", User: "a7K9", Session: wire.ID{61}}
 			allowance := pool.Amount{Bytes: 3000, Messages: 3}
 			if grant, err := s.IssueInitialRemote(scope, allowance); err == nil || grant.Ref.ID != 0 {
 				t.Fatal("uncertain issue returned a publishable offer", grant, err)

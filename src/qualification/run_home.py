@@ -68,7 +68,7 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
     if encrypted and (data.get("encrypted_exit") is not True or data.get("exit_rtt_ms", 0) <= 0):
         problems.append("missing encrypted-exit fixture evidence")
     ramp = {}
-    for phase in data.get("Phases", []):
+    for phase in data.get("Phases") or []:
         direction = phase.get("name")
         rates = phase.get(direction, {}).get("half_second_mbps", [])
         if direction in ("download", "upload") and len(rates) >= seconds * 2:
