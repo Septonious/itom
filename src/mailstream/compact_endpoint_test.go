@@ -3,6 +3,7 @@ package mailstream
 import (
 	"bytes"
 	"context"
+	"github.com/emersion/go-imap/v2/imapserver"
 	"io"
 	"itom.local/mailstream/v160"
 	"net"
@@ -21,10 +22,14 @@ func TestRC5CompactDiscoveredEndpointSameUserDevices(t *testing.T) {
 		t.Run(name, func(t *testing.T) { testRC5CompactEndpointDevices(t, pooled) })
 	}
 }
-func testRC5CompactEndpointDevices(t *testing.T, pooled bool) {
+func testRC5CompactEndpointDevices(t *testing.T, pooled bool, wraps ...func(imapserver.Session) imapserver.Session) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	accounts, _ := applicationMailServerAccounts(t, true, false, nil, nil, 3)
+	var wrap func(imapserver.Session) imapserver.Session
+	if len(wraps) > 0 {
+		wrap = wraps[0]
+	}
+	accounts, _ := applicationMailServerAccounts(t, true, false, wrap, nil, 3)
 	r := compactRegistry(t, filepath.Join(t.TempDir(), "server.db"))
 	var discovery *CompactDiscovery
 	if pooled {

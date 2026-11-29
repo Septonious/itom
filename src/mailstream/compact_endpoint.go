@@ -124,6 +124,7 @@ func attachCompactEndpoint(startup, life context.Context, candidate *compactCand
 	}
 	roles := []*compactMailbox{candidate.owner}
 	var borrowed []string
+	var rolesMu sync.Mutex
 	defer func() {
 		if err != nil {
 			for _, m := range roles {
@@ -148,7 +149,9 @@ func attachCompactEndpoint(startup, life context.Context, candidate *compactCand
 			}
 			if borrow {
 				borrowedRole = true
+				rolesMu.Lock()
 				borrowed = append(borrowed, id)
+				rolesMu.Unlock()
 				result[readerIndex] = m
 			}
 		}
@@ -166,17 +169,54 @@ func attachCompactEndpoint(startup, life context.Context, candidate *compactCand
 		if borrowedRole && result[readerIndex] != nil {
 			discovery.adopt(id, result[readerIndex])
 		}
+		rolesMu.Lock()
 		for _, m := range result {
 			if m != nil {
 				roles = append(roles, m)
 			}
 		}
+		rolesMu.Unlock()
 		return result, errors.Join(errs...)
 	}
-	b, err := open(candidate.owner.id, 3, 0)
-	if err != nil {
-		return nil, err
+	// Dial independent account groups concurrently, with a bounded login burst.
+	ids := []string{candidate.owner.id}
+	for _, id := range strings.Split(string(candidate.grant), ",") {
+		if id != candidate.owner.id {
+			ids = append(ids, id)
+		}
 	}
+	type openedRoles struct {
+		roles []*compactMailbox
+		err   error
+	}
+	opened := make([]openedRoles, len(ids))
+	sem := make(chan struct{}, 4)
+	var group sync.WaitGroup
+	for i, id := range ids {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-startup.Done():
+				opened[i].err = startup.Err()
+				return
+			}
+			defer func() { <-sem }()
+			count, reader := 4, 1
+			if i == 0 {
+				count, reader = 3, 0
+			}
+			opened[i].roles, opened[i].err = open(id, count, reader)
+		}()
+	}
+	group.Wait()
+	for _, entry := range opened {
+		if entry.err != nil {
+			return nil, entry.err
+		}
+	}
+	b := opened[0].roles
 	b[0].mu.Lock()
 	b[0].watchPeer = !candidate.owner.client
 	b[0].mu.Unlock()
@@ -185,15 +225,9 @@ func attachCompactEndpoint(startup, life context.Context, candidate *compactCand
 		return nil, err
 	}
 	// Preserve grant order for deterministic routing and diagnosis.
-	for _, id := range strings.Split(string(candidate.grant), ",") {
-		if id == candidate.owner.id {
-			continue
-		}
-		r, e := open(id, 4, 1)
-		if e != nil {
-			return nil, e
-		}
-		if e = io.addAccount(r[0], r[1], r[2], r[3], false); e != nil {
+	for _, entry := range opened[1:] {
+		r := entry.roles
+		if e := io.addAccount(r[0], r[1], r[2], r[3], false); e != nil {
 			return nil, e
 		}
 	}

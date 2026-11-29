@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -415,6 +416,16 @@ func (m *compactMailbox) peerListAbsent(name string) (bool, error) {
 	return !found, nil
 }
 
+// A named missing peer slot is a read-side wait hint only, never deletion proof.
+func namedPeerMissing(err error, name string) bool {
+	var status *imap.Error
+	if !errors.As(err, &status) || status.Type != imap.StatusResponseTypeNo || status.Code != "" {
+		return false
+	}
+	prefix := "Mailbox doesn't exist: " + name
+	return status.Text == prefix || strings.HasPrefix(status.Text, prefix+" (")
+}
+
 func genericMailboxNO(err error) bool {
 	var status *imap.Error
 	return errors.As(err, &status) && status.Type == imap.StatusResponseTypeNo && status.Code == ""
@@ -500,6 +511,9 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 			m.selectedName, m.selectedValidity = "", 0
 			if m.watchPeer && expectedValidity != 0 && definitelyAbsent(err) && m.verifyAbsent(name) == nil {
 				return nil, errCompactPeerRetired
+			}
+			if expectedValidity == 0 && namedPeerMissing(err, name) {
+				return nil, errCompactNotYetPublished
 			}
 			if expectedValidity == 0 && genericMailboxNO(err) {
 				missing, e := m.peerListAbsent(name)
@@ -610,7 +624,7 @@ func (m *compactMailbox) compactSlotExists(ctx context.Context, f v160.Folder) (
 	defer stop()
 	name, _ := f.Name()
 	st, err := m.status(name)
-	if definitelyAbsent(err) {
+	if definitelyAbsent(err) || namedPeerMissing(err, name) {
 		return false, nil
 	}
 	if genericMailboxNO(err) {
