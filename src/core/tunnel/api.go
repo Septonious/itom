@@ -30,7 +30,7 @@ import (
 	"itom.local/mailstream/v160"
 )
 
-const TransportRevision = "itom-1-6-0-rc6-field-diag"
+const TransportRevision = "itom-1-6-0-rc7-field-diag"
 
 var ErrInsufficientAccounts = errors.New("MAILSTREAM_MINIMUM_THREE_ACCOUNTS")
 
@@ -246,7 +246,7 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 	if e != nil {
 		return nil, e
 	}
-	if e := mailstream.RecoverCompactRegistry(startup, registry, accounts, true); e != nil {
+	if e := recoverStartupDebt(startup, registry, accounts, true, trace); e != nil {
 		return nil, e
 	}
 	stage = "NOISE"

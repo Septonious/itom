@@ -415,7 +415,12 @@ func ServeCompactEndpoint(ctx context.Context, r *v160.Registry, user v160.UserI
 							}
 						}()
 						defer owner.close()
-						c, e := acceptCompactBootstrap(startup, owner, f, psk)
+						var c *compactCandidate
+						e = compactWait(startup, func() error {
+							var acceptErr error
+							c, acceptErr = acceptCompactBootstrap(startup, owner, f, psk)
+							return acceptErr
+						})
 						if e != nil {
 							return
 						}

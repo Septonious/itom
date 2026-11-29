@@ -33,13 +33,19 @@ func ServeManaged(ctx context.Context, c servercfg.Config, dir string, log func(
 
 // ServeManagedWithExit routes ordinary tunneled TCP via the optional authenticated
 // exit. Admin and readiness endpoints stay local; IMAP never uses this dialer.
-func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream *relay.Dialer) error {
+func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream *relay.Dialer) (resultErr error) {
 	trace, err := newTrace(dir)
 	if err != nil {
 		return err
 	}
 	trace.disabled = c.DiagnosticsMode == "off"
 	trace.event("server_start")
+	stage := "CONFIG"
+	defer func() {
+		if resultErr != nil && !errors.Is(resultErr, context.Canceled) {
+			_ = trace.record(map[string]any{"Event": "server_start_failure", "Revision": TransportRevision, "Stage": stage, "Code": failureCode(resultErr), "SampledAtMS": time.Now().UnixMilli()})
+		}
+	}()
 	if err = c.Validate(); err != nil {
 		return err
 	}
@@ -54,6 +60,7 @@ func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, l
 			traffic[u.ID] = &trafficCounters{}
 		}
 	}
+	stage = "TRAFFIC_STATE"
 	stopTraffic, err := monitorTraffic(ctx, dir, c.Users, traffic)
 	if err != nil {
 		return err
@@ -61,11 +68,13 @@ func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, l
 	defer stopTraffic()
 	done := make(chan error, len(c.Users))
 	limits := c.TransportForUsers()
+	stage = "REGISTRY"
 	registry, err := v160.OpenRegistry(filepath.Join(dir, "compact-registry.db"))
 	if err != nil {
 		return err
 	}
 	defer registry.Close()
+	stage = "PROFILE"
 	var accounts []mailstream.MailAccount
 	for _, u := range c.Users {
 		if u.Enabled {
@@ -79,17 +88,18 @@ func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, l
 	if err != nil {
 		return err
 	}
-	recovery, stopRecovery := context.WithTimeout(ctx, 45*time.Second)
-	err = mailstream.RecoverCompactRegistry(recovery, registry, accounts, false)
-	stopRecovery()
-	if err != nil {
+	stage = "RECOVERY"
+	if err := recoverStartupDebt(ctx, registry, accounts, false, trace); err != nil {
 		return err
 	}
+	stage = "DISCOVERY"
 	discovery, err := mailstream.OpenCompactDiscovery(ctx, registry, accounts, limits.LoginParallelism)
 	if err != nil {
 		return err
 	}
 	defer discovery.Close()
+	stage = "SERVING"
+	trace.event("server_discovery_ready")
 	admission := newCompactAdmission(accounts, limits)
 	active := 0
 	for _, u := range c.Users {

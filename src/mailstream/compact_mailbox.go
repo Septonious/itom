@@ -341,7 +341,7 @@ func (m *compactMailbox) listCompactBootstrap(ctx context.Context, user v160.Use
 		return nil, err
 	}
 	defer stop()
-	cmd := m.pipe.client.List("", string(user)+"-CU-*-0", nil)
+	cmd := m.pipe.client.List("", string(user)+"-CU-*", nil)
 	var folders []v160.Folder
 	seen := make(map[v160.Folder]bool)
 	for i := 0; ; i++ {

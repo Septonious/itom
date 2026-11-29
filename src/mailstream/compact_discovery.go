@@ -2,7 +2,6 @@ package mailstream
 
 import (
 	"context"
-	"errors"
 	"itom.local/mailstream/v160"
 	"sync"
 	"time"
@@ -37,7 +36,6 @@ func OpenCompactDiscovery(ctx context.Context, r *v160.Registry, accounts []Mail
 		d.accounts[a.ID] = &compactDiscoveryAccount{cfg: a}
 	}
 	sem := make(chan struct{}, max(1, parallelism))
-	errs := make(chan error, len(accounts))
 	var wg sync.WaitGroup
 	for _, a := range d.accounts {
 		wg.Add(1)
@@ -46,26 +44,21 @@ func OpenCompactDiscovery(ctx context.Context, r *v160.Registry, accounts []Mail
 			select {
 			case sem <- struct{}{}:
 			case <-ctx.Done():
-				errs <- ctx.Err()
 				return
 			}
 			defer func() { <-sem }()
-			m, e := openCompactMailbox(ctx, a.cfg, r, false)
+			attempt, stop := context.WithTimeout(ctx, 2*time.Second)
+			defer stop()
+			m, e := openCompactMailboxAttempt(attempt, ctx, a.cfg, r, false)
 			if e == nil {
 				a.reader = m
 			}
-			errs <- e
 		}()
 	}
 	wg.Wait()
-	close(errs)
-	var result error
-	for e := range errs {
-		result = errors.Join(result, e)
-	}
-	if result != nil {
+	if err := ctx.Err(); err != nil {
 		d.Close()
-		return nil, result
+		return nil, err
 	}
 	return d, nil
 }
