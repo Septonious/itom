@@ -1,15 +1,30 @@
-# ITOM
+# ITOM — transport research
 
-Development of 1.5.1 is on `main`. The transport checkpoint uses the 1.1.6 RC1 field-tested source as its reference. Test inputs, thresholds and reproduction commands are in the [1.5.1 qualification guide](src/qualification/README.md).
+ITOM is an experimental tunnelling protocol built on IMAP. The research objective is reliable network access with predictable latency, sustained throughput, bounded resource use and recovery from transient network or service failures.
 
-**ITOM 1.1.5 is stable and complete.** All main transport goals have been met and surpassed, with field acceptance confirmed on 8 November 2026.
+The intended deployment model for future work is authorized, operator-controlled IMAP infrastructure. Historical experiments also used external IMAP services; their results and provenance are preserved and must not be represented as measurements of a self-hosted deployment.
 
-[Stable release and downloads](https://github.com/Septonious/itom/releases/tag/v1.1.5) · [Release notes](releases/1.1.5/RELEASE_NOTES.md) · [Completion record](releases/1.1.5/RELEASE_STATUS.json) · [Exact released source](https://github.com/Septonious/itom/tree/v1.1.5/archives/1.1.5/source)
+## Status
 
-The user reports **290/340 Mbps peak download/upload at approximately 200 ms loaded RTT**, with no observed line disconnections and continued usability for Speedtest, Telegram and YouTube over time.
+This is a source-review workspace, not a release or a new transport design. No previous release is accepted as the implementation baseline for the planned 1.7.0 RC1. The code here is the unchanged historical 1.5.1 RC7 source, retained for analysis. Recent field tests did not qualify it for the current performance requirements.
 
-Stable 1.1.5 uses the exact field-tested APK and binaries from 1.1.5 testing. The five qualification jobs passed, including normal/race safety, video recovery under a provider fault, repeated native transfers, and Android build/tests/lint. Mailbox cleanup remains server-only with bounded storage; the qualified controller and four-folder layout are retained.
+## Layout
 
-Users already running those 1.1.5 testing packages have the completed transport. No reinstall is needed for this promotion.
+| Path | Contents |
+|---|---|
+| `src/mailstream/` | Historical transport implementation and its tests |
+| `src/core/` | Core networking, server and relay components |
+| `src/native/` | Native client integration |
+| `src/android/` | Android application and domain layer |
+| `src/qualification/` | Historical test fixtures, gate logic and reproduction guides |
+| `docs/` | Historical protocol and deployment research |
+| [HISTORY.md](HISTORY.md) | Immutable source provenance and archive locations |
+| [REVIEW.md](REVIEW.md) | Review scope, evidence requirements and open questions |
 
-Historical archives and tags remain available, including [1.0.0](https://github.com/Septonious/itom/releases/tag/v1.0.0), [the transport rework plan](docs/1.1.0/TRANSPORT_REWORK_PLAN.md), and [protocol research](docs/1.1.0/RELATED_PROTOCOL_RESEARCH.md).
+Old build outputs, release packages and publishing automation are intentionally outside this working tree; their original commit, branches and releases remain available. This is a layout-only change, not deletion of history or a change in the project's historical purpose.
+
+## Review and tests
+
+Read [the historical qualification guide](src/qualification/README.md) before running tests. Its thresholds and fixtures describe 1.5.1, not a qualification of 1.7.0. Test on infrastructure and accounts for which you have authorization. Do not infer field performance from a synthetic success alone.
+
+No architecture redesign, protocol change, build or deployment is authorized by this review branch.
