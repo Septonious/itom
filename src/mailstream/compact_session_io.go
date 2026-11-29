@@ -21,6 +21,7 @@ import (
 type compactSessionIO struct {
 	tuning        compactTuning
 	traceEvents   compactTraceRing
+	probeEvents   compactTraceRing
 	candidate     *compactCandidate
 	channel       *v160.ReliableChannel
 	lanes         []compactIOLane // per account: CONTROL, DATA
@@ -52,12 +53,21 @@ func compactPreviousTuning() compactTuning {
 	return compactTuning{readPage: 8, bulkBody: 256 << 10, bulkPaths: 6, controlBatch: 8, rotateBytes: 16 << 20, bulkRecords: 16, overlapIO: true}
 }
 
-func compactDefaultTuning() compactTuning {
+func compactRC10Tuning() compactTuning {
 	t := compactPreviousTuning()
 	t.asyncRead, t.asyncWrite, t.warmSlots, t.asyncControl = true, true, false, true
 	t.bulkPaths, t.bulkRecords, t.bulkCoalesce, t.reserveInteractive = 8, 128, 8*time.Millisecond, false
 	t.initialFlight = 2 << 20
 	t.asyncRotation = true
+	return t
+}
+
+// RC11 field experiment: piggyback/coalescing only. Preserve the RC10
+// reference independently so qualification never compares the candidate to itself.
+func compactDefaultTuning() compactTuning {
+	t := compactRC10Tuning()
+	t.feedbackPiggyback = true
+	t.feedbackCoalesce, t.bulkCoalesce = 2*time.Millisecond, 2*time.Millisecond
 	return t
 }
 
@@ -462,6 +472,11 @@ func (s *compactSessionIO) apply(lane int, frames []v160.Frame, apply func([]v16
 	want, err := compactApplicationLane(frames)
 	if err != nil || want != lane%2 || apply == nil {
 		return v160.ErrProtocol
+	}
+	for _, f := range frames {
+		if f.Kind == v160.Ping || f.Kind == v160.Pong {
+			s.traceProbe(lane, f.Offset, 0, compactProbeKind(f.Kind), "authenticated_receive", time.Now(), 0)
+		}
 	}
 	return apply(frames)
 }

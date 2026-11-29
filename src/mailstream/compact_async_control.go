@@ -25,6 +25,7 @@ type compactControlResult struct {
 	reserved []v160.Reservation
 	err      error
 	complete func(error) error
+	probe    *compactProbePublication
 }
 
 func newCompactAsyncControl(ctx context.Context, io *compactSessionIO, wake chan struct{}) *compactAsyncControl {
@@ -34,7 +35,7 @@ func newCompactAsyncControl(ctx context.Context, io *compactSessionIO, wake chan
 	}
 	return &compactAsyncControl{ctx: ctx, cancel: cancel, io: io, wake: wake, ready: make(chan compactControlResult, len(io.lanes)/2)}
 }
-func (c *compactAsyncControl) submit(ctx context.Context, lane int, wire []byte, recovery bool, complete func(error) error) error {
+func (c *compactAsyncControl) submit(ctx context.Context, lane int, wire []byte, recovery bool, complete func(error) error, probes ...*compactProbePublication) error {
 	if lane < 0 || lane >= len(c.io.lanes) || lane%2 != 0 {
 		return v160.ErrProtocol
 	}
@@ -55,9 +56,16 @@ func (c *compactAsyncControl) submit(ctx context.Context, lane int, wire []byte,
 	go func() {
 		defer c.wg.Done()
 		start := time.Now()
-		res, e := writer.publish(c.ctx, lease, [][]byte{body}, recovery)
+		var timing compactAppendTiming
+		res, e := writer.publish(c.ctx, lease, [][]byte{body}, recovery, &timing)
+		var probe *compactProbePublication
+		if len(probes) == 1 && probes[0] != nil {
+			p := *probes[0]
+			p.started, p.timing = start, timing
+			probe = &p
+		}
 		l.trace.publish.observe(time.Since(start), len(body), 1, e != nil)
-		c.ready <- compactControlResult{lane: lane, reserved: res, err: e, complete: complete}
+		c.ready <- compactControlResult{lane: lane, reserved: res, err: e, complete: complete, probe: probe}
 		select {
 		case c.wake <- struct{}{}:
 		default:
@@ -71,6 +79,9 @@ func (c *compactAsyncControl) collect() (bool, error) {
 		select {
 		case r := <-c.ready:
 			delete(c.io.writerBusy, r.lane)
+			if p := r.probe; p != nil {
+				c.io.traceAppendTiming(r.lane, p.token, p.record, p.kind, p.started, p.timing)
+			}
 			if r.err != nil && (len(r.reserved) != 0 || !errors.Is(r.err, v160.ErrCapacity)) {
 				return progress, c.io.fail(r.err)
 			}

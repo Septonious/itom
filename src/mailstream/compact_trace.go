@@ -83,20 +83,23 @@ type CompactLaneTrace struct {
 	Busy          bool                        `json:"busy"`
 }
 type CompactTraceSnapshot struct {
-	Schema      int                 `json:"schema"`
-	Session     string              `json:"session"`
-	Side        string              `json:"side"`
-	SampledAtUS int64               `json:"sampled_at_us"`
-	Bounds      [11]uint64          `json:"hist_upper_us"`
-	Queue       [3]int              `json:"queue_depth"`
-	Rejected    [3]uint64           `json:"queue_rejected"`
-	Pending     int                 `json:"pending"`
-	Publishing  int                 `json:"publishing"`
-	Receipts    int                 `json:"receipts"`
-	SlotAcks    int                 `json:"slot_acks"`
-	Lanes       []CompactLaneTrace  `json:"lanes"`
-	Events      []CompactTraceEvent `json:"events"`
-	EventCount  uint64              `json:"event_count"`
+	Schema          int                 `json:"schema"`
+	ProbeEvents     []CompactTraceEvent `json:"probe_events"`
+	ProbeEventCount uint64              `json:"probe_event_count"`
+	Tuning          map[string]any      `json:"tuning"`
+	Session         string              `json:"session"`
+	Side            string              `json:"side"`
+	SampledAtUS     int64               `json:"sampled_at_us"`
+	Bounds          [11]uint64          `json:"hist_upper_us"`
+	Queue           [3]int              `json:"queue_depth"`
+	Rejected        [3]uint64           `json:"queue_rejected"`
+	Pending         int                 `json:"pending"`
+	Publishing      int                 `json:"publishing"`
+	Receipts        int                 `json:"receipts"`
+	SlotAcks        int                 `json:"slot_acks"`
+	Lanes           []CompactLaneTrace  `json:"lanes"`
+	Events          []CompactTraceEvent `json:"events"`
+	EventCount      uint64              `json:"event_count"`
 }
 
 func (l *compactApplicationLink) traceSnapshot() *CompactTraceSnapshot {
@@ -126,6 +129,9 @@ func (l *compactApplicationLink) traceSnapshot() *CompactTraceSnapshot {
 	}
 	r.Events = s.traceEvents.snapshot()
 	r.EventCount = s.traceEvents.count
+	r.ProbeEvents, r.ProbeEventCount = s.probeEvents.snapshot(), s.probeEvents.count
+	r.Schema = 2
+	r.Tuning = map[string]any{"feedback_piggyback": s.tuning.feedbackPiggyback, "feedback_coalesce_us": s.tuning.feedbackCoalesce.Microseconds(), "bulk_coalesce_us": s.tuning.bulkCoalesce.Microseconds(), "feedback_paths": max(1, s.tuning.feedbackPaths), "batch_ledger": s.tuning.batchLedger, "control_poll_backoff_us": s.tuning.pollControlBackoff.Microseconds(), "data_poll_backoff_us": s.tuning.pollDataBackoff.Microseconds()}
 	return r
 }
 func compactTraceReadFailure(err error) bool {
@@ -143,6 +149,9 @@ type CompactTraceEvent struct {
 	Stage     string `json:"stage"`
 	AtUS      int64  `json:"at_us"`
 	ElapsedUS int64  `json:"elapsed_us,omitempty"`
+	ProbeKind string `json:"probe_kind,omitempty"`
+	Record    uint64 `json:"record,omitempty"`
+	MonoUS    int64  `json:"mono_us,omitempty"`
 }
 type compactTraceRing struct {
 	events [256]CompactTraceEvent

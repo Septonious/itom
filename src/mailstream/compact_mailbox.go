@@ -135,7 +135,7 @@ func (m *compactMailbox) status(name string) (result *imap.StatusData, resultErr
 // publish reserves actual encoded MIME bytes and physical APPEND count in a
 // single transaction. On failure only the provably unstarted tail is released.
 // APPEND success without the exact UID proof remains uncertain, not refunded.
-func (m *compactMailbox) publish(ctx context.Context, fl v160.FolderLease, bodies [][]byte, recovery bool) ([]v160.Reservation, error) {
+func (m *compactMailbox) publish(ctx context.Context, fl v160.FolderLease, bodies [][]byte, recovery bool, timings ...*compactAppendTiming) ([]v160.Reservation, error) {
 	started := time.Now()
 	m.mu.Lock()
 	m.trace.lock.observe(time.Since(started), 0, 0, false)
@@ -185,11 +185,18 @@ func (m *compactMailbox) publish(ctx context.Context, fl v160.FolderLease, bodie
 		}
 		literalStart := time.Now()
 		cmd, err := m.pipe.startAppend(name, encoded[i])
+		if len(timings) == 1 && timings[0] != nil && len(bodies) == 1 {
+			timings[0].literalStart, timings[0].literalEnd = literalStart, time.Now()
+		}
 		m.trace.literal.observe(time.Since(literalStart), len(encoded[i]), 1, err != nil)
 		var result *imap.AppendData
 		if err == nil {
 			tagStart := time.Now()
 			result, err = cmd.Wait()
+			if len(timings) == 1 && timings[0] != nil && len(bodies) == 1 {
+				timings[0].tagEnd = time.Now()
+				timings[0].tagOK = err == nil && result != nil
+			}
 			m.trace.appendTag.observe(time.Since(tagStart), len(encoded[i]), 1, err != nil || result == nil)
 		}
 		stop()

@@ -30,7 +30,7 @@ import (
 	"itom.local/mailstream/v160"
 )
 
-const TransportRevision = "itom-1-6-0-rc10-field-diag"
+const TransportRevision = "itom-1-6-0-rc11-field-diag"
 
 var ErrInsufficientAccounts = errors.New("MAILSTREAM_MINIMUM_THREE_ACCOUNTS")
 
@@ -438,7 +438,11 @@ func (c *Client) Close() error {
 	return nil
 }
 func (c *Client) samplePing(ctx context.Context) (time.Duration, error) {
+	started := time.Now()
 	d, err := c.session.Ping(ctx)
+	if c.diagnostics && c.trace != nil {
+		_ = c.trace.record(map[string]any{"Event": "client_probe", "Revision": TransportRevision, "ProbeScope": "ingress_session_echo", "StartedAtUS": started.UnixMicro(), "ElapsedUS": time.Since(started).Microseconds(), "RTTUS": d.Microseconds(), "Failure": failureCode(err)})
+	}
 	if err == nil {
 		c.session.ObserveApplicationRTT(d)
 	}

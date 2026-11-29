@@ -36,10 +36,12 @@ type compactApplicationLink struct {
 }
 
 type compactApplicationWork struct {
-	seq      uint64
-	wire     []byte
-	class    int
-	queuedAt time.Time
+	seq        uint64
+	wire       []byte
+	class      int
+	queuedAt   time.Time
+	probeKind  string
+	probeToken uint64
 }
 
 func newCompactApplicationSession(ctx context.Context, io *compactSessionIO, dial func(context.Context, string, string) (net.Conn, error)) (*Session, *compactApplicationLink, error) {
@@ -64,7 +66,7 @@ func (l *compactApplicationLink) Close() error {
 	return nil
 }
 
-func (l *compactApplicationLink) sendRecord(ctx context.Context, wire []byte, data, priority bool) error {
+func (l *compactApplicationLink) sendRecord(ctx context.Context, wire []byte, data, priority bool, probeKind string, probeToken uint64) error {
 	if len(wire) <= v160.RecordOverhead || len(wire) > v160.MaxRecord {
 		return ErrProtocol
 	}
@@ -91,7 +93,7 @@ func (l *compactApplicationLink) sendRecord(ctx context.Context, wire []byte, da
 		return ctx.Err()
 	case <-l.closed:
 		return ErrClosed
-	case l.work[class] <- compactApplicationWork{seq: seq, wire: wire, class: class, queuedAt: time.Now()}:
+	case l.work[class] <- compactApplicationWork{seq: seq, wire: wire, class: class, queuedAt: time.Now(), probeKind: probeKind, probeToken: probeToken}:
 		l.queued[seq] = true
 		select {
 		case l.wake <- struct{}{}:
@@ -133,6 +135,7 @@ type compactPublishJob struct {
 	body     []byte
 	recovery bool
 	started  time.Time
+	timing   compactAppendTiming
 	res      []v160.Reservation
 	err      error
 }
@@ -199,13 +202,19 @@ func (l *compactApplicationLink) executePublication(ctx context.Context, j *comp
 			path.trace.queue.observe(j.started.Sub(w.queuedAt), len(w.wire), 1, false)
 		}
 	}
-	j.res, j.err = path.writer.publish(ctx, path.out, [][]byte{j.body}, j.recovery)
+	j.res, j.err = path.writer.publish(ctx, path.out, [][]byte{j.body}, j.recovery, &j.timing)
 	path.trace.publish.observe(time.Since(j.started), len(j.body), len(j.active), j.err != nil)
 }
 
 func (l *compactApplicationLink) completePublication(j *compactPublishJob) error {
 	if j == nil {
 		return nil
+	}
+	for _, w := range j.active {
+		if w.probeKind != "" {
+			l.io.traceProbe(j.lane, w.probeToken, w.seq, w.probeKind, "queued", w.queuedAt, 0)
+			l.io.traceAppendTiming(j.lane, w.probeToken, w.seq, w.probeKind, j.started, j.timing)
+		}
 	}
 	if j.err != nil {
 		for _, seq := range j.feedback {

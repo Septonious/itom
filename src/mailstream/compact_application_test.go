@@ -276,6 +276,11 @@ func runCompactCarrierWithSkew(t *testing.T, tune compactTuning, payloadSize int
 	rtt, err := client.Ping(ctx)
 	compactMust(t, err)
 	t.Logf("%s HTTPS bytes=%d elapsed=%s mailbox ping=%s aggregate_mbps=%.3f", mode, byteCount, elapsed, rtt, float64(byteCount*8)/elapsed.Seconds()/1e6)
+	if len(extra) > 0 && extra[0].verifyTrace {
+		_, err = client.PingAccount(ctx, accounts[0].ID)
+		compactMust(t, err)
+		verifyRC11ProbeTrace(t, cl, sl)
+	}
 	client.Close()
 	server.Close()
 	if tune.rotateBytes > 0 && (tune.rotateBytes == 512<<10 || mode == "duplex" && payloadSize > accountCount*tune.rotateBytes) {

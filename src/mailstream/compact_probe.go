@@ -73,6 +73,7 @@ func (l *compactApplicationLink) pingAccount(ctx, life context.Context, account 
 	}
 }
 func (p *compactProbes) receive(io *compactSessionIO, lane int, f v160.Frame) error {
+	io.traceProbe(lane, f.Offset, 0, compactProbeKind(f.Kind), "authenticated_receive", time.Now(), 0)
 	if f.Kind == v160.AccountPing {
 		io.traceEvent(lane, f.Offset, "probe_ping_received", time.Now(), 0)
 		if len(p.replies) >= 32 {
@@ -117,7 +118,7 @@ func (p *compactProbes) publish(ctx context.Context, io *compactSessionIO, lane 
 				}
 			}
 			return io.channel.Abandon(seq)
-		})
+		}, &compactProbePublication{token: token, record: seq, kind: compactProbeKind(kind)})
 	} else {
 		err = io.publish(ctx, lane, w, false)
 	}
@@ -130,6 +131,7 @@ func (p *compactProbes) publish(ctx context.Context, io *compactSessionIO, lane 
 		stage = "probe_pong_submitted"
 	}
 	io.traceEvent(lane, token, stage, time.Now(), 0)
+	io.traceProbe(lane, token, seq, compactProbeKind(kind), "submitted", time.Now(), 0)
 	p.publications[seq] = expiry
 	return nil
 }

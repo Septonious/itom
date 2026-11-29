@@ -478,7 +478,13 @@ func (s *Session) dispatchLoop() {
 				SendHousekeeping(context.Context, []byte) error
 			})
 			if compact, ok := s.link.(*compactApplicationLink); ok {
-				err = compact.sendRecord(s.ctx, wire, selected.kind == frameData, priority)
+				kind := ""
+				if selected.kind == framePing {
+					kind = "session_ping"
+				} else if selected.kind == framePong {
+					kind = "session_pong"
+				}
+				err = compact.sendRecord(s.ctx, wire, selected.kind == frameData, priority, kind, selected.offset)
 			} else if early {
 				if repair, ok := s.link.(interface {
 					SendRepair(context.Context, []byte) error

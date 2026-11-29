@@ -11,8 +11,9 @@ import (
 )
 
 type rc11CarrierConfig struct {
-	wrap func(imapserver.Session) imapserver.Session
-	idle bool
+	wrap        func(imapserver.Session) imapserver.Session
+	idle        bool
+	verifyTrace bool
 }
 
 func rc11LogSamples(t *testing.T, name string, samples []time.Duration) {
@@ -76,7 +77,7 @@ func TestRC11CarrierExperiment(t *testing.T) {
 			continue
 		}
 		t.Run(name, func(t *testing.T) {
-			tune := compactDefaultTuning()
+			tune := compactRC10Tuning()
 			switch name {
 			case "backoff":
 				tune.pollDataBackoff = 16 * time.Millisecond
@@ -121,4 +122,59 @@ func TestRC11CarrierExperiment(t *testing.T) {
 			runCompactCarrierWithSkew(t, tune, size, delay, 0, true, accounts, mode, config)
 		})
 	}
+}
+
+func TestRC11FieldProbeTrace(t *testing.T) {
+	for _, early := range []bool{true, false} {
+		name := "late"
+		if early {
+			name = "early"
+		}
+		t.Run(name, func(t *testing.T) {
+			config := rc11CarrierConfig{verifyTrace: true, wrap: func(s imapserver.Session) imapserver.Session { return rc11DelaySession{s, early} }}
+			runCompactCarrierWithSkew(t, compactDefaultTuning(), 1<<20, 0, 0, false, 3, "duplex", config)
+		})
+	}
+}
+
+func verifyRC11ProbeTrace(t *testing.T, client, server *compactApplicationLink) {
+	t.Helper()
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		valid := true
+		for i, link := range []*compactApplicationLink{client, server} {
+			snap := link.lastTrace.Load()
+			if snap == nil || snap.Schema != 2 || snap.Tuning["feedback_piggyback"] != true {
+				valid = false
+				break
+			}
+			out, in := "ping", "pong"
+			if i == 1 {
+				out, in = in, out
+			}
+			for _, prefix := range []string{"account_", "session_"} {
+				found := false
+				for _, event := range snap.ProbeEvents {
+					if event.ProbeKind != prefix+out || event.Stage != "tag_ok" || event.Record == 0 {
+						continue
+					}
+					var literalEnd, received bool
+					for _, e := range snap.ProbeEvents {
+						if e.ID != event.ID {
+							continue
+						}
+						literalEnd = literalEnd || e.ProbeKind == event.ProbeKind && e.Record == event.Record && e.Stage == "literal_end" && e.MonoUS <= event.MonoUS
+						received = received || e.ProbeKind == prefix+in && e.Stage == "authenticated_receive"
+					}
+					found = found || literalEnd && received
+				}
+				valid = valid && found
+			}
+		}
+		if valid {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("missing paired session/account probe timing events")
 }
