@@ -1,0 +1,96 @@
+name: Raw infrastructure probe Android and Linux
+on:
+  push:
+    branches: [research/raw-infrastructure-v1]
+    paths:
+      - 'raw-infra/**'
+      - '.github/workflows/raw-infrastructure-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: raw-infra
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Resolve pinned dependencies
+        working-directory: raw-infra
+        run: go mod tidy
+      - name: Verified TLS IMAP, integrity, budget, paired echo and cancellation
+        working-directory: raw-infra
+        run: |
+          go vet ./...
+          go test -race -count=3 -timeout=4m ./...
+  build:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: raw-infra
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Android SDK and NDK
+        run: |
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --channel=3 'platforms;android-29' 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Build Linux peer and Android shared engine
+        working-directory: raw-infra
+        run: |
+          go mod tidy
+          mkdir -p ../dist android/app/libs
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o ../dist/itom-raw-infra-linux-amd64.bin ./cmd/rawinfra
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o ../dist/itom-raw-infra-linux-arm64.bin ./cmd/rawinfra
+          ../dist/itom-raw-infra-linux-amd64.bin -version
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          mkdir -p "$(go env GOPATH)/pkg/gomobile"
+          go get golang.org/x/mobile/bind@v0.0.0-20260908204917-8b95e45f8d3e
+          gomobile bind -trimpath -target=android/arm64 -androidapi=29 -javapkg=org.itom.raw -o android/app/libs/probe.aar ./mobileprobe
+      - name: Build Android APK
+        working-directory: raw-infra/android
+        run: gradle --no-daemon :app:assembleDebug :app:lintDebug
+      - name: Stage standalone outputs
+        run: |
+          cp raw-infra/android/app/build/outputs/apk/debug/app-debug.apk dist/itom-raw-infra.apk
+          cp raw-infra/README.md dist/README.md
+          printf '%s\n' "$GITHUB_SHA" > dist/SOURCE_COMMIT
+          cd dist
+          sha256sum *.bin *.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raw-infrastructure-probe
+          path: dist/
+          if-no-files-found: error
+      - name: Publish matched standalone test assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="raw-infra-v1.0-${GITHUB_SHA:0:7}"
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Raw Infrastructure Probe 1.0" --notes-file raw-infra/README.md --prerelease
