@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -53,7 +54,7 @@ func compactPreviousTuning() compactTuning {
 
 func compactDefaultTuning() compactTuning {
 	t := compactPreviousTuning()
-	t.asyncRead, t.asyncWrite, t.warmSlots, t.asyncControl = true, true, true, true
+	t.asyncRead, t.asyncWrite, t.warmSlots, t.asyncControl = true, true, false, true
 	t.bulkPaths, t.bulkRecords, t.bulkCoalesce, t.reserveInteractive = 8, 128, 8*time.Millisecond, false
 	t.initialFlight = 2 << 20
 	t.asyncRotation = true
@@ -237,7 +238,7 @@ func (s *compactSessionIO) writable(ctx context.Context, lane int, recovery bool
 	if l.out.Generation == 0 {
 		fl, err := l.writer.create(ctx, s.candidate.lease, l.out.Folder.Type, 0)
 		if err != nil {
-			return s.fail(err)
+			return s.fail(fmt.Errorf("compact initial slot account=%s direction=%s: %w", l.writer.id, l.out.Folder.Type, err))
 		}
 		l.out = fl
 	}
@@ -612,7 +613,7 @@ func (s *compactSessionIO) consumeRound(ctx context.Context, apply func([]v160.F
 			if errors.Is(err, v160.ErrCapacity) {
 				continue
 			}
-			return progress, s.fail(err)
+			return progress, s.fail(fmt.Errorf("compact read account=%s direction=%s slot=%d cursor=%d: %w", l.reader.id, l.in.folder.Type, l.in.folder.Slot, len(l.in.uids), err))
 		}
 		if l.in.validity == 0 || len(s.acks) >= len(s.lanes) {
 			continue
@@ -752,7 +753,9 @@ func (s *compactSessionIO) prepareInitialSlots(ctx context.Context) error {
 		if r.fl.Generation != 0 {
 			s.lanes[i].out = r.fl
 		}
-		err = errors.Join(err, r.err)
+		if r.err != nil {
+			err = errors.Join(err, fmt.Errorf("compact eager slot account=%s direction=%s: %w", s.lanes[i].writer.id, s.lanes[i].out.Folder.Type, r.err))
+		}
 	}
 	if err != nil {
 		return s.fail(err)

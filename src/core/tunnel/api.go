@@ -30,7 +30,7 @@ import (
 	"itom.local/mailstream/v160"
 )
 
-const TransportRevision = "itom-1-6-0-rc9-field-diag"
+const TransportRevision = "itom-1-6-0-rc10-field-diag"
 
 var ErrInsufficientAccounts = errors.New("MAILSTREAM_MINIMUM_THREE_ACCOUNTS")
 
@@ -203,6 +203,7 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 		}
 		if failure != "" && link != nil {
 			record["Events"] = link.Events()
+			record["Metrics"] = link.TraceSnapshot()
 		}
 		_ = trace.record(record)
 		if o.Progress != nil {
@@ -249,18 +250,17 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 	if e := recoverStartupDebt(startup, registry, accounts, true, trace); e != nil {
 		return nil, e
 	}
-	stage = "NOISE"
-	report("", nil)
 	for retry := 0; ; retry++ {
 		boot := 0
 		if accountpolicy.ControllerEnabled(len(accounts)) {
 			boot = retry % len(accounts)
 		}
 		ordered := append(append([]mailstream.MailAccount(nil), accounts[boot:]...), accounts[:boot]...)
-		link, err = mailstream.ConnectCompactEndpoint(startup, life, registry, v160.UserID(p.User.ID), key, ordered)
+		link, err = mailstream.ConnectCompactEndpoint(startup, life, registry, v160.UserID(p.User.ID), key, ordered, func(next string) { stage = next; report("", nil) })
 		if err == nil {
 			break
 		}
+		report(failureCode(err), nil)
 		retries := 2
 		if len(fenced) > 0 {
 			retries = 5
@@ -268,13 +268,17 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 		if accountpolicy.ControllerEnabled(len(accounts)) {
 			retries = len(accounts) - 1
 		}
-		if !errors.Is(err, mailstream.ErrBusy) || retry >= retries {
+		if !errors.Is(err, mailstream.ErrBusy) {
+			if !errors.Is(err, mailstream.ErrClosed) || retry >= 1 {
+				return nil, err
+			}
+		} else if retry >= retries {
 			return nil, err
 		}
 		select {
 		case <-startup.Done():
 			return nil, startup.Err()
-		case <-time.After(500 * time.Millisecond):
+		case <-time.After(75 * time.Millisecond):
 		}
 	}
 	session := link.Session
@@ -296,12 +300,19 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 			session.Close()
 			return nil, ErrInsufficientAccounts
 		case <-session.Done():
+			cause := session.Err()
 			session.Close()
+			if cause != nil {
+				return nil, cause
+			}
 			return nil, ErrInsufficientAccounts
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
 	if err = verifyDataPath(startup, session); err != nil {
+		if cause := session.Err(); cause != nil {
+			err = errors.Join(err, cause)
+		}
 		session.Close()
 		return nil, err
 	}

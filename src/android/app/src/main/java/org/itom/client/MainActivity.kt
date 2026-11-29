@@ -82,6 +82,7 @@ fun errorText(code: String) = when (code) {
     "MAILSTREAM_MINIMUM_THREE_ACCOUNTS" -> "ITOM requires at least three usable mail accounts. Check account availability and update the server profile."
     "MAILSTREAM_SERVER_BUSY" -> "The server has no free connection capacity. Disconnect another device and try again."
     "MAILSTREAM_STARTUP_STORAGE" -> "Saved transport state could not be opened. Keep the app data and export diagnostics."
+    "MAILSTREAM_STARTUP_ROSTER" -> "Could not initialize the granted mail lines. Export app and server diagnostics."
     "MAILSTREAM_STARTUP_NOISE", "V2_STARTUP_NOISE", "V2_STARTUP_ROSTER" -> "The secure session could not be established. Check the server profile and export diagnostics."
     "MAILSTREAM_STARTUP_PATH", "V2_STARTUP_PATH" -> "The mail lines connected, but a data round trip failed. Export app and server diagnostics."
     "V2_STARTUP_RUNTIME", "V2_STARTUP_PERMISSION" -> "The session could not obtain ready mail lines. Export app and server diagnostics."

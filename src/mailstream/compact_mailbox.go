@@ -384,6 +384,9 @@ func (m *compactMailbox) waitBootstrapReply(ctx context.Context, f v160.Folder) 
 	defer stop()
 	name, _ := f.Name()
 	missing, err := m.peerListAbsent(name)
+	if namedPeerMissing(err, name) || definitelyAbsent(err) {
+		return errCompactNotYetPublished
+	}
 	if err != nil {
 		return err
 	}
@@ -484,7 +487,7 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 	defer stop()
 	name, _ := f.Name()
 	if m.pipe.invalid.Load() {
-		return nil, v160.ErrConflict
+		return nil, fmt.Errorf("reader invalidated before SELECT: %w", v160.ErrConflict)
 	}
 	var validity, count uint32
 	box := m.pipe.client.Mailbox()
@@ -499,7 +502,7 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 			}
 			box = m.pipe.client.Mailbox()
 			if box == nil || box.Name != name || m.pipe.invalid.Load() {
-				return nil, v160.ErrConflict
+				return nil, fmt.Errorf("reader invalidated after NOOP: %w", v160.ErrConflict)
 			}
 			count = box.NumMessages
 		}
@@ -517,6 +520,9 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 			}
 			if expectedValidity == 0 && genericMailboxNO(err) {
 				missing, e := m.peerListAbsent(name)
+				if namedPeerMissing(e, name) || definitelyAbsent(e) {
+					return nil, errCompactNotYetPublished
+				}
 				if e != nil {
 					return nil, e
 				}
@@ -533,7 +539,7 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 		m.selectedName, m.selectedValidity = name, validity
 	}
 	if validity == 0 || (expectedValidity != 0 && validity != expectedValidity) || count > uint32(f.Type.Capacity()) || m.pipe.invalid.Load() {
-		return nil, v160.ErrConflict
+		return nil, fmt.Errorf("SELECT inventory validity=%d expected=%d count=%d invalidated=%t: %w", validity, expectedValidity, count, m.pipe.invalid.Load(), v160.ErrConflict)
 	}
 	if count < sequence {
 		if m.watchPeer && expectedValidity != 0 && time.Now().After(m.nextPresenceCheck) {
@@ -629,6 +635,9 @@ func (m *compactMailbox) compactSlotExists(ctx context.Context, f v160.Folder) (
 	}
 	if genericMailboxNO(err) {
 		missing, e := m.peerListAbsent(name)
+		if namedPeerMissing(e, name) || definitelyAbsent(e) {
+			return false, nil
+		}
 		if e != nil {
 			return false, e
 		}

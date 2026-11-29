@@ -24,6 +24,7 @@ type CompactEndpointOptions struct {
 	IdleTimeout         time.Duration
 	Discovery           *CompactDiscovery
 	ReserveCandidate    func(v160.Key, string) (func(), error)
+	StartupFailure      func(v160.Key, string, error)
 }
 
 // CompactConnection owns the role sockets and session. The supplied registry
@@ -109,6 +110,34 @@ func compactWait(ctx context.Context, op func() error) error {
 // Open exactly four distinct provider role sockets for every authenticated
 // grant member. The bootstrap writer is already open. The connection lifetime
 // is independent of the handshake deadline.
+// Retry only disposable socket establishment, never CREATE or APPEND.
+func openCompactStartupRole(startup, life context.Context, cfg MailAccount, r *v160.Registry, client bool) (*compactMailbox, error) {
+	var err error
+	for i := 0; i < 4; i++ {
+		attempt, cancel := context.WithTimeout(startup, 2*time.Second)
+		var m *compactMailbox
+		m, err = openCompactMailboxAttempt(attempt, life, cfg, r, client)
+		cancel()
+		if err == nil {
+			return m, nil
+		}
+		if startup.Err() != nil {
+			return nil, startup.Err()
+		}
+		if !errors.Is(err, ErrClosed) {
+			return nil, err
+		}
+		if i < 3 {
+			select {
+			case <-startup.Done():
+				return nil, startup.Err()
+			case <-time.After(time.Duration(1<<i) * 50 * time.Millisecond):
+			}
+		}
+	}
+	return nil, fmt.Errorf("compact startup socket account=%s: %w", cfg.ID, err)
+}
+
 func attachCompactEndpoint(startup, life context.Context, candidate *compactCandidate, byID map[string]MailAccount, dial func(context.Context, string, string) (net.Conn, error), discovery *CompactDiscovery) (_ *CompactConnection, err error) {
 	grant, err := parseCompactGrant(candidate.grant)
 	if err != nil {
@@ -139,8 +168,6 @@ func attachCompactEndpoint(startup, life context.Context, candidate *compactCand
 	}()
 	open := func(id string, count int, readerIndex int) ([]*compactMailbox, error) {
 		result := make([]*compactMailbox, count)
-		var wg sync.WaitGroup
-		errs := make([]error, count)
 		var borrowedRole bool
 		if discovery != nil {
 			m, borrow, e := discovery.claim(startup, id)
@@ -155,17 +182,19 @@ func attachCompactEndpoint(startup, life context.Context, candidate *compactCand
 				result[readerIndex] = m
 			}
 		}
+		// At most one new login per account on this endpoint. Different
+		// accounts still initialize concurrently. This avoids four competing
+		// TLS/LOGINs against the same provider mailbox and retry storms.
+		var openErr error
 		for i := range result {
 			if result[i] != nil {
 				continue
 			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				result[i], errs[i] = openCompactMailboxAttempt(startup, life, byID[id], candidate.owner.registry, candidate.owner.client)
-			}()
+			result[i], openErr = openCompactStartupRole(startup, life, byID[id], candidate.owner.registry, candidate.owner.client)
+			if openErr != nil {
+				break
+			}
 		}
-		wg.Wait()
 		if borrowedRole && result[readerIndex] != nil {
 			discovery.adopt(id, result[readerIndex])
 		}
@@ -176,7 +205,7 @@ func attachCompactEndpoint(startup, life context.Context, candidate *compactCand
 			}
 		}
 		rolesMu.Unlock()
-		return result, errors.Join(errs...)
+		return result, openErr
 	}
 	// Dial independent account groups concurrently, with a bounded login burst.
 	ids := []string{candidate.owner.id}
@@ -213,7 +242,7 @@ func attachCompactEndpoint(startup, life context.Context, candidate *compactCand
 	group.Wait()
 	for _, entry := range opened {
 		if entry.err != nil {
-			return nil, entry.err
+			return nil, fmt.Errorf("compact attach role group: %w", entry.err)
 		}
 	}
 	b := opened[0].roles
@@ -253,7 +282,13 @@ func attachCompactEndpoint(startup, life context.Context, candidate *compactCand
 // ConnectCompactEndpoint is the real mailbox-driven client bootstrap. It does
 // not receive a peer's folder/lease from a test harness. The first provisioned
 // account is the deterministic bootstrap; any retry must use a fresh session.
-func ConnectCompactEndpoint(startup, life context.Context, r *v160.Registry, user v160.UserID, psk []byte, accounts []MailAccount) (_ *CompactConnection, err error) {
+func ConnectCompactEndpoint(startup, life context.Context, r *v160.Registry, user v160.UserID, psk []byte, accounts []MailAccount, progress ...func(string)) (_ *CompactConnection, err error) {
+	report := func(stage string) {
+		if len(progress) > 0 && progress[0] != nil {
+			progress[0](stage)
+		}
+	}
+	report("IMAP")
 	byID, err := compactAccountMap(accounts)
 	if err != nil || r == nil || !user.Valid() || len(psk) != 32 {
 		return nil, errors.Join(v160.ErrProtocol, err)
@@ -261,7 +296,7 @@ func ConnectCompactEndpoint(startup, life context.Context, r *v160.Registry, use
 	if err = r.RegisterUser(user); err != nil && !errors.Is(err, v160.ErrConflict) {
 		return nil, err
 	}
-	owner, err := openCompactMailboxAttempt(startup, life, accounts[0], r, true)
+	owner, err := openCompactStartupRole(startup, life, accounts[0], r, true)
 	if err != nil {
 		return nil, err
 	}
@@ -280,6 +315,7 @@ func ConnectCompactEndpoint(startup, life context.Context, r *v160.Registry, use
 			}
 		}
 	}()
+	report("NOISE")
 	c, err = beginCompactClient(startup, owner, user, psk)
 	if err != nil {
 		return nil, err
@@ -306,6 +342,7 @@ func ConnectCompactEndpoint(startup, life context.Context, r *v160.Registry, use
 	}); err != nil {
 		return nil, err
 	}
+	report("ROSTER")
 	return attachCompactEndpoint(startup, life, c, byID, nil, nil)
 }
 
@@ -435,8 +472,14 @@ func ServeCompactEndpoint(ctx context.Context, r *v160.Registry, user v160.UserI
 						}()
 						startup, stop := context.WithTimeout(life, 15*time.Second)
 						defer stop()
-						owner, e := openCompactMailboxAttempt(startup, life, cfg, r, false)
+						failure := func(stage string, err error) {
+							if o.StartupFailure != nil {
+								o.StartupFailure(f.Key, stage, err)
+							}
+						}
+						owner, e := openCompactStartupRole(startup, life, cfg, r, false)
 						if e != nil {
+							failure("IMAP", e)
 							return
 						}
 						// The admission lease is held until all role sockets are closed.
@@ -456,6 +499,7 @@ func ServeCompactEndpoint(ctx context.Context, r *v160.Registry, user v160.UserI
 							return acceptErr
 						})
 						if e != nil {
+							failure("NOISE_ACCEPT", e)
 							return
 						}
 						attached := false
@@ -488,6 +532,7 @@ func ServeCompactEndpoint(ctx context.Context, r *v160.Registry, user v160.UserI
 								return raw, nil, nil
 							})
 						}); e != nil {
+							failure("NOISE_GRANT", e)
 							_ = c.fail(e)
 							if errors.Is(e, ErrBusy) {
 								wait, stop := context.WithTimeout(life, 2*time.Second)
@@ -514,6 +559,7 @@ func ServeCompactEndpoint(ctx context.Context, r *v160.Registry, user v160.UserI
 						}
 						conn, e := attachCompactEndpoint(startup, life, c, byID, dial, o.Discovery)
 						if e != nil {
+							failure("ROSTER", e)
 							_ = c.fail(e)
 							return
 						}

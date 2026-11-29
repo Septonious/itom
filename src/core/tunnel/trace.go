@@ -9,6 +9,7 @@ import (
 	"time"
 
 	mailstream "itom.local/mailstream"
+	"itom.local/mailstream/v160"
 )
 
 type traceWriter struct {
@@ -68,7 +69,13 @@ func failureCode(err error) string {
 		return "SERVER_BUSY"
 	case errors.Is(err, mailstream.ErrStorage):
 		return "STORAGE_IO"
-	case errors.Is(err, mailstream.ErrProtocol):
+	case errors.Is(err, v160.ErrConflict):
+		return "IDENTITY_CONFLICT"
+	case errors.Is(err, v160.ErrState):
+		return "LIFECYCLE_CONFLICT"
+	case errors.Is(err, v160.ErrCapacity):
+		return "CAPACITY"
+	case errors.Is(err, mailstream.ErrProtocol), errors.Is(err, v160.ErrProtocol):
 		return "PROTOCOL"
 	case errors.Is(err, mailstream.ErrClosed):
 		return "CARRIER_CLOSED"

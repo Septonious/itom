@@ -186,6 +186,9 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 					conn := v.(*mailstream.CompactConnection)
 					select {
 					case <-conn.Session.Done():
+						if !conn.FinalTraceReady() {
+							return true
+						}
 						if metrics := conn.TraceSnapshot(); metrics != nil {
 							_ = trace.record(map[string]any{"Event": "compact_metrics_final", "Revision": TransportRevision, "User": p.User.ID, "Metrics": metrics, "Session": conn.Session.Snapshot(), "SampledAtMS": time.Now().UnixMilli()})
 						}
@@ -217,7 +220,9 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 		}
 	}()
 	defer func() { stop(); <-joined }()
-	return mailstream.ServeCompactEndpoint(ctx, registry, v160.UserID(p.User.ID), key, accounts, dial, mailstream.CompactEndpointOptions{Admit: admission.acquire, ReserveCandidate: admission.reserve, Discovery: discovery, IdleTimeout: 30 * time.Second, ConnectedConnection: func(conn *mailstream.CompactConnection) {
+	return mailstream.ServeCompactEndpoint(ctx, registry, v160.UserID(p.User.ID), key, accounts, dial, mailstream.CompactEndpointOptions{Admit: admission.acquire, ReserveCandidate: admission.reserve, Discovery: discovery, IdleTimeout: 30 * time.Second, StartupFailure: func(k v160.Key, stage string, err error) {
+		_ = trace.record(map[string]any{"Event": "session_start_failure", "Revision": TransportRevision, "User": p.User.ID, "Stage": stage, "Code": failureCode(err), "SampledAtMS": time.Now().UnixMilli()})
+	}, ConnectedConnection: func(conn *mailstream.CompactConnection) {
 		current.Store(conn.Key(), conn)
 		_ = trace.record(map[string]any{"Event": "session_ready", "Revision": TransportRevision, "User": p.User.ID, "Mail": conn.Snapshot(), "SampledAtMS": time.Now().UnixMilli()})
 		if log != nil {

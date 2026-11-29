@@ -122,3 +122,16 @@ func (c *CompactConnection) TraceSnapshot() *CompactTraceSnapshot {
 	}
 	return nil
 }
+
+// FinalTraceReady prevents exporting a pre-failure sample as final.
+func (c *CompactConnection) FinalTraceReady() bool {
+	if l, ok := c.Session.link.(*compactApplicationLink); ok {
+		select {
+		case <-l.finishedRun:
+			return true
+		default:
+			return false
+		}
+	}
+	return true
+}

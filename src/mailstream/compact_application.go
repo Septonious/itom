@@ -25,6 +25,7 @@ type compactApplicationLink struct {
 	work          [3]chan compactApplicationWork // control, small interactive DATA, bulk DATA
 	wake          chan struct{}
 	closed        chan struct{}
+	finishedRun   chan struct{}
 	once          sync.Once
 	probes        *compactProbes
 	snapshot      atomic.Pointer[MailSnapshot]
@@ -45,7 +46,7 @@ func newCompactApplicationSession(ctx context.Context, io *compactSessionIO, dia
 	if io == nil || io.closed || io.candidate.phase != compactActive {
 		return nil, nil, v160.ErrState
 	}
-	link := &compactApplicationLink{probes: newCompactProbes(), io: io, queued: make(map[uint64]bool), wake: make(chan struct{}, 1), closed: make(chan struct{})}
+	link := &compactApplicationLink{probes: newCompactProbes(), io: io, queued: make(map[uint64]bool), wake: make(chan struct{}, 1), closed: make(chan struct{}), finishedRun: make(chan struct{})}
 	link.work[0], link.work[1], link.work[2] = make(chan compactApplicationWork, 128), make(chan compactApplicationWork, 64), make(chan compactApplicationWork, 256)
 	// The internal diagnostic identifier is not published on the wire.
 	var id SessionID
@@ -191,7 +192,7 @@ func (l *compactApplicationLink) completePublication(j *compactPublishJob) error
 			if errors.Is(j.err, v160.ErrCapacity) {
 				return l.io.fail(fmt.Errorf("compact ambiguous publication: %v: %w", j.err, v160.ErrConflict))
 			}
-			return l.io.fail(j.err)
+			return l.io.fail(fmt.Errorf("compact publish account=%s direction=%s: %w", l.io.lanes[j.lane].writer.id, l.io.lanes[j.lane].out.Folder.Type, j.err))
 		}
 		return j.err
 	}
@@ -343,6 +344,11 @@ func (l *compactApplicationLink) nextBatch(class int, lookahead **compactApplica
 }
 
 func (l *compactApplicationLink) run(s *Session) {
+	defer func() {
+		l.snapshotAt, l.traceAt = time.Time{}, time.Time{}
+		l.updateSnapshot()
+		close(l.finishedRun)
+	}()
 	ctx := s.ctx
 	l.updateSnapshot()
 	l.io.onPathControl = func(lane int, f v160.Frame) error {
