@@ -1,0 +1,89 @@
+name: ITOM 1.6.0 RC6 startup correction APK
+on:
+  push:
+    branches: [field/itom-v160-rc6]
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  GOMAXPROCS: '2'
+  GOFLAGS: '-p=1'
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v1.5.0-rc20
+          path: rc20-reference
+          sparse-checkout: testing/rc20/downloads
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify exact field source
+        run: test "$(git rev-parse HEAD:src)" = "1dc92eeb3826e97278ca0dd8998a52123afda05d"
+      - name: Verify and bundle actual RC20 routing data
+        run: python3 src/qualification/rc20_routing_data.py rc20-reference/testing/rc20/downloads/itom-1.5.0-rc20.apk rc20-reference/testing/rc20/downloads/SHA256SUMS src/android/app/src/main/assets/routing-data
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Compact transport correctness and diagnostic checks
+        working-directory: src/mailstream
+        run: |
+          go test -race . -run 'TestRC5Compact(BootstrapWaitsForPeerFolder|DiscoveredEndpointSameUserDevices|LiveCarrier|RotationAtHardCaps|SessionIOInterleavedRotation|SessionIOTwoDeviceIsolation|SessionIOMultipathGrantAndReceipts|BatchPartialAcceptance|UnknownAppendAndUnstartedTail|RejectsForeignCreateAndReplacedUIDValidity|RestartCleanupAllTouchedAccounts|BootstrapSameUserDevices|OwnedProviderCapsAndSessionCleanup|ReceiptBeforeAppendResult|ControlWriterIsolation|AsyncRotationOwner|SustainedTunedCarrier|TraceConcurrentHistogram|TraceBoundedRing)$' -count=1
+          go test -race ./v160
+          go vet ./...
+      - name: Check matching server and transport revision
+        working-directory: src/core
+        run: |
+          go test ./manager ./tunnel -run 'TestCompact(TraceExport|Admission)' -count=1
+          go build ./cmd/itom
+          ./itom version | grep -F 'itom-1-6-0-rc6-field-diag'
+          rm ./itom
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Ensure pinned Android SDK and NDK
+        run: |
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          "$manager" --sdk_root="$sdk" --channel=3 'platforms;android-29' 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Compile matching ARM64 native AAR
+        working-directory: src/native
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          mkdir -p "$(go env GOPATH)/pkg/gomobile" ../android/app/libs
+          gomobile bind -trimpath -target=android/arm64 -androidapi=29 -javapkg=org.itom.nativecore -o ../android/app/libs/itom.aar .
+      - name: Build testing APK
+        working-directory: src/android
+        run: gradle --no-daemon :domain:test :app:testDebugUnitTest :app:assembleDebug
+      - name: Stage single APK
+        run: |
+          mkdir -p dist
+          cp src/android/app/build/outputs/apk/debug/app-debug.apk dist/itom-1.6.0-rc6-field-diag-testing.apk
+          sha256sum dist/itom-1.6.0-rc6-field-diag-testing.apk
+      - name: Publish standalone APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="v1.6.0-rc6-field-diag"
+          apk="dist/itom-1.6.0-rc6-field-diag-testing.apk"
+          gh release create "$tag" "$apk" --target "$GITHUB_SHA" --prerelease --title "ITOM 1.6.0 RC6 field diagnostics" --notes "Startup mailbox-presence compatibility correction. Android APK only; matching Linux server built locally. Performance qualification is pending."

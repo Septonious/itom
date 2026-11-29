@@ -108,6 +108,9 @@ func (c *compactCandidate) sendReady(ctx context.Context) error {
 	if !c.owner.client || c.phase != compactHelloSent {
 		return v160.ErrState
 	}
+	if err := c.owner.waitBootstrapReply(ctx, c.peer); err != nil {
+		return err
+	}
 	msg, err := c.owner.readCompactMessage(ctx, c.peer, 1, 0, 128)
 	if err != nil {
 		return err // discovery can retry a not-yet-visible reply

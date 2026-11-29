@@ -366,6 +366,46 @@ func (m *compactMailbox) listCompactBootstrap(ctx context.Context, user v160.Use
 	return folders, nil
 }
 
+// The peer creates its bootstrap reply asynchronously. Some providers return
+// a generic NO or stall on SELECT of an absent mailbox. A successful empty
+// exact LIST is only a read-side wait signal, never proof for deletion or
+// ownership. Keep the strict absence audit unchanged.
+func (m *compactMailbox) waitBootstrapReply(ctx context.Context, f v160.Folder) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.client || !f.Valid() || f.Type != v160.ControlDown || f.Slot != 0 {
+		return v160.ErrProtocol
+	}
+	stop, err := m.limit(ctx)
+	if err != nil {
+		return err
+	}
+	defer stop()
+	name, _ := f.Name()
+	cmd := m.pipe.client.List("", name, nil)
+	found := false
+	for n := 0; ; n++ {
+		entry := cmd.Next()
+		if entry == nil {
+			break
+		}
+		if n >= v160.MaxAccountFolders {
+			m.pipe.close()
+			return v160.ErrCapacity
+		}
+		if entry.Mailbox == name {
+			found = true
+		}
+	}
+	if err := cmd.Close(); err != nil {
+		return err
+	}
+	if !found {
+		return errCompactNotYetPublished
+	}
+	return nil
+}
+
 // readCompactAt reads one bounded peer publication with no CREATE or other
 // mutation. The returned bytes are not authenticated; the caller must verify
 // the handshake/record in the session context. For subsequent reads the
