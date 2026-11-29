@@ -382,6 +382,19 @@ func (m *compactMailbox) waitBootstrapReply(ctx context.Context, f v160.Folder) 
 	}
 	defer stop()
 	name, _ := f.Name()
+	missing, err := m.peerListAbsent(name)
+	if err != nil {
+		return err
+	}
+	if missing {
+		return errCompactNotYetPublished
+	}
+	return nil
+}
+
+// peerListAbsent is a read-side observation, never deletion or refund proof.
+// Call only with the mailbox lock and command deadline already held.
+func (m *compactMailbox) peerListAbsent(name string) (bool, error) {
 	cmd := m.pipe.client.List("", name, nil)
 	found := false
 	for n := 0; ; n++ {
@@ -391,19 +404,20 @@ func (m *compactMailbox) waitBootstrapReply(ctx context.Context, f v160.Folder) 
 		}
 		if n >= v160.MaxAccountFolders {
 			m.pipe.close()
-			return v160.ErrCapacity
+			return false, v160.ErrCapacity
 		}
-		if entry.Mailbox == name {
-			found = true
-		}
+		// An unexpected result is not reliable absence evidence.
+		found = true
 	}
 	if err := cmd.Close(); err != nil {
-		return err
+		return false, err
 	}
-	if !found {
-		return errCompactNotYetPublished
-	}
-	return nil
+	return !found, nil
+}
+
+func genericMailboxNO(err error) bool {
+	var status *imap.Error
+	return errors.As(err, &status) && status.Type == imap.StatusResponseTypeNo && status.Code == ""
 }
 
 // readCompactAt reads one bounded peer publication with no CREATE or other
@@ -486,6 +500,15 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 			m.selectedName, m.selectedValidity = "", 0
 			if m.watchPeer && expectedValidity != 0 && definitelyAbsent(err) && m.verifyAbsent(name) == nil {
 				return nil, errCompactPeerRetired
+			}
+			if expectedValidity == 0 && genericMailboxNO(err) {
+				missing, e := m.peerListAbsent(name)
+				if e != nil {
+					return nil, e
+				}
+				if missing {
+					return nil, errCompactNotYetPublished
+				}
 			}
 			return nil, err
 		}
@@ -589,6 +612,15 @@ func (m *compactMailbox) compactSlotExists(ctx context.Context, f v160.Folder) (
 	st, err := m.status(name)
 	if definitelyAbsent(err) {
 		return false, nil
+	}
+	if genericMailboxNO(err) {
+		missing, e := m.peerListAbsent(name)
+		if e != nil {
+			return false, e
+		}
+		if missing {
+			return false, nil
+		}
 	}
 	if err != nil {
 		return false, err
