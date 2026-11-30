@@ -1,82 +1,214 @@
 package org.itom.rawinfra;
+
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Typeface;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.content.Intent;
 import android.text.InputType;
-import android.view.ViewGroup;
+import android.view.Gravity;
+import android.view.View;
 import android.widget.*;
-import android.graphics.Typeface;
-import org.json.*;
+
 import org.itom.raw.mobileprobe.Mobileprobe;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 
 public class MainActivity extends Activity {
-    EditText host, accounts, sizes, workers, samples, messages, budget, connections, poll, deadline, token;
-    Spinner mode, encoding;
-    TextView status, report;
-    Button run,cancel,save;
-    String result="";
-    boolean running=false;
-    final Handler handler=new Handler(Looper.getMainLooper());
-    EditText field(LinearLayout box,String label,String value,boolean secret){
-        TextView title=new TextView(this);title.setText(label);box.addView(title);
-        EditText v=new EditText(this);v.setText(value);
-        v.setInputType(InputType.TYPE_CLASS_TEXT | (secret?InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
-        if(secret){v.setSingleLine(false);v.setMinLines(2);}else v.setSingleLine(true);
-        box.addView(v,new LinearLayout.LayoutParams(-1,-2));return v;
+    private static final class Capture {
+        volatile boolean done;
+        String json, text;
+        Uri uri;
     }
-    Spinner spinner(LinearLayout box,String label,String[] opts){
-        TextView t=new TextView(this);t.setText(label);box.addView(t);
-        Spinner v=new Spinner(this);v.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,opts));box.addView(v);return v;
+    // A configuration change or opening another app detaches only the UI.
+    private static Capture current;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private EditText host, accounts, token, report;
+    private TextView status;
+    private Button run, cancel, copy, save;
+    private Capture shown, exporting;
+    private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+
+    private EditText input(LinearLayout box, String label, String value, boolean secret) {
+        TextView caption = new TextView(this);
+        caption.setText(label);
+        box.addView(caption);
+        EditText view = new EditText(this);
+        view.setSingleLine(!secret);
+        view.setInputType(InputType.TYPE_CLASS_TEXT | (secret
+                ? InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
+        if (secret) view.setMinLines(2);
+        view.setSaveEnabled(false);
+        view.setText(value);
+        box.addView(view);
+        return view;
     }
-    int number(EditText v){return Integer.parseInt(v.getText().toString().trim());}
-    JSONArray integers(EditText v)throws Exception{JSONArray a=new JSONArray();for(String s:v.getText().toString().split(","))a.put(Integer.parseInt(s.trim()));return a;}
-    String config()throws Exception{
-        JSONObject c=new JSONObject();c.put("Address",host.getText().toString().trim());
-        JSONArray a=new JSONArray();
-        for(String line:accounts.getText().toString().split("\n")){
-            if(line.trim().isEmpty())continue;
-            String[] p=line.split(":",2);if(p.length!=2)throw new Exception("Use username:password, one test account per line");
-            JSONObject x=new JSONObject();x.put("User",p[0]);x.put("Password",p[1]);a.put(x);
+    private Button button(LinearLayout box, String label, View.OnClickListener listener) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setOnClickListener(listener);
+        box.addView(b);
+        return b;
+    }
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        ScrollView page = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(16), dp(16), dp(16), dp(24));
+        box.setOrientation(LinearLayout.VERTICAL);
+        page.addView(box);
+        setContentView(page);
+        TextView title = new TextView(this);
+        title.setText("IMAP infrastructure diagnostics");
+        title.setTextSize(24);
+        box.addView(title);
+        TextView help = new TextView(this);
+        help.setText("Leave accounts empty for public capabilities. A dedicated test mailbox enables temporary-folder measurements and bandwidth tests.");
+        box.addView(help);
+        host = input(box, "IMAP endpoint", "imap.rambler.ru:993", false);
+        accounts = input(box, "Test accounts (one username:password per line)", "", true);
+        token = input(box, "Linux peer token (optional for remote RTT)", "", false);
+        run = button(box, "Run diagnostics", v -> startCapture());
+        cancel = button(box, "Cancel", v -> Mobileprobe.cancel());
+        status = new TextView(this);
+        status.setText("Ready");
+        box.addView(status);
+        copy = button(box, "Copy full report", v -> copyReport());
+        save = button(box, "Export JSON", v -> {
+            exporting = shown;
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/json");
+            i.putExtra(Intent.EXTRA_TITLE, "imap-infrastructure.json");
+            startActivityForResult(i, 1);
+        });
+        report = new EditText(this);
+        report.setGravity(Gravity.TOP | Gravity.START);
+        report.setTypeface(Typeface.MONOSPACE);
+        report.setTextSize(12);
+        report.setHorizontallyScrolling(true);
+        report.setKeyListener(null);
+        report.setTextIsSelectable(true);
+        report.setSaveEnabled(false);
+        box.addView(report, new LinearLayout.LayoutParams(-1, dp(360)));
+        render();
+    }
+    private String config() throws Exception {
+        JSONObject cfg = new JSONObject();
+        cfg.put("Mode", "auto");
+        cfg.put("Address", host.getText().toString().trim());
+        cfg.put("Token", token.getText().toString().trim());
+        JSONArray list = new JSONArray();
+        for (String line : accounts.getText().toString().split("\n")) {
+            if (line.trim().isEmpty()) continue;
+            int cut = line.indexOf(':');
+            if (cut <= 0 || cut == line.length() - 1) throw new IllegalArgumentException("Enter one username:password per line");
+            JSONObject a = new JSONObject();
+            a.put("User", line.substring(0, cut).trim());
+            a.put("Password", line.substring(cut + 1));
+            list.put(a);
         }
-        c.put("Accounts",a);c.put("Sizes",integers(sizes));c.put("Parallel",integers(workers));
-        c.put("Samples",number(samples));c.put("Messages",number(messages));c.put("BudgetMB",number(budget));c.put("MaxConnections",number(connections));c.put("PollMS",number(poll));c.put("TimeoutSec",number(deadline));c.put("Mode",mode.getSelectedItem().toString());c.put("Encoding",encoding.getSelectedItem().toString());c.put("Token",token.getText().toString().trim());
-        return c.toString();
+        cfg.put("Accounts", list);
+        return cfg.toString();
     }
-    @Override public void onCreate(Bundle b){
-        super.onCreate(b);
-        ScrollView scroll=new ScrollView(this);LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);int p=(int)(16*getResources().getDisplayMetrics().density);box.setPadding(p,p,p,p);scroll.addView(box);setContentView(scroll);
-        TextView title=new TextView(this);title.setText("Raw Infrastructure Probe 1.0");title.setTextSize(23);title.setTypeface(null,Typeface.BOLD);box.addView(title);
-        TextView intro=new TextView(this);intro.setText("Independent IMAP infrastructure measurements. Use authorized dedicated test accounts only. No VPN or tunnel is started. Test data consumes network and storage capacity.");box.addView(intro);
-        host=field(box,"TLS IMAP host:port","",false);accounts=field(box,"Test accounts: username:password (one per line)","",true);
-        mode=spinner(box,"Mode",new String[]{"bench","echo"});token=field(box,"Peer token (echo mode only)","",false);
-        sizes=field(box,"Payload sizes, bytes","64,512,1400,4096,16384,49152,262144",false);
-        workers=field(box,"Concurrent workers sweep","1,2,4,8",false);
-        samples=field(box,"Visibility / RTT samples per size","5",false);messages=field(box,"Messages per worker","8",false);
-        budget=field(box,"Maximum planned payload MB","256",false);connections=field(box,"Maximum physical connections","32",false);
-        poll=field(box,"Poll interval ms","20",false);deadline=field(box,"Run deadline seconds","900",false);
-        encoding=spinner(box,"MIME encoding",new String[]{"base64","ascii"});
-        status=new TextView(this);status.setText("Ready");box.addView(status);
-        run=new Button(this);run.setText("Run measurements");box.addView(run);
-        cancel=new Button(this);cancel.setText("Cancel");cancel.setEnabled(false);box.addView(cancel);
-        save=new Button(this);save.setText("Export JSON report");save.setEnabled(false);box.addView(save);
-        report=new TextView(this);report.setTextIsSelectable(true);report.setTypeface(Typeface.MONOSPACE);box.addView(report);
-        run.setOnClickListener(v->{try{
-            final String c=config();new android.app.AlertDialog.Builder(this).setTitle("Start active infrastructure test?").setMessage("Creates isolated temporary test folders and transfers generated data. Confirm you are authorized to test these accounts and selected limits.").setNegativeButton("Cancel",null).setPositiveButton("Run",(d,w)->start(c)).show();
-        }catch(Exception e){status.setText("Invalid configuration: "+e.getMessage());}});
-        cancel.setOnClickListener(v->{Mobileprobe.cancel();status.setText("Cancelling…");cancel.setEnabled(false);});
-        save.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("application/json");i.putExtra(Intent.EXTRA_TITLE,"raw-infra-report.json");startActivityForResult(i,1);});
+    private static String network(Context ctx) {
+        ConnectivityManager cm = ctx.getSystemService(ConnectivityManager.class);
+        NetworkCapabilities n = cm.getNetworkCapabilities(cm.getActiveNetwork());
+        if (n == null) return "unavailable";
+        StringBuilder s = new StringBuilder();
+        if (n.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) s.append("Wi-Fi ");
+        if (n.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) s.append("cellular ");
+        if (n.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) s.append("Ethernet ");
+        if (n.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) s.append("VPN ");
+        s.append(n.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ? "validated" : "unvalidated");
+        return s.toString();
     }
-    void start(String c){
-        running=true;run.setEnabled(false);cancel.setEnabled(true);save.setEnabled(false);report.setText("");getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        handler.post(new Runnable(){public void run(){if(running){status.setText(Mobileprobe.status());handler.postDelayed(this,500);}}});
-        new Thread(()->{
-            String r;try{r=Mobileprobe.run(c);}catch(Throwable t){r="{\"Result\":\"native measurement failed\"}";}
-            final String out=r;runOnUiThread(()->{if(isDestroyed())return;running=false;result=out;status.setText("Finished — export the full JSON");report.setText(out.length()>25000?out.substring(0,25000)+"\n… full report available via Export":out);run.setEnabled(true);cancel.setEnabled(false);save.setEnabled(true);getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);});
-        },"raw-infra-test").start();
+    private void startCapture() {
+        if (current != null && !current.done) return;
+        try {
+            final String cfg = config();
+            final Context app = getApplicationContext();
+            final String initial = network(app);
+            if (!Mobileprobe.start(cfg)) return;
+            final Capture capture = new Capture();
+            current = capture;
+            render();
+            new Thread(() -> {
+                try {
+                    JSONObject json = new JSONObject(Mobileprobe.waitReport());
+                    JSONObject configuration = json.optJSONObject("Configuration");
+                    if (configuration == null) { configuration = new JSONObject(); json.put("Configuration", configuration); }
+                    configuration.put("android_network_start", initial);
+                    configuration.put("android_network_end", network(app));
+                    capture.json = json.toString();
+                    capture.text = Mobileprobe.formatReport(capture.json);
+                    if (capture.text.length() > 180000) {
+                        String name = UUID.randomUUID() + ".txt";
+                        File file = new File(app.getCacheDir(), name);
+                        try (OutputStream out = new FileOutputStream(file)) {
+                            out.write(capture.text.getBytes(StandardCharsets.UTF_8));
+                        }
+                        capture.uri = new Uri.Builder().scheme("content").authority(app.getPackageName() + ".report").appendPath(name).build();
+                    }
+                } catch (Exception ex) {
+                    if (capture.text == null) capture.text = "Report unavailable (" + ex.getClass().getSimpleName() + ")";
+                } finally {
+                    capture.done = true;
+                }
+            }, "imap-result").start();
+        } catch (Exception ex) { status.setText(ex.getMessage()); }
     }
-    @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(req==1&&res==RESULT_OK&&data!=null){try(java.io.OutputStream out=getContentResolver().openOutputStream(data.getData())){out.write(result.getBytes(StandardCharsets.UTF_8));status.setText("Report saved");}catch(Exception e){status.setText("Export failed");}}}
-    @Override protected void onDestroy(){if(running)Mobileprobe.cancel();running=false;super.onDestroy();}
+    private void copyReport() {
+        if (shown == null || !shown.done) return;
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        try {
+            ClipData clip = shown.uri == null ? ClipData.newPlainText("IMAP diagnostics", shown.text)
+                    : ClipData.newUri(getContentResolver(), "IMAP diagnostics", shown.uri);
+            clipboard.setPrimaryClip(clip);
+            status.setText("Full report copied");
+        } catch (RuntimeException ex) { status.setText("Clipboard unavailable. Select text in the report or export JSON."); }
+    }
+    private void render() {
+        Capture c = current;
+        boolean busy = c != null && !c.done, ready = c != null && c.done;
+        run.setEnabled(!busy);
+        cancel.setVisibility(busy ? View.VISIBLE : View.GONE);
+        copy.setVisibility(ready ? View.VISIBLE : View.GONE);
+        save.setVisibility(ready && c.json != null ? View.VISIBLE : View.GONE);
+        host.setEnabled(!busy); accounts.setEnabled(!busy); token.setEnabled(!busy);
+        if (busy) { status.setText(Mobileprobe.status()); if (report.length() != 0) report.setText(""); shown = null; }
+        else if (ready && shown != c) {
+            shown = c; report.setText(c.text); report.setSelection(0);
+            status.setText("Run finished · " + Mobileprobe.status());
+        }
+    }
+    private final Runnable refresh = new Runnable() {
+        public void run() { render(); handler.postDelayed(this, 500); }
+    };
+    @Override protected void onStart() { super.onStart(); handler.post(refresh); }
+    @Override protected void onStop() { handler.removeCallbacks(refresh); super.onStop(); }
+    @Override protected void onActivityResult(int req, int result, Intent data) {
+        super.onActivityResult(req, result, data);
+        if (req != 1 || result != RESULT_OK || data == null || data.getData() == null) return;
+        Capture c = exporting != null ? exporting : current;
+        if (c == null || c.json == null) return;
+        try (OutputStream out = getContentResolver().openOutputStream(data.getData())) {
+            if (out == null) throw new java.io.IOException();
+            out.write(c.json.getBytes(StandardCharsets.UTF_8));
+            status.setText("JSON saved");
+        } catch (Exception ex) { status.setText("Export failed"); }
+    }
 }

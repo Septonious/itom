@@ -82,7 +82,10 @@ jobs:
           cp raw-infra/README.md dist/README.md
           printf '%s\n' "$GITHUB_SHA" > dist/SOURCE_COMMIT
           cd dist
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify itom-raw-infra.apk
           sha256sum *.bin *.apk > SHA256SUMS
+          zip -q itom-raw-infra-1.1.zip *.bin *.apk README.md SOURCE_COMMIT SHA256SUMS
+          unzip -tq itom-raw-infra-1.1.zip
       - uses: actions/upload-artifact@v4
         with:
           name: raw-infrastructure-probe
@@ -92,5 +95,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="raw-infra-v1.0-${GITHUB_SHA:0:7}"
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Raw Infrastructure Probe 1.0" --notes-file raw-infra/README.md --prerelease
+          tag="raw-infra-v1.1-${GITHUB_SHA:0:7}"
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Raw Infrastructure Probe 1.1" --notes-file raw-infra/README.md --prerelease

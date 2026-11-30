@@ -1,35 +1,45 @@
-# Raw Infrastructure Probe 1.0
+# Raw Infrastructure Probe 1.1
 
-Standalone diagnostic; no ITOM session, scheduler, allocation, VPN or data relay. Use authorized dedicated test mailboxes on operator-controlled infrastructure. Test traffic consumes real bandwidth and storage. TLS peer authentication is mandatory. Android ARM64 / Android 10+, Linux AMD64 and ARM64.
+Measure a TLS IMAP service from an Android phone or Linux host. The probe uses standard IMAP sessions and temporary mailboxes containing generated data. It runs independently of the ITOM VPN, account controller, routing rules and wire protocol.
 
-## Measurements
+## Android
 
-- DNS, TCP connection, TLS handshake, IMAP greeting, LOGIN, CAPABILITY (inventory), CREATE, EXAMINE, NOOP, STATUS, empty SEARCH and deletion of unique owned folders.
-- APPEND confirmation versus independent SEARCH-observed visibility and IDLE EXISTS notification, followed by exact body verification. IDLE is skipped and reported if not advertised. Poll intervals and payload sizes are selectable. These are observed notification/search times, not storage commit timestamps.
-- Independent upload-only APPEND, download-only FETCH, and simultaneous APPEND/FETCH phases at selectable concurrency levels. Workers cycle across supplied accounts; one account can be tested at many concurrency levels. Full payload verification. Per-operation elapsed time and measured TLS socket byte counts, group wall-clock rates, successes/failures and nearest-rank percentiles.
-- Separate paired echo mode: run the Linux peer and Android echo on one dedicated shared test mailbox with the same payload sizes, sample count and encoding. The peer only accepts and returns generated test messages, never relays arbitrary traffic. Client time covers APPEND confirmation, remote poll/FETCH/APPEND, and local poll/FETCH. This is an end-to-end echo measurement, not an estimate of earliest achievable publication latency.
-- Explicit payload budget, physical-connection budget and overall deadline. No ITOM-specific 8-account cap. Safety guardrails: up to 256 configured sockets, 32 MB per message and 16 GB planned logical payload; actual wire traffic can be larger than the planned payload. Raise settings deliberately for authorized load tests.
+Install the standalone ARM64 APK on Android 10 or newer. The default endpoint is `imap.rambler.ru:993`. Tap **Run diagnostics** for DNS, TLS, pre-login IMAP capabilities and a reconnect check. To include mailbox measurements, enter dedicated test accounts, one `username:password` per line, before running. Use **Copy full report** for the complete selectable text, including raw observations and failures. **Export JSON** retains machine-readable values. Large clips use a read-granted text file. The run survives leaving or reopening the screen while Android keeps the app process alive. The app keeps passwords in memory for the run.
+
+Remote two-leg RTT needs an independent Linux peer on the first test mailbox. Start the matching peer once and enter its token on the phone. The phone reads its sizes, encoding and sample count from the token-scoped mailbox. All other measurements run without a peer.
 
 ## Linux
 
-    chmod +x itom-raw-infra-linux-amd64.bin
-    ./itom-raw-infra-linux-amd64.bin -example > probe-private.json
-    chmod 600 probe-private.json
+The ZIP contains the Android APK, Linux AMD64 and ARM64 binaries, source commit, and SHA-256 checksums. Use the binary for the machine's architecture.
 
-Edit the host and dedicated test account(s), then:
+    sha256sum -c SHA256SUMS
+    chmod 700 itom-raw-infra-linux-amd64.bin
+    ./itom-raw-infra-linux-amd64.bin -format text
 
-    ./itom-raw-infra-linux-amd64.bin -config probe-private.json > server-report.json
+For authenticated measurements, create a private configuration, then edit its example account. Progress goes to stderr.
 
-To start a paired echo:
+    (umask 077 && ./itom-raw-infra-linux-amd64.bin -example > probe-private.json)
+    ./itom-raw-infra-linux-amd64.bin -config probe-private.json -format text > report.txt
+
+Start a real remote echo with a one-account configuration. Wait for READY and use the token printed to stderr. The matching Android app negotiates the workload automatically.
 
     ./itom-raw-infra-linux-amd64.bin -config probe-private.json -mode peer > peer-report.json
 
-Use a one-account config for peer mode. Copy the token printed to stderr and wait for READY. Install the distinct Android APK, enter the same host/account(s), choose bench or echo, match sizes/sample count/encoding for echo, and export the complete JSON. Android uses system certificate trust; Linux additionally accepts CAPem in its private configuration. Never share the configuration JSON.
+The default CLI output is JSON. The explicit bench and echo modes remain available for fixed workloads. The Linux configuration accepts a private CA PEM for a dedicated test service. The certificate and hostname are always validated.
 
-Run independent benches at both endpoints, separately and concurrently if authorized. For higher throughput use larger sizes, more messages and a deliberate higher budget. The default is a modest infrastructure screen; it is not a sustained 200 Mbps qualification. The program does not force a particular account count, line topology or protocol framing.
+## Automatic measurements
 
-## Limits and evidence
+| Measurement | Evidence recorded |
+|---|---|
+| Connection and service | DNS addresses and lookup duration, TCP connect, selected address, TLS version, cipher, certificate expiry, cold/resumed handshake, IMAP greeting, LOGIN, pre/post-login CAPABILITY, authenticated NOOP and first response after a quiet connection (60 seconds by default). |
+| Socket behavior | Linux/Android TCP_INFO at connection and close, including kernel RTT, RTT variation, retransmission timeout, retransmissions, path MTU, MSS, unacknowledged segments and congestion window. The report includes TLS socket bytes and Android's default network type at start and end. |
+| Mailbox and limits | Isolated CREATE/EXAMINE, STATUS, NAMESPACE, advertised or mailbox-specific APPENDLIMIT, quota usage/limit, UID/UIDVALIDITY, actual APPENDUID versus an independent reader, verified UID FETCH and scoped STORE/UID EXPUNGE when supported. |
+| Publication | Generated sizes from 64 bytes through 256 KiB. Two independent authenticated connections measure APPEND tag, SEARCH discovery or IDLE EXISTS, IDLE completion and byte-verified FETCH. A row preserves their common submit time, last negative SEARCH request, poll count and signed observation-minus-tag delay. The first usable account gets the full size sweep. Every other usable account gets both methods at the first size. |
+| Literal behavior | Actual synchronizing and legal non-synchronizing APPEND below and above the 4096-byte LITERAL- threshold. Continuation wait, total timing and transmitted bytes. Where BINARY is advertised, a binary literal8 containing NUL and all byte values is checked with BINARY.PEEK. Unsupported modes are recorded. |
+| RTT and light load | A same-device echo performs two real mailbox legs. Optional Linux peer mode measures the true phone–mailbox–peer–mailbox–phone round trip. Repeated 100 kbps, 500 kbps, 2 Mbps and 5 Mbps background bursts alternate with zero background traffic. Foreground publication samples continue. Each window records actual verified background bytes, offered rate and elapsed time including drain. |
+| Capacity | Confirmed APPEND, verified FETCH and simultaneous independent APPEND/FETCH. Compare one login against distributed logins, sweeping worker counts and the feasible account count. Prepared synthetic records have per-worker and per-sequence identity. A separate small publication samples latency during larger transfers when two additional sockets fit. All transfer rows report actual worker placement, payload, messages, start time, duration and achieved directional goodput. |
+| Failures | Failed logins, unsupported extensions, unavailable peers, timed-out observations, exhausted budgets and cleanup failures are visible. One failed account or optional stage leaves other independent tests available. All raw samples are included. |
 
-The tool uses the upstream pinned go-imap library. Literal mode is server-negotiated; binary literal8, explicit LITERAL+/- A/B, custom storage-commit instrumentation, long-idle and automatic network-handover suites, and direct IP-layer capacity/loss testing are not yet included. Base64 or printable ASCII test messages are available; wire counters include TLS socket traffic but not TCP/IP overhead or link-layer retransmissions. APPEND goodput measures confirmed publication, not receiver delivery; the subsequent FETCH and audit establish integrity. Group wall time includes generated test data preparation. All timestamps are local durations, not cross-host synchronized one-way delays.
+Publication visibility, notification arrival, tagged confirmation and verified body availability have different timestamps. Negative observation-minus-tag values are valid. A client cannot observe Rambler's internal durable commit, other customers' service load, Internet-wide loss, or exact cross-host one-way delays. TCP_INFO refers to the local TCP leg. Probe commands and the TLS connection consume bandwidth even in a zero-background window. In transfer tests the wall clock for FETCH starts after the independent reader has seen the prepared messages. A short commanded concurrency sweep establishes observed capacity within its limits, not the provider's maximum or guaranteed sustained bandwidth.
 
-The probe creates unpredictable RAWINFRA test folders, never searches existing folders and never deletes folders it has not successfully created. On cancellation or connection failure cleanup may be incomplete; the report identifies owned folders needing manual inspection. No account credentials or raw IMAP commands are written into reports. Capability, mailbox name and measurements may still be private. Android is a foreground diagnostic; leaving the activity cancels the test. No physical phone or live infrastructure qualification is asserted by CI. CI checks the same engine through a real local TLS IMAP fixture, including paired echo, cancellation, payload integrity and explicit test budgets.
+Defaults bound the run to 15 minutes, 32 sockets and 256 decimal MB of planned logical payload. Wire bytes include framing, TLS, queries and retries and can exceed logical payload. The automatic suite adjusts messages per worker to fit the selected budget and lists skipped cases. It uses only confirmed newly created RAWINFRA folders for deletion. If the connection is lost, the report identifies outstanding owned folders. Credentials, mailbox contents and IMAP command transcripts are excluded from reports.
