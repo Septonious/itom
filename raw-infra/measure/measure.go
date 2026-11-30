@@ -13,19 +13,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 )
 
-const Version = "raw-infra-1.1"
+const Version = "raw-infra-1.2"
 
 type Account struct {
 	User     string
@@ -211,6 +213,10 @@ func capNames(caps imap.CapSet) []string {
 	return a
 }
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
+func transientConnection(err error) bool {
+	return errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ETIMEDOUT)
+}
+
 func outcome(err error) string {
 	if err == nil {
 		return "ok"
@@ -233,10 +239,33 @@ func outcome(err error) string {
 	if errors.As(err, &ne) && ne.Timeout() {
 		return "timeout"
 	}
+	switch {
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "connection ended before complete IMAP response (unexpected EOF)"
+	case errors.Is(err, io.EOF):
+		return "end of stream (EOF)"
+	case errors.Is(err, net.ErrClosed):
+		return "network connection closed"
+	case errors.Is(err, io.ErrClosedPipe):
+		return "connection pipe closed"
+	case errors.Is(err, syscall.ECONNRESET):
+		return "TCP connection reset"
+	case errors.Is(err, syscall.EPIPE):
+		return "socket write failed (broken pipe)"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "TCP connection refused"
+	}
+	switch err.Error() {
+	case "no authenticated test mailbox", "missing UID", "missing cleanup confirmation", "missing peer plan", "incompatible peer plan", "short literal write", "IMAP command rejected", "unexpected IMAP greeting", "unexpected continuation", "excess response lines", "empty protocol line", "DNS returned no addresses", "invalid CA PEM", "TCP_INFO unavailable":
+		return err.Error()
+	}
+	if strings.HasPrefix(err.Error(), "in response:") || strings.HasPrefix(err.Error(), "in resp-") || strings.HasPrefix(err.Error(), "in capability-data:") {
+		return "IMAP response decode failure"
+	}
 	if errors.Is(err, errIntegrity) {
 		return "body integrity mismatch"
 	}
-	return fmt.Sprintf("failed:%T", err)
+	return fmt.Sprintf("unclassified error (%T); inspect the failed operation and socket counters", err)
 }
 func quantile(v []float64, p float64) float64 {
 	if len(v) == 0 {
@@ -567,6 +596,10 @@ func newPair(ctx context.Context, c Config, l *collector, idx, w, n int, folder 
 	if create {
 		err = p.wr.timed(l, "create", n, w, idx, 0, 0, func() error { return p.wr.c.Create(folder, nil).Wait() })
 		if err != nil {
+			var status *imap.Error
+			if !errors.As(err, &status) {
+				l.warn(accountLabel(idx) + " · CREATE outcome unconfirmed (" + outcome(err) + "); inspect possible scratch folder " + folder)
+			}
 			return
 		}
 		p.owned = true

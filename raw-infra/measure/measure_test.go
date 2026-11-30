@@ -23,7 +23,7 @@ func fixture(t *testing.T) (Config, func()) {
 	return fixtureWith(t, nil)
 }
 
-func fixtureWith(t *testing.T, wrap func(imapserver.Session) imapserver.Session) (Config, func()) {
+func fixtureWith(t *testing.T, wrap func(*imapserver.Conn, imapserver.Session) imapserver.Session) (Config, func()) {
 	t.Helper()
 	key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if e != nil {
@@ -43,10 +43,10 @@ func fixtureWith(t *testing.T, wrap func(imapserver.Session) imapserver.Session)
 		}
 		backend.AddUser(u)
 	}
-	srv := imapserver.New(&imapserver.Options{NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+	srv := imapserver.New(&imapserver.Options{NewSession: func(conn *imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
 		session := backend.NewSession()
 		if wrap != nil {
-			session = wrap(session)
+			session = wrap(conn, session)
 		}
 		return session, nil, nil
 	}, Caps: imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapIMAP4rev2: {}}, TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}}})

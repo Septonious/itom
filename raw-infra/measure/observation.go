@@ -205,7 +205,7 @@ func stage(ctx context.Context, l *collector, a int, name string, limit time.Dur
 	}
 	l.check(a, name, outcome(err), "")
 	if err != nil {
-		l.warn(fmt.Sprintf("account %d · %s · %s", a, name, outcome(err)))
+		l.warn(fmt.Sprintf("%s · %s · %s", accountLabel(a), name, outcome(err)))
 	}
 	return err
 }

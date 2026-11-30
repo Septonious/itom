@@ -3,6 +3,7 @@ package measure
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -156,7 +157,7 @@ func testCollector() *collector {
 }
 
 func TestVisibleBeforeAppendTag(t *testing.T) {
-	c, close := fixtureWith(t, func(s imapserver.Session) imapserver.Session {
+	c, close := fixtureWith(t, func(_ *imapserver.Conn, s imapserver.Session) imapserver.Session {
 		return delayedTagSession{s.(imapserver.SessionIMAP4rev2)}
 	})
 	defer close()
@@ -212,5 +213,59 @@ func TestLoadedLatencyAndSocketLifecycle(t *testing.T) {
 		if len(ss) != 2 || ss[1].When != "close" || ss[1].RX == 0 || ss[1].TX == 0 {
 			t.Fatalf("incomplete socket counters: %+v", ss)
 		}
+	}
+}
+
+type createFault struct {
+	imapserver.SessionIMAP4rev2
+	conn      *imapserver.Conn
+	attempts  *atomic.Int32
+	permanent bool
+}
+
+func (s createFault) Create(name string, opts *imap.CreateOptions) error {
+	n := s.attempts.Add(1)
+	if s.permanent {
+		return &imap.Error{Type: imap.StatusResponseTypeNo, Code: "NOPERM", Text: "private server text"}
+	}
+	err := s.SessionIMAP4rev2.Create(name, opts)
+	if err == nil && n == 1 {
+		_ = s.conn.NetConn().Close()
+	} // Commit succeeded; discard its acknowledgment.
+	return err
+}
+func TestScratchFailureIsolation(t *testing.T) {
+	for _, permanent := range []bool{false, true} {
+		name := "disconnect-after-create"
+		if permanent {
+			name = "permission-denied"
+		}
+		t.Run(name, func(t *testing.T) {
+			var attempts atomic.Int32
+			c, stop := fixtureWith(t, func(conn *imapserver.Conn, s imapserver.Session) imapserver.Session {
+				return createFault{s.(imapserver.SessionIMAP4rev2), conn, &attempts, permanent}
+			})
+			defer stop()
+			c.Mode = "auto"
+			c.QuietSeconds = 0
+			c.Accounts = c.Accounts[:1]
+			c.Parallel = []int{1}
+			c.MaxConnections = 2
+			c.Sizes = []int{64}
+			c.Messages = 1
+			c.Samples = 1
+			r := Run(context.Background(), c, nil)
+			out := Text(r)
+			if !strings.Contains(out, "first-noop-after-quiet") || !strings.Contains(out, "namespace  ok") || strings.Contains(out, "private server text") {
+				t.Fatal(out)
+			}
+			if permanent {
+				if r.Result != "completed-with-warnings" || attempts.Load() != 1 || len(r.Groups) != 0 || !strings.Contains(out, "skipped  scratch mailbox unavailable: IMAP NO NOPERM") {
+					t.Fatal(out)
+				}
+			} else if len(r.Groups) != 3 || len(r.Publications) == 0 || !strings.Contains(out, "scratch setup retry") || !strings.Contains(out, "CREATE outcome unconfirmed") || !strings.Contains(out, "EOF") {
+				t.Fatal(out)
+			}
+		})
 	}
 }

@@ -10,27 +10,29 @@ import (
 	"github.com/emersion/go-imap/v2"
 )
 
-func inventory(ctx context.Context, c Config, l *collector, idx int) error {
-	p, err := newPair(ctx, c, l, idx, 0, 1, "RAWINFRA-"+NewToken(), true)
-	if err != nil {
-		return err
+func probeCheck(l *collector, idx int, x *link, name string, supported bool, fn func() (string, error)) {
+	if !supported {
+		l.check(idx, name, "unsupported", "capability absent")
+		return
 	}
-	defer p.close(l)
-	probe := func(x *link, name string, supported bool, fn func() (string, error)) {
-		if !supported {
-			l.check(idx, name, "unsupported", "capability absent")
-			return
-		}
-		var detail string
-		e := x.timed(l, name, 1, 0, idx, 0, 0, func() error { var e error; detail, e = fn(); return e })
-		l.check(idx, name, outcome(e), detail)
-		if e != nil {
-			l.warn(fmt.Sprintf("account %d %s: %s", idx, name, outcome(e)))
-		}
+	var detail string
+	e := x.timed(l, name, 1, 0, idx, 0, 0, func() error { var e error; detail, e = fn(); return e })
+	l.check(idx, name, outcome(e), detail)
+	if e != nil {
+		l.warn(fmt.Sprintf("%s %s: %s", accountLabel(idx), name, outcome(e)))
 	}
-	caps := p.wr.caps
-	probe(p.wr, "namespace", caps.Has(imap.CapNamespace), func() (string, error) {
-		ns, e := p.wr.c.Namespace().Wait()
+}
+
+// These commands need authentication but no writable scratch mailbox.
+func sessionInventory(ctx context.Context, c Config, l *collector, idx int) error {
+	x, e := open(ctx, c, idx, 0, 1, l)
+	if e != nil {
+		return e
+	}
+	defer x.close()
+	caps := x.caps
+	probeCheck(l, idx, x, "namespace", caps.Has(imap.CapNamespace), func() (string, error) {
+		ns, e := x.c.Namespace().Wait()
 		if e != nil {
 			return "", e
 		}
@@ -40,8 +42,8 @@ func inventory(ctx context.Context, c Config, l *collector, idx int) error {
 		}
 		return fmt.Sprintf("personal=%d shared=%d other=%d delimiters=%s", len(ns.Personal), len(ns.Shared), len(ns.Other), strings.Join(delims, ",")), nil
 	})
-	probe(p.wr, "quota", caps.Has(imap.CapQuota), func() (string, error) {
-		roots, e := p.wr.c.GetQuotaRoot(p.folder).Wait()
+	probeCheck(l, idx, x, "quota", caps.Has(imap.CapQuota), func() (string, error) {
+		roots, e := x.c.GetQuotaRoot("INBOX").Wait()
 		if e != nil {
 			return "", e
 		}
@@ -56,8 +58,19 @@ func inventory(ctx context.Context, c Config, l *collector, idx int) error {
 		}
 		return strings.Join(parts, ", ") + " (STORAGE units are 1024 bytes)", nil
 	})
+	for j := 0; j < c.Samples; j++ {
+		probeCheck(l, idx, x, "noop", true, func() (string, error) { return "", x.c.Noop().Wait() })
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+func inventory(ctx context.Context, c Config, l *collector, idx int, p *pair) error {
+	caps := p.wr.caps
 	limit, hasLimit := caps.AppendLimit()
-	probe(p.wr, "append-limit", hasLimit, func() (string, error) {
+	probeCheck(l, idx, p.wr, "append-limit", hasLimit, func() (string, error) {
 		if limit == nil {
 			s, e := p.wr.c.Status(p.folder, &imap.StatusOptions{AppendLimit: true}).Wait()
 			if e != nil {
@@ -70,7 +83,7 @@ func inventory(ctx context.Context, c Config, l *collector, idx int) error {
 		}
 		return fmt.Sprintf("%d bytes", *limit), nil
 	})
-	probe(p.wr, "mailbox-status", true, func() (string, error) {
+	probeCheck(l, idx, p.wr, "mailbox-status", true, func() (string, error) {
 		s, e := p.wr.c.Status(p.folder, &imap.StatusOptions{NumMessages: true, UIDValidity: true, UIDNext: true, HighestModSeq: caps.Has(imap.CapCondStore), Size: caps.Has(imap.CapStatusSize)}).Wait()
 		if e != nil {
 			return "", e
@@ -88,9 +101,6 @@ func inventory(ctx context.Context, c Config, l *collector, idx int) error {
 		return d, nil
 	})
 	for j := 0; j < c.Samples; j++ {
-		if e := p.wr.timed(l, "noop", 1, 0, idx, 0, 0, func() error { return p.wr.c.Noop().Wait() }); e != nil {
-			return e
-		}
 		if e := p.rd.timed(l, "empty-search", 1, 0, idx, 0, 0, func() error { _, e := p.rd.c.Search(&imap.SearchCriteria{}, nil).Wait(); return e }); e != nil {
 			return e
 		}
@@ -133,8 +143,8 @@ func inventory(ctx context.Context, c Config, l *collector, idx int) error {
 		}
 		l.check(idx, "APPENDUID", "verified", fmt.Sprintf("UIDVALIDITY=%d UID=%d matches independent reader", selected.UIDValidity, uid))
 	}
-	probe(p.rd, "uid-fetch-verify", true, func() (string, error) { return "", fetchSet(p.rd, imap.UIDSetNum(uid), body) })
-	probe(p.wr, "uid-store-expunge", caps.Has(imap.CapUIDPlus), func() (string, error) {
+	probeCheck(l, idx, p.rd, "uid-fetch-verify", true, func() (string, error) { return "", fetchSet(p.rd, imap.UIDSetNum(uid), body) })
+	probeCheck(l, idx, p.wr, "uid-store-expunge", caps.Has(imap.CapUIDPlus), func() (string, error) {
 		_, e := p.wr.c.Store(imap.UIDSetNum(uid), &imap.StoreFlags{Op: imap.StoreFlagsAdd, Flags: []imap.Flag{imap.FlagDeleted}}, nil).Collect()
 		if e != nil {
 			return "", e

@@ -18,8 +18,11 @@ type peerParameters struct {
 	Encoding string
 }
 
+// The wire format introduced in 1.1 remains compatible with its Linux peer.
+const manifestVersion = "raw-infra-1.1"
+
 func manifest(c Config) []byte {
-	body, _ := json.Marshal(peerParameters{Version, c.Sizes, c.Samples, c.Encoding})
+	body, _ := json.Marshal(peerParameters{manifestVersion, c.Sizes, c.Samples, c.Encoding})
 	return append([]byte("From: probe@example.invalid\r\nContent-Type: application/json\r\n\r\n"), body...)
 }
 func peerPlan(ctx context.Context, c Config, l *collector) (Config, error) {
@@ -47,7 +50,7 @@ func peerPlan(ctx context.Context, c Config, l *collector) (Config, error) {
 	b := res[0].BodySection[0].Bytes
 	_, data, found := bytes.Cut(b, []byte("\r\n\r\n"))
 	var m peerParameters
-	if !found || len(b) > 4096 || json.Unmarshal(data, &m) != nil || m.Version != Version {
+	if !found || len(b) > 4096 || json.Unmarshal(data, &m) != nil || m.Version != manifestVersion {
 		return c, errors.New("incompatible peer plan")
 	}
 	c.Sizes, c.Samples, c.Encoding = m.Sizes, m.Samples, m.Encoding

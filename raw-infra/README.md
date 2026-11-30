@@ -1,4 +1,4 @@
-# Raw Infrastructure Probe 1.1
+# Raw Infrastructure Probe 1.2
 
 Measure a TLS IMAP service from an Android phone or Linux host. The probe uses standard IMAP sessions and temporary mailboxes containing generated data. It runs independently of the ITOM VPN, account controller, routing rules and wire protocol.
 
@@ -6,7 +6,7 @@ Measure a TLS IMAP service from an Android phone or Linux host. The probe uses s
 
 Install the standalone ARM64 APK on Android 10 or newer. The default endpoint is `imap.rambler.ru:993`. Tap **Run diagnostics** for DNS, TLS, pre-login IMAP capabilities and a reconnect check. To include mailbox measurements, enter dedicated test accounts, one `username:password` per line, before running. Use **Copy full report** for the complete selectable text, including raw observations and failures. **Export JSON** retains machine-readable values. Large clips use a read-granted text file. The run survives leaving or reopening the screen while Android keeps the app process alive. The app keeps passwords in memory for the run.
 
-Remote two-leg RTT needs an independent Linux peer on the first test mailbox. Start the matching peer once and enter its token on the phone. The phone reads its sizes, encoding and sample count from the token-scoped mailbox. All other measurements run without a peer.
+Remote two-leg RTT needs an independent Linux peer on the first test mailbox. Start the matching peer once and enter its token on the phone. The phone reads its sizes, encoding and sample count from the token-scoped mailbox. All other measurements run without a peer. Version 1.2 also accepts an existing 1.1 peer.
 
 ## Linux
 
@@ -26,6 +26,8 @@ Start a real remote echo with a one-account configuration. Wait for READY and us
     ./itom-raw-infra-linux-amd64.bin -config probe-private.json -mode peer > peer-report.json
 
 The default CLI output is JSON. The explicit bench and echo modes remain available for fixed workloads. The Linux configuration accepts a private CA PEM for a dedicated test service. The certificate and hostname are always validated.
+
+A successful login enables NAMESPACE, INBOX quota, NOOP and a quiet-connection test even if scratch folders cannot be created. Initial scratch setup retries once on a dropped connection with a fresh name. The report identifies any folder whose CREATE reply was lost, skips dependent measurements on persistent failure and keeps the measurements already collected.
 
 ## Automatic measurements
 

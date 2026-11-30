@@ -77,7 +77,7 @@ func automatic(ctx context.Context, c Config, l *collector, progress func(string
 	} else {
 		l.check(-1, "remote paired echo", "unavailable", "no Linux peer token supplied")
 	}
-	var active []int
+	var active, authenticated []int
 	for i := range c.Accounts {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -86,7 +86,26 @@ func automatic(ctx context.Context, c Config, l *collector, progress func(string
 		if !a.take(l, i, "account operations", 2048) {
 			continue
 		}
-		if e := stage(ctx, l, i, "account operations", 35*time.Second, func(ctx context.Context) error { return inventory(ctx, c, l, i) }); e != nil {
+		if e := stage(ctx, l, i, "authenticated session", 35*time.Second, func(ctx context.Context) error { return sessionInventory(ctx, c, l, i) }); e != nil {
+			continue
+		}
+		authenticated = append(authenticated, i)
+		ready := false
+		err := stage(ctx, l, i, "scratch mailbox setup and inventory", 45*time.Second, func(ctx context.Context) error {
+			p, err := newPair(ctx, c, l, i, 0, 1, "RAWINFRA-"+NewToken(), true)
+			if err != nil && transientConnection(err) && ctx.Err() == nil {
+				l.check(i, "scratch setup retry", outcome(err), "new connection and fresh folder name")
+				p, err = newPair(ctx, c, l, i, 0, 1, "RAWINFRA-"+NewToken(), true)
+			}
+			if err != nil {
+				return err
+			}
+			defer p.close(l)
+			ready = true
+			return inventory(ctx, c, l, i, p)
+		})
+		if !ready {
+			l.check(i, "literal, publication, load and transfer measurements", "skipped", "scratch mailbox unavailable: "+outcome(err))
 			continue
 		}
 		active = append(active, i)
@@ -110,14 +129,18 @@ func automatic(ctx context.Context, c Config, l *collector, progress func(string
 			stage(ctx, l, i, name, 2*time.Minute, func(ctx context.Context) error { return visibilitySweep(ctx, c, l, i, sizes, method) })
 		}
 	}
-	if len(active) == 0 {
-		return errors.New("no usable test mailbox")
+	if len(authenticated) == 0 {
+		return errors.New("no authenticated test mailbox")
 	}
-	first := active[0]
+	first := authenticated[0]
 	progress("Quiet connection and first command after idle")
 	stage(ctx, l, first, "quiet connection", time.Duration(c.QuietSeconds+30)*time.Second, func(ctx context.Context) error {
 		return quiet(ctx, c, l, first, time.Duration(c.QuietSeconds)*time.Second)
 	})
+	if len(active) == 0 {
+		return ctx.Err()
+	}
+	first = active[0]
 	if c.MaxConnections >= 4 {
 		if a.take(l, first, "same-device two-leg echo", visibilityBytes*2) {
 			progress("Two mailbox legs on this device")
