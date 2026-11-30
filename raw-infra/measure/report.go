@@ -36,6 +36,7 @@ func Text(r Report) string {
 	for _, k := range slices.Sorted(maps.Keys(r.Configuration)) {
 		fmt.Fprintf(&b, "%s=%v  ", k, r.Configuration[k])
 	}
+	fieldText(&b, r)
 	b.WriteString("\n\nCAPABILITIES AND CHECKS\n")
 	for _, caps := range []struct {
 		label string

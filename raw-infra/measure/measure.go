@@ -27,7 +27,7 @@ import (
 	"github.com/emersion/go-imap/v2/imapclient"
 )
 
-const Version = "raw-infra-1.2"
+const Version = "raw-infra-1.3"
 
 type Account struct {
 	User     string
@@ -91,8 +91,28 @@ func (c Config) Validate() error {
 	if c.Encoding != "base64" && c.Encoding != "ascii" {
 		return errors.New("encoding must be base64 or ascii")
 	}
-	if c.Mode != "auto" && c.Mode != "bench" && c.Mode != "peer" && c.Mode != "echo" {
-		return errors.New("mode must be auto, bench, peer or echo")
+	field := c.Mode == "capacity" || c.Mode == "capacity-peer"
+	if field {
+		if len(c.Accounts) != 5 {
+			return errors.New("capacity test requires exactly five distinct test accounts in matching order")
+		}
+		users := map[string]bool{}
+		for _, a := range c.Accounts {
+			name := strings.ToLower(strings.TrimSpace(a.User))
+			if users[name] {
+				return errors.New("duplicate capacity account")
+			}
+			users[name] = true
+		}
+		if b, e := hex.DecodeString(c.Token); e != nil || len(b) != 16 {
+			return errors.New("capacity test requires the 32-character matching peer token")
+		}
+		if c.MaxConnections < 21 {
+			return errors.New("capacity requires at least 21 allowed connections on the phone")
+		}
+	}
+	if !field && c.Mode != "auto" && c.Mode != "bench" && c.Mode != "peer" && c.Mode != "echo" {
+		return errors.New("unknown measurement mode")
 	}
 	if c.Mode == "peer" || c.Mode == "echo" || (c.Mode == "auto" && c.Token != "") {
 		if b, e := hex.DecodeString(c.Token); e != nil || len(b) != 16 {
@@ -123,7 +143,7 @@ func (c Config) Validate() error {
 	if c.Mode == "bench" {
 		need = sum * (float64(c.Samples)*4 + workers*float64(c.Messages)*5)
 	}
-	if c.Mode != "auto" && need > float64(c.BudgetMB)*1e6 {
+	if !field && c.Mode != "auto" && need > float64(c.BudgetMB)*1e6 {
 		return fmt.Errorf("planned payload %.2f MB exceeds selected payload budget %d MB", need/1e6, c.BudgetMB)
 	}
 	return nil
@@ -168,6 +188,8 @@ type Stats struct {
 	Max                             float64
 }
 type Report struct {
+	Field         []FieldWindow
+	FieldEcho     []EchoPoint
 	Sockets       []SocketSample
 	Version       string
 	Mode          string
@@ -256,7 +278,7 @@ func outcome(err error) string {
 		return "TCP connection refused"
 	}
 	switch err.Error() {
-	case "no authenticated test mailbox", "missing UID", "missing cleanup confirmation", "missing peer plan", "incompatible peer plan", "short literal write", "IMAP command rejected", "unexpected IMAP greeting", "unexpected continuation", "excess response lines", "empty protocol line", "DNS returned no addresses", "invalid CA PEM", "TCP_INFO unavailable":
+	case "capacity payload budget exhausted", "no authenticated test mailbox", "missing UID", "missing cleanup confirmation", "missing peer plan", "incompatible peer plan", "short literal write", "IMAP command rejected", "unexpected IMAP greeting", "unexpected continuation", "excess response lines", "empty protocol line", "DNS returned no addresses", "invalid CA PEM", "TCP_INFO unavailable":
 		return err.Error()
 	}
 	if strings.HasPrefix(err.Error(), "in response:") || strings.HasPrefix(err.Error(), "in resp-") || strings.HasPrefix(err.Error(), "in capability-data:") {
@@ -975,13 +997,20 @@ func Run(parent context.Context, c Config, progress func(string)) Report {
 		l.finalize()
 		return l.r
 	}
-	if c.Mode == "auto" {
+	if c.Mode == "auto" || c.Mode == "capacity" || c.Mode == "capacity-peer" {
 		c.tlsCache = tls.NewLRUClientSessionCache(32)
 	}
 	ctx, cancel := context.WithTimeout(parent, time.Duration(c.TimeoutSec)*time.Second)
 	defer cancel()
 	var e error
-	if c.Mode == "auto" {
+	if c.Mode == "capacity-peer" {
+		e = fieldPeer(ctx, c, l, progress)
+	} else if c.Mode == "capacity" {
+		l.r.Configuration["field_window_sec"] = fieldSeconds
+		l.r.Configuration["field_min_duplex_mbps_per_direction"] = fieldMbps
+		l.r.Configuration["field_max_remote_p95_ms"] = fieldP95
+		e = fieldRun(ctx, c, l, fieldSeconds*time.Second, progress)
+	} else if c.Mode == "auto" {
 		e = automatic(ctx, c, l, progress)
 	} else if c.Mode == "bench" {
 		e = benchmark(ctx, c, l, progress)

@@ -37,7 +37,7 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private EditText host, accounts, token, report;
     private TextView status;
-    private Button run, cancel, copy, save;
+    private Button field, run, cancel, copy, save;
     private Capture shown, exporting;
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
 
@@ -81,7 +81,9 @@ public class MainActivity extends Activity {
         host = input(box, "IMAP endpoint", "imap.rambler.ru:993", false);
         accounts = input(box, "Test accounts (one username:password per line)", "", true);
         token = input(box, "Linux peer token (optional for remote RTT)", "", false);
-        run = button(box, "Run diagnostics", v -> startCapture());
+        run = button(box, "Run diagnostics", v -> startCapture(false));
+        field = button(box, "Run five-account capacity test", v -> startCapture(true));
+        TextView budget = new TextView(this); budget.setText("Capacity test uses five accounts and a matching Linux peer. Up to 6 GB of logical payload, plus encoding and protocol overhead."); box.addView(budget);
         cancel = button(box, "Cancel", v -> Mobileprobe.cancel());
         status = new TextView(this);
         status.setText("Ready");
@@ -106,9 +108,10 @@ public class MainActivity extends Activity {
         box.addView(report, new LinearLayout.LayoutParams(-1, dp(360)));
         render();
     }
-    private String config() throws Exception {
+    private String config(boolean capacity) throws Exception {
         JSONObject cfg = new JSONObject();
-        cfg.put("Mode", "auto");
+        cfg.put("Mode", capacity ? "capacity" : "auto");
+        if (capacity) cfg.put("BudgetMB", 6000);
         cfg.put("Address", host.getText().toString().trim());
         cfg.put("Token", token.getText().toString().trim());
         JSONArray list = new JSONArray();
@@ -136,10 +139,10 @@ public class MainActivity extends Activity {
         s.append(n.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ? "validated" : "unvalidated");
         return s.toString();
     }
-    private void startCapture() {
+    private void startCapture(boolean capacity) {
         if (current != null && !current.done) return;
         try {
-            final String cfg = config();
+            final String cfg = config(capacity);
             final Context app = getApplicationContext();
             final String initial = network(app);
             if (!Mobileprobe.start(cfg)) return;
@@ -184,7 +187,7 @@ public class MainActivity extends Activity {
     private void render() {
         Capture c = current;
         boolean busy = c != null && !c.done, ready = c != null && c.done;
-        run.setEnabled(!busy);
+        run.setEnabled(!busy); field.setEnabled(!busy);
         cancel.setVisibility(busy ? View.VISIBLE : View.GONE);
         copy.setVisibility(ready ? View.VISIBLE : View.GONE);
         save.setVisibility(ready && c.json != null ? View.VISIBLE : View.GONE);

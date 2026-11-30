@@ -36,7 +36,7 @@ func fixtureWith(t *testing.T, wrap func(*imapserver.Conn, imapserver.Session) i
 	}
 	cert := tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 	backend := imapmemserver.New()
-	for _, a := range []string{"probe1", "probe2"} {
+	for _, a := range []string{"probe1", "probe2", "probe3", "probe4", "probe5"} {
 		u := imapmemserver.NewUser(a, "test-password")
 		if e := u.Create("INBOX", nil); e != nil {
 			t.Fatal(e)

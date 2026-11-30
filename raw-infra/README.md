@@ -1,6 +1,16 @@
-# Raw Infrastructure Probe 1.2
+# Raw Infrastructure Probe 1.3
 
 Measure a TLS IMAP service from an Android phone or Linux host. The probe uses standard IMAP sessions and temporary mailboxes containing generated data. It runs independently of the ITOM VPN, account controller, routing rules and wire protocol.
+
+## Five-account field capacity test
+
+Use the matched 1.3 Linux peer and Android APK. Supply the same five dedicated test mailboxes in the same order on both devices. The Linux configuration uses the existing JSON Accounts array with five User/Password objects. Start the server with `./itom-raw-infra-linux-amd64.bin -config capacity-private.json -mode capacity-peer > capacity-peer-report.json`. Wait for READY. On the phone enter the five username:password lines and token, then select **Run five-account capacity test**. Copy the full report or export JSON. Use a fresh token for another run.
+
+This dedicated mode measures five and eight bulk workers across the same five accounts, with a concurrent independent 64-byte phone-to-server mailbox echo per account. After an idle baseline it runs two 12-second unpaced upload, download and duplex trials per layout. Eight workers also run paced duplex trials at 10, 25, 50 and 100 decimal Mbps **per direction**. An idle recovery window follows. Individual accounts may process more than one bulk worker. Counts are separate from physical sockets. The Android limit is 6 decimal GB of planned logical bulk traffic (includes write auditing), plus control traffic, message encoding, TLS and other overhead. A budget-limited or failed window cannot pass. Runtime includes setup and verification outside the measurement windows.
+
+APPEND and FETCH measure mailbox goodput from the phone; the Linux peer independently measures the loaded return path by echoing. FETCH cycles through previously written records and can benefit from caching. Full generated bodies have per-worker and per-sequence identities; each measured upload is fetched and verified after the window. Rates include operation drain. The report includes repeat minima, per-second completion bytes, per-account bytes, phase timestamps and raw RTT and bulk operation samples. Echoes belong to the window in which they start, including replies that cross its end. At five samples the nearest-rank p95 equals the maximum.
+
+The exploratory gate for each worker layout requires both unpaced duplex repeats to deliver at least 50 Mbps in each direction and every account to contribute data in both directions. Each account needs at least five successful remote echoes, p95 at most 650 ms, and zero failed echoes in each qualifying window. Timing, integrity and coverage failures are reported. This threshold applies only to the five-account experiment. The repeat minimum and the paced measurements show attained capacity even on a gate miss. These are short repeated trials on the test path; they cannot establish long-term provider capacity.
 
 ## Android
 

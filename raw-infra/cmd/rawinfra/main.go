@@ -16,7 +16,7 @@ func main() {
 	config := flag.String("config", "", "path to private JSON config (chmod 600)")
 	example := flag.Bool("example", false, "print example configuration")
 	version := flag.Bool("version", false, "print version")
-	mode := flag.String("mode", "", "override auto, bench, peer or echo")
+	mode := flag.String("mode", "", "override auto, bench, peer, echo, capacity or capacity-peer")
 	token := flag.String("token", "", "paired echo token")
 	format := flag.String("format", "json", "report format: json or text")
 	flag.Parse()
@@ -32,6 +32,13 @@ func main() {
 		c := measure.DefaultConfig()
 
 		c.Accounts = []measure.Account{{User: "test-account", Password: "replace-me"}}
+		if *mode == "capacity-peer" {
+			c.Mode = *mode
+			c.Accounts = nil
+			for i := 1; i <= 5; i++ {
+				c.Accounts = append(c.Accounts, measure.Account{User: fmt.Sprintf("account-%d", i), Password: "replace-me"})
+			}
+		}
 		b, _ := json.MarshalIndent(c, "", "  ")
 		fmt.Println(string(b))
 		return
@@ -54,7 +61,7 @@ func main() {
 	if *token != "" {
 		c.Token = *token
 	}
-	if c.Mode == "peer" && c.Token == "" {
+	if (c.Mode == "peer" || c.Mode == "capacity-peer") && c.Token == "" {
 		c.Token = measure.NewToken()
 		fmt.Fprintln(os.Stderr, "Echo token:", c.Token)
 	}
