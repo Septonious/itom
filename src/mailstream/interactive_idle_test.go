@@ -42,9 +42,9 @@ func TestInteractiveIdlePublisherPreference(t *testing.T) {
 	if err := l.sendOnAccount(ctx, id, "third", header(sealed, id, 4), controlMessageLimit); err != nil || len(c.interactive) != 2 {
 		t.Fatalf("pinned route: %v queue %d", err, len(c.interactive))
 	}
-	// Feedback deliberately retains its original account coalescing path.
+	// Feedback retains its account selection, but uses the same active publisher.
 	l.roundRobin = 2
-	if err := l.SendFeedback(ctx, header(sealed, id, 5)); err != nil || len(c.fast) != 1 {
-		t.Fatalf("feedback placement: %v queue %d", err, len(c.fast))
+	if err := l.SendFeedback(ctx, header(sealed, id, 5)); err != nil || len(c.interactive) != 3 || len(c.fast) != 0 {
+		t.Fatalf("feedback placement: %v queue %d", err, len(c.interactive))
 	}
 }

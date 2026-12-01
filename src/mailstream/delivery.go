@@ -13,6 +13,7 @@ type deliveryMark struct {
 
 type deliveryWindow struct {
 	pacer                   bulkPacer
+	mobile                  mobileFlow
 	bulkFlight              int
 	totalDelivered          uint64
 	deliveredAt, firstSent  time.Time
@@ -35,22 +36,49 @@ type deliveryWindow struct {
 	controlSlowUntil        time.Time
 	horizon                 time.Duration
 	adaptive                bool
+	latencyFirst            bool
+	startupFlight           int // experimental compact-only desktop startup cap
 }
 
 const initialDeliveryWindow = 512 << 10
+
+// Experimental latency-first desktop envelope: leave capacity for CONTROL
+// rather than filling all available pending storage. Measured rate adaptation
+// still operates below this ceiling; cellular keeps its independent policy.
+const latencyFirstMaxFlight = 10 << 20
+const latencyFirstMaxRate = 34e6 // authenticated wire bytes per second
 
 // Leave 250 ms of the two-second loaded-RTT budget for protocol/control.
 // This is a ceiling on measured-rate headroom, never an initial flight grant.
 const maxBulkDeliveryHorizon = 1750 * time.Millisecond
 
-func (w *deliveryWindow) allowance() int {
-	if w.limit == 0 {
+// A compact endpoint may experiment with a bounded initial desktop flight.
+// Cellular always retains the original policy; no measured-rate limit changes.
+func (w *deliveryWindow) startupWindow() int {
+	if w.mobile.enabled {
 		return initialDeliveryWindow
+	}
+	return min(2<<20, max(initialDeliveryWindow, w.startupFlight))
+}
+
+func (w *deliveryWindow) allowance() int { return w.allowanceAt(time.Now()) }
+func (w *deliveryWindow) allowanceAt(now time.Time) int {
+	if w.mobile.enabled {
+		return w.mobile.window(w.base, w.saturatedBase, now)
+	}
+	if w.limit == 0 {
+		return w.startupWindow()
+	}
+	if w.latencyFirst && w.adaptive {
+		return min(w.limit, latencyFirstMaxFlight)
 	}
 	return w.limit
 }
 
 func (w *deliveryWindow) deliveryHorizon(now time.Time) time.Duration {
+	if w.mobile.enabled {
+		return w.mobile.horizon(w.base, w.saturatedBase)
+	}
 	horizon := min(maxBulkDeliveryHorizon, max(500*time.Millisecond, w.base+250*time.Millisecond))
 	if w.saturatedBase > 0 {
 		// Learn the full DATA path from a complete flight-limited round,
@@ -67,12 +95,31 @@ func (w *deliveryWindow) deliveryHorizon(now time.Time) time.Duration {
 func (w *deliveryWindow) observeInteractive(sample time.Duration, now time.Time) {
 	if sample > 0 {
 		w.controlRTT = sample
+		if w.mobile.enabled {
+			w.mobile.observeDelay(sample, w.controlBase, now, w.bulkFlight > 0)
+		}
 		if w.controlBase == 0 || sample < w.controlBase {
 			w.controlBase = sample
 		}
 		// Small DATA and pings use the independent control carrier. Their
 		// queued receipts expose a shared access-link backlog, unlike a
 		// slow full-body FETCH. Drain bulk before browsing stalls.
+		// RC2 field replay: a 214ms CONTROL receipt and a 554ms bulk
+		// receipt on a 275ms saturated baseline were ignored by the old
+		// 750ms alarm. On an already measured desktop flight, require both
+		// independent delay signals before reducing the queue allowance.
+		// Keep the learned saturated BDP, not the tiny initial window.
+		bulkBase := max(w.base, w.saturatedBase)
+		if !w.mobile.enabled && w.adaptive && w.rate > 0 && bulkBase > 0 &&
+			w.bulkFlight >= initialDeliveryWindow &&
+			sample >= max(200*time.Millisecond, w.controlBase+75*time.Millisecond) &&
+			w.bulkRTT >= bulkBase+150*time.Millisecond {
+			w.pacer.guarded = true
+			w.controlSlowUntil = now.Add(2 * time.Second)
+			budget := min(750*time.Millisecond, max(350*time.Millisecond, bulkBase+150*time.Millisecond))
+			w.limit = min(w.allowance(), max(initialDeliveryWindow, int(w.rate*budget.Seconds())))
+			return
+		}
 		if sample > max(750*time.Millisecond, 2*w.controlBase+250*time.Millisecond) {
 			// A control-provider tail alone does not prove that bulk filled
 			// the shared access queue. Keep immediate flight protection below,
@@ -96,22 +143,28 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 	}
 	// Light probes and an idle opposite direction are not capacity samples.
 	// Restart from a safe flight bound, without dividing bytes by an idle gap.
-	if w.last.IsZero() || now.Sub(w.last) > max(time.Second, 4*w.base) {
+	activeMobileFlight := w.mobile.enabled && (w.bulkFlight > n || w.limited || w.pacer.deferrals > w.mobile.lastDeferrals)
+	if w.last.IsZero() || !activeMobileFlight && now.Sub(w.last) > max(time.Second, 4*w.base) {
 		w.start, w.acked, w.rate = now, 0, 0
-		w.limit = initialDeliveryWindow
+		w.limit = w.startupWindow()
 		w.bulkRTT, w.horizon = 0, 0
 		w.rateSampleMax = 0
 		w.ratePeak, w.ratePeakAt = 0, time.Time{}
 	}
 	if len(marks) > 0 && !marks[0].sent.IsZero() {
 		m := marks[0]
-		if w.limited && w.bulkFlight >= initialDeliveryWindow/2 && sample > 0 {
+		if w.limited && w.bulkFlight >= func() int {
+			if w.mobile.enabled {
+				return maxPayload
+			}
+			return initialDeliveryWindow / 2
+		}() && sample > 0 {
 			// Weight a full flight by bytes: one fast setup/tail fragment or
 			// an unusually fast account cannot label the whole DATA path.
 			bucket := min(len(w.saturatedSamples)-1, int(sample/(25*time.Millisecond)))
 			w.saturatedSamples[bucket] += n
 			w.saturatedBytes += n
-			if w.saturatedBytes >= initialDeliveryWindow {
+			if w.saturatedBytes >= initialDeliveryWindow || w.mobile.enabled && w.saturatedBytes >= 2*maxWire {
 				left := (w.saturatedBytes + 1) / 2
 				for i, bytes := range w.saturatedSamples {
 					left -= bytes
@@ -157,7 +210,7 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 	}
 	w.acked += n
 	if w.limit == 0 {
-		w.limit = initialDeliveryWindow
+		w.limit = w.startupWindow()
 	}
 	// Grow on delivered bytes while real queued work was flight-limited.
 	// Waiting for a 250 ms estimator interval wastes several fast receipt
@@ -181,6 +234,11 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 			rate = min(rate, w.rateSampleMax)
 		}
 		w.rateSampleMax = 0
+		if w.mobile.enabled {
+			limited := w.limited || w.pacer.deferrals > w.mobile.lastDeferrals
+			w.mobile.lastDeferrals = w.pacer.deferrals
+			w.mobile.observeRate(rate, now, limited, w.bulkRTT, max(w.base, w.saturatedBase))
+		}
 		// A single sparse receipt batch is not a capacity drop. Keep a short
 		// peak of compression-safe delivery samples; expire it promptly when
 		// a genuinely slower path supplies lower samples for a full second.
@@ -250,6 +308,14 @@ func (s *Session) abandonStream(stream uint32) {
 	}
 	s.notifyLocked()
 	s.mu.Unlock()
+	if s.cipher != nil && s.cipher.compact != nil {
+		for _, seq := range sequences {
+			if err := s.cipher.compact.Abandon(seq); err != nil {
+				s.fail(err)
+				return
+			}
+		}
+	}
 	if storage, ok := s.link.(interface{ Abandon(SessionID, uint64) }); ok {
 		for _, seq := range sequences {
 			storage.Abandon(s.cipher.id, seq)

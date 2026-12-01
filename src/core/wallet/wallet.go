@@ -17,6 +17,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 	"itom.local/core/secure"
 	"itom.local/core/wire"
+	"itom.local/mailstream/v160"
 )
 
 var ErrState = errors.New("WALLET_STATE")
@@ -106,13 +107,8 @@ func OpenBound(path string, store wire.ID, epoch *secure.Epoch) (*Wallet, error)
 	return openSession(path, b.User, store, b.Session)
 }
 func openSession(path, user string, store, session wire.ID) (*Wallet, error) {
-	if session == (wire.ID{}) || len(user) != 8 || user[0] == '0' || store == (wire.ID{}) {
+	if session == (wire.ID{}) || !v160.UserID(user).Valid() || store == (wire.ID{}) {
 		return nil, ErrState
-	}
-	for _, c := range user {
-		if c < '0' || c > '9' {
-			return nil, ErrState
-		}
 	}
 	if st, e := os.Lstat(path); e == nil {
 		if !st.Mode().IsRegular() || runtime.GOOS != "windows" && st.Mode().Perm()&0077 != 0 {

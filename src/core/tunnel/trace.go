@@ -9,6 +9,7 @@ import (
 	"time"
 
 	mailstream "itom.local/mailstream"
+	"itom.local/mailstream/v160"
 )
 
 type traceWriter struct {
@@ -31,12 +32,12 @@ func (t *traceWriter) record(value any) error {
 	if err != nil {
 		return err
 	}
-	if len(raw) > 128<<10 {
+	if len(raw) > 512<<10 {
 		return errors.New("MAILSTREAM_DIAGNOSTIC_LIMIT")
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if info, e := os.Stat(t.path); e == nil && info.Size()+int64(len(raw)+1) > 2<<20 {
+	if info, e := os.Stat(t.path); e == nil && info.Size()+int64(len(raw)+1) > 12<<20 {
 		_ = os.Remove(t.path + ".2")
 		_ = os.Rename(t.path+".1", t.path+".2")
 		if err = os.Rename(t.path, t.path+".1"); err != nil {
@@ -58,6 +59,8 @@ func failureCode(err error) string {
 		return "CANCELED"
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
 		return "TIMEOUT"
+	case errors.Is(err, ErrInsufficientAccounts):
+		return "MINIMUM_THREE_ACCOUNTS"
 	case errors.Is(err, mailstream.ErrAuth):
 		return "AUTHENTICATION"
 	case errors.Is(err, mailstream.ErrCapacity):
@@ -66,7 +69,13 @@ func failureCode(err error) string {
 		return "SERVER_BUSY"
 	case errors.Is(err, mailstream.ErrStorage):
 		return "STORAGE_IO"
-	case errors.Is(err, mailstream.ErrProtocol):
+	case errors.Is(err, v160.ErrConflict):
+		return "IDENTITY_CONFLICT"
+	case errors.Is(err, v160.ErrState):
+		return "LIFECYCLE_CONFLICT"
+	case errors.Is(err, v160.ErrCapacity):
+		return "CAPACITY"
+	case errors.Is(err, mailstream.ErrProtocol), errors.Is(err, v160.ErrProtocol):
 		return "PROTOCOL"
 	case errors.Is(err, mailstream.ErrClosed):
 		return "CARRIER_CLOSED"

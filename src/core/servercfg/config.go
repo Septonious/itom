@@ -6,12 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	bolt "go.etcd.io/bbolt"
 	"io"
 	"itom.local/core/mailbox"
 	"itom.local/core/wire"
-	"math/big"
+	"itom.local/mailstream/v160"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -25,6 +24,7 @@ var ErrConfigSize = errors.New("SERVER_CONFIG_TOO_LARGE")
 // Limit decoded configuration bytes, not the number of carrier accounts.
 // All writers and readers share this bound so a valid update remains readable.
 const MaxConfigBytes = 1 << 20
+const MaxUsers = 10
 
 type Account struct {
 	ID   string         `json:"id"`
@@ -94,7 +94,7 @@ func (c Config) Validate() error {
 	if c.DiagnosticsMode != "" && c.DiagnosticsMode != "on" && c.DiagnosticsMode != "off" {
 		return ErrConfig
 	}
-	if (c.Schema < 1 || c.Schema > 6) || c.Schema == 1 && len(c.Retired) != 0 || c.Schema < 3 && len(c.RetiredUsers) != 0 || c.Server == (wire.ID{}) || !clean(c.Provider, 80) || len(c.Users) > 2 || len(c.Retired) > 1024 || len(c.RetiredUsers) > 1024 {
+	if (c.Schema < 1 || c.Schema > 6) || c.Schema == 1 && len(c.Retired) != 0 || c.Schema < 3 && len(c.RetiredUsers) != 0 || c.Server == (wire.ID{}) || !clean(c.Provider, 80) || len(c.Users) > MaxUsers || len(c.Retired) > 1024 || len(c.RetiredUsers) > 1024 {
 		return ErrConfig
 	}
 	if c.AccountNamespace != "" {
@@ -139,13 +139,8 @@ func (c Config) Validate() error {
 	ids := map[string]bool{}
 	folders := map[string]bool{}
 	for _, u := range c.Users {
-		if len(u.ID) != 8 || u.ID[0] == '0' || ids[u.ID] || !clean(u.Name, 80) {
+		if !v160.UserID(u.ID).Valid() || ids[u.ID] || !clean(u.Name, 80) {
 			return ErrConfig
-		}
-		for _, x := range u.ID {
-			if x < '0' || x > '9' {
-				return ErrConfig
-			}
 		}
 		key, e := hex.DecodeString(u.Key)
 		if e != nil || len(key) != 32 {
@@ -168,13 +163,8 @@ func (c Config) Validate() error {
 		}
 	}
 	for _, u := range c.RetiredUsers {
-		if len(u.ID) != 8 || u.ID[0] == '0' || ids[u.ID] {
+		if !v160.UserID(u.ID).Valid() || ids[u.ID] {
 			return ErrConfig
-		}
-		for _, x := range u.ID {
-			if x < '0' || x > '9' {
-				return ErrConfig
-			}
 		}
 		ids[u.ID] = true
 		for _, f := range []string{u.Up, u.Down} {
@@ -205,16 +195,16 @@ func New(provider string) (Config, error) {
 	return c, c.Validate()
 }
 func (c *Config) AddUser(name string) (User, error) {
-	if len(c.Users) >= 2 {
+	if len(c.Users) >= MaxUsers {
 		return User{}, ErrConfig
 	}
 	var u User
 	for {
-		n, e := rand.Int(rand.Reader, big.NewInt(90000000))
+		n, e := v160.RandomUser()
 		if e != nil {
 			return u, e
 		}
-		u.ID = fmt.Sprint(n.Int64() + 10000000)
+		u.ID = string(n)
 		used := false
 		for _, x := range c.Users {
 			if x.ID == u.ID {
@@ -244,8 +234,13 @@ func (c *Config) AddUser(name string) (User, error) {
 	u.Up = prefix + "-up"
 	u.Down = prefix + "-down"
 	u.Enabled = true
-	c.Users = append(c.Users, u)
-	return u, c.Validate()
+	next := *c
+	next.Users = append(append([]User(nil), c.Users...), u)
+	if err := next.Validate(); err != nil {
+		return User{}, err
+	}
+	*c = next
+	return u, nil
 }
 func private(path string) error {
 	if s, e := os.Lstat(path); e == nil {

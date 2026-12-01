@@ -19,15 +19,15 @@ func TestLocalCorrelationHasNoSpeculativeEntryAfterLostCommitAndRebuildsMissingM
 		}
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "issuer.db")
-			cfg := Config{Accounts: []Account{{ID: "account1", Provider: "fixture", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Users: []User{{ID: "12345678", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Folders: []string{"fast", "bulk"}}}}}, MaxGrants: 20, MaxAttempts: 20}
+			cfg := Config{Accounts: []Account{{ID: "account1", Provider: "fixture", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Users: []User{{ID: "a7K9", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Folders: []string{"fast", "bulk"}}}}}, MaxGrants: 20, MaxAttempts: 20}
 			s, err := Open(path, cfg, time.Second)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = s.EnableAfterInventory("account1", "12345678", s.Run()); err != nil {
+			if err = s.EnableAfterInventory("account1", "a7K9", s.Run()); err != nil {
 				t.Fatal(err)
 			}
-			ticket, _, err := s.ReserveLocalSized(Scope{Account: "account1", User: "12345678", Session: wire.ID{1}}, "fast", 1, 100, func(n int) (uint64, error) { return uint64(n + 1000), nil })
+			ticket, _, err := s.ReserveLocalSized(Scope{Account: "account1", User: "a7K9", Session: wire.ID{1}}, "fast", 1, 100, func(n int) (uint64, error) { return uint64(n + 1000), nil })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -75,7 +75,7 @@ func TestLocalCorrelationHasNoSpeculativeEntryAfterLostCommitAndRebuildsMissingM
 			if recovered, err := s.LocalAttempt(k, wire.ID{2}); err != nil || recovered != ref {
 				t.Fatal("missing derived metadata not rebuilt", recovered, err)
 			}
-			held, err := s.Held("account1", "12345678")
+			held, err := s.Held("account1", "a7K9")
 			if err != nil || held.Bytes != 1050 || held.Messages != 1 {
 				t.Fatal("index rebuild changed debt", held, err)
 			}

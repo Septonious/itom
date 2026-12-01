@@ -56,6 +56,8 @@ type Client struct {
 	pool     transportPool
 	poolMu sync.RWMutex
 	rebindRequests chan struct{}
+	rebindEpoch uint64 // guarded by mu
+	rebindCancel context.CancelFunc // current attempt or active replacement, guarded by mu
 	startTransport func(context.Context) (transportPool, error)
 	rebinding atomic.Bool
 	rebindFailure atomic.Pointer[string]
@@ -250,7 +252,7 @@ func (c *Client) Attach(fd int) error {
 		closeTUNFD(fd)
 		return e
 	}
-	s, e := tun.CreateStack(&tun.Config{LinkEndpoint: d, TransportHandler: nativeHandler{c}})
+	s, e := tun.CreateStack(&tun.Config{LinkEndpoint: d, TransportHandler: nativeHandler{c}, Options: c.tunOptions()})
 	if e != nil {
 		d.Close()
 		return e
@@ -273,7 +275,7 @@ func (c *Client) ReplaceTun(fd int) error {
  }
  d,e:=fdbased.Open(strconv.Itoa(fd),1500,0)
  if e!=nil { c.mu.Unlock();closeTUNFD(fd);return e }
- s,e:=tun.CreateStack(&tun.Config{LinkEndpoint:d,TransportHandler:nativeHandler{c}})
+ s,e:=tun.CreateStack(&tun.Config{LinkEndpoint:d,TransportHandler:nativeHandler{c},Options:c.tunOptions()})
  if e!=nil {c.mu.Unlock();d.Close();return e}
  oldStack,oldDevice:=c.stack,c.device
  c.stack,c.device=s,d
@@ -414,10 +416,7 @@ func (c *Client) open(ctx context.Context, target wire.Connect) (socks.Stream, n
 	stream, addr, err := c.openRoute(ctx, target)
 	c.traffic.opening.Add(-1)
 	if err != nil {
-		c.traffic.openFailures.Add(1)
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
-			c.traffic.openTimeouts.Add(1)
-		}
+		c.traffic.recordOpenFailure(err)
 		return nil, addr, err
 	}
 	c.traffic.openEstablished.Add(1)
@@ -428,6 +427,7 @@ func (c *Client) openRoute(ctx context.Context, target wire.Connect) (socks.Stre
 	if ip, e := netip.ParseAddr(target.Host); e == nil {
 		if !ip.Is4() {
 			c.traffic.ipv6Blocked.Add(1)
+			c.traffic.openBlocked.Add(1)
 			return nil, netip.AddrPort{}, errors.New("IPV6_BLOCKED")
 		}
 		if fakePrefix.Contains(ip) {
@@ -442,6 +442,7 @@ func (c *Client) openRoute(ctx context.Context, target wire.Connect) (socks.Stre
 	ip, _ := netip.ParseAddr(originalHost)
 	route := c.route(originalHost, ip)
 	if route != "VPN" && route != "DIRECT" {
+		c.traffic.openBlocked.Add(1)
 		return nil, netip.AddrPort{}, socks.OpenError{Code: wire.ReasonPolicy}
 	}
 	// Apply domain rules BEFORE substituting the resolver's address. Synthetic
@@ -460,10 +461,12 @@ func (c *Client) openRoute(ctx context.Context, target wire.Connect) (socks.Stre
 	if c.routing != nil && c.resolver == nil && !ip.IsValid() { return nil, netip.AddrPort{}, errors.New("ROUTING_RESOLVER_MISSING") }
 	switch route {
 	case "VPN":
+		c.traffic.openVPN.Add(1)
 		pool := c.currentPool()
 		if pool == nil { return nil, netip.AddrPort{}, errors.New("NETWORK_TRANSPORT_UNAVAILABLE") }
 		return pool.Open(ctx, target)
 	case "DIRECT":
+		c.traffic.openDirect.Add(1)
 		conn, e := c.dialer.DialContext(ctx, "tcp4", net.JoinHostPort(target.Host, strconv.Itoa(int(target.Port))))
 		if e != nil {
 			return nil, netip.AddrPort{}, e
@@ -475,6 +478,7 @@ func (c *Client) openRoute(ctx context.Context, target wire.Connect) (socks.Stre
 		}
 		return tcp, netip.AddrPort{}, nil
 	default:
+		c.traffic.openBlocked.Add(1)
 		return nil, netip.AddrPort{}, socks.OpenError{Code: wire.ReasonPolicy}
 	}
 }

@@ -13,12 +13,12 @@ func TestLocalTicketIOFailuresNeverReturnWriterPermissionAndRetainCommittedDebt(
 	for _, point := range []string{"reserve_before", "reserve_after", "body_before", "body_after"} {
 		t.Run(point, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "issuer.db")
-			cfg := Config{Accounts: []Account{{ID: "account1", Provider: "fixture", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Users: []User{{ID: "12345678", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Folders: []string{"fast", "bulk"}}}}}, MaxGrants: 20, MaxAttempts: 20}
+			cfg := Config{Accounts: []Account{{ID: "account1", Provider: "fixture", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Users: []User{{ID: "a7K9", Limit: pool.Amount{Bytes: 10000, Messages: 10}, Folders: []string{"fast", "bulk"}}}}}, MaxGrants: 20, MaxAttempts: 20}
 			store, err := Open(path, cfg, time.Second)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = store.EnableAfterInventory("account1", "12345678", store.Run()); err != nil {
+			if err = store.EnableAfterInventory("account1", "a7K9", store.Run()); err != nil {
 				t.Fatal(err)
 			}
 			fault := func() error { return errors.New("injected IO ambiguity") }
@@ -32,7 +32,7 @@ func TestLocalTicketIOFailuresNeverReturnWriterPermissionAndRetainCommittedDebt(
 			if point == "reserve_before" || point == "reserve_after" {
 				install()
 			}
-			scope := Scope{Account: "account1", User: "12345678", Session: wire.ID{1}}
+			scope := Scope{Account: "account1", User: "a7K9", Session: wire.ID{1}}
 			ticket, _, err := store.ReserveLocalSized(scope, "bulk", 1, 100, func(n int) (uint64, error) { return uint64(n + 1000), nil })
 			if point == "reserve_before" || point == "reserve_after" {
 				if err == nil || ticket != nil {

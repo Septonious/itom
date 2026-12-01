@@ -8,7 +8,7 @@ import (
 )
 
 func TestServerBodiesAuthenticateOriginLedgerAndExactPhysicalCharge(t *testing.T) {
-	k := wire.QuotaKey{Store: wire.ID{1}, Epoch: 3, Grant: 9, Session: wire.ID{2}, User: "12345678", Account: "account1"}
+	k := wire.QuotaKey{Store: wire.ID{1}, Epoch: 3, Grant: 9, Session: wire.ID{2}, User: "a7K9", Account: "account1"}
 	key := bytes.Repeat([]byte{4}, 32)
 	size := func(body []byte) (uint64, error) { return mailbox.EncodedSize(len(body)) }
 	for _, class := range []wire.ServerLedger{wire.ServerData, wire.ServerControl} {

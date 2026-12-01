@@ -10,7 +10,7 @@ import (
 
 func epochs(t *testing.T) (*secure.Epoch, *secure.Epoch) {
 	t.Helper()
-	binding := secure.Binding{Server: wire.ID{1}, User: "12345678", Pair: wire.ID{2}, Session: wire.ID{3}, Handshake: wire.ID{4}, Epoch: 1, ConfigHash: [32]byte{5}}
+	binding := secure.Binding{Server: wire.ID{1}, User: "a7K9", Pair: wire.ID{2}, Session: wire.ID{3}, Handshake: wire.ID{4}, Epoch: 1, ConfigHash: [32]byte{5}}
 	a, e := secure.NewHandshake(binding, bytes.Repeat([]byte{6}, 32), true)
 	if e != nil {
 		t.Fatal(e)

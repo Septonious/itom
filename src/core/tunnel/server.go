@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"itom.local/core/servercfg"
 	"itom.local/core/wire"
 	mailstream "itom.local/mailstream"
+	"itom.local/mailstream/v160"
 )
 
 func Serve(ctx context.Context, c servercfg.Config, dir string, log func(string)) error {
@@ -31,18 +33,24 @@ func ServeManaged(ctx context.Context, c servercfg.Config, dir string, log func(
 
 // ServeManagedWithExit routes ordinary tunneled TCP via the optional authenticated
 // exit. Admin and readiness endpoints stay local; IMAP never uses this dialer.
-func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream *relay.Dialer) error {
+func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream *relay.Dialer) (resultErr error) {
 	trace, err := newTrace(dir)
 	if err != nil {
 		return err
 	}
 	trace.disabled = c.DiagnosticsMode == "off"
 	trace.event("server_start")
+	stage := "CONFIG"
+	defer func() {
+		if resultErr != nil && !errors.Is(resultErr, context.Canceled) {
+			_ = trace.record(map[string]any{"Event": "server_start_failure", "Revision": TransportRevision, "Stage": stage, "Code": failureCode(resultErr), "SampledAtMS": time.Now().UnixMilli()})
+		}
+	}()
 	if err = c.Validate(); err != nil {
 		return err
 	}
-	if len(c.Accounts) == 0 {
-		return servercfg.ErrConfig
+	if len(c.Accounts) < accountpolicy.MinimumAccounts {
+		return ErrInsufficientAccounts
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -52,6 +60,7 @@ func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, l
 			traffic[u.ID] = &trafficCounters{}
 		}
 	}
+	stage = "TRAFFIC_STATE"
 	stopTraffic, err := monitorTraffic(ctx, dir, c.Users, traffic)
 	if err != nil {
 		return err
@@ -59,20 +68,39 @@ func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, l
 	defer stopTraffic()
 	done := make(chan error, len(c.Users))
 	limits := c.TransportForUsers()
-	// Each identity reserves one standing control socket at each endpoint.
-	// An admitted pair adds six sockets: DATA read and two APPEND owners each.
-	// Before admission neither endpoint opens a writer, so a refused identity
-	// stays within the configured provider budget while receiving BUSY.
-	slots := min(limits.Participants, (limits.AccountSessions-2*limits.Participants)/6,
-		(limits.EndpointConnections/len(c.Accounts)-limits.Participants)/3)
-	if slots < 1 {
-		return errors.New("MAILSTREAM_SOCKET_BUDGET")
+	stage = "REGISTRY"
+	registry, err := v160.OpenRegistry(filepath.Join(dir, "compact-registry.db"))
+	if err != nil {
+		return err
 	}
-	admission := &sessionAdmission{limit: slots, owners: map[string]int{}, grants: map[string][]string{}}
-	for _, account := range c.Accounts {
-		admission.accounts = append(admission.accounts, account.ID)
+	defer registry.Close()
+	stage = "PROFILE"
+	var accounts []mailstream.MailAccount
+	for _, u := range c.Users {
+		if u.Enabled {
+			p := servercfg.Profile{Schema: 1, Kind: "itom-imap-probe", Server: c.Server, Provider: c.Provider, User: u, Accounts: c.Accounts, Transport: limits}
+			var key []byte
+			accounts, key, err = profileAccounts(p, &net.Dialer{Timeout: 15 * time.Second}, nil)
+			clear(key)
+			break
+		}
 	}
-	reclaimer := mailstream.NewReclamationCoordinator()
+	if err != nil {
+		return err
+	}
+	stage = "RECOVERY"
+	if err := recoverStartupDebt(ctx, registry, accounts, false, trace); err != nil {
+		return err
+	}
+	stage = "DISCOVERY"
+	discovery, err := mailstream.OpenCompactDiscovery(ctx, registry, accounts, limits.LoginParallelism)
+	if err != nil {
+		return err
+	}
+	defer discovery.Close()
+	stage = "SERVING"
+	trace.event("server_discovery_ready")
+	admission := newCompactAdmission(accounts, limits)
 	active := 0
 	for _, u := range c.Users {
 		if !u.Enabled {
@@ -81,7 +109,7 @@ func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, l
 		active++
 		p := servercfg.Profile{Schema: 1, Kind: "itom-imap-probe", Server: c.Server, Provider: c.Provider, User: u, Accounts: c.Accounts, Transport: c.TransportForUsers()}
 		go func() {
-			done <- serveProfile(ctx, p, trace, traffic[u.ID], admission, reclaimer, log, managed, upstream)
+			done <- serveProfile(ctx, p, trace, traffic[u.ID], admission, registry, discovery, log, managed, upstream)
 		}()
 	}
 	if active == 0 {
@@ -96,22 +124,13 @@ func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, l
 	}
 	return result
 }
-func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *sessionAdmission, reclaimer *mailstream.ReclamationCoordinator, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream *relay.Dialer) error {
+func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *compactAdmission, registry *v160.Registry, discovery *mailstream.CompactDiscovery, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream *relay.Dialer) error {
 	accounts, key, err := profileAccounts(p, &net.Dialer{Timeout: 15 * time.Second}, nil)
 	if err != nil {
 		return err
 	}
 	defer clear(key)
-	for i := range accounts {
-		accounts[i].Reclamation = reclaimer
-	}
-	identity := profileIdentity(p)
-	link, err := mailstream.NewStoredIMAPLink(ctx, identity, accounts, false, filepath.Dir(trace.path))
-	if err != nil {
-		return err
-	}
-	defer link.Close()
-	var current atomic.Pointer[mailstream.Session]
+	var current sync.Map
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -161,16 +180,38 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 				return
 			case <-ticker.C:
 				var session any
-				if s := current.Load(); s != nil {
-					session = s.Snapshot()
-				}
-				mail := link.Snapshot()
-				if current.Load() != nil {
-					if admission.observeStorage(p.User.ID, mail, time.Now()) && log != nil {
-						log("event=storage_grant_replacement user=" + p.User.ID)
+				mail := discovery.Snapshot()
+				var sessions []map[string]any
+				current.Range(func(k, v any) bool {
+					conn := v.(*mailstream.CompactConnection)
+					select {
+					case <-conn.Session.Done():
+						if !conn.FinalTraceReady() {
+							return true
+						}
+						if metrics := conn.TraceSnapshot(); metrics != nil {
+							_ = trace.record(map[string]any{"Event": "compact_metrics_final", "Revision": TransportRevision, "User": p.User.ID, "Metrics": metrics, "Session": conn.Session.Snapshot(), "SampledAtMS": time.Now().UnixMilli()})
+						}
+						current.Delete(k)
+						return true
+					default:
 					}
+					ms := conn.Snapshot()
+					if metrics := conn.TraceSnapshot(); metrics != nil {
+						_ = trace.record(map[string]any{"Event": "compact_metrics", "Revision": TransportRevision, "User": p.User.ID, "Metrics": metrics, "SampledAtMS": time.Now().UnixMilli()})
+					}
+					ss := conn.Session.Snapshot()
+					sessions = append(sessions, map[string]any{"Key": k.(v160.Key).Session.String(), "Mail": ms, "Session": ss})
+					if session == nil {
+						mail = ms
+						session = ss
+					}
+					return true
+				})
+				snapshot := map[string]any{"Event": "runtime", "Revision": TransportRevision, "User": p.User.ID, "Mail": mail, "Session": session, "Sessions": sessions, "EncryptedExit": upstream != nil, "ExitUploadBytes": traffic.upload.Load(), "ExitDownloadBytes": traffic.download.Load(), "SampledAtMS": time.Now().UnixMilli()}
+				if upstream != nil {
+					snapshot["RelayNegotiation"] = upstream.NegotiationCounts()
 				}
-				snapshot := map[string]any{"Event": "runtime", "Revision": TransportRevision, "User": p.User.ID, "Mail": mail, "Session": session, "EncryptedExit": upstream != nil, "ExitUploadBytes": traffic.upload.Load(), "ExitDownloadBytes": traffic.download.Load(), "SampledAtMS": time.Now().UnixMilli()}
 				_ = trace.record(snapshot)
 				if !trace.disabled {
 					_ = writePrivate(filepath.Join(filepath.Dir(trace.path), "mailstream-"+p.User.ID+".json"), snapshot)
@@ -179,11 +220,11 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 		}
 	}()
 	defer func() { stop(); <-joined }()
-	return mailstream.ServeWithOptions(ctx, link, identity, key, dial, mailstream.ServerOptions{Admit: func() (func(), error) {
-		return admission.acquirePreferred(p.User.ID, preferredGrantAccounts(link.Snapshot().Lines))
-	}, InitialAccountGrant: func() []string { return admission.grant(p.User.ID) }, LiveAccountGrant: func() []string { return admission.grant(p.User.ID) }, IdleTimeout: 30 * time.Second, Connected: func(s *mailstream.Session) {
-		current.Store(s)
-		_ = trace.record(map[string]any{"Event": "session_ready", "Revision": TransportRevision, "User": p.User.ID, "Mail": link.Snapshot(), "SampledAtMS": time.Now().UnixMilli()})
+	return mailstream.ServeCompactEndpoint(ctx, registry, v160.UserID(p.User.ID), key, accounts, dial, mailstream.CompactEndpointOptions{Admit: admission.acquire, ReserveCandidate: admission.reserve, Discovery: discovery, IdleTimeout: 30 * time.Second, StartupFailure: func(k v160.Key, stage string, err error) {
+		_ = trace.record(map[string]any{"Event": "session_start_failure", "Revision": TransportRevision, "User": p.User.ID, "Stage": stage, "Code": failureCode(err), "SampledAtMS": time.Now().UnixMilli()})
+	}, ConnectedConnection: func(conn *mailstream.CompactConnection) {
+		current.Store(conn.Key(), conn)
+		_ = trace.record(map[string]any{"Event": "session_ready", "Revision": TransportRevision, "User": p.User.ID, "Mail": conn.Snapshot(), "SampledAtMS": time.Now().UnixMilli()})
 		if log != nil {
 			log("event=mailstream_session state=ready user=" + p.User.ID)
 		}
@@ -202,6 +243,7 @@ type sessionAdmission struct {
 	grants   map[string][]string
 	order    []string
 	storage  map[string]*storageGrantWatch
+	adaptive map[string]*grantDemandWatch
 }
 
 // Prefer usable storage headroom, not raw account IDs or lowest instantaneous
@@ -259,6 +301,7 @@ func (a *sessionAdmission) acquirePreferred(identity string, preferred []string)
 		// each against the configured pool. Existing users are processed first.
 		a.grants[identity] = append([]string(nil), preferred...)
 		a.grants = accountpolicy.Rebalance(a.accounts, a.order, a.grants)
+		clear(a.adaptive)
 	}
 	a.owners[identity]++
 	var once sync.Once
@@ -270,6 +313,7 @@ func (a *sessionAdmission) acquirePreferred(identity string, preferred []string)
 			if a.owners[identity] == 0 {
 				delete(a.owners, identity)
 				delete(a.storage, identity)
+				delete(a.adaptive, identity)
 				for i, u := range a.order {
 					if u == identity {
 						a.order = append(a.order[:i], a.order[i+1:]...)
@@ -277,6 +321,7 @@ func (a *sessionAdmission) acquirePreferred(identity string, preferred []string)
 					}
 				}
 				a.grants = accountpolicy.Rebalance(a.accounts, a.order, a.grants)
+				clear(a.adaptive)
 			}
 		})
 	}, nil
@@ -401,4 +446,26 @@ func writePrivate(path string, value any) error {
 		return err
 	}
 	return os.Rename(file.Name(), path)
+}
+
+// Healthy accounts follow configured order. The storage-aware fallback remains
+// available for a profile with blocked/unready accounts at admission.
+func sequentialGrantPreferences(accounts []string, lines []mailstream.MailAccountSnapshot) []string {
+	byID := map[string]mailstream.MailAccountSnapshot{}
+	for _, l := range lines {
+		byID[l.Account] = l
+	}
+	healthy := []string{}
+	for _, id := range accounts {
+		l := byID[id]
+		if l.Ready && l.Failure == "" && !l.BulkBlocked && !l.StoragePressure && l.BulkHeadroomBytes >= storageGrantMinimumHeadroom {
+			healthy = append(healthy, id)
+		}
+	}
+	for _, id := range preferredGrantAccounts(lines) {
+		if !slices.Contains(healthy, id) {
+			healthy = append(healthy, id)
+		}
+	}
+	return healthy
 }

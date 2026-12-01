@@ -1,0 +1,146 @@
+package mailstream
+
+import (
+	"bytes"
+	"context"
+	"github.com/emersion/go-imap/v2/imapserver"
+	"io"
+	"itom.local/mailstream/v160"
+	"net"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestRC5CompactDiscoveredEndpointSameUserDevices(t *testing.T) {
+	for _, pooled := range []bool{false, true} {
+		name := "standalone"
+		if pooled {
+			name = "pooled"
+		}
+		t.Run(name, func(t *testing.T) { testRC5CompactEndpointDevices(t, pooled) })
+	}
+}
+func testRC5CompactEndpointDevices(t *testing.T, pooled bool, wraps ...func(imapserver.Session) imapserver.Session) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	var wrap func(imapserver.Session) imapserver.Session
+	if len(wraps) > 0 {
+		wrap = wraps[0]
+	}
+	accounts, _ := applicationMailServerAccounts(t, true, false, wrap, nil, 3)
+	r := compactRegistry(t, filepath.Join(t.TempDir(), "server.db"))
+	var discovery *CompactDiscovery
+	if pooled {
+		var err error
+		discovery, err = OpenCompactDiscovery(ctx, r, accounts, 3)
+		compactMust(t, err)
+		defer discovery.Close()
+	}
+	psk := bytes.Repeat([]byte{0x62}, 32)
+	connected := make(chan v160.Key, 2)
+	var admitted atomic.Int32
+	serverDone := make(chan error, 1)
+	go func() {
+		serverDone <- ServeCompactEndpoint(ctx, r, "a7K9", psk, accounts, func(ctx context.Context, network, address string) (net.Conn, error) {
+			a, b := net.Pipe()
+			go func() {
+				defer b.Close()
+				stop := context.AfterFunc(ctx, func() { b.Close() })
+				defer stop()
+				_, _ = io.Copy(b, b)
+			}()
+			return a, nil
+		}, CompactEndpointOptions{Discovery: discovery, Admit: func(k v160.Key, bootstrap string) ([]string, func(), error) {
+			if k.User != "a7K9" || bootstrap != accounts[0].ID {
+				return nil, nil, v160.ErrProtocol
+			}
+			admitted.Add(1)
+			return []string{accounts[0].ID, accounts[1].ID, accounts[2].ID}, func() { admitted.Add(-1) }, nil
+		}, Connected: func(k v160.Key, s *Session) { connected <- k }})
+	}()
+	defer func() { cancel(); <-serverDone }()
+	start := func() *CompactConnection {
+		reg := compactRegistry(t, filepath.Join(t.TempDir(), "client.db"))
+		startup, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		conn, err := ConnectCompactEndpoint(startup, ctx, reg, "a7K9", psk, accounts)
+		compactMust(t, err)
+		defer func() {
+			if t.Failed() {
+				conn.Close()
+			}
+		}()
+		t.Cleanup(func() { conn.Close() })
+		return conn
+	}
+	a, b := start(), start()
+	if a.Key() == b.Key() {
+		t.Fatal("duplicate session identity")
+	}
+	for range 2 {
+		select {
+		case <-connected:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if admitted.Load() != 2 {
+		t.Fatal("not independently admitted", admitted.Load())
+	}
+	exchange := func(c *CompactConnection, payload string) {
+		d, err := c.Session.OpenTCP(ctx, "example.invalid:443")
+		compactMust(t, err)
+		defer d.Close()
+		d.SetDeadline(time.Now().Add(5 * time.Second))
+		_, err = d.Write([]byte(payload))
+		compactMust(t, err)
+		got := make([]byte, len(payload))
+		_, err = io.ReadFull(d, got)
+		compactMust(t, err)
+		if string(got) != payload {
+			t.Fatal("cross-session payload", string(got))
+		}
+	}
+	exchange(a, "device A")
+	exchange(b, "device B")
+	_ = a.Close()
+	exchange(b, "device B remains live")
+	for _, account := range accounts {
+		probeCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+		_, err := b.Session.PingAccount(probeCtx, account.ID)
+		stop()
+		compactMust(t, err)
+	}
+	if _, err := b.Session.PingAccount(ctx, "ungranted"); err == nil {
+		t.Fatal("ungranted probe succeeded")
+	}
+	if _, err := b.Session.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		tr := b.TraceSnapshot()
+		if tr != nil && tr.EventCount > 0 {
+			probes, appends, reads := uint64(0), uint64(0), uint64(0)
+			for _, lane := range tr.Lanes {
+				probes += lane.Scheduler["probe"].Count
+				appends += lane.Writer["append_tag"].Count
+				reads += lane.Reader["fetch"].Count
+			}
+			if tr.Session != b.Key().Session.String() || tr.Side != "client" || len(tr.Lanes) != 6 {
+				t.Fatal("invalid trace identity")
+			}
+			if probes >= 3 && appends > 0 && reads > 0 {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("missing probe/publication/fetch telemetry")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	_ = b.Close()
+}

@@ -29,7 +29,7 @@ func (a *mailAccountState) startReader(p *mailPipe, data bool) chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if err := p.receive(a.ctx, a.link.incoming); err != nil && a.ctx.Err() == nil {
+		if err := p.receive(a.ctx, a.link.readerInput(data)); err != nil && a.ctx.Err() == nil {
 			a.mu.Lock()
 			current := a.control == p || a.data == p
 			a.mu.Unlock()

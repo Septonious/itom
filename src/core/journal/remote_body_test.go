@@ -13,7 +13,7 @@ import (
 
 func remoteBody(t *testing.T, s *journal.Store) (journal.Grant, wire.UsageReport, journal.Observation) {
 	t.Helper()
-	g, e := s.IssueRemote(journal.Scope{Account: "account1", User: "12345678", Session: wire.ID{7}}, pool.Amount{Bytes: 8000, Messages: 8})
+	g, e := s.IssueRemote(journal.Scope{Account: "account1", User: "a7K9", Session: wire.ID{7}}, pool.Amount{Bytes: 8000, Messages: 8})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -34,7 +34,7 @@ func TestReceivedBodyRegistrationAndObservationHaveOneDurableCommit(t *testing.T
 	enable(t, s)
 	g, report, proof := remoteBody(t, s)
 	before := s.CommitSnapshot()
-	status, ref, e := s.AcceptRemoteBody("12345678", s.Run(), report, proof)
+	status, ref, e := s.AcceptRemoteBody("a7K9", s.Run(), report, proof)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -73,7 +73,7 @@ func TestBadStoredBodyProofRollsBackRegistrationAndCannotPoisonLaterDelivery(t *
 			case "uid":
 				bad.Location.UID = 0
 			}
-			if _, _, e := s.AcceptRemoteBody("12345678", s.Run(), report, bad); e == nil {
+			if _, _, e := s.AcceptRemoteBody("a7K9", s.Run(), report, bad); e == nil {
 				t.Fatal("invalid proof was accepted")
 			}
 			current, e := s.GetGrant(g.Ref)
@@ -83,7 +83,7 @@ func TestBadStoredBodyProofRollsBackRegistrationAndCannotPoisonLaterDelivery(t *
 			if _, e = s.RemoteAttempt(report.Key, 1); !errors.Is(e, journal.ErrMissing) {
 				t.Fatal("failed proof left an attempt row", e)
 			}
-			if _, _, e = s.AcceptRemoteBody("12345678", s.Run(), report, proof); e != nil {
+			if _, _, e = s.AcceptRemoteBody("a7K9", s.Run(), report, proof); e != nil {
 				t.Fatal("failed proof poisoned a later correct body", e)
 			}
 		})

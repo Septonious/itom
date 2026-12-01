@@ -1,7 +1,6 @@
 package mailstream
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -10,31 +9,35 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"itom.local/mailstream/v160"
 )
 
 // Each stream has independent receive storage and absolute consumed-byte
 // credit. The mail receive owner never waits for an application Read or dial.
 type Stream struct {
-	ctx                                              context.Context
-	cancel                                           context.CancelFunc
-	session                                          *Session
-	id                                               uint32
-	readMu, writeMu                                  sync.Mutex
-	mu                                               sync.Mutex
-	changed                                          chan struct{}
-	opened                                           chan struct{}
-	isOpen                                           bool
-	chunks                                           map[uint64][]byte
-	readOffset, sendOffset, peerConsumed, advertised uint64
-	buffered                                         int
-	final                                            uint64
-	hasFinal, writeClosed                            bool
-	err                                              error
-	readDeadline, writeDeadline                      time.Time
-	bulkWriteCompleted, writeBurstAt                 time.Time // owned by writeMu
-	writeBurstBytes                                  int       // owned by writeMu
-	receiveLimit, peerWindow                         int
-	closeOnce                                        sync.Once
+	ctx                                  context.Context
+	cancel                               context.CancelFunc
+	session                              *Session
+	id                                   uint32
+	createdAt                            time.Time
+	readMu, writeMu                      sync.Mutex
+	mu                                   sync.Mutex
+	changed                              chan struct{}
+	opened                               chan struct{}
+	isOpen                               bool
+	receive                              v160.Reassembler
+	sendOffset, peerConsumed, advertised uint64
+	writeClosed                          bool
+	err                                  error
+	readDeadline, writeDeadline          time.Time
+	bulkWriteCompleted, writeBurstAt     time.Time // owned by writeMu
+	writeBurstBytes                      int       // owned by writeMu
+	receiveLimit, peerWindow             int
+	gapReportedOffset                    uint64
+	gapReportedAt                        time.Time
+	gapReports                           int
+	closeOnce                            sync.Once
 }
 type closeState uint8
 
@@ -47,7 +50,7 @@ func (s *Stream) StreamID() uint64 { return uint64(s.id) }
 
 func newStream(session *Session, id uint32) *Stream {
 	ctx, cancel := context.WithCancel(session.ctx)
-	return &Stream{ctx: ctx, cancel: cancel, session: session, id: id, changed: make(chan struct{}), opened: make(chan struct{}), chunks: map[uint64][]byte{}, receiveLimit: initialStreamWindow, peerWindow: initialStreamWindow}
+	return &Stream{ctx: ctx, cancel: cancel, session: session, id: id, createdAt: time.Now(), changed: make(chan struct{}), opened: make(chan struct{}), receiveLimit: initialStreamWindow, peerWindow: initialStreamWindow}
 }
 func (s *Stream) notifyLocked() { close(s.changed); s.changed = make(chan struct{}) }
 func (s *Stream) markOpen() {
@@ -65,9 +68,7 @@ func (s *Stream) abort(err error) {
 	defer s.mu.Unlock()
 	if s.err == nil {
 		s.err = err
-		s.session.receiveBuffered.Add(-int64(s.buffered))
-		s.chunks = nil
-		s.buffered = 0
+		s.discardReceiveLocked()
 		if !s.isOpen {
 			s.isOpen = true
 			close(s.opened)
@@ -101,39 +102,14 @@ func (s *Stream) accept(f frame) error {
 			close(s.opened)
 		}
 	case frameData:
-		if len(f.data) == 0 || f.offset > ^uint64(0)-uint64(len(f.data)) {
-			return ErrProtocol
+		before := s.receive.Stats()
+		now := time.Now()
+		n, err := s.receive.Add(f.offset, f.data, s.receiveLimit, now, s.session.reserveReceive)
+		if err != nil {
+			return reassemblyError(err)
 		}
-		end := f.offset + uint64(len(f.data))
-		if end <= s.readOffset {
-			return nil
-		}
-		if end-s.readOffset > uint64(s.receiveLimit) || s.hasFinal && end > s.final {
-			return ErrProtocol
-		}
-		if f.offset < s.readOffset {
-			f.data = f.data[s.readOffset-f.offset:]
-			f.offset = s.readOffset
-		}
-		if prior := s.chunks[f.offset]; prior != nil {
-			if !bytes.Equal(prior, f.data) {
-				return ErrProtocol
-			}
-			return nil
-		}
-		for at, b := range s.chunks {
-			if f.offset < at+uint64(len(b)) && end > at {
-				return ErrProtocol
-			}
-		}
-		if s.buffered+len(f.data) > s.receiveLimit {
-			return ErrCapacity
-		}
-		if !s.session.reserveReceive(len(f.data)) {
-			return ErrCapacity
-		}
-		s.chunks[f.offset] = bytes.Clone(f.data)
-		s.buffered += len(f.data)
+		s.updateReassemblyLocked(before, now, false)
+		s.session.receivedPayload.Add(uint64(n))
 	case frameWindow:
 		if len(f.data) != 4 || f.offset > s.sendOffset {
 			return ErrProtocol
@@ -143,32 +119,34 @@ func (s *Stream) accept(f frame) error {
 			return ErrProtocol
 		}
 		s.peerWindow = max(s.peerWindow, window)
+		previous := s.peerConsumed
 		if err := s.consumedLocked(f.offset); err != nil {
 			return err
 		}
+		s.session.peerConsumedBytes.Add(s.peerConsumed - previous)
 	case frameFIN:
-		if len(f.data) != 0 || f.offset < s.readOffset || f.offset-s.readOffset > uint64(s.receiveLimit) || s.hasFinal && s.final != f.offset {
+		if len(f.data) != 0 {
 			return ErrProtocol
 		}
-		for at, b := range s.chunks {
-			if at+uint64(len(b)) > f.offset {
-				return ErrProtocol
-			}
+		before, now := s.receive.Stats(), time.Now()
+		if err := s.receive.SetFinal(f.offset, s.receiveLimit, now); err != nil {
+			return reassemblyError(err)
 		}
-		s.final, s.hasFinal = f.offset, true
+		s.updateReassemblyLocked(before, now, false)
 	case frameReset:
-		if f.offset != 0 || len(f.data) != 0 {
+		if len(f.data) != 0 || f.offset != 0 && (s.session.server || !validOpenFailure(f.offset)) {
 			return ErrProtocol
 		}
 		s.cancel()
 		s.err = ErrClosed
+		if f.offset != 0 && !s.isOpen {
+			s.err = RemoteOpenError{Reason: OpenFailureReason(f.offset)}
+		}
 		s.session.abandonStream(s.id)
 		if err := s.consumedLocked(s.sendOffset); err != nil {
 			return err
 		}
-		s.session.receiveBuffered.Add(-int64(s.buffered))
-		s.chunks = nil
-		s.buffered = 0
+		s.discardReceiveLocked()
 		if !s.isOpen {
 			s.isOpen = true
 			close(s.opened)
@@ -219,16 +197,17 @@ func (s *Stream) Read(p []byte) (int, error) {
 			s.mu.Unlock()
 			return 0, os.ErrDeadlineExceeded
 		}
-		if b := s.chunks[s.readOffset]; len(b) > 0 {
-			n := copy(p, b)
-			delete(s.chunks, s.readOffset)
-			s.readOffset += uint64(n)
-			s.buffered -= n
+		before := s.receive.Stats()
+		n, err := s.receive.Read(p)
+		if err != nil {
+			s.mu.Unlock()
+			return n, err
+		}
+		if n > 0 {
 			s.session.receiveBuffered.Add(-int64(n))
-			if n < len(b) {
-				s.chunks[s.readOffset] = b[n:]
-			}
-			consumed := s.readOffset
+			s.session.consumedPayload.Add(uint64(n))
+			s.updateReassemblyLocked(before, time.Now(), false)
+			consumed := before.Consumed + uint64(n)
 			grew := false
 			if consumed >= 64<<10 && s.receiveLimit == initialStreamWindow {
 				s.receiveLimit = streamWindow
@@ -238,22 +217,26 @@ func (s *Stream) Read(p []byte) (int, error) {
 			// established, amortize credit announcements across 512 KiB.
 			// Even 64 active streams leave at most 32 MiB unannounced,
 			// below the shared 60 MiB bulk allowance. Close reports the tail.
-			sendWindow := grew || consumed-s.advertised >= 2*initialStreamWindow
+			// A bearer transition may race with a WINDOW threshold choice. Both
+			// thresholds are legal; no session mutex is needed for this hint.
+			mobile := s.session.mobileBearer.Load()
+			threshold := uint64(2 * initialStreamWindow)
+			if mobile {
+				threshold = initialStreamWindow / 2
+			}
+			sendWindow := grew || consumed-s.advertised >= threshold
 			if sendWindow {
 				s.advertised = consumed
 			}
 			window := s.receiveLimit
 			s.mu.Unlock()
 			if sendWindow {
-				if err := s.session.send(s.session.ctx, frame{kind: frameWindow, stream: s.id, offset: consumed, data: binary.BigEndian.AppendUint32(nil, uint32(window))}, true); err != nil {
+				if err := s.session.publishWindow(s.id, consumed, window); err != nil {
+					s.session.fail(err)
 					return n, err
 				}
 			}
 			return n, nil
-		}
-		if s.hasFinal && s.readOffset == s.final {
-			s.mu.Unlock()
-			return 0, io.EOF
 		}
 		change, deadline := s.changed, s.readDeadline
 		s.mu.Unlock()
@@ -280,8 +263,11 @@ func (s *Stream) Write(p []byte) (int, error) {
 			s.mu.Unlock()
 			return written, os.ErrDeadlineExceeded
 		}
-		room := uint64(s.peerWindow) - (s.sendOffset - s.peerConsumed)
 		s.session.mu.Lock()
+		room := streamSendRoom(s.peerWindow, s.sendOffset-s.peerConsumed, s.session.delivery.mobile.enabled)
+		if s.session.delivery.mobile.enabled {
+			room = min(room, mobileStreamRoom(s.sendOffset-s.peerConsumed, s.session.delivery.mobile.pacing(time.Now())))
+		}
 		credit := s.session.changed
 		if s.sendOffset >= streamPrefix {
 			room = min(room, bulkBudget-s.session.bulkOutstanding)
@@ -297,7 +283,14 @@ func (s *Stream) Write(p []byte) (int, error) {
 			}
 			continue
 		}
-		n := min(len(p), maxPayload-13, int(room))
+		payloadLimit := maxPayload - maxFrameOverhead
+		if s.session.delivery.mobile.enabled {
+			payloadLimit = mobilePayloadLimit(s.session.delivery.mobile.pacing(time.Now()))
+		}
+		if s.session.cipher != nil && s.session.cipher.compact != nil {
+			payloadLimit = min(payloadLimit, v160.MaxData)
+		}
+		n := min(len(p), payloadLimit, int(room))
 		offset := s.sendOffset
 		deadline := s.writeDeadline
 		if offset > ^uint64(0)-uint64(n) {
@@ -375,22 +368,22 @@ func (s *Stream) CloseWrite() error {
 	s.mu.Unlock()
 	return s.session.send(s.session.ctx, frame{kind: frameFIN, stream: s.id, offset: offset}, true)
 }
-func (s *Stream) Close() error {
+func (s *Stream) Close() error { return s.closeWithReason(0) }
+
+func (s *Stream) closeWithReason(reason OpenFailureReason) error {
 	s.closeOnce.Do(func() {
 		s.cancel()
 		s.mu.Lock()
-		graceful := s.err == nil && s.writeClosed && s.hasFinal && s.readOffset == s.final
+		graceful := s.err == nil && s.writeClosed && s.receive.Finished()
 		peerReset := errors.Is(s.err, ErrClosed)
-		consumed, window := s.readOffset, s.receiveLimit
+		consumed, window := s.receive.Stats().Consumed, s.receiveLimit
 		terminal := &terminalStream{state: closedAbort, sent: s.sendOffset, consumed: s.peerConsumed}
 		if graceful {
 			terminal.state = closedGraceful
 		}
 		if s.err == nil {
 			s.err = ErrClosed
-			s.session.receiveBuffered.Add(-int64(s.buffered))
-			s.buffered = 0
-			s.chunks = nil
+			s.discardReceiveLocked()
 			if !s.isOpen {
 				s.isOpen = true
 				close(s.opened)
@@ -404,15 +397,20 @@ func (s *Stream) Close() error {
 		s.session.mu.Unlock()
 		s.mu.Unlock()
 		if graceful {
-			_ = s.session.send(s.session.ctx, frame{kind: frameWindow, stream: s.id, offset: consumed, data: binary.BigEndian.AppendUint32(nil, uint32(window))}, true)
+			if err := s.session.publishWindow(s.id, consumed, window); err != nil {
+				s.session.fail(err)
+			}
 		}
 		if !graceful {
+			if s.session.windows != nil {
+				s.session.windows.discard(s.id)
+			}
 			s.session.abandonStream(s.id)
 		}
 		if !graceful && !peerReset {
 			ctx, cancel := context.WithTimeout(s.session.ctx, time.Second)
 			defer cancel()
-			_ = s.session.send(ctx, frame{kind: frameReset, stream: s.id}, true)
+			_ = s.session.send(ctx, frame{kind: frameReset, stream: s.id, offset: uint64(reason)}, true)
 		}
 	})
 	return nil
@@ -464,4 +462,62 @@ func bridge(a, b net.Conn) {
 	go copyOne(a, b)
 	go copyOne(b, a)
 	wg.Wait()
+}
+
+// Never revoke outstanding credit on a bearer handover; block new writes until consumption catches up.
+func streamSendRoom(peerWindow int, outstanding uint64, mobile bool) uint64 {
+	if mobile {
+		peerWindow = min(peerWindow, 1<<20)
+	}
+	if outstanding >= uint64(peerWindow) {
+		return 0
+	}
+	return uint64(peerWindow) - outstanding
+}
+func mobilePayloadLimit(rate float64) int {
+	return min(maxPayload-maxFrameOverhead, max(16<<10, int(rate*.075)))
+}
+
+// Limit cellular application read-ahead even when the peer advertised a large
+// window. A cap reduction never revokes accepted data, only blocks new writes.
+func mobileStreamRoom(outstanding uint64, rate float64) uint64 {
+	limit := uint64(min(512<<10, max(256<<10, int(rate*.25))))
+	if outstanding >= limit {
+		return 0
+	}
+	return limit - outstanding
+}
+
+func reassemblyError(err error) error {
+	if errors.Is(err, v160.ErrCapacity) {
+		return ErrCapacity
+	}
+	return ErrProtocol
+}
+
+// Stream.mu protects the reassembly state. Aggregated counters are atomic so
+// session snapshots do not reverse the Stream.mu -> Session.mu lock order.
+func (s *Stream) updateReassemblyLocked(before v160.ReassemblyStats, now time.Time, discard bool) {
+	after := s.receive.Stats()
+	sess := s.session
+	sess.readyBuffered.Add(int64(after.Ready - before.Ready))
+	sess.gapBuffered.Add(int64(after.Blocked - before.Blocked))
+	sess.duplicatePayload.Add(after.DuplicateBytes - before.DuplicateBytes)
+	if !before.GapSince.IsZero() && (after.GapSince.IsZero() || after.GapOffset != before.GapOffset) {
+		if discard {
+			sess.gapAborted.Add(1)
+		} else {
+			sess.gapResolved.Add(1)
+			sess.gapWaitNS.Add(uint64(max(0, now.Sub(before.GapSince))))
+		}
+	}
+	if !after.GapSince.IsZero() && (before.GapSince.IsZero() || after.GapOffset != before.GapOffset) {
+		sess.gapOpened.Add(1)
+	}
+}
+func (s *Stream) discardReceiveLocked() {
+	before := s.receive.Stats()
+	n := s.receive.Discard()
+	s.session.receiveBuffered.Add(-int64(n))
+	s.updateReassemblyLocked(before, time.Now(), true)
 }

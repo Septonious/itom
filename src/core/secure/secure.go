@@ -12,6 +12,7 @@ import (
 
 	"github.com/flynn/noise"
 	"itom.local/core/wire"
+	"itom.local/mailstream/v160"
 )
 
 var (
@@ -41,16 +42,10 @@ type Binding struct {
 
 func (b Binding) prologue() ([]byte, error) {
 	if b.Server == (wire.ID{}) || b.Pair == (wire.ID{}) || b.Session == (wire.ID{}) ||
-		b.Handshake == (wire.ID{}) || b.Epoch == 0 || len(b.User) != 8 ||
-		b.User[0] == '0' || b.ConfigHash == ([32]byte{}) {
+		b.Handshake == (wire.ID{}) || b.Epoch == 0 || !v160.UserID(b.User).Valid() || b.ConfigHash == ([32]byte{}) {
 		return nil, ErrContext
 	}
-	for _, c := range []byte(b.User) {
-		if c < '0' || c > '9' {
-			return nil, ErrContext
-		}
-	}
-	p := append([]byte("ITOM/2/Noise_NNpsk0_25519_AESGCM_SHA256"), 0)
+	p := append([]byte("ITOM/1.6/Noise_NNpsk0_25519_AESGCM_SHA256"), 0)
 	p = append(p, b.Server[:]...)
 	p = append(p, []byte(b.User)...)
 	p = append(p, b.Pair[:]...)

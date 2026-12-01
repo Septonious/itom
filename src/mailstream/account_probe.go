@@ -14,6 +14,9 @@ type accountProbe struct {
 // mailbox. Starting the clock before admission includes local queue delay.
 // Probes have no retransmission or hedge. A lost reply expires its own sample.
 func (s *Session) PingAccount(ctx context.Context, account string) (time.Duration, error) {
+	if compact, ok := s.link.(*compactApplicationLink); ok {
+		return compact.pingAccount(ctx, s.ctx, account)
+	}
 	link, ok := s.link.(*IMAPLink)
 	if !ok || !validIdentity(account) || link.account(account) == nil {
 		return 0, ErrProtocol

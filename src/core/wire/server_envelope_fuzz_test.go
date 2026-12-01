@@ -11,7 +11,7 @@ import (
 // just the outer MAC rejection. This never grants journal/wallet authority.
 func FuzzAuthenticatedServerEnvelopeMetadataIsCanonicalAndBounded(f *testing.F) {
 	key := bytes.Repeat([]byte{7}, 32)
-	k := QuotaKey{Store: ID{1}, Epoch: 3, Grant: 4, Session: ID{2}, User: "12345678", Account: "account1"}
+	k := QuotaKey{Store: ID{1}, Epoch: 3, Grant: 4, Session: ID{2}, User: "a7K9", Account: "account1"}
 	size := func(body []byte) (uint64, error) { return mailbox.EncodedSize(len(body)) }
 	_, seed, err := BindServerEnvelope(k, ServerData, ID{5}, "fast", []byte("packet"), key, size)
 	if err != nil {

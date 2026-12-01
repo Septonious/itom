@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/mail"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -111,6 +112,9 @@ type mailAccountState struct {
 	dataAppendCount, controlAppendCount                        atomic.Uint64
 	dataMIMEBytes, controlMIMEBytes                            atomic.Uint64
 	appendLatency                                              atomic.Int64
+	bulkService                                                bulkService    // Account.mu
+	bulkReceipt                                                receiptService // Account.mu
+	bulkInFlight                                               atomic.Int64
 	interactiveQueueUS, interactiveTagUS, interactiveAppendUS  atomic.Int64
 	controlServiceMean, controlServiceJitter, controlServiceAt atomic.Int64
 	controlReconnects                                          atomic.Uint64
@@ -134,8 +138,11 @@ type mailAccountState struct {
 }
 
 type IMAPLink struct {
+	mobileFeedback      atomic.Bool
 	lastBulk            atomic.Int64
 	lastInteractive     atomic.Int64
+	lastSetup           atomic.Int64
+	lastResponsive      atomic.Int64
 	reclaimer           *ReclamationCoordinator
 	ctx                 context.Context
 	cancel              context.CancelFunc
@@ -158,11 +165,15 @@ type IMAPLink struct {
 	bulkBytes           int
 	bulkPackets         int
 	bulkStartupBytes    int
+	bulkEpoch           uint64
+	bulkExploreCursor   uint64
 	feedbackAccount     uint64
 	feedbackPackets     int
 	feedbackAt          time.Time
 	changed             chan struct{}
 	incoming            chan []byte
+	controlIncoming     chan []byte
+	dataIncoming        chan []byte
 	wg                  sync.WaitGroup
 	closeOnce           sync.Once
 	login               chan struct{}
@@ -214,7 +225,7 @@ func newIMAPLink(ctx context.Context, identity string, accounts []MailAccount, c
 		physical[key] = true
 	}
 	lifetime, cancel := context.WithCancel(ctx)
-	l := &IMAPLink{ctx: lifetime, cancel: cancel, identity: identity, client: client, changed: make(chan struct{}), incoming: make(chan []byte, 512), login: make(chan struct{}, 4)}
+	l := &IMAPLink{ctx: lifetime, cancel: cancel, identity: identity, client: client, changed: make(chan struct{}), incoming: make(chan []byte, 1), controlIncoming: make(chan []byte, 128), dataIncoming: make(chan []byte, 128), login: make(chan struct{}, 4)}
 	l.store = store
 	l.reclaimer = accounts[0].Reclamation
 	if l.reclaimer == nil {
@@ -243,6 +254,8 @@ func newIMAPLink(ctx context.Context, identity string, accounts []MailAccount, c
 		}
 		l.accounts = append(l.accounts, a)
 	}
+	l.wg.Add(1)
+	go func() { defer l.wg.Done(); mergeIncoming(l.ctx, l.controlIncoming, l.dataIncoming, l.incoming) }()
 	for _, a := range l.accounts {
 		l.wg.Add(1)
 		go func() { defer l.wg.Done(); defer close(a.stopped); a.run() }()
@@ -291,11 +304,12 @@ func (l *IMAPLink) Send(ctx context.Context, body []byte, priority bool) error {
 }
 
 // SendInteractive hedges an isolated small packet over two distinct ready
-// accounts. Both copies have identical authenticated ciphertext and nonce;
+// accounts, with a bounded third copy after a quiet interval. All copies
+// have identical authenticated ciphertext and nonce;
 // receiver replay handling applies it once. Bulk and credit/receipt traffic
 // never use this path. An unavailable second account never delays the first.
 func (l *IMAPLink) SendInteractive(ctx context.Context, body []byte) error {
-	if len(body) > 4096+13+headerSize+16 {
+	if len(body) > 4096+maxFrameOverhead+headerSize+16 {
 		return l.Send(ctx, body, true)
 	}
 	first, err := l.send(ctx, body, true, nil)
@@ -308,7 +322,14 @@ func (l *IMAPLink) SendInteractive(ctx context.Context, body []byte) error {
 	// burst already uses the whole pool; duplicating every tiny packet
 	// doubles provider command pressure during MULTI startup.
 	if len(l.accounts) > 1 && (last == 0 || now-last >= int64(20*time.Millisecond)) {
-		_, _ = l.send(ctx, body, true, first)
+		second, err := l.send(ctx, body, true, first)
+		// A quiet interactive interval permits a third publication on desktop
+		// even during DATA traffic; the independent control writers avoid
+		// bulk queues. Preserve the existing cellular bandwidth budget.
+		bulk := l.lastBulk.Load()
+		if err == nil && len(l.accounts) >= 3 && (last == 0 || now-last >= int64(100*time.Millisecond)) && (bulk == 0 || now-bulk >= int64(time.Second) || !l.mobileFeedback.Load()) {
+			_, _ = l.sendClassMode(ctx, body, true, first, false, false, false, second)
+		}
 	}
 	return nil
 }
@@ -388,13 +409,21 @@ func (l *IMAPLink) feedbackCoalesceDelay() time.Duration {
 	if service >= 40*time.Millisecond {
 		return 16 * time.Millisecond
 	}
+	if service <= 10*time.Millisecond {
+		// The receipt owner already coalesces a bounded batch. On a fast
+		// provider, avoid adding a second long wait to every ACK/WINDOW.
+		return 6 * time.Millisecond
+	}
 	return 12 * time.Millisecond
 }
 
 func (l *IMAPLink) sendClass(ctx context.Context, body []byte, priority bool, exclude *mailAccountState, recovery bool) (*mailAccountState, error) {
 	return l.sendClassMode(ctx, body, priority, exclude, recovery, false, false)
 }
-func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool, exclude *mailAccountState, recovery, feedback, negotiation bool) (*mailAccountState, error) {
+func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool, exclude *mailAccountState, recovery, feedback, negotiation bool, additionalExcludes ...*mailAccountState) (*mailAccountState, error) {
+	return l.sendClassLane(ctx, body, priority, exclude, recovery, feedback, negotiation, false, false, additionalExcludes...)
+}
+func (l *IMAPLink) sendClassLane(ctx context.Context, body []byte, priority bool, exclude *mailAccountState, recovery, feedback, negotiation, responsive, onlyIdle bool, additionalExcludes ...*mailAccountState) (*mailAccountState, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -413,7 +442,19 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		preferred[i] = preferTarget && l.healthTarget[a.config.ID]
 		peerAllowed[i] = ((!l.client && priority) || !matched || l.peerSession != packetID || len(l.peers) == 0 || l.peers[a.config.ID]) && (!matched || l.grantSession != packetID || l.grant[a.config.ID]) && (!matched || l.remoteActive == nil || l.remoteActive[a.config.ID]) && (!matched || !l.remoteUnavailable[a.config.ID])
 	}
+	// During connection setup, reserve a small portion of the existing
+	// CONTROL writers for already established application traffic. Bulk DATA,
+	// authenticated storage recovery and grant negotiation keep their routes.
+	if matched && priority && !recovery && !negotiation && !l.mobileFeedback.Load() {
+		// A responsive idle-only scan may borrow an unused writer from the
+		// authenticated grant. It cannot enqueue behind that writer's work.
+		// Ordinary traffic and queued responsive work retain the partition.
+		if !responsive || !onlyIdle {
+			peerAllowed = l.availableControlLane(peerAllowed, responsive, packetID)
+		}
+	}
 	start := int(l.roundRobin % uint64(len(l.accounts)))
+	rankBulk := false
 	if feedback {
 		if l.feedbackAt.IsZero() || time.Since(l.feedbackAt) >= l.feedbackCoalesceDelay() || l.feedbackPackets >= 16 {
 			l.feedbackAccount = l.roundRobin % uint64(len(l.accounts))
@@ -433,6 +474,17 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 			l.bulkStartupBytes = initialDeliveryWindow
 			l.bulkBytes, l.bulkPackets = 0, 0
 		}
+		if l.bulkPackets == 0 && l.bulkStartupBytes <= 0 {
+			l.bulkEpoch++
+			if l.bulkEpoch%8 == 0 {
+				// Exploration has its own cursor; an idle or newly available
+				// path is never permanently excluded by a stale estimate.
+				start = int(l.bulkExploreCursor % uint64(len(l.accounts)))
+				l.bulkExploreCursor++
+			} else {
+				rankBulk = true
+			}
+		}
 	}
 	l.mu.Unlock()
 	// Rank only small interactive traffic outside bulk bursts. The score is
@@ -450,10 +502,13 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 				}
 			}
 		}
-	} else if matched && priority && !feedback && !recovery && !negotiation && len(body) <= 4096+13+headerSize+16 {
+	} else if matched && priority && !feedback && !recovery && !negotiation && len(body) <= 4096+maxFrameOverhead+headerSize+16 {
 		order = l.idleInteractiveOrder(start, peerAllowed, exclude)
 	}
 	work := mailWork{body: bytes.Clone(body), control: priority, feedback: feedback, recovery: recovery, charge: len(body)*3/2 + 512}
+	if rankBulk {
+		order = l.bulkPublicationOrder(start, peerAllowed, exclude, work.charge, time.Now())
+	}
 	failed := 0
 	// Preserve round-robin ties. Give fresh control traffic one bounded
 	// scan for an idle independent publisher before falling back to ordinary
@@ -461,7 +516,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	preferIdle := matched && priority && !feedback && !recovery
 	count := len(l.accounts)
 	scans := count
-	if preferIdle {
+	if preferIdle && !onlyIdle {
 		scans += count
 	}
 	for n := 0; n < scans; n++ {
@@ -474,7 +529,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if !peerAllowed[index] {
 			continue
 		}
-		if a == exclude || !a.mu.TryLock() {
+		if a == exclude || slices.Contains(additionalExcludes, a) || !a.mu.TryLock() {
 			continue
 		}
 		if a.scaleBlocked.Load() && !negotiation {
@@ -491,7 +546,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if !priority {
 			budget -= reservationQuantum
 		} // preserve control and retirement capacity
-		independent := matched && priority && !feedback && !recovery && a.controlWriter != nil && !a.parking.Load() && a.interactive != nil
+		independent := matched && priority && !recovery && a.controlWriter != nil && !a.parking.Load() && a.interactive != nil
 		available := a.ready && !a.failed && !a.writerRecovering && (!a.reclaiming.Load() || independent) && (priority || a.id != (SessionID{}) && a.writer != nil && !a.parking.Load() && !a.bulkBlocked) && a.spent+a.queuedBytes+work.charge <= budget
 		messageBudget := uint64(controlMessageLimit)
 		if recovery {
@@ -504,7 +559,8 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if negotiation {
 			available = available && independent
 		}
-		if !available || idlePass && (!independent || len(a.interactive) != 0 || len(a.controlWriter.interactiveTags) >= cap(a.controlWriter.interactiveTags)) {
+		if !available || idlePass && (!independent || len(a.interactive) != 0 || len(a.controlWriter.interactiveTags) >= cap(a.controlWriter.interactiveTags)) ||
+			onlyIdle && (!independent || a.controlQueued != 0 || len(a.controlWriter.interactiveTags) != 0) {
 			a.mu.Unlock()
 			continue
 		}
@@ -523,8 +579,8 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 			if priority {
 				a.controlQueued++
 			}
+			a.sentPacketLocked(body, !priority)
 			a.mu.Unlock()
-			a.sentPacket(body)
 			if feedback {
 				l.mu.Lock()
 				l.feedbackAccount = uint64(index)
@@ -548,7 +604,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 				if l.bulkAccount != index {
 					l.bulkAccount, l.bulkBytes, l.bulkPackets = index, 0, 0
 				}
-				l.bulkBytes += len(body) + 4
+				l.bulkBytes += containerPacketSize(body)
 				l.bulkPackets++
 				// Fill by actual packet size, including bundle framing. TLS
 				// records are often much smaller than maxPayload; a fixed
@@ -561,7 +617,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 					quantum = 64 << 10
 					l.bulkStartupBytes -= len(body)
 				}
-				if l.bulkPackets >= 16 || l.bulkBytes+len(body)+4+6 > quantum {
+				if l.bulkPackets >= maxContainerPackets || l.bulkBytes+containerPacketSize(body)+containerHeaderSize > quantum {
 					l.bulkAccount = (index + 1) % uint64(len(l.accounts))
 					l.bulkBytes, l.bulkPackets = 0, 0
 				}
@@ -739,6 +795,7 @@ func (a *mailAccountState) closeData() {
 	a.data = nil
 	a.dataDone = nil
 	a.id = SessionID{}
+	a.bulkReceipt = receiptService{}
 	a.mu.Unlock()
 	if stop != nil {
 		stop()
@@ -835,7 +892,7 @@ func (a *mailAccountState) attach(id SessionID) error {
 	a.mu.Unlock()
 	go func() {
 		defer close(done)
-		if err := p.receive(a.ctx, a.link.incoming); err != nil && a.ctx.Err() == nil {
+		if err := p.receive(a.ctx, a.link.readerInput(true)); err != nil && a.ctx.Err() == nil {
 			a.mu.Lock()
 			current := a.data == p
 			a.mu.Unlock()
@@ -954,6 +1011,43 @@ func (a *mailAccountState) run() {
 	var operation *writerOperation
 	keepalives := false
 	keepaliveDue := false
+	// A queued control APPEND can race an otherwise idle writer EOF. Its
+	// outcome is unknown, but the existing reservation remains charged and
+	// authenticated pending frames can be retried. Never retire the account
+	// solely for that transport error. DATA APPEND failures still require
+	// the original fail-closed handling (a missing generation UID is unsafe).
+	recoverControlAppend := func(err error) bool {
+		if !isControlWriterTransportFailure(err) || a.ctx.Err() != nil || a.parking.Load() {
+			a.failedStage("writer_append", err)
+			return false
+		}
+		// Complete every already-started tag before replacing either writer.
+		// A concurrent DATA error must not be hidden by control recovery.
+		// Bound this fence: a stalled DATA tag cannot indefinitely block the
+		// account actor while the independent control carrier is unavailable.
+		deadline := time.NewTimer(5 * time.Second)
+		defer deadline.Stop()
+		for inFlight > 0 {
+			select {
+			case e := <-completed:
+				inFlight--
+				if e != nil && !isControlWriterTransportFailure(e) {
+					a.failedStage("writer_append", e)
+					return false
+				}
+			case <-a.ctx.Done():
+				return false
+			case <-deadline.C:
+				a.failedStage("writer_append_fence", context.DeadlineExceeded)
+				return false
+			}
+		}
+		if !a.recoverIdleAppendWriters(&writer, completed, &inFlight, &appendWait, "CONTROL_APPEND_EOF") {
+			return false
+		}
+		lastWrite, lastControlWrite = time.Now(), time.Now()
+		return true
+	}
 	for {
 		// The reader owns its cursor until readDone closes. Recover a transient
 		// control EOF at that exact cursor, never tail-select a live session.
@@ -1168,7 +1262,10 @@ func (a *mailAccountState) run() {
 			case err := <-completed:
 				inFlight--
 				if err != nil && !a.parking.Load() {
-					return
+					if !recoverControlAppend(err) {
+						return
+					}
+					continue
 				}
 			}
 		}
@@ -1182,7 +1279,10 @@ func (a *mailAccountState) run() {
 			case err := <-completed:
 				inFlight--
 				if err != nil && !a.parking.Load() {
-					return
+					if !recoverControlAppend(err) {
+						return
+					}
+					continue
 				}
 				continue
 			case work = <-a.fast:
@@ -1209,7 +1309,10 @@ func (a *mailAccountState) run() {
 					case err := <-completed:
 						inFlight--
 						if err != nil && !a.parking.Load() {
-							return
+							if !recoverControlAppend(err) {
+								return
+							}
+							continue
 						}
 						continue
 					case work = <-a.fast:
@@ -1258,7 +1361,7 @@ func (a *mailAccountState) run() {
 		// their already-bounded MIME container to amortize provider command cost.
 		packets := [][]byte{work.body}
 		queuedCharge := work.charge
-		batchBytes := 6 + 4 + len(work.body)
+		batchBytes := containerHeaderSize + containerPacketSize(work.body)
 		q := a.bulk
 		if work.control {
 			q = a.fast
@@ -1281,7 +1384,7 @@ func (a *mailAccountState) run() {
 			coalesced = coalesce.C
 		}
 	collect:
-		for len(packets) < 16 && carry == nil {
+		for len(packets) < maxContainerPackets && carry == nil {
 			var next mailWork
 			select {
 			case next = <-q:
@@ -1306,13 +1409,13 @@ func (a *mailAccountState) run() {
 				}
 				return
 			}
-			if next.feedback != work.feedback || next.recovery != work.recovery || batchBytes+4+len(next.body) > maxMailPlain || !work.control && firstID != nextID {
+			if next.feedback != work.feedback || next.recovery != work.recovery || batchBytes+containerPacketSize(next.body) > maxMailPlain || !work.control && firstID != nextID {
 				carry = &next
 				break collect
 			}
 			packets = append(packets, next.body)
 			queuedCharge += next.charge
-			batchBytes += 4 + len(next.body)
+			batchBytes += containerPacketSize(next.body)
 		}
 		if coalesce != nil {
 			coalesce.Stop()
@@ -1421,6 +1524,12 @@ func (a *mailAccountState) run() {
 			a.link.note("append", a.config.ID, packet, generation, work.control)
 		}
 		appendStarted := time.Now()
+		if segment != nil {
+			a.bulkInFlight.Add(int64(len(encoded)))
+			a.mu.Lock()
+			a.markBulkPublicationLocked(packets, appendStarted, false)
+			a.mu.Unlock()
+		}
 		cmd, startErr := target.startAppend(folder, encoded)
 		if work.control {
 			lastControlWrite = time.Now()
@@ -1429,9 +1538,16 @@ func (a *mailAccountState) run() {
 			lastBulkWrite = lastWrite
 		}
 		if startErr != nil {
+			if segment != nil {
+				a.bulkInFlight.Add(-int64(len(encoded)))
+			}
 			if a.parking.Load() {
 				continue
 			}
+			if work.control && recoverControlAppend(controlWriterAppendError{startErr}) {
+				continue
+			}
+			a.failedStage("writer_append_start", startErr)
 			return
 		}
 		inFlight++
@@ -1439,6 +1555,9 @@ func (a *mailAccountState) run() {
 		go func() {
 			defer appendWait.Done()
 			result, err := cmd.Wait()
+			if segment != nil {
+				a.bulkInFlight.Add(-int64(len(encoded)))
+			}
 			if err == nil {
 				if segment == nil {
 					a.controlAppended(result, len(encoded))
@@ -1446,6 +1565,7 @@ func (a *mailAccountState) run() {
 				if segment != nil {
 					a.mu.Lock()
 					segment.appendPending--
+					a.markBulkPublicationLocked(packets, time.Now(), true)
 					if result == nil || result.UID == 0 || result.UIDValidity == 0 || segment.validity != 0 && segment.validity != result.UIDValidity {
 						segment.proofUnknown = true
 					} else {
@@ -1459,12 +1579,29 @@ func (a *mailAccountState) run() {
 					a.upBytes.Add(uint64(len(packet)))
 				}
 			}
+			if err != nil && segment == nil {
+				err = controlWriterAppendError{err}
+			}
 			select {
 			case completed <- err:
 			case <-a.ctx.Done():
 			}
 		}()
 	}
+}
+
+// Only a control publication's transport failure is recoverable here; tagged
+// provider refusals, protocol errors and every DATA failure remain terminal.
+type controlWriterAppendError struct{ error }
+
+func (e controlWriterAppendError) Unwrap() error { return e.error }
+func isControlWriterTransportFailure(err error) bool {
+	var control controlWriterAppendError
+	if !errors.As(err, &control) {
+		return false
+	}
+	var netErr net.Error
+	return errors.Is(err, ErrClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, net.ErrClosed) || errors.As(err, &netErr)
 }
 
 type MailSnapshot struct {
@@ -1487,68 +1624,78 @@ type MailSnapshot struct {
 	Lines             []MailAccountSnapshot `json:"lines"`
 }
 type MailAccountSnapshot struct {
-	ControlMessageReservations uint64 `json:"control_message_reservations"`
-	ControlMessageLimit        int    `json:"control_message_limit"`
-	ControlRecoveryReserve     int    `json:"control_recovery_reserve"`
-	ControlBackpressure        bool   `json:"control_backpressure"`
-	ControlOutgoingBytes       int    `json:"control_outgoing_retained_bytes"`
-	ControlIncomingBytes       int    `json:"control_incoming_retained_bytes"`
-	ControlOutstanding         int    `json:"control_outstanding"`
-	ControlCollected           uint64 `json:"control_messages_collected"`
-	AbandonedEmptied           uint64 `json:"abandoned_folders_emptied"`
-	StorageRecoveryDeferred    bool   `json:"storage_recovery_deferred"`
-	StoragePressure            bool   `json:"storage_pressure"`
-	PeerStoragePressure        bool   `json:"peer_storage_pressure"`
-	StorageRecoveryReady       bool   `json:"storage_recovery_ready"`
-	MaintenanceFailure         string `json:"maintenance_failure,omitempty"`
-	Housekeeping               bool   `json:"housekeeping"`
-	RecoveryFailure            string `json:"recovery_failure,omitempty"`
-	ControlPhase               int32  `json:"control_phase"`
-	ControlCursor              uint32 `json:"control_cursor"`
-	ControlCount               uint32 `json:"control_count"`
-	DataAppended               uint64 `json:"data_appended_messages"`
-	ControlAppended            uint64 `json:"control_appended_messages"`
-	DataMIMEBytes              uint64 `json:"data_mime_bytes"`
-	ControlMIMEBytes           uint64 `json:"control_mime_bytes"`
-	AppendCompletionMS         int64  `json:"append_completion_ms"`
-	InteractiveQueueUS         int64  `json:"interactive_queue_last_us"`
-	InteractiveTagUS           int64  `json:"interactive_tag_wait_last_us"`
-	InteractiveAppendUS        int64  `json:"interactive_append_last_us"`
-	ControlReconnects          uint64 `json:"control_reconnects"`
-	ControlPublicationMeanUS   int64  `json:"control_publication_mean_us"`
-	ControlPublicationJitterUS int64  `json:"control_publication_jitter_us"`
-	ControlPollMS              int64  `json:"control_poll_ms"`
-	EmptyControlFetches        uint64 `json:"empty_control_fetches"`
-	QueuedMIMEBytes            int    `json:"queued_mime_bytes"`
-	StartupAttempts            uint32 `json:"startup_attempts"`
-	StartupRetryAtMS           int64  `json:"startup_retry_at_ms,omitempty"`
-	PeerVerified               bool   `json:"peer_verified"`
-	PeerUnavailable            bool   `json:"peer_unavailable"`
-	Account                    string `json:"account"`
-	Allocated                  bool   `json:"allocated"`
-	Stage                      string `json:"stage"`
-	Failure                    string `json:"failure,omitempty"`
-	Ready                      bool   `json:"ready"`
-	Writer                     bool   `json:"writer"`
-	ControlWriter              bool   `json:"control_writer"`
-	WriterRecovering           bool   `json:"writer_recovering"`
-	WriterReconnects           uint64 `json:"writer_reconnects"`
-	WriterRecoveryReason       string `json:"writer_recovery_reason,omitempty"`
-	Data                       bool   `json:"data"`
-	RetainedBytes              int    `json:"retained_bytes"`
-	BulkHeadroomBytes          int    `json:"bulk_headroom_bytes"`
-	BulkBlocked                bool   `json:"bulk_blocked"`
-	CollectionPageLimit        uint64 `json:"collection_page_limit"`
-	ReservedBytes              int    `json:"reserved_retention_bytes"`
-	RecoveredBytes             int    `json:"recovered_retention_bytes"`
-	DataPhase                  int32  `json:"data_phase"`
-	DataCursor                 uint32 `json:"data_cursor"`
-	DataCount                  uint32 `json:"data_count"`
-	DataGeneration             uint32 `json:"data_generation"`
-	RTTMillis                  int64  `json:"rtt_ms"`
-	RTTFresh                   bool   `json:"rtt_fresh"`
-	IMAPLatencyFresh           bool   `json:"imap_latency_fresh"`
-	IMAPLatencyMillis          int64  `json:"imap_latency_ms"`
+	ControlMessageReservations uint64  `json:"control_message_reservations"`
+	ControlMessageLimit        int     `json:"control_message_limit"`
+	ControlRecoveryReserve     int     `json:"control_recovery_reserve"`
+	ControlBackpressure        bool    `json:"control_backpressure"`
+	ControlOutgoingBytes       int     `json:"control_outgoing_retained_bytes"`
+	ControlIncomingBytes       int     `json:"control_incoming_retained_bytes"`
+	ControlOutstanding         int     `json:"control_outstanding"`
+	ControlCollected           uint64  `json:"control_messages_collected"`
+	AbandonedEmptied           uint64  `json:"abandoned_folders_emptied"`
+	StorageRecoveryDeferred    bool    `json:"storage_recovery_deferred"`
+	StoragePressure            bool    `json:"storage_pressure"`
+	PeerStoragePressure        bool    `json:"peer_storage_pressure"`
+	StorageRecoveryReady       bool    `json:"storage_recovery_ready"`
+	MaintenanceFailure         string  `json:"maintenance_failure,omitempty"`
+	Housekeeping               bool    `json:"housekeeping"`
+	RecoveryFailure            string  `json:"recovery_failure,omitempty"`
+	ControlPhase               int32   `json:"control_phase"`
+	ControlCursor              uint32  `json:"control_cursor"`
+	ControlCount               uint32  `json:"control_count"`
+	DataAppended               uint64  `json:"data_appended_messages"`
+	ControlAppended            uint64  `json:"control_appended_messages"`
+	DataMIMEBytes              uint64  `json:"data_mime_bytes"`
+	ControlMIMEBytes           uint64  `json:"control_mime_bytes"`
+	AppendCompletionMS         int64   `json:"append_completion_ms"`
+	BulkPublicationMeanUS      int64   `json:"bulk_publication_mean_us"`
+	BulkPublicationJitterUS    int64   `json:"bulk_publication_jitter_us"`
+	BulkPublicationBytesPerSec float64 `json:"bulk_publication_mime_bytes_per_second"`
+	BulkPublicationFresh       bool    `json:"bulk_publication_fresh"`
+	BulkReceiptMeanUS          int64   `json:"bulk_receipt_mean_us"`
+	BulkReceiptJitterUS        int64   `json:"bulk_receipt_jitter_us"`
+	BulkReceiptSamples         uint64  `json:"bulk_receipt_samples"`
+	BulkReceiptFresh           bool    `json:"bulk_receipt_fresh"`
+	BulkInFlightMIMEBytes      int64   `json:"bulk_inflight_mime_bytes"`
+	InteractiveQueueUS         int64   `json:"interactive_queue_last_us"`
+	InteractiveTagUS           int64   `json:"interactive_tag_wait_last_us"`
+	InteractiveAppendUS        int64   `json:"interactive_append_last_us"`
+	ControlReconnects          uint64  `json:"control_reconnects"`
+	ControlPublicationMeanUS   int64   `json:"control_publication_mean_us"`
+	ControlPublicationJitterUS int64   `json:"control_publication_jitter_us"`
+	ControlPollMS              int64   `json:"control_poll_ms"`
+	EmptyControlFetches        uint64  `json:"empty_control_fetches"`
+	QueuedMIMEBytes            int     `json:"queued_mime_bytes"`
+	StartupAttempts            uint32  `json:"startup_attempts"`
+	StartupRetryAtMS           int64   `json:"startup_retry_at_ms,omitempty"`
+	PeerVerified               bool    `json:"peer_verified"`
+	PeerUnavailable            bool    `json:"peer_unavailable"`
+	Account                    string  `json:"account"`
+	Allocated                  bool    `json:"allocated"`
+	PeerActive                 bool    `json:"peer_active"`
+	Stage                      string  `json:"stage"`
+	Failure                    string  `json:"failure,omitempty"`
+	Ready                      bool    `json:"ready"`
+	Writer                     bool    `json:"writer"`
+	ControlWriter              bool    `json:"control_writer"`
+	WriterRecovering           bool    `json:"writer_recovering"`
+	WriterReconnects           uint64  `json:"writer_reconnects"`
+	WriterRecoveryReason       string  `json:"writer_recovery_reason,omitempty"`
+	Data                       bool    `json:"data"`
+	RetainedBytes              int     `json:"retained_bytes"`
+	BulkHeadroomBytes          int     `json:"bulk_headroom_bytes"`
+	BulkBlocked                bool    `json:"bulk_blocked"`
+	CollectionPageLimit        uint64  `json:"collection_page_limit"`
+	ReservedBytes              int     `json:"reserved_retention_bytes"`
+	RecoveredBytes             int     `json:"recovered_retention_bytes"`
+	DataPhase                  int32   `json:"data_phase"`
+	DataCursor                 uint32  `json:"data_cursor"`
+	DataCount                  uint32  `json:"data_count"`
+	DataGeneration             uint32  `json:"data_generation"`
+	RTTMillis                  int64   `json:"rtt_ms"`
+	RTTFresh                   bool    `json:"rtt_fresh"`
+	IMAPLatencyFresh           bool    `json:"imap_latency_fresh"`
+	IMAPLatencyMillis          int64   `json:"imap_latency_ms"`
 	UploadBytes, DownloadBytes uint64
 }
 
@@ -1563,12 +1710,13 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 	}
 	l.reclaimer.mu.Unlock()
 	l.mu.Lock()
-	var verified, allocated, unavailable [20]bool
+	var verified, allocated, unavailable, active [20]bool
 	s.GrantNegotiated = l.grantSession != (SessionID{})
 	s.GrantChanging = l.grantChanging
 	for i, a := range l.accounts {
 		verified[i] = l.peers[a.config.ID]
 		unavailable[i] = l.remoteUnavailable[a.config.ID]
+		active[i] = l.remoteActive[a.config.ID]
 		allocated[i] = !s.GrantNegotiated || l.stableGrant[a.config.ID]
 		if allocated[i] {
 			s.AllocatedAccounts++
@@ -1602,6 +1750,15 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 		line.DataAppended, line.ControlAppended = a.dataAppendCount.Load(), a.controlAppendCount.Load()
 		line.DataMIMEBytes, line.ControlMIMEBytes = a.dataMIMEBytes.Load(), a.controlMIMEBytes.Load()
 		line.AppendCompletionMS = time.Duration(a.appendLatency.Load()).Milliseconds()
+		line.BulkPublicationMeanUS = a.bulkService.mean.Microseconds()
+		line.BulkPublicationJitterUS = a.bulkService.jitter.Microseconds()
+		line.BulkPublicationBytesPerSec = a.bulkService.bytesPerSecond
+		line.BulkPublicationFresh = a.bulkService.fresh(time.Now())
+		line.BulkReceiptMeanUS = a.bulkReceipt.mean.Microseconds()
+		line.BulkReceiptJitterUS = a.bulkReceipt.jitter.Microseconds()
+		line.BulkReceiptSamples = a.bulkReceipt.samples
+		line.BulkReceiptFresh = a.bulkReceipt.fresh(time.Now())
+		line.BulkInFlightMIMEBytes = a.bulkInFlight.Load()
 		line.InteractiveQueueUS = a.interactiveQueueUS.Load()
 		line.InteractiveTagUS = a.interactiveTagUS.Load()
 		line.InteractiveAppendUS = a.interactiveAppendUS.Load()
@@ -1629,6 +1786,7 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 		line.StorageRecoveryReady = a.maintenance.recoveryReady || a.maintenance.recovered
 		line.MaintenanceFailure = a.maintenance.failure
 		line.PeerVerified = verified[i]
+		line.PeerActive = active[i]
 		line.PeerUnavailable = unavailable[i]
 		line.ControlReconnects = a.controlReconnects.Load()
 		line.ControlPublicationMeanUS = a.controlServiceMean.Load() / 1000
@@ -2124,7 +2282,7 @@ func readMailLiteral(literal imap.LiteralReader) ([]byte, error) {
 	return raw, err
 }
 
-func decodeMail(raw []byte) ([][]byte, error) {
+func decodeMailBody(raw []byte) ([]byte, error) {
 	if len(raw) > 2*maxMailPlain {
 		return nil, ErrCapacity
 	}
@@ -2153,32 +2311,50 @@ func decodeMail(raw []byte) ([][]byte, error) {
 			return nil, ErrProtocol
 		}
 	}
-	if bytes.HasPrefix(body, []byte("ITM3")) {
+	return body, nil
+}
+
+func decodeMail(raw []byte) ([][]byte, error) {
+	body, err := decodeMailBody(raw)
+	if err != nil {
+		return nil, err
+	}
+	if bytes.HasPrefix(body, []byte("ITM6")) {
 		if _, _, _, err = parseHeader(body); err != nil {
 			return nil, err
 		}
 		return [][]byte{body}, nil
 	}
-	if len(body) < 6 || !bytes.Equal(body[:4], []byte("ITB3")) {
+	return unpackMail(body)
+}
+
+const containerHeaderSize = 5 // magic plus one-byte bounded record count
+const maxContainerPackets = 16
+
+func containerPacketSize(packet []byte) int {
+	var scratch [binary.MaxVarintLen64]byte
+	return len(packet) + binary.PutUvarint(scratch[:], uint64(len(packet)))
+}
+
+// Only a canonical bounded record length is accepted. The parser never
+// allocates using an attacker-controlled size; slices refer to the MIME body.
+func unpackMail(body []byte) ([][]byte, error) {
+	if len(body) < containerHeaderSize || len(body) > maxMailPlain || !bytes.Equal(body[:4], []byte("ITB6")) {
 		return nil, ErrProtocol
 	}
-	n := int(binary.BigEndian.Uint16(body[4:6]))
-	if n < 2 || n > 16 {
+	n := int(body[4])
+	if n < 2 || n > maxContainerPackets {
 		return nil, ErrProtocol
 	}
-	body = body[6:]
+	body = body[containerHeaderSize:]
 	packets := make([][]byte, 0, n)
 	for range n {
-		if len(body) < 4 {
+		size, err := takeCanonicalVarint(&body)
+		if err != nil || size < headerSize || size > maxWire || size > uint64(len(body)) {
 			return nil, ErrProtocol
 		}
-		size := int(binary.BigEndian.Uint32(body[:4]))
-		body = body[4:]
-		if size > len(body) {
-			return nil, ErrProtocol
-		}
-		packet := body[:size]
-		body = body[size:]
+		packet := body[:int(size)]
+		body = body[int(size):]
 		if _, _, _, err = parseHeader(packet); err != nil {
 			return nil, err
 		}
@@ -2193,14 +2369,14 @@ func packMail(packets [][]byte) []byte {
 	if len(packets) == 1 {
 		return packets[0]
 	}
-	size := 6 + 4*len(packets)
+	size := containerHeaderSize
 	for _, packet := range packets {
-		size += len(packet)
+		size += containerPacketSize(packet)
 	}
 	body := make([]byte, 0, size)
-	body = append(body, 'I', 'T', 'B', '3', 0, byte(len(packets)))
+	body = append(body, 'I', 'T', 'B', '6', byte(len(packets)))
 	for _, packet := range packets {
-		body = binary.BigEndian.AppendUint32(body, uint32(len(packet)))
+		body = binary.AppendUvarint(body, uint64(len(packet)))
 		body = append(body, packet...)
 	}
 	return body
@@ -2217,6 +2393,10 @@ func (a *mailAccountState) appendCompleted(control bool, n int, started time.Tim
 	} else {
 		a.dataAppendCount.Add(1)
 		a.dataMIMEBytes.Add(uint64(n))
+		now := time.Now()
+		a.mu.Lock()
+		a.bulkService.observe(n, now.Sub(started), now)
+		a.mu.Unlock()
 	}
 	sample := int64(time.Since(started))
 	for old := a.appendLatency.Load(); ; old = a.appendLatency.Load() {

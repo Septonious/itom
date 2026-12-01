@@ -26,7 +26,7 @@ func TestSessionNamespaceMigrationKeepsAllTenLegacyFoldersAndUnknownDebtInOrigin
 		t.Fatal(err)
 	}
 	enable(t, s)
-	g, err := s.Issue(journal.Scope{Account: "account1", User: "12345678", Session: wire.ID{1}}, pool.Amount{Bytes: 9000, Messages: 9})
+	g, err := s.Issue(journal.Scope{Account: "account1", User: "a7K9", Session: wire.ID{1}}, pool.Amount{Bytes: 9000, Messages: 9})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,11 +45,11 @@ func TestSessionNamespaceMigrationKeepsAllTenLegacyFoldersAndUnknownDebtInOrigin
 	before := s.Config()
 	next := s.Config()
 	next.Accounts[0].Users[0].Folders = append(next.Accounts[0].Users[0].Folders, "fast-session-v2", "bulk-session-v2")
-	held, _ := s.Held("account1", "12345678")
+	held, _ := s.Held("account1", "a7K9")
 	if err = s.ExtendSessionFolders(next); err != nil {
 		t.Fatal(err)
 	}
-	after, err := s.Held("account1", "12345678")
+	after, err := s.Held("account1", "a7K9")
 	if err != nil || after != held {
 		t.Fatal("migration changed debt", held, after, err)
 	}
@@ -79,7 +79,7 @@ func TestSessionNamespaceMigrationRejectsOwnerCapacityAndFolderChanges(t *testin
 	for name, change := range map[string]func(*journal.Config){
 		"raise_limit":       func(c *journal.Config) { c.Accounts[0].Limit.Bytes++; c.Accounts[0].Users[0].Limit.Bytes++ },
 		"change_provider":   func(c *journal.Config) { c.Accounts[0].Provider = "foreign" },
-		"change_user":       func(c *journal.Config) { c.Accounts[0].Users[0].ID = "87654321" },
+		"change_user":       func(c *journal.Config) { c.Accounts[0].Users[0].ID = "b8L0" },
 		"remove_old_folder": func(c *journal.Config) { c.Accounts[0].Users[0].Folders = []string{"fast", "fast-session-v2"} },
 		"foreign_folder": func(c *journal.Config) {
 			c.Accounts[0].Users[0].Folders = append(c.Accounts[0].Users[0].Folders, "foreign-session-v2")

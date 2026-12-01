@@ -13,7 +13,7 @@ import (
 )
 
 func TestWalletDiagnosticsObserveBlockedDurableUpdateWithoutAuthorizingIt(t *testing.T) {
-	w, err := Open(filepath.Join(t.TempDir(), "wallet.db"), "12345678", wire.ID{1})
+	w, err := Open(filepath.Join(t.TempDir(), "wallet.db"), "a7K9", wire.ID{1})
 	if err != nil {
 		t.Fatal(err)
 	}

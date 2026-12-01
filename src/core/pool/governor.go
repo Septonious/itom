@@ -6,6 +6,7 @@ package pool
 
 import (
 	"errors"
+	"itom.local/mailstream/v160"
 	"sort"
 
 	"itom.local/core/wire"
@@ -56,17 +57,7 @@ type Governor struct {
 	grants      map[uint64]*Grant
 }
 
-func validUser(s string) bool {
-	if len(s) != 8 || s[0] == '0' {
-		return false
-	}
-	for _, c := range []byte(s) {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
-}
+func validUser(s string) bool { return v160.UserID(s).Valid() }
 func New(epoch uint64, configs []Account, maxGrants int) (*Governor, error) {
 	if epoch == 0 || len(configs) == 0 || len(configs) > 64 || maxGrants < 1 || maxGrants > 65536 {
 		return nil, ErrLimit
