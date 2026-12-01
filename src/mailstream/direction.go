@@ -9,6 +9,9 @@ import (
 // One owner per sending endpoint. The receiver's authenticated stream WINDOW
 // updates supply the only bytes used to compare service rates across trials.
 type directionCapacity struct {
+	pressured          int
+	grantDemandUntil   time.Time
+	slowSamples        int
 	limit, maximum     int
 	consumed, previous uint64
 	start, holdUntil   time.Time
@@ -24,6 +27,9 @@ type directionCapacity struct {
 func (d *directionCapacity) observeDelay(delay time.Duration) {
 	if delay > 0 {
 		d.observations++
+		if delay > 300*time.Millisecond {
+			d.slowSamples++
+		}
 		d.worst = max(d.worst, delay)
 	}
 }
@@ -44,6 +50,14 @@ func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) 
 	}
 	rate := float64(consumed-d.previous) / elapsed.Seconds()
 	busy := d.backlogged >= elapsed/2
+	if busy && rate > 0 && d.observations > 0 && d.worst <= 200*time.Millisecond && d.limit == d.maximum {
+		d.pressured++
+		if d.pressured >= 2 {
+			d.grantDemandUntil = now.Add(2 * time.Second)
+		}
+	} else {
+		d.pressured = 0
+	}
 	switch {
 	case d.trial:
 		if !busy || d.observations == 0 || rate <= d.referenceRate*1.05 || d.worst > min(200*time.Millisecond, d.referenceTail+15*time.Millisecond) {
@@ -51,7 +65,7 @@ func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) 
 			d.holdUntil = now.Add(2 * time.Second)
 		}
 		d.trial = false
-	case busy && (rate == 0 || d.worst > 300*time.Millisecond):
+	case busy && (rate == 0 || (d.slowSamples >= 3 && 2*d.slowSamples >= d.observations)):
 		d.limit = max(1, d.limit-1)
 		d.holdUntil = now.Add(time.Second)
 	case busy && d.observations > 0 && d.worst <= 200*time.Millisecond && rate > 0 && !now.Before(d.holdUntil) && d.limit < d.maximum:
@@ -59,7 +73,7 @@ func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) 
 		d.limit++
 	}
 	d.start, d.previous, d.backlogged = now, consumed, 0
-	d.observations, d.worst = 0, 0
+	d.observations, d.worst, d.slowSamples = 0, 0, 0
 }
 
 // Completion and authenticated feedback are serviced before admitting work.
@@ -86,7 +100,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 	l.io.onSmallDelay = l.capacity.observeDelay
 	n := len(l.io.lanes) / 2
 	l.capacity.maximum = max(1, n-1)
-	l.capacity.limit = min(l.capacity.maximum, max(1, (n+1)/2))
+	l.capacity.limit = l.capacity.maximum
 	// result channels are bounded by max lanes, even if admission later expands.
 	tick := time.NewTicker(4 * time.Millisecond)
 	defer tick.Stop()
@@ -134,7 +148,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 			}
 		}
 		if roster := l.io.roster; roster != nil {
-			grew, err := roster.advance(s, l.io)
+			grew, err := roster.advance(s, l.io, time.Now().Before(l.capacity.grantDemandUntil))
 			if err != nil {
 				return err
 			}

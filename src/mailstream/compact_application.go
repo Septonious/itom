@@ -412,7 +412,7 @@ func (l *compactApplicationLink) run(s *Session) {
 		if len(fs) != 1 {
 			return v160.ErrProtocol
 		}
-		if l.io.roster != nil && (fs[0].Kind == v160.Grant || fs[0].Kind == v160.GrantAck) {
+		if l.io.roster != nil && (fs[0].Kind == v160.Grant || fs[0].Kind == v160.GrantAck || fs[0].Kind == v160.GrantDemand) {
 			return l.io.roster.receive(s, l.io, fs[0])
 		}
 		f, err := fromCompactFrame(fs[0])

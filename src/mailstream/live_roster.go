@@ -13,17 +13,18 @@ import (
 // immediately. The server enables publication on it only after the client has
 // authenticated the offer and opened its own four roles.
 type liveRoster struct {
-	configs             map[string]MailAccount
-	discovery           *CompactDiscovery
-	expand              func(v160.Key, bool) string
-	ready               chan openedAccount
-	joined              []openedAccount
-	wg                  sync.WaitGroup
-	cancel              context.CancelFunc
-	next                time.Time
-	epoch               uint64
-	pending             string
-	offer, ack, opening bool
+	remoteDemandUntil, nextDemand time.Time
+	configs                       map[string]MailAccount
+	discovery                     *CompactDiscovery
+	expand                        func(v160.Key, bool) string
+	ready                         chan openedAccount
+	joined                        []openedAccount
+	wg                            sync.WaitGroup
+	cancel                        context.CancelFunc
+	next                          time.Time
+	epoch                         uint64
+	pending                       string
+	offer, ack, opening           bool
 }
 type openedAccount struct {
 	id       string
@@ -86,11 +87,19 @@ func (r *liveRoster) open(s *Session, io *compactSessionIO) {
 	}()
 }
 
-func (r *liveRoster) advance(s *Session, io *compactSessionIO) (bool, error) {
+func (r *liveRoster) advance(s *Session, io *compactSessionIO, demand bool) (bool, error) {
 	now := time.Now()
+	if !s.server && demand && !now.Before(r.nextDemand) && len(io.grant) < len(r.configs) {
+		err := s.trySend(frame{kind: frameGrantDemand, offset: 1}, true)
+		if err == nil {
+			r.nextDemand = now.Add(2 * time.Second)
+		} else if !errors.Is(err, ErrCapacity) {
+			return false, err
+		}
+	}
 	if s.server && r.expand != nil && r.pending == "" && !now.Before(r.next) {
 		r.next = now.Add(time.Second)
-		if id := r.expand(io.candidate.lease.Key, false); id != "" {
+		if id := r.expand(io.candidate.lease.Key, demand || now.Before(r.remoteDemandUntil)); id != "" {
 			if _, known := r.configs[id]; !known || io.grant[id] {
 				return false, v160.ErrProtocol
 			}
@@ -149,6 +158,13 @@ func (r *liveRoster) advance(s *Session, io *compactSessionIO) (bool, error) {
 func (r *liveRoster) receive(s *Session, io *compactSessionIO, f v160.Frame) error {
 	if f.Offset == 0 {
 		return v160.ErrProtocol
+	}
+	if f.Kind == v160.GrantDemand {
+		if !s.server || f.Offset != 1 {
+			return v160.ErrProtocol
+		}
+		r.remoteDemandUntil = time.Now().Add(3 * time.Second)
+		return nil
 	}
 	if f.Kind == v160.Grant {
 		if s.server {

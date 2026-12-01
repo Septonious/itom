@@ -47,6 +47,7 @@ const (
 	SequenceFloor
 	AccountPing
 	AccountPong
+	GrantDemand
 )
 
 type Frame struct {
@@ -81,7 +82,7 @@ func schema(k Kind) (int, int) {
 		return fieldStream | fieldOffset | fieldValue, 0
 	case FIN:
 		return fieldStream | fieldOffset, 0
-	case AccountPing, AccountPong:
+	case AccountPing, AccountPong, GrantDemand:
 		return fieldOffset, 0
 	case Ping, Pong:
 		return fieldOffset | fieldPayload, 128
@@ -356,8 +357,8 @@ func (c *RecordCipher) AdvanceSendFloor(floor uint64) error {
 // Handshake uses Noise NNpsk0; the version/user/session and limits are bound in
 // the prologue. Fixed initial capabilities avoid silent protocol downgrade.
 // READY/READY_ACK are separate encrypted frames and must gate admission.
-var helloPrefix = []byte{'I', 'T', '1', '6', 1}
-var acceptPrefix = []byte{'I', 'T', '1', '6', 2}
+var helloPrefix = []byte{'I', 'T', '1', '7', 1}
+var acceptPrefix = []byte{'I', 'T', '1', '7', 2}
 
 type Initiator struct {
 	state    *noise.HandshakeState
@@ -368,7 +369,7 @@ func handshakeState(key Key, psk []byte, client bool) (*noise.HandshakeState, er
 	if !key.Valid() || len(psk) != 32 {
 		return nil, ErrProtocol
 	}
-	p := append([]byte("ITOM/1.6.0\x00"), []byte(key.User)...)
+	p := append([]byte("ITOM/1.7.0\x00"), []byte(key.User)...)
 	p = binary.BigEndian.AppendUint32(p, uint32(key.Session))
 	p = binary.BigEndian.AppendUint32(p, MaxPlaintext)
 	p = binary.BigEndian.AppendUint32(p, ReplaySpan)

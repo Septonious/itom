@@ -79,6 +79,9 @@ func (a *compactAdmission) acquire(key v160.Key, bootstrap string) ([]string, fu
 		sameUser = sameUser || k.User == key.User
 	}
 	count := accountpolicy.BaselineCount(len(a.accounts), len(users), 0)
+	if a.limits.MaxGrantAccounts > 0 {
+		count = min(count, a.limits.MaxGrantAccounts)
+	}
 	can := func(id string) bool { return 8*(a.uses[id]+1)+2*a.pending(id, key) <= a.limits.AccountSessions }
 	if !can(bootstrap) {
 		return nil, nil, mailstream.ErrBusy
@@ -160,6 +163,9 @@ func (a *compactAdmission) reserveNext(key v160.Key, demand bool) string {
 	goal := accountpolicy.BaselineCount(len(a.accounts), len(users), 0)
 	if demand {
 		goal = len(a.accounts)
+	}
+	if a.limits.MaxGrantAccounts > 0 {
+		goal = min(goal, a.limits.MaxGrantAccounts)
 	}
 	if len(ids) >= goal {
 		return ""

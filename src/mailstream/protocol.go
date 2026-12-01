@@ -207,6 +207,7 @@ const (
 	frameGrantAck
 	frameAccountHealth
 	frameGap
+	frameGrantDemand
 )
 
 type frame struct {
@@ -250,7 +251,7 @@ func frameFields(kind byte) int {
 	case framePing, framePong, frameRetired, frameCollect, frameCollected, frameSegment,
 		frameStoragePressure, frameAccountPing, frameAccountPong, frameAccountSet, frameGrantUpdate, frameAccountHealth:
 		return hasOffset | hasPayload
-	case frameAccountSetAck, frameGrantAck:
+	case frameAccountSetAck, frameGrantAck, frameGrantDemand:
 		return hasOffset
 	default:
 		return -1

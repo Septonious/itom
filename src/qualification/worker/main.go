@@ -241,7 +241,7 @@ func run() (err error) {
 					traceDir = filepath.Join(traceDir, "transport")
 				}
 				body, e := os.ReadFile(filepath.Join(traceDir, "transport-trace.jsonl"+suffix))
-				if e == nil && len(body) <= 2<<20 {
+				if e == nil && len(body) <= 12<<20 {
 					_ = os.WriteFile(filepath.Join(filepath.Dir(*out), *label+"-"+side+"-trace.jsonl"+suffix), body, 0600)
 				}
 			}
@@ -360,6 +360,9 @@ func run() (err error) {
 	}
 	cfg.DiagnosticsMode = "on"
 	cfg.Transport = servercfg.Transport{AccountSessions: 10, EndpointConnections: 128, LoginParallelism: 4, Participants: 1}
+	if *productionGrant && *activeGrant > 0 {
+		cfg.Transport.MaxGrantAccounts = *activeGrant
+	}
 	r.Inventory = p.Accounts
 	grant := *activeGrant
 	if grant == 0 {

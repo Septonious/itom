@@ -13,6 +13,8 @@ import (
 func toCompactFrame(f frame) (v160.Frame, error) {
 	c := v160.Frame{Stream: f.stream, Offset: f.offset, Payload: f.data}
 	switch f.kind {
+	case frameGrantDemand:
+		c.Kind = v160.GrantDemand
 	case frameGrantUpdate:
 		c.Kind = v160.Grant
 	case frameGrantAck:

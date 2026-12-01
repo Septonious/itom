@@ -148,7 +148,11 @@ func profileAccounts(p servercfg.Profile, d Dial, roots *tls.Config) ([]mailstre
 	limits := p.Transport.Effective()
 	// Each peer bootstraps on one control socket. An admitted pair adds
 	// six sockets, giving four real lines per account at each endpoint.
-	if limits.AccountSessions < 8 || limits.EndpointConnections < len(p.Accounts)+3*accountpolicy.BaselineCount(len(p.Accounts), 1, 0) {
+	baseline := accountpolicy.BaselineCount(len(p.Accounts), 1, 0)
+	if limits.MaxGrantAccounts > 0 {
+		baseline = min(baseline, limits.MaxGrantAccounts)
+	}
+	if limits.AccountSessions < 8 || limits.EndpointConnections < len(p.Accounts)+3*baseline {
 		return nil, nil, errors.New("MAILSTREAM_SOCKET_BUDGET")
 	}
 	if roots != nil && roots.InsecureSkipVerify {

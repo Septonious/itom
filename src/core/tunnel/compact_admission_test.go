@@ -43,4 +43,18 @@ func TestCompactAdmissionPrefersUnusedAccounts(t *testing.T) {
 			t.Fatalf("shared grant %v", grant)
 		}
 	}
+	if id := a.reserveNext(second, false); id != "" {
+		t.Fatalf("idle user borrowed %q", id)
+	}
+	if id := a.reserveNext(first, true); id != "a09" {
+		t.Fatalf("expected sequential sharing under load, got %q", id)
+	}
+	release()
+	if id := a.reserveNext(second, false); id != "a01" {
+		t.Fatalf("did not recover baseline on unused account, got %q", id)
+	}
+	a.limits.MaxGrantAccounts = 8
+	if id := a.reserveNext(second, true); id != "" {
+		t.Fatalf("exceeded configured grant cap with %q", id)
+	}
 }

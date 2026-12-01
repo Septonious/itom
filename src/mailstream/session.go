@@ -340,7 +340,7 @@ func storageControl(kind byte) bool {
 
 func negotiationControl(kind byte) bool {
 	switch kind {
-	case frameAccountSet, frameAccountSetAck, frameGrantUpdate, frameGrantAck, frameAccountHealth:
+	case frameAccountSet, frameAccountSetAck, frameGrantUpdate, frameGrantAck, frameGrantDemand, frameAccountHealth:
 		return true
 	}
 	return false

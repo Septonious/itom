@@ -3,6 +3,7 @@ package servercfg
 // Transport configures physical service resources, not mailbox quota or a
 // maximum number of configured accounts. Zero values retain portable defaults.
 type Transport struct {
+	MaxGrantAccounts    int    `json:"max_grant_accounts,omitempty"`
 	Layout              string `json:"layout,omitempty"`
 	DataShards          int    `json:"data_shards,omitempty"`
 	AccountSessions     int    `json:"account_sessions,omitempty"`
@@ -12,6 +13,9 @@ type Transport struct {
 }
 
 func (t Transport) Validate() error {
+	if t.MaxGrantAccounts != 0 && (t.MaxGrantAccounts < 3 || t.MaxGrantAccounts > 256) {
+		return ErrConfig
+	}
 	if t.Layout != "" && t.Layout != "auto" && t.Layout != "mixed" && t.Layout != "split" {
 		return ErrConfig
 	}
