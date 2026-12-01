@@ -11,7 +11,7 @@ func compactRoleReady(m *compactMailbox) bool {
 		return false
 	}
 	select {
-	case <-m.pipe.done:
+	case <-m.currentPipe().done:
 		return false
 	default:
 		return true

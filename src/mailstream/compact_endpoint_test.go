@@ -103,6 +103,39 @@ func testRC5CompactEndpointDevices(t *testing.T, pooled bool, wraps ...func(imap
 			t.Fatal("cross-session payload", string(got))
 		}
 	}
+	// Keep the same origin stream open across every provider socket swap.
+	conn, err := a.Session.OpenTCP(ctx, "example.invalid:443")
+	compactMust(t, err)
+	payload := []byte("before and after bearer change")
+	echo := func() {
+		compactMust(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+		_, e := conn.Write(payload)
+		compactMust(t, e)
+		got := make([]byte, len(payload))
+		_, e = io.ReadFull(conn, got)
+		compactMust(t, e)
+		if !bytes.Equal(got, payload) {
+			t.Fatal("stream corruption at migration")
+		}
+	}
+	echo()
+	before := make([]*mailPipe, len(a.roles))
+	for i, m := range a.roles {
+		before[i] = m.currentPipe()
+	}
+	compactMust(t, a.RebindPaths(ctx))
+	echo()
+	for i, m := range a.roles {
+		if before[i] == m.currentPipe() {
+			t.Fatal("role was not replaced")
+		}
+		select {
+		case <-before[i].done:
+		default:
+			t.Fatal("old role leaked")
+		}
+	}
+	_ = conn.Close()
 	exchange(a, "device A")
 	exchange(b, "device B")
 	_ = a.Close()

@@ -57,7 +57,8 @@ type Client struct {
 	poolMu sync.RWMutex
 	rebindRequests chan struct{}
 	rebindEpoch uint64 // guarded by mu
-	rebindCancel context.CancelFunc // current attempt or active replacement, guarded by mu
+	rebindCancel context.CancelFunc // superseded migration or login, guarded by mu
+	poolCancel context.CancelFunc // installed replacement generation, guarded by mu
 	startTransport func(context.Context) (transportPool, error)
 	rebinding atomic.Bool
 	rebindFailure atomic.Pointer[string]

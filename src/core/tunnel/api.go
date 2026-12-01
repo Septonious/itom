@@ -466,6 +466,10 @@ func (c *Client) samplePing(ctx context.Context) (time.Duration, error) {
 func (c *Client) Ping(ctx context.Context) (time.Duration, error) { return c.samplePing(ctx) }
 func (c *Client) Probe() ProbeSnapshot                            { c.mu.Lock(); defer c.mu.Unlock(); return c.probe }
 func (c *Client) Stats() Stats                                    { return c.Snapshot().Stats }
+func (c *Client) RebindPaths(ctx context.Context) error {
+	return c.link.RebindPaths(ctx)
+}
+
 func (c *Client) Failure() string {
 	if c.session.Err() != nil {
 		return "MAILSTREAM_STOPPED"

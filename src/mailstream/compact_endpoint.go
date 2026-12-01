@@ -39,6 +39,7 @@ type CompactConnection struct {
 	accounts   map[string]MailAccount
 	discovery  *CompactDiscovery
 	borrowed   []string
+	migration  sync.Mutex
 	once       sync.Once
 	closeErr   error
 }
@@ -47,6 +48,8 @@ func (c *CompactConnection) Key() v160.Key { return c.io.candidate.lease.Key }
 func (c *CompactConnection) Close() error {
 	c.once.Do(func() {
 		c.Session.Close()
+		c.migration.Lock()
+		defer c.migration.Unlock()
 		// Cancellation can interrupt a command and close its role socket.
 		// Do not claim cleanup if that socket is no longer usable.
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -271,7 +274,7 @@ func attachCompactEndpoint(startup, life context.Context, candidate *compactCand
 	lanes := make([]compactIOLane, len(io.lanes), 2*len(byID))
 	copy(lanes, io.lanes)
 	io.lanes = lanes
-	io.roster = &liveRoster{configs: byID, discovery: discovery, expand: expand, ready: make(chan openedAccount, 1)}
+	io.roster = &liveRoster{configs: byID, discovery: discovery, expand: expand, ready: make(chan openedAccount, 1), snapshots: make(chan chan []*compactMailbox)}
 	s, _, err := newCompactApplicationSession(life, io, dial)
 	if err != nil {
 		return nil, err

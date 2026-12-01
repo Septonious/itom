@@ -170,3 +170,36 @@ func TestRebindBackoffBounded(t *testing.T) {
 		t.Fatal("invalid rebind backoff")
 	}
 }
+
+type migratingPool struct {
+	rebindFake
+	move func(context.Context) error
+}
+
+func (p *migratingPool) RebindPaths(ctx context.Context) error { return p.move(ctx) }
+
+func TestRebindPreservesInstalledSession(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	first := &rebindFake{}
+	fresh := &migratingPool{}
+	c := &Client{ctx: ctx, cancel: cancel, pool: first}
+	var generation context.Context
+	var moves atomic.Int32
+	fresh.move = func(ctx context.Context) error {
+		if generation.Err() != nil || fresh.closes.Load() != 0 {
+			t.Error("live generation cancelled during migration")
+		}
+		moves.Add(1)
+		return ctx.Err()
+	}
+	c.startTransport = func(life context.Context) (transportPool, error) { generation = life; return fresh, nil }
+	c.startNetworkRebind()
+	defer c.Close()
+	c.RebindNetwork()
+	waitUntilRebind(t, func() bool { return c.currentPool() == fresh && !c.rebinding.Load() })
+	c.RebindNetwork()
+	waitUntilRebind(t, func() bool { return moves.Load() == 1 && !c.rebinding.Load() })
+	if c.currentPool() != fresh || first.closes.Load() != 1 {
+		t.Fatal("incorrect session after migration")
+	}
+}

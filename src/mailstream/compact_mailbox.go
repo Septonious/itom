@@ -19,6 +19,9 @@ import (
 // is not wired to this owner yet; migration must not run both on a mailbox.
 type compactMailbox struct {
 	mu                sync.Mutex
+	pipeMu            sync.RWMutex // publishes replacement sockets to scheduling hints
+	anchorSeq         uint32
+	anchorUID         imap.UID
 	trace             compactMailboxTrace
 	pipe              *mailPipe
 	registry          *v160.Registry
@@ -49,7 +52,13 @@ func openCompactMailboxAttempt(attempt, life context.Context, cfg MailAccount, r
 	return m, nil
 }
 
-func (m *compactMailbox) close() { m.pipe.close() }
+func (m *compactMailbox) currentPipe() *mailPipe {
+	m.pipeMu.RLock()
+	defer m.pipeMu.RUnlock()
+	return m.pipe
+}
+
+func (m *compactMailbox) close() { m.currentPipe().close() }
 
 func (m *compactMailbox) ownsDirection(t v160.Traffic) bool {
 	if m.client {
@@ -478,11 +487,12 @@ func (m *compactMailbox) readCompactSelected(ctx context.Context, f v160.Folder,
 // compactReadReady is only a scheduling hint, not inventory/ownership proof.
 // A closed or invalidated reader is scheduled immediately for normal error handling.
 func (m *compactMailbox) compactReadReady(f v160.Folder, sequence uint32) bool {
-	if m.pipe.invalid.Load() {
+	p := m.currentPipe()
+	if p.invalid.Load() {
 		return true
 	}
 	select {
-	case <-m.pipe.done:
+	case <-p.done:
 		return true
 	default:
 	}
@@ -490,7 +500,7 @@ func (m *compactMailbox) compactReadReady(f v160.Folder, sequence uint32) bool {
 	if err != nil {
 		return true
 	}
-	box := m.pipe.client.Mailbox()
+	box := p.client.Mailbox()
 	return box != nil && box.Name == name && box.NumMessages >= sequence
 }
 
@@ -562,6 +572,9 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 			return nil, v160.ErrProtocol
 		}
 		validity, count = selected.UIDValidity, selected.NumMessages
+		if m.selectedName != name || m.selectedValidity != validity {
+			m.anchorSeq, m.anchorUID = 0, 0
+		}
 		m.selectedName, m.selectedValidity = name, validity
 	}
 	if validity == 0 || (expectedValidity != 0 && validity != expectedValidity) || count > uint32(f.Type.Capacity()) || m.pipe.invalid.Load() {
@@ -637,6 +650,7 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 	if m.pipe.invalid.Load() || len(result) != cap(result) {
 		return nil, v160.ErrProtocol
 	}
+	m.anchorSeq, m.anchorUID = last, previousUID
 	return result, nil
 }
 

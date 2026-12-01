@@ -14,6 +14,7 @@ import (
 // authenticated the offer and opened its own four roles.
 type liveRoster struct {
 	remoteDemandUntil, nextDemand time.Time
+	snapshots                     chan chan []*compactMailbox
 	configs                       map[string]MailAccount
 	discovery                     *CompactDiscovery
 	expand                        func(v160.Key, bool) string
@@ -151,6 +152,17 @@ func (r *liveRoster) advance(s *Session, io *compactSessionIO, demand bool) (boo
 			r.offer, r.ack = false, false
 		} else if !errors.Is(err, ErrCapacity) {
 			return grew, err
+		}
+	}
+	if !r.opening {
+		select {
+		case reply := <-r.snapshots:
+			roles := make([]*compactMailbox, 0, 2*len(io.lanes))
+			for i := range io.lanes {
+				roles = append(roles, io.lanes[i].reader, io.lanes[i].writer)
+			}
+			reply <- roles
+		default:
 		}
 	}
 	return grew, nil

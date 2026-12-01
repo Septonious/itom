@@ -160,12 +160,12 @@ func (s *compactSessionIO) addAccount(controlWriter, controlReader, dataWriter, 
 			return v160.ErrConflict
 		}
 		for _, prev := range roles[:i] {
-			if role.pipe == prev.pipe {
+			if role.currentPipe() == prev.currentPipe() {
 				return v160.ErrConflict
 			}
 		}
 		for _, l := range s.lanes {
-			if role.pipe == l.writer.pipe || role.pipe == l.reader.pipe {
+			if role.currentPipe() == l.writer.currentPipe() || role.currentPipe() == l.reader.currentPipe() {
 				return v160.ErrConflict
 			}
 		}
