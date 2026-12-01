@@ -90,7 +90,7 @@ def check(result, seconds, light_cycles):
         elapsed, size = p["elapsed_seconds"], samples["verified_bytes"]
         require(math.isfinite(elapsed) and elapsed >= seconds, f"{direction} invalid phase duration")
         rate = 8 * size / (max(elapsed, .000001) * 1e6)
-        require(math.isfinite(rate) and rate >= 200, f"{direction} verified goodput {rate:.2f} Mbps")
+        require(math.isfinite(rate) and rate > 200, f"{direction} verified goodput {rate:.2f} Mbps")
         require(p.get("completed_" + direction + "s") == 8, f"{direction} not all eight streams verified")
         gap = samples.get("max_receiver_gap_after_ramp_ms")
         require(isinstance(gap, (float, int)) and math.isfinite(gap) and 0 <= gap < 500, f"{direction} invalid or stalled receiver gap {gap}")
@@ -102,7 +102,7 @@ def check(result, seconds, light_cycles):
             require(n >= 30, f"{direction} too short for sustained 10s gate")
             if n >= 30:
                 floor = min(sum(rates[i:i+20])/20 for i in range(10, n - 19))
-                require(floor >= 200, f"{direction} weakest post-ramp 10s {floor:.2f} Mbps")
+                require(floor > 200, f"{direction} weakest post-ramp 10s {floor:.2f} Mbps")
             ramp = ramp_summary(rates, seconds)["ramp_to_200_seconds"]
             require(ramp is not None and ramp <= 5,
                     f"{direction} failed sustained 200 Mbps ramp within 5s (observed {ramp})")

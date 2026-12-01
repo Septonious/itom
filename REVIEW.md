@@ -1,6 +1,6 @@
 # Review scope
 
-Review the historical code and research evidence before proposing a new transport. No architecture decision is made here.
+This file records the scope of the historical source review. The subsequent [architecture outlook](docs/research-1.7.0/transport-outlook/architecture.md) sets the direction for 1.7.
 
 - Treat source identity, build identity, reported transport revision and field capture identity as separate evidence.
 - Keep synthetic and field results separate; retain failures, uncertainty, and provider-specific conditions.
@@ -9,4 +9,4 @@ Review the historical code and research evidence before proposing a new transpor
 - Do not use old field throughput as a guarantee for future deployments.
 - Keep operational credentials, signing keys, private captures and account configuration out of the source review workspace.
 
-Future transport requirements remain to be reviewed and frozen. This branch contains no new implementation and no release automation. Historical CI may depend on archived resources not present in this checkout; see HISTORY.md for the original tree.
+See [the project status](README.md) for the current implementation and [the source history](HISTORY.md) for the original tree and archived resources.

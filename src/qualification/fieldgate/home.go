@@ -28,7 +28,7 @@ func checkHomeGoodput(name string, d Transfer, seconds, elapsed float64, fail fu
 		return
 	}
 	actual := float64(d.Bytes) * 8 / elapsed / 1e6
-	if actual < 200 || math.IsNaN(d.Goodput) || math.IsInf(d.Goodput, 0) || math.Abs(actual-d.Goodput) > .01 {
+	if actual <= 200 || math.IsNaN(d.Goodput) || math.IsInf(d.Goodput, 0) || math.Abs(actual-d.Goodput) > .01 {
 		fail("%s: verified goodput %.2f Mbps (reported %.2f)", name, actual, d.Goodput)
 	}
 	n := int(seconds * 2)
@@ -37,7 +37,7 @@ func checkHomeGoodput(name string, d Transfer, seconds, elapsed float64, fail fu
 	}
 	ramp := false
 	for i := 0; i+4 <= 10; i++ {
-		if d.Rates[i] >= 200 && d.Rates[i+1] >= 200 && d.Rates[i+2] >= 200 && d.Rates[i+3] >= 200 {
+		if d.Rates[i] > 200 && d.Rates[i+1] > 200 && d.Rates[i+2] > 200 && d.Rates[i+3] > 200 {
 			ramp = true
 			break
 		}
@@ -50,7 +50,7 @@ func checkHomeGoodput(name string, d Transfer, seconds, elapsed float64, fail fu
 		for _, v := range d.Rates[i : i+20] {
 			sum += v
 		}
-		if sum/20 < 200 {
+		if sum/20 <= 200 {
 			fail("%s: post-ramp 10s goodput %.2f Mbps", name, sum/20)
 			break
 		}

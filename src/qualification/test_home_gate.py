@@ -62,6 +62,12 @@ class HomeGateTests(unittest.TestCase):
         r["Provider"]["peak"]["a09"] = 3
         self.assertTrue(check(r, 15, 1))
 
+    def test_exactly_200_mbps_does_not_exceed_the_target(self):
+        r = control()
+        phase = r["Phases"][0]
+        phase["download"]["verified_bytes"] = int(25_000_000 * phase["elapsed_seconds"])
+        self.assertTrue(any("goodput" in e for e in check(r, 15, 1)))
+
     def test_full_profile_required(self):
         r = control()
         r["diagnostics"]["Mail"]["accounts"] = 8

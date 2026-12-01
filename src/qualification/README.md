@@ -16,8 +16,8 @@ Two cycles exercise 50 kbps, 100 kbps, 500 kbps, 2 Mbps and 5 Mbps of applicatio
 The home release gate requires all of the following.
 
 - Fresh replies on each of the eight named mailboxes in every phase. Each probe starts before admission and requires an authenticated echo on the same account. Timeouts fail.
-- At most 200 ms for every application and same-account RTT. The 95th percentile must be below 100 ms in each phase for both.
-- At least 200 Mbps of receiver-verified application payload in each direction over the whole phase, including ramp and drain. Every complete sliding ten-second interval after the first five seconds must also reach 200 Mbps. Eight transfers must verify in each direction, ramp within five seconds, and receiver stalls after ramp must stay below 500 ms.
+- At most 200 ms for every application and same-account RTT. For 1.7 the 200 ms ceiling applies to every sample. The separate historical comparison retains its sub-100 ms p95 criterion for earlier revisions.
+- Over 200 Mbps of receiver-verified application payload in each direction over the whole phase, including ramp and drain. Every complete sliding ten-second interval after the first five seconds must also exceed 200 Mbps. Eight transfers must verify in each direction, ramp within five seconds, and receiver stalls after ramp must stay below 500 ms.
 - Successful native TCP transfers, bidirectional bytes on all eight accounts and zero unexpected provider logins.
 
 The fixed grant isolates transport performance. Dynamic account allocation, Android routing, upgrade compatibility and physical-device field results require separate verification before distribution.

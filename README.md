@@ -1,30 +1,29 @@
-# ITOM — transport research
+# ITOM
 
-ITOM is an experimental tunnelling protocol built on IMAP. The research objective is reliable network access with predictable latency, sustained throughput, bounded resource use and recovery from transient network or service failures.
+ITOM carries Android VPN traffic over authenticated IMAP sessions. The Android app owns routing and split tunnelling. The Linux ingress owns account admission and can forward new streams through a separately installed exit.
 
-The intended deployment model for future work is authorized, operator-controlled IMAP infrastructure. Historical experiments also used external IMAP services; their results and provenance are preserved and must not be represented as measurements of a self-hosted deployment.
+## Development status
 
-## Status
+The 1.7 transport on `main` is a development build. Both endpoints must use the 1.7 wire handshake. The Android shell and manager come from the 1.6.0 RC11 field branch. A session owns logical TCP streams, stream credit, replay state and mailbox leases. Its upload and download schedulers run independently. Each endpoint can add an account to the authenticated grant while streams are open. During an Android bearer change, the client can replace provider sockets in the same session if the two paths overlap. A failed migration can require a new session.
 
-This is a source-review workspace, not a release or a new transport design. No previous release is accepted as the implementation baseline for the planned 1.7.0 RC1. The code here is the unchanged historical 1.5.1 RC7 source, retained for analysis. Recent field tests did not qualify it for the current performance requirements.
+The current home qualification requires a maximum RTT of 200 ms and over 200 Mbps each way with eight accounts active. Local screens have missed both gates. The historical field measurements and the proposed design are available in the [transport outlook](docs/research-1.7.0/transport-outlook/architecture.md).
 
-## Layout
+## Repository layout
 
-| Path | Contents |
+| Directory | Contents |
 |---|---|
-| `src/mailstream/` | Historical transport implementation and its tests |
-| `src/core/` | Core networking, server and relay components |
-| `src/native/` | Native client integration |
-| `src/android/` | Android application and domain layer |
-| `src/qualification/` | Historical test fixtures, gate logic and reproduction guides |
-| `docs/` | Historical protocol and deployment research |
-| [HISTORY.md](HISTORY.md) | Immutable source provenance and archive locations |
-| [REVIEW.md](REVIEW.md) | Review scope, evidence requirements and open questions |
+| `src/android` | Android app, global routing rules and UI |
+| `src/native` | Native client, Android socket binding and packet frontend |
+| `src/mailstream` | Transport scheduler, authenticated records, IMAP role ownership and tests |
+| `src/core` | Server manager, user admission, encrypted exit and native-facing API |
+| `src/qualification` | Local provider, native TCP workload, field gates and fault fixtures |
 
-Old build outputs, release packages and publishing automation are intentionally outside this working tree; their original commit, branches and releases remain available. This is a layout-only change, not deletion of history or a change in the project's historical purpose.
+## Run the home screen
 
-## Review and tests
+Use the Go version specified in the modules and Python 3. From the repository root, choose a new output directory and run
 
-Read [the historical qualification guide](src/qualification/README.md) before running tests. Its thresholds and fixtures describe 1.5.1, not a qualification of 1.7.0. Test on infrastructure and accounts for which you have authorization. Do not infer field performance from a synthetic success alone.
+```sh
+python3 src/qualification/run_home.py /tmp/itom-home-screen --screen --encrypted-exit
+```
 
-No architecture redesign, protocol change, build or deployment is authorized by this review branch.
+The screen provisions fifteen local mailboxes, caps the production grant at eight, sends checked HTTPS traffic through the native frontend and measures light bursts, download, upload and recovery. The output directory contains receiver rates, raw probe samples, transport traces and gate failures. The full qualification matrix and the history of earlier source snapshots are documented separately. [Qualification guide](src/qualification/README.md) · [Source history](HISTORY.md)
