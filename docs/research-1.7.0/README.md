@@ -5,3 +5,10 @@
 - [Methods and design choices](METHODS-AND-DESIGN-CHOICES.md): 16 categories, representative generations, measured benefits and caveats, recovered discussion status.
 
 The source of these documents is the previously assembled private lifetime archive and historical release records. These are retrospective rankings, not a new experiment or architecture. Some original source objects and traces remain unavailable; exact deployed identity is not always established. No historical version has demonstrated all current performance and reliability targets in field testing. Raw evidence, credentials and operational captures are not published in this tree. See [repository history](../../HISTORY.md) and [review scope](../../REVIEW.md).
+
+## Proposed transport architecture
+
+The December 2026 outlook compares the Rambler measurements with field results and historical RC traces. It describes the proposed transport, its limits, and the criteria for evaluating it.
+
+- [Read the architecture outlook](transport-outlook/architecture.md) · [PDF](transport-outlook/ITOM-transport-architecture-outlook.pdf) · [Editable Word document](transport-outlook/ITOM-transport-architecture-outlook.docx)
+- [Browse the Go examples and tests](transport-outlook/examples) · [Download the Go module](transport-outlook/ITOM-architecture-Go-examples.zip)
