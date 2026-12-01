@@ -35,7 +35,7 @@ func newCompactAsyncWriters(ctx context.Context, l *compactApplicationLink) *com
 	if l.io.publishing == nil {
 		l.io.publishing = make(map[uint64]compactActiveAppend)
 	}
-	return &compactAsyncWriters{ctx: ctx, cancel: cancel, link: l, ready: make(chan *compactPublishJob, n), batches: make(map[int][]compactApplicationWork, n), limit: min(n, max(1, l.io.tuning.bulkPaths)), class: 2}
+	return &compactAsyncWriters{ctx: ctx, cancel: cancel, link: l, ready: make(chan *compactPublishJob, cap(l.io.lanes)/2), batches: make(map[int][]compactApplicationWork, n), limit: min(n, max(1, l.io.tuning.bulkPaths)), class: 2}
 }
 
 func (w *compactAsyncWriters) collect() (bool, error) {

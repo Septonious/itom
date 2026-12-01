@@ -66,6 +66,9 @@ func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) 
 // A full DATA queue cannot delay the read owner or hold a control APPEND lock.
 func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Frame) error) error {
 	ctx := s.ctx
+	if r := l.io.roster; r != nil {
+		defer r.stop()
+	}
 	readers := newCompactAsyncReaders(ctx, l.io, l.wake)
 	defer readers.stop()
 	l.io.maintenance = newCompactAsyncMaintenance(ctx, l.io, l.wake)
@@ -128,6 +131,20 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 					l.io.lanes[p.lane].flight -= p.bytes
 				}
 				delete(l.io.pending, seq)
+			}
+		}
+		if roster := l.io.roster; roster != nil {
+			grew, err := roster.advance(s, l.io)
+			if err != nil {
+				return err
+			}
+			if grew {
+				readers.busy = append(readers.busy, false, false)
+				readers.due = append(readers.due, time.Time{}, time.Time{})
+				readers.slotDue = append(readers.slotDue, time.Time{}, time.Time{})
+				readers.emptyDelay = append(readers.emptyDelay, 0, 0)
+				n = len(l.io.lanes) / 2
+				l.capacity.maximum = max(1, n-1)
 			}
 		}
 		bulk := writers[2]

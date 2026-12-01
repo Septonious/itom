@@ -130,6 +130,7 @@ func (l *compactApplicationLink) bulkBodyLimit() int {
 // on distinct account-owned DATA writers, then commits path statistics on
 // the session owner. No receive/rotation/replay state is mutated by workers.
 type compactPublishJob struct {
+	path     *compactIOLane
 	active   []compactApplicationWork
 	feedback []uint64
 	lane     int
@@ -191,12 +192,12 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 			l.io.asyncControl.feedbackDue = time.Time{}
 		} // If the combined body cannot fit, leave receipts for standalone delivery.
 	}
-	j.lane, j.body = lane, body
+	j.lane, j.body, j.path = lane, body, &l.io.lanes[lane]
 	return j, nil
 }
 
 func (l *compactApplicationLink) executePublication(ctx context.Context, j *compactPublishJob) {
-	path := &l.io.lanes[j.lane]
+	path := j.path
 	j.started = time.Now()
 	for _, w := range j.active {
 		if !w.queuedAt.IsZero() {
@@ -410,6 +411,9 @@ func (l *compactApplicationLink) run(s *Session) {
 		// still batch any number of independently authenticated records.
 		if len(fs) != 1 {
 			return v160.ErrProtocol
+		}
+		if l.io.roster != nil && (fs[0].Kind == v160.Grant || fs[0].Kind == v160.GrantAck) {
+			return l.io.roster.receive(s, l.io, fs[0])
 		}
 		f, err := fromCompactFrame(fs[0])
 		if err != nil {

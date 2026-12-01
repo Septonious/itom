@@ -34,7 +34,7 @@ type compactAsyncResult struct {
 func newCompactAsyncReaders(ctx context.Context, io *compactSessionIO, wake chan struct{}) *compactAsyncReaders {
 	ctx, cancel := context.WithCancel(ctx)
 	n := len(io.lanes)
-	return &compactAsyncReaders{ctx: ctx, cancel: cancel, io: io, wake: wake, busy: make([]bool, n), due: make([]time.Time, n), slotDue: make([]time.Time, n), emptyDelay: make([]time.Duration, n), ready: make(chan compactAsyncResult, n)}
+	return &compactAsyncReaders{ctx: ctx, cancel: cancel, io: io, wake: wake, busy: make([]bool, n), due: make([]time.Time, n), slotDue: make([]time.Time, n), emptyDelay: make([]time.Duration, n), ready: make(chan compactAsyncResult, cap(io.lanes))}
 }
 
 func (r *compactAsyncReaders) start() {

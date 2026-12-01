@@ -18,6 +18,7 @@ import (
 // created by the server. Admission must reserve physical socket capacity and
 // include the bootstrap account in the authenticated grant.
 type CompactEndpointOptions struct {
+	Expand              func(v160.Key, bool) string
 	Admit               func(v160.Key, string) ([]string, func(), error)
 	Connected           func(v160.Key, *Session)
 	ConnectedConnection func(*CompactConnection)
@@ -51,6 +52,9 @@ func (c *CompactConnection) Close() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		c.closeErr = c.io.retire(ctx)
+		if c.io.roster != nil {
+			c.io.roster.closeJoined()
+		}
 		for _, m := range c.roles {
 			m.close()
 		}
@@ -138,7 +142,7 @@ func openCompactStartupRole(startup, life context.Context, cfg MailAccount, r *v
 	return nil, fmt.Errorf("compact startup socket account=%s: %w", cfg.ID, err)
 }
 
-func attachCompactEndpoint(startup, life context.Context, candidate *compactCandidate, byID map[string]MailAccount, dial func(context.Context, string, string) (net.Conn, error), discovery *CompactDiscovery) (_ *CompactConnection, err error) {
+func attachCompactEndpoint(startup, life context.Context, candidate *compactCandidate, byID map[string]MailAccount, dial func(context.Context, string, string) (net.Conn, error), discovery *CompactDiscovery, expand func(v160.Key, bool) string) (_ *CompactConnection, err error) {
 	grant, err := parseCompactGrant(candidate.grant)
 	if err != nil {
 		return nil, err
@@ -263,6 +267,11 @@ func attachCompactEndpoint(startup, life context.Context, candidate *compactCand
 	if err = startup.Err(); err != nil {
 		return nil, err
 	}
+	// Keep lane addresses stable while existing I/O is outstanding.
+	lanes := make([]compactIOLane, len(io.lanes), 2*len(byID))
+	copy(lanes, io.lanes)
+	io.lanes = lanes
+	io.roster = &liveRoster{configs: byID, discovery: discovery, expand: expand, ready: make(chan openedAccount, 1)}
 	s, _, err := newCompactApplicationSession(life, io, dial)
 	if err != nil {
 		return nil, err
@@ -343,7 +352,7 @@ func ConnectCompactEndpoint(startup, life context.Context, r *v160.Registry, use
 		return nil, err
 	}
 	report("ROSTER")
-	return attachCompactEndpoint(startup, life, c, byID, nil, nil)
+	return attachCompactEndpoint(startup, life, c, byID, nil, nil, nil)
 }
 
 // ServeCompactEndpoint performs bounded discovery on the deterministic
@@ -557,7 +566,7 @@ func ServeCompactEndpoint(ctx context.Context, r *v160.Registry, user v160.UserI
 							}
 							return
 						}
-						conn, e := attachCompactEndpoint(startup, life, c, byID, dial, o.Discovery)
+						conn, e := attachCompactEndpoint(startup, life, c, byID, dial, o.Discovery, o.Expand)
 						if e != nil {
 							failure("ROSTER", e)
 							_ = c.fail(e)

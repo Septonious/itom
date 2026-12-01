@@ -31,16 +31,16 @@ func newCompactAsyncMaintenance(ctx context.Context, io *compactSessionIO, wake 
 	if io.writerBusy == nil {
 		io.writerBusy = make(map[int]bool)
 	}
-	return &compactAsyncMaintenance{ctx: ctx, cancel: cancel, io: io, wake: wake, results: make(chan compactMaintenanceResult, len(io.lanes))}
+	return &compactAsyncMaintenance{ctx: ctx, cancel: cancel, io: io, wake: wake, results: make(chan compactMaintenanceResult, cap(io.lanes))}
 }
 func (m *compactAsyncMaintenance) launch(i, phase int, op func() (*compactTransition, error)) {
 	m.io.writerBusy[i] = true
+	tr := m.io.lanes[i].trace
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
 		start := time.Now()
 		t, err := op()
-		tr := m.io.lanes[i].trace
 		switch phase {
 		case 0:
 			tr.rotatePrepare.observe(time.Since(start), 0, 1, err != nil)

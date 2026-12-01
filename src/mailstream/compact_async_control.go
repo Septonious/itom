@@ -33,7 +33,7 @@ func newCompactAsyncControl(ctx context.Context, io *compactSessionIO, wake chan
 	if io.writerBusy == nil {
 		io.writerBusy = make(map[int]bool)
 	}
-	return &compactAsyncControl{ctx: ctx, cancel: cancel, io: io, wake: wake, ready: make(chan compactControlResult, len(io.lanes)/2)}
+	return &compactAsyncControl{ctx: ctx, cancel: cancel, io: io, wake: wake, ready: make(chan compactControlResult, cap(io.lanes)/2)}
 }
 func (c *compactAsyncControl) submit(ctx context.Context, lane int, wire []byte, recovery bool, complete func(error) error, probes ...*compactProbePublication) error {
 	if lane < 0 || lane >= len(c.io.lanes) || lane%2 != 0 {

@@ -19,6 +19,7 @@ import (
 // The application endpoint must not publish to these folders through IMAPLink.
 // Production endpoints and carrier regression fixtures share this owner.
 type compactSessionIO struct {
+	roster        *liveRoster
 	tuning        compactTuning
 	traceEvents   compactTraceRing
 	probeEvents   compactTraceRing
@@ -75,6 +76,7 @@ func compactDefaultTuning() compactTuning {
 }
 
 type compactIOLane struct {
+	standby                   bool
 	writer, reader            *compactMailbox
 	trace                     *compactLaneTrace
 	out                       v160.FolderLease
@@ -224,7 +226,7 @@ func (s *compactSessionIO) chooseExcept(ctx context.Context, class int, recovery
 		return cmp.Compare(cost(a), cost(b))
 	})
 	for _, i := range order {
-		if busy[i] || s.writerBusy[i] {
+		if s.lanes[i].standby || busy[i] || s.writerBusy[i] {
 			continue
 		}
 		if err := s.writable(ctx, i, recovery); err != nil {

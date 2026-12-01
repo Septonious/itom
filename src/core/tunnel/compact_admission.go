@@ -5,6 +5,7 @@ import (
 	"itom.local/core/servercfg"
 	"itom.local/mailstream"
 	"itom.local/mailstream/v160"
+	"slices"
 	"sync"
 )
 
@@ -141,4 +142,45 @@ func (a *compactAdmission) acquire(key v160.Key, bootstrap string) ([]string, fu
 			delete(a.grants, key)
 		})
 	}, nil
+}
+
+// reserveNext extends a live grant under the same physical socket constraints
+// as initial admission. Already assigned streams and grants never move.
+func (a *compactAdmission) reserveNext(key v160.Key, demand bool) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ids := a.grants[key]
+	if len(ids) == 0 {
+		return ""
+	}
+	users := make(map[v160.UserID]bool)
+	for k := range a.grants {
+		users[k.User] = true
+	}
+	goal := accountpolicy.BaselineCount(len(a.accounts), len(users), 0)
+	if demand {
+		goal = len(a.accounts)
+	}
+	if len(ids) >= goal {
+		return ""
+	}
+	for pass := 0; pass < 2; pass++ {
+		for _, id := range a.accounts {
+			shared := a.uses[id] > 0
+			if shared != (pass == 1) || (shared && !demand) || slices.Contains(ids, id) || a.pending(id, key) > 0 {
+				continue
+			}
+			extra := 3
+			if shared {
+				extra = 4
+			}
+			if 8*(a.uses[id]+1) > a.limits.AccountSessions || a.endpointCount()+extra > a.limits.EndpointConnections {
+				continue
+			}
+			a.grants[key] = append(ids, id)
+			a.uses[id]++
+			return id
+		}
+	}
+	return ""
 }
