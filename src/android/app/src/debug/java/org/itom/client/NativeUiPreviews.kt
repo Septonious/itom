@@ -11,8 +11,8 @@ import org.itom.domain.*
 // Native Android Studio previews use the actual composables, with no HTML or production fixtures.
 private fun previewConfig(): PublicConfig {
     val profile = ServerProfile(profileId = "preview-server", name = "Personal server",
-        serverId = "0123456789abcdef0123456789abcdef", userId = "12345678", providerId = "rambler",
-        encryptionKeyRef = "keystore:preview_key", mailboxNamespace = "preview.user.12345678",
+        serverId = "0123456789abcdef0123456789abcdef", userId = "a7K9", providerId = "rambler",
+        encryptionKeyRef = "keystore:preview_key", mailboxNamespace = "preview.user.a7K9",
         accounts = (1..10).map { MailAccount("preview-$it", "Account $it", "mail.example.invalid", credentialRef = "keystore:preview_$it", providerId = "rambler") })
     return PublicConfig(profiles = listOf(profile), selectedProfileId = profile.profileId, loading = false)
 }

@@ -16,6 +16,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.platform.LocalContext
 import org.itom.domain.*
 
 class MainActivity : ComponentActivity() {
@@ -30,7 +33,7 @@ class MainActivity : ComponentActivity() {
 
 enum class Page(val title: String, val root: String) {
     HOME("ITOM", "home"), PROFILES("Profiles", "profiles"), RULES("Rules", "rules"), SETTINGS("Settings", "settings"),
-    APPS("Applications", "rules"), IMPORT("Add server", "profiles"), EDIT_PROFILE("Profile editor", "profiles"), DASHBOARD("Statistics", "home"),
+    APPS("Applications", "rules"), EDIT_PROFILE("Profile editor", "profiles"), DASHBOARD("Statistics", "home"),
     SOCKS("SOCKS5", "settings"), NETWORKS("VPN networks", "settings"), DNS("DNS", "settings"), NOTIFICATION("Notification", "settings"), DIAGNOSTICS("Diagnostics", "settings")
 }
 
@@ -76,8 +79,10 @@ fun errorText(code: String) = when (code) {
     "V2_STARTUP_RENDEZVOUS" -> "The app could not read a matching server offer through IMAP. Export app and server diagnostics."
     "V2_STARTUP_REQUEST" -> "The app found the server offer but could not send its session request. Export app and server diagnostics."
     "V2_STARTUP_INVITATION" -> "The app found the server but did not receive a session response. Export app and server diagnostics."
+    "MAILSTREAM_MINIMUM_THREE_ACCOUNTS" -> "ITOM requires at least three usable mail accounts. Check account availability and update the server profile."
     "MAILSTREAM_SERVER_BUSY" -> "The server has no free connection capacity. Disconnect another device and try again."
     "MAILSTREAM_STARTUP_STORAGE" -> "Saved transport state could not be opened. Keep the app data and export diagnostics."
+    "MAILSTREAM_STARTUP_ROSTER" -> "Could not initialize the granted mail lines. Export app and server diagnostics."
     "MAILSTREAM_STARTUP_NOISE", "V2_STARTUP_NOISE", "V2_STARTUP_ROSTER" -> "The secure session could not be established. Check the server profile and export diagnostics."
     "MAILSTREAM_STARTUP_PATH", "V2_STARTUP_PATH" -> "The mail lines connected, but a data round trip failed. Export app and server diagnostics."
     "V2_STARTUP_RUNTIME", "V2_STARTUP_PERMISSION" -> "The session could not obtain ready mail lines. Export app and server diagnostics."
@@ -90,6 +95,7 @@ fun errorText(code: String) = when (code) {
 }
 
 @Composable fun ItomApp(graph: AppGraph) {
+    val context = LocalContext.current
     val config by graph.vault.state.collectAsStateWithLifecycle()
     val session by graph.backend.snapshot.collectAsStateWithLifecycle()
     val diagnostics by graph.backend.diagnostics.collectAsStateWithLifecycle()
@@ -116,17 +122,17 @@ fun errorText(code: String) = when (code) {
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var editingProfileId by rememberSaveable { mutableStateOf<String?>(null) }
     var orbit by rememberSaveable { mutableFloatStateOf(35f) }
-    val snackbar = remember { SnackbarHostState() }
+    var operationIssue by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    fun message(text: String) { scope.launch { snackbar.showSnackbar(text) } }
+    fun message(text: String) { operationIssue = text }
     fun perform(block: suspend () -> Unit) {
         if (busy) return
         busy = true
         scope.launch {
             try { block() } catch (e: CancellationException) { throw e }
-            catch (e: DomainError) { snackbar.showSnackbar(errorText(e.code)) }
-            catch (_: Exception) { snackbar.showSnackbar("The operation failed. Please try again.") }
+            catch (e: DomainError) { message(errorText(e.code)) }
+            catch (_: Exception) { message("The operation failed. Please try again.") }
             finally { busy = false }
         }
     }
@@ -169,46 +175,58 @@ fun errorText(code: String) = when (code) {
     BackHandler(page !in listOf(Page.HOME, Page.PROFILES, Page.RULES, Page.SETTINGS)) { back() }
     ItomTheme {
       ItomBackdrop {
+        operationIssue?.let { issue ->
+            AlertDialog(onDismissRequest = { operationIssue = null },
+                title = { Text("ITOM") }, text = { Text(issue) },
+                confirmButton = { TextButton(onClick = { operationIssue = null }) { Text("OK") } })
+        }
         Scaffold(containerColor = Color.Transparent, contentColor = Ink, contentWindowInsets = WindowInsets.safeDrawing, topBar = {
             if (page !in listOf(Page.APPS, Page.EDIT_PROFILE)) ItomTopBar(page, ::back, session)
         }, bottomBar = {
             // Editors own their header, Back handling and save bar.
             if (page !in listOf(Page.APPS, Page.EDIT_PROFILE)) ItomBottomBar(page) { page = it }
-        }, snackbarHost = { SnackbarHost(snackbar) }) { padding ->
+        }) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                 when {
                     config.loading -> CircularProgressIndicator(Modifier.padding(24.dp))
                     config.error != null -> PageColumn { Text(errorText(config.error!!)); GradientButton("Retry", { scope.launch { graph.vault.load() } }) }
                     else -> when (page) {
                         Page.HOME -> HomeScreen(config, session, { orbit }, { orbit = it }, ::toggle, { page = Page.PROFILES })
-                        Page.PROFILES -> ProfilesScreen(config, busy, onSelect = { id -> perform { graph.vault.select(id); restartIfActive() } },
+                        Page.PROFILES -> ProfilesScreen(config, session, busy, onSelect = { id -> perform { graph.vault.select(id); restartIfActive() } },
                             onEdit = { id -> editingProfileId = id; page = Page.EDIT_PROFILE }, onDelete = { id -> perform {
                                 if (graph.backend.snapshot.value.profileId == id) graph.backend.stop()
                                 graph.vault.remove(id)
                                 // Start may have been tapped while the disk transaction was in flight.
                                 if (graph.backend.snapshot.value.profileId == id) graph.backend.stop()
-                            } }, onImport = { page = Page.IMPORT },
+                            } }, onImport = { perform {
+                                val clip = context.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip
+                                val raw = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).text?.toString() else null
+                                if (raw.isNullOrBlank()) { message("Clipboard does not contain an ITOM invitation."); return@perform }
+                                if (raw.length > Codec.INVITATION_LIMIT * 4 / 3 + 32) { message("The invitation is too large."); return@perform }
+                                val invitation = withContext(Dispatchers.Default) { Codec.invitation(raw.trim(), System.currentTimeMillis() / 1000) }
+                                graph.vault.importInvitation(invitation)
+                                restartIfActive()
+                            } },
                             onMessage = ::message)
                         Page.RULES -> RulesScreen(config.settings.routing, config.settings.appRouting, busy, { page = Page.APPS },
                             { policy -> perform { graph.vault.routingOptions(policy) } },
                             updateApps = { enabled -> perform { val catalog = graph.catalog.load(); graph.vault.apps(AppRouting.migrate(config.settings.appRouting, catalog).copy(autoRussian = enabled), catalog) } },
-                            importRules = { rules -> perform { graph.vault.importRules(rules); message("Rules imported. Apply on next connection.") } },
-                            onMessage = ::message) { action, entries -> perform { graph.vault.rules(action, entries); message("${routeName(action)} rules saved.") } }
+                            importRules = { rules -> perform { graph.vault.importRules(rules) } },
+                            onMessage = ::message) { action, entries -> perform { graph.vault.rules(action, entries) } }
                         Page.APPS -> AppsScreen(config.settings.appRouting, graph.catalog, busy, ::back) { policy, _ -> perform { graph.vault.apps(policy, graph.catalog.load()); if (graph.backend.snapshot.value.phase == Phase.CONNECTING) restartIfActive(); page = Page.RULES } }
-                        Page.IMPORT -> ImportScreen(busy, ::message) { invitation -> perform { graph.vault.importInvitation(invitation); restartIfActive(); page = Page.PROFILES } }
                         Page.EDIT_PROFILE -> {
                             val id = editingProfileId
                             if (id == null) LaunchedEffect(Unit) { page = Page.PROFILES }
                             else ProfileEditorScreen(id, graph, close = { editingProfileId = null; page = Page.PROFILES }, saved = { restartFailed ->
                                 editingProfileId = null; page = Page.PROFILES
-                                message(if (restartFailed) "Profile saved. Reconnect to apply it." else "Profile saved.")
+                                if (restartFailed) message("Profile saved. Reconnect to apply it.")
                             })
                         }
-                        Page.DASHBOARD, Page.DIAGNOSTICS -> DiagnosticsScreen(config, session, if (session.phase == Phase.CONNECTED && !config.settings.diagnosticsEnabled) session.transport else diagnostics, { enabled -> perform { graph.vault.diagnostics(enabled); restartIfActive(); message(if (enabled) "Logs and tracing enabled." else "Logs and tracing disabled.") } }, ::message)
+                        Page.DASHBOARD, Page.DIAGNOSTICS -> DiagnosticsScreen(config, session, if (session.phase == Phase.CONNECTED && !config.settings.diagnosticsEnabled) session.transport else diagnostics, { enabled -> perform { graph.vault.diagnostics(enabled); restartIfActive() } }, ::message)
                         Page.SETTINGS -> SettingsScreen(graph.backend, session, ::message) { page = it }
-                        Page.NETWORKS -> NetworkScreen(config, busy) { policy -> perform { graph.vault.networks(policy); message("Network selection saved.") } }
-                        Page.DNS -> DNSScreen(config, busy) { value -> perform { graph.vault.dns(value); restartIfActive(); page = Page.SETTINGS; message("DNS settings saved.") } }
-                        Page.SOCKS -> SocksScreen(graph, onSaved = { restartIfActive(); page = Page.SETTINGS; message("SOCKS5 settings saved.") })
+                        Page.NETWORKS -> NetworkScreen(config, busy) { policy -> perform { graph.vault.networks(policy) } }
+                        Page.DNS -> DNSScreen(config, busy) { value -> perform { graph.vault.dns(value); restartIfActive(); page = Page.SETTINGS } }
+                        Page.SOCKS -> SocksScreen(graph, onSaved = { restartIfActive(); page = Page.SETTINGS })
                         Page.NOTIFICATION -> NotificationScreen()
                     }
                 }
