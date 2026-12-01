@@ -135,6 +135,19 @@ func testRC5CompactEndpointDevices(t *testing.T, pooled bool, wraps ...func(imap
 			t.Fatal("old role leaked")
 		}
 	}
+	// Lose a selected reader between publications. Only that reader may
+	// reconnect, and the same origin stream must keep its byte sequence.
+	reader := a.io.lanes[1].reader
+	old := reader.currentPipe()
+	old.close()
+	deadlineRepair := time.Now().Add(4 * time.Second)
+	for reader.currentPipe() == old && time.Now().Before(deadlineRepair) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if reader.currentPipe() == old {
+		t.Fatalf("reader recovery: %v", a.Session.Err())
+	}
+	echo()
 	_ = conn.Close()
 	exchange(a, "device A")
 	exchange(b, "device B")

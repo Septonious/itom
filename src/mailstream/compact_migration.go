@@ -34,18 +34,23 @@ func (c *CompactConnection) RebindPaths(ctx context.Context) error {
 	}
 	for _, role := range roles {
 		cfg := c.accounts[role.account]
-		if err := role.rebind(ctx, c.Session.ctx, cfg); err != nil {
+		if err := role.rebind(ctx, c.Session.ctx, cfg, role.currentPipe()); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (m *compactMailbox) rebind(ctx, life context.Context, cfg MailAccount) error {
+func (m *compactMailbox) rebind(ctx, life context.Context, cfg MailAccount, expected *mailPipe) error {
 	attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	started := time.Now()
 	fresh, err := openMailPipeAttempt(attempt, life, cfg)
+	m.trace.connect.observe(time.Since(started), 0, 1, err != nil)
 	if err != nil {
+		if m.currentPipe() != expected {
+			return nil
+		}
 		return err
 	}
 	// The old role can finish an APPEND while the replacement logs in. Never
@@ -61,6 +66,9 @@ func (m *compactMailbox) rebind(ctx, life context.Context, cfg MailAccount) erro
 	if err := attempt.Err(); err != nil {
 		return err
 	}
+	if m.pipe != expected {
+		return nil
+	} // Another owner already replaced this generation.
 	if m.pipe.invalid.Load() {
 		return v160.ErrConflict
 	}

@@ -3,6 +3,8 @@ package mailstream
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"sync"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 // receipts, transitions, or mutable lane state. A slow lane cannot delay
 // another lane's ready result. Writers are still committed before consumption.
 type compactAsyncReaders struct {
+	recoveries chan struct{}
 	ctx        context.Context
 	cancel     context.CancelFunc
 	io         *compactSessionIO
@@ -34,7 +37,7 @@ type compactAsyncResult struct {
 func newCompactAsyncReaders(ctx context.Context, io *compactSessionIO, wake chan struct{}) *compactAsyncReaders {
 	ctx, cancel := context.WithCancel(ctx)
 	n := len(io.lanes)
-	return &compactAsyncReaders{ctx: ctx, cancel: cancel, io: io, wake: wake, busy: make([]bool, n), due: make([]time.Time, n), slotDue: make([]time.Time, n), emptyDelay: make([]time.Duration, n), ready: make(chan compactAsyncResult, cap(io.lanes))}
+	return &compactAsyncReaders{recoveries: make(chan struct{}, 2), ctx: ctx, cancel: cancel, io: io, wake: wake, busy: make([]bool, n), due: make([]time.Time, n), slotDue: make([]time.Time, n), emptyDelay: make([]time.Duration, n), ready: make(chan compactAsyncResult, cap(io.lanes))}
 }
 
 func (r *compactAsyncReaders) start() {
@@ -66,6 +69,7 @@ func (r *compactAsyncReaders) start() {
 		r.wg.Add(1)
 		go func() {
 			defer r.wg.Done()
+			old := reader.currentPipe()
 			f := compactFetched{asyncReader: true}
 			if sequence > uint32(folder.Type.Capacity()) {
 				f.err = errCompactNotYetPublished
@@ -92,6 +96,15 @@ func (r *compactAsyncReaders) start() {
 			}
 			// Capacity is one result for every busy lane, so a stopped consumer
 			// cannot leave a worker blocked on publication during shutdown.
+			// A broken read has no uncertain provider mutation. Recover this
+			// socket off the session owner, then repeat from the committed cursor.
+			if r.io.roster != nil && r.ctx.Err() == nil && disposableReadError(f.err) {
+				if e := r.recoverReader(reader, old); e == nil {
+					f = compactFetched{asyncReader: true, err: errCompactNotYetPublished}
+				} else {
+					f.err = e
+				}
+			}
 			r.ready <- compactAsyncResult{i, f}
 			select {
 			case r.wake <- struct{}{}:
@@ -144,3 +157,24 @@ func (r *compactAsyncReaders) consume(ctx context.Context, apply func([]v160.Fra
 }
 
 func (r *compactAsyncReaders) stop() { r.cancel(); r.wg.Wait() }
+
+func disposableReadError(err error) bool {
+	var network *net.OpError
+	return errors.Is(err, ErrClosed) || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
+		errors.As(err, &network)
+}
+
+func (r *compactAsyncReaders) recoverReader(m *compactMailbox, failed *mailPipe) error {
+	select {
+	case r.recoveries <- struct{}{}:
+	case <-r.ctx.Done():
+		return r.ctx.Err()
+	}
+	defer func() { <-r.recoveries }()
+	if m.currentPipe() != failed {
+		return nil
+	}
+	failed.close()
+	return m.rebind(r.ctx, r.ctx, r.io.roster.configs[m.id], failed)
+}
