@@ -136,19 +136,30 @@ type accountSample struct {
 	Error   string  `json:"error,omitempty"`
 }
 
+// Join application probes to carrier traces by wall clock. Durations and the
+// run-relative start use the worker's monotonic clock, including on failure.
+type applicationProbe struct {
+	Phase       string `json:"phase"`
+	StartUnixUS int64  `json:"start_unix_us"`
+	StartUS     int64  `json:"since_start_us"`
+	ElapsedUS   int64  `json:"elapsed_us"`
+	Error       string `json:"error,omitempty"`
+}
+
 type result struct {
-	Handover                     map[string]any `json:"handover,omitempty"`
-	RecoveryCompletedBeforePhase int            `json:"recovery_completed_before_phase,omitempty"`
-	InitialRecoveredClientBytes  int64          `json:"initial_recovered_client_bytes,omitempty"`
-	Inventory                    int            `json:"configured_accounts"`
-	EncryptedExit                bool           `json:"encrypted_exit"`
-	ExitRTTMS                    int64          `json:"exit_rtt_ms"`
-	Granted                      []string       `json:"granted_accounts"`
-	Version                      string         `json:"version"`
-	Success                      bool           `json:"success"`
-	Stage                        string         `json:"stage"`
-	Error                        string         `json:"error,omitempty"`
-	StartupMS                    int64          `json:"startup_ms"`
+	ApplicationProbes            []applicationProbe `json:"application_probes,omitempty"`
+	Handover                     map[string]any     `json:"handover,omitempty"`
+	RecoveryCompletedBeforePhase int                `json:"recovery_completed_before_phase,omitempty"`
+	InitialRecoveredClientBytes  int64              `json:"initial_recovered_client_bytes,omitempty"`
+	Inventory                    int                `json:"configured_accounts"`
+	EncryptedExit                bool               `json:"encrypted_exit"`
+	ExitRTTMS                    int64              `json:"exit_rtt_ms"`
+	Granted                      []string           `json:"granted_accounts"`
+	Version                      string             `json:"version"`
+	Success                      bool               `json:"success"`
+	Stage                        string             `json:"stage"`
+	Error                        string             `json:"error,omitempty"`
+	StartupMS                    int64              `json:"startup_ms"`
 	IdleMS, LoadedMS, AfterMS    []float64
 	TransportIdleMS              []float64 `json:"transport_idle_ms,omitempty"`
 	TransportIdleFailures        uint64    `json:"transport_idle_failures,omitempty"`
@@ -604,9 +615,17 @@ func run() (err error) {
 		return err
 	}
 	defer chat.Close()
-	ping := func() (float64, error) {
-		_ = chat.SetDeadline(time.Now().Add(*probeTimeout))
+	ping := func() (ms float64, err error) {
 		start := time.Now()
+		phase := probePhase.Load().(string)
+		defer func() {
+			sample := applicationProbe{Phase: phase, StartUnixUS: start.UnixMicro(), StartUS: start.Sub(started).Microseconds(), ElapsedUS: time.Since(start).Microseconds()}
+			if err != nil {
+				sample.Error = err.Error()
+			}
+			r.ApplicationProbes = append(r.ApplicationProbes, sample)
+		}()
+		_ = chat.SetDeadline(start.Add(*probeTimeout))
 		body := []byte("small application message")
 		if _, e := chat.Write(body); e != nil {
 			return 0, e
