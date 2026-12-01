@@ -34,6 +34,12 @@ func ServeManaged(ctx context.Context, c servercfg.Config, dir string, log func(
 // ServeManagedWithExit routes ordinary tunneled TCP via the optional authenticated
 // exit. Admin and readiness endpoints stay local; IMAP never uses this dialer.
 func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream *relay.Dialer) (resultErr error) {
+	if upstream == nil {
+		return ServeManagedWithRoute(ctx, c, dir, log, managed, nil)
+	}
+	return ServeManagedWithRoute(ctx, c, dir, log, managed, upstream)
+}
+func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream ExitRoute) (resultErr error) {
 	trace, err := newTrace(dir)
 	if err != nil {
 		return err
@@ -124,7 +130,7 @@ func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, l
 	}
 	return result
 }
-func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *compactAdmission, registry *v160.Registry, discovery *mailstream.CompactDiscovery, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream *relay.Dialer) error {
+func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *compactAdmission, registry *v160.Registry, discovery *mailstream.CompactDiscovery, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream ExitRoute) error {
 	accounts, key, err := profileAccounts(p, &net.Dialer{Timeout: 15 * time.Second}, nil)
 	if err != nil {
 		return err
@@ -210,7 +216,9 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 				})
 				snapshot := map[string]any{"Event": "runtime", "Revision": TransportRevision, "User": p.User.ID, "Mail": mail, "Session": session, "Sessions": sessions, "EncryptedExit": upstream != nil, "ExitUploadBytes": traffic.upload.Load(), "ExitDownloadBytes": traffic.download.Load(), "SampledAtMS": time.Now().UnixMilli()}
 				if upstream != nil {
-					snapshot["RelayNegotiation"] = upstream.NegotiationCounts()
+					counts := upstream.NegotiationCounts()
+					snapshot["RelayNegotiation"] = counts
+					snapshot["EncryptedExit"] = counts != nil
 				}
 				_ = trace.record(snapshot)
 				if !trace.disabled {

@@ -2,12 +2,17 @@ package tunnel
 
 import (
 	"context"
-	"itom.local/core/relay"
+
 	"itom.local/mailstream"
 	"net"
 )
 
-func dialUserExit(ctx context.Context, network, address string, upstream *relay.Dialer) (net.Conn, error) {
+type ExitRoute interface {
+	Dial(context.Context, string, func(context.Context, string) (net.Conn, error)) (net.Conn, error)
+	NegotiationCounts() map[string]uint64
+}
+
+func dialUserExit(ctx context.Context, network, address string, upstream ExitRoute) (net.Conn, error) {
 	if network != "tcp" {
 		return nil, mailstream.ErrProtocol
 	}

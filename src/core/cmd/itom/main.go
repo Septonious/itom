@@ -32,17 +32,28 @@ func run(args []string) error {
 		fmt.Println("ITOM", revision, runtime.GOOS, runtime.GOARCH, "manager", manager.BuildRevision)
 		return nil
 	}
-	if command == "install" {
+	if command == "install" && filepath.Base(os.Args[0]) != "itom-exit" {
 		return manager.Install()
 	}
-	if command == "update-from-tmp" {
+	if command == "update-from-tmp" && filepath.Base(os.Args[0]) != "itom-exit" {
 		if len(args) != 0 {
 			return errors.New("update-from-tmp takes no arguments")
 		}
 		return manager.InstallLatestUpload(os.Stdout)
 	}
+	exitOnly := filepath.Base(os.Args[0]) == "itom-exit"
+	if command == "install-exit" || (exitOnly && command == "install") {
+		return manager.InstallExit()
+	}
+	if exitOnly && command != "menu" && command != "exit" {
+		return errors.New("use itom-exit to open the exit manager")
+	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
-	state := flags.String("state", "/var/lib/itom", "private state directory")
+	defaultState := "/var/lib/itom"
+	if exitOnly {
+		defaultState = "/var/lib/itom-exit"
+	}
+	state := flags.String("state", defaultState, "private state directory")
 	profile := flags.String("profile", "", "CLI profile JSON")
 	account := flags.String("account", "", "account email (required for imap-check)")
 	to := flags.String("to", "", "offline DATA journal profile: data8, data12 or data16")
@@ -178,6 +189,9 @@ func run(args []string) error {
 		_ = to
 		return errors.New("LEGACY_JOURNALS_PRESERVED: mailbox-stream does not migrate or refund v2 journal state")
 	case "menu":
+		if exitOnly {
+			return manager.New(*state).RunExit()
+		}
 		return manager.New(*state).Run()
 	case "serve":
 		cfg, e := servercfg.Load(filepath.Join(*state, "server.db"))
@@ -199,15 +213,11 @@ func run(args []string) error {
 		}
 		admin := adminserver.New(ctx, *state)
 		defer admin.Close()
-		upstream, e := loadEgress(filepath.Join(*state, "egress.json"))
+		upstream, e := relay.OpenRoutes(filepath.Join(*state, "egress.json"))
 		if e != nil {
 			return e
 		}
-		if upstream != nil {
-			upstream.Log = logger
-			log.Print("event=encrypted_egress_enabled protocol=" + relay.Protocol + " fallback=automatic_direct")
-		}
-		e = tunnel.ServeManagedWithExit(ctx, cfg, filepath.Join(*state, "tunnel-server"), logger, admin.Dial, upstream)
+		e = tunnel.ServeManagedWithRoute(ctx, cfg, filepath.Join(*state, "tunnel-server"), logger, admin.Dial, upstream)
 		if ctx.Err() != nil {
 			if verifyErr := manager.VerifyCapacityState(*state); verifyErr != nil {
 				return errors.Join(e, verifyErr)
@@ -250,15 +260,4 @@ func main() {
 		fmt.Fprintln(os.Stderr, "ITOM:", e)
 		os.Exit(1)
 	}
-}
-
-func loadEgress(path string) (*relay.Dialer, error) {
-	c, e := relay.Load(path)
-	if errors.Is(e, os.ErrNotExist) {
-		return nil, nil
-	}
-	if e != nil {
-		return nil, e
-	}
-	return relay.New(c)
 }

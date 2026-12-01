@@ -30,10 +30,13 @@ import (
 
 // Config contains no externally managed certificate paths.
 type Config struct {
-	Address   string `json:"address"`
-	Listen    string `json:"listen,omitempty"`
-	Key       string `json:"key"`
-	TimeoutMS int    `json:"connect_timeout_ms,omitempty"`
+	Version    int    `json:"version,omitempty"`
+	ExitPublic string `json:"exit_public,omitempty"`
+	ExitSeed   string `json:"exit_seed,omitempty"`
+	Address    string `json:"address"`
+	Listen     string `json:"listen,omitempty"`
+	Key        string `json:"key"`
+	TimeoutMS  int    `json:"connect_timeout_ms,omitempty"`
 
 	RetrySeconds   int `json:"retry_seconds,omitempty"`
 	MaxConnections int `json:"max_connections,omitempty"`
@@ -67,6 +70,9 @@ func Load(path string) (Config, error) {
 		return c, errors.New("invalid relay configuration JSON")
 	}
 	if _, e = keyBytes(c.Key); e != nil {
+		return c, e
+	}
+	if e = validateIdentity(c); e != nil {
 		return c, e
 	}
 	if c.TimeoutMS == 0 {
@@ -119,6 +125,21 @@ func policy(c Config, server bool) (*tls.Config, error) {
 	}
 	private := identity(key, role)
 	expected := identity(key, peer).Public().(ed25519.PublicKey)
+	if e = validateIdentity(c); e != nil {
+		return nil, e
+	}
+	if c.Version == 2 {
+		if server {
+			seed, err := keyBytes(c.ExitSeed)
+			if err != nil {
+				return nil, errors.New("missing private exit identity")
+			}
+			private = ed25519.NewKeyFromSeed(seed)
+		} else {
+			pinned, _ := keyBytes(c.ExitPublic)
+			expected = ed25519.PublicKey(pinned)
+		}
+	}
 	serial, e := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if e != nil {
 		return nil, e
@@ -238,6 +259,9 @@ func (d *Dialer) Dial(ctx context.Context, target string, direct func(context.Co
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if d.cfg.Version == 2 {
+		return nil, mailstream.ErrExitRelayDial
 	}
 	d.fallbackAttempts.Add(1)
 	conn, err := direct(ctx, target)

@@ -97,7 +97,7 @@ func (u *UI) Run() error {
 		return e
 	}
 	for {
-		fmt.Fprintln(u.Out, "\nITOM — server manager\nEncrypted IMAP transport for Android VPN.\n1. Status\n2. Initialize server\n3. Mail accounts\n4. Clients\n5. Export Android profile\n6. Check IMAP accounts\n7. Start service\n8. Stop service\n9. Restart service\n10. Live logs\n11. Install/update service\n12. Live packet trace\n13. Export full diagnostics\n14. Server logging and tracing\n15. Live client traffic\n16. Uninstall ITOM from server\n17. Server message\n18. Update from newest ITOM .bin in /tmp\n0. Exit")
+		fmt.Fprintln(u.Out, "\nITOM — server manager\nEncrypted IMAP transport for Android VPN.\n1. Status\n2. Initialize server\n3. Mail accounts\n4. Clients\n5. Export Android profile\n6. Check IMAP accounts\n7. Start service\n8. Stop service\n9. Restart service\n10. Live logs\n11. Install/update service\n12. Live packet trace\n13. Export full diagnostics\n14. Server logging and tracing\n15. Live client traffic\n16. Uninstall ITOM from server\n17. Server message\n18. Update from newest ITOM .bin in /tmp\n19. Exit routing\n0. Exit")
 		s, e := u.ask("Selection")
 		if e == io.EOF {
 			return nil
@@ -138,6 +138,8 @@ func (u *UI) Run() error {
 			e = u.diagnostics()
 		case "15":
 			e = u.followTraffic()
+		case "19":
+			e = u.exitRouting()
 		case "17":
 			e = u.serverMessage()
 		case "18":
