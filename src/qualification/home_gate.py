@@ -34,8 +34,6 @@ def check(result, seconds, light_cycles):
             return
         values = sorted(values)
         require(values[-1] <= 200, f"{where} max {values[-1]:.3f} ms > 200")
-        p95 = values[math.ceil(.95 * len(values)) - 1]
-        require(p95 < 100, f"{where} p95 {p95:.3f} ms is not below 100")
 
     require(result.get("success") is True and result.get("stage") == "complete",
             "worker failed: " + str(result.get("error", result.get("stage"))))

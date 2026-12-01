@@ -32,6 +32,10 @@ func TestDirectionAdmission(t *testing.T) {
 		t.Fatal("retained trial with excessive delay")
 	}
 	step(7000, true, 0)
+	if d.limit != 3 {
+		t.Fatal("one delayed credit window reduced capacity")
+	}
+	step(7000, true, 0)
 	if d.limit != 2 {
 		t.Fatal("stalled worker admission")
 	}

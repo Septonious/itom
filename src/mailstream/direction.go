@@ -12,6 +12,7 @@ type directionCapacity struct {
 	pressured          int
 	grantDemandUntil   time.Time
 	slowSamples        int
+	stalled            int
 	limit, maximum     int
 	consumed, previous uint64
 	start, holdUntil   time.Time
@@ -58,6 +59,11 @@ func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) 
 	} else {
 		d.pressured = 0
 	}
+	if busy && rate == 0 {
+		d.stalled++
+	} else {
+		d.stalled = 0
+	}
 	switch {
 	case d.trial:
 		if !busy || d.observations == 0 || rate <= d.referenceRate*1.05 || d.worst > min(200*time.Millisecond, d.referenceTail+15*time.Millisecond) {
@@ -65,7 +71,7 @@ func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) 
 			d.holdUntil = now.Add(2 * time.Second)
 		}
 		d.trial = false
-	case busy && (rate == 0 || (d.slowSamples >= 3 && 2*d.slowSamples >= d.observations)):
+	case busy && (d.stalled >= 2 || (d.slowSamples >= 3 && 2*d.slowSamples >= d.observations)):
 		d.limit = max(1, d.limit-1)
 		d.holdUntil = now.Add(time.Second)
 	case busy && d.observations > 0 && d.worst <= 200*time.Millisecond && rate > 0 && !now.Before(d.holdUntil) && d.limit < d.maximum:
@@ -162,7 +168,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 			}
 		}
 		bulk := writers[2]
-		demand := len(l.work[2]) > 0 || next[2] != nil || len(bulk.retry) > 0 || len(bulk.batches) >= l.capacity.limit
+		demand := len(l.work[2]) > 0 || next[2] != nil || len(bulk.retry) > 0
 		l.capacity.update(time.Now(), s.peerConsumedBytes.Load(), demand)
 		bulk.limit = l.capacity.limit
 		// Leave one DATA writer ready for short requests while more than one exists.

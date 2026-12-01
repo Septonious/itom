@@ -153,6 +153,7 @@ type result struct {
 	TransportIdleMS              []float64 `json:"transport_idle_ms,omitempty"`
 	TransportIdleFailures        uint64    `json:"transport_idle_failures,omitempty"`
 	Phases                       []map[string]any
+	ProviderAfterShutdown        any `json:"provider_after_shutdown,omitempty"`
 	Provider                     any
 	Diagnostics                  json.RawMessage   `json:"diagnostics,omitempty"`
 	FieldBursts                  []fieldBurstPhase `json:"field_bursts,omitempty"`
@@ -266,7 +267,7 @@ func run() (err error) {
 		response, e := (&http.Client{Timeout: 2 * time.Second}).Get(p.Metrics)
 		if e == nil {
 			defer response.Body.Close()
-			_ = json.NewDecoder(response.Body).Decode(&r.Provider)
+			_ = json.NewDecoder(response.Body).Decode(&r.ProviderAfterShutdown)
 		}
 	}()
 	budget := time.Duration(*lightCycles)*75*time.Second + 2*(*duration)*time.Duration(*cycles) + 90*time.Second + *transportIdle
@@ -1038,10 +1039,13 @@ func run() (err error) {
 		}
 		r.AfterMS = append(r.AfterMS, ms)
 	}
-	response, e := http.Get(p.Metrics)
-	if e == nil {
-		defer response.Body.Close()
-		_ = json.NewDecoder(response.Body).Decode(&r.Provider)
+	response, e := (&http.Client{Timeout: 2 * time.Second}).Get(p.Metrics)
+	if e != nil {
+		return fmt.Errorf("live provider counters: %w", e)
+	}
+	defer response.Body.Close()
+	if e := json.NewDecoder(response.Body).Decode(&r.Provider); e != nil {
+		return fmt.Errorf("live provider counters: %w", e)
 	}
 	r.Stage = "complete"
 	r.Success = true

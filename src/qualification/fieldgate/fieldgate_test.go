@@ -109,6 +109,19 @@ func TestMissingAndInvalidEvidenceFailsClosed(t *testing.T) {
 		t.Fatal("invalid RTT accepted")
 	}
 }
+func TestHome170MaximumAppliesToEverySample(t *testing.T) {
+	r := healthy()
+	r.Diagnostics.Revision = "itom-1-7-0-dev1"
+	if a := Assess(r, ready(150), false, true); len(a.Problems) != 0 {
+		t.Fatal(a.Problems)
+	}
+	v := ready(150)
+	v[0] = 201
+	if a := Assess(r, v, false, true); !has(a.Problems, "maximum") {
+		t.Fatal(a.Problems)
+	}
+}
+
 func TestExactly100IsNotSub100(t *testing.T) {
 	if a := Assess(healthy(), ready(100), false, true); !has(a.Problems, "not below 100") {
 		t.Fatal(a)
