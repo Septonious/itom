@@ -107,3 +107,22 @@ func stringSize(n int) string {
 }
 
 var _ = ascii85.MaxEncodedLen
+
+func TestCompactMIMEScopedBodyLimit(t *testing.T) {
+	body := make([]byte, 384<<10)
+	fill := []byte{1, 21, 233}
+	for i := range body {
+		body[i] = fill[i%len(fill)]
+	}
+	raw := encodeMail(body)
+	got, err := decodeMailBodyBounded(raw, len(body), 2*len(body)+2048)
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("compact MIME body rejected: %v", err)
+	}
+	if _, err := decodeMailBody(raw); err == nil {
+		t.Fatal("legacy decoder accepted a body above its own limit")
+	}
+	if _, err := decodeMailBodyBounded(raw, len(body)-1, 2*len(body)+2048); err == nil {
+		t.Fatal("compact decoder accepted a body above its requested limit")
+	}
+}

@@ -69,6 +69,7 @@ func compactRC10Tuning() compactTuning {
 // Physical record limits remain compatible with the authenticated compact carrier.
 func compactDefaultTuning() compactTuning {
 	t := compactRC10Tuning()
+	t.bulkBody = v160.MaxContainer
 	t.feedbackPiggyback = true
 	t.feedbackCoalesce, t.bulkCoalesce = time.Millisecond, 2*time.Millisecond
 	t.pollControlBackoff, t.pollDataBackoff = 4*time.Millisecond, 8*time.Millisecond

@@ -621,7 +621,7 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 					m.pipe.close()
 					return nil, v160.ErrCapacity
 				}
-				raw, err = readMailLiteral(item.Literal)
+				raw, err = readMailLiteralBounded(item.Literal, maxMIME)
 				if err != nil {
 					m.pipe.close()
 					return nil, err
@@ -633,7 +633,7 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 			return nil, v160.ErrProtocol
 		}
 		decodeStart := time.Now()
-		body, err := decodeMailBody(raw)
+		body, err := decodeMailBodyBounded(raw, maxBody, int(maxMIME))
 		m.trace.decode.observe(time.Since(decodeStart), len(raw), 1, err != nil)
 		fetchedBytes += len(raw)
 		fetchedItems++

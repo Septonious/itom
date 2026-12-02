@@ -2273,8 +2273,12 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 }
 
 func readMailLiteral(literal imap.LiteralReader) ([]byte, error) {
+	return readMailLiteralBounded(literal, 2*maxMailPlain)
+}
+
+func readMailLiteralBounded(literal imap.LiteralReader, maxMIME int64) ([]byte, error) {
 	n := literal.Size()
-	if n < 0 || n > 2*maxMailPlain {
+	if n < 0 || n > maxMIME {
 		return nil, ErrCapacity
 	}
 	raw := make([]byte, int(n))
@@ -2283,7 +2287,11 @@ func readMailLiteral(literal imap.LiteralReader) ([]byte, error) {
 }
 
 func decodeMailBody(raw []byte) ([]byte, error) {
-	if len(raw) > 2*maxMailPlain {
+	return decodeMailBodyBounded(raw, maxMailPlain, 2*maxMailPlain)
+}
+
+func decodeMailBodyBounded(raw []byte, maxBody, maxMIME int) ([]byte, error) {
+	if len(raw) > maxMIME {
 		return nil, ErrCapacity
 	}
 	var body []byte
@@ -2291,10 +2299,10 @@ func decodeMailBody(raw []byte) ([]byte, error) {
 	if payload, canonical := bytes.CutPrefix(raw, []byte(ascii85MIMEHeader)); canonical {
 		// 'z' encodes a full zero word. Leave one word of headroom so
 		// Decode consumes trailing CRLF even for a maximum-size container.
-		size := min(maxMailPlain+4, 4*(len(payload)/5+2+bytes.Count(payload, []byte{'z'})))
+		size := min(maxBody+4, 4*(len(payload)/5+2+bytes.Count(payload, []byte{'z'})))
 		buf := make([]byte, size)
 		n, consumed, decodeErr := ascii85.Decode(buf, payload, true)
-		if decodeErr != nil || consumed != len(payload) || n > maxMailPlain {
+		if decodeErr != nil || consumed != len(payload) || n > maxBody {
 			return nil, ErrProtocol
 		}
 		body = buf[:n]
@@ -2306,8 +2314,8 @@ func decodeMailBody(raw []byte) ([]byte, error) {
 			message.Header.Get("Subject") != "ITOM4" {
 			return nil, ErrProtocol
 		}
-		body, err = io.ReadAll(io.LimitReader(ascii85.NewDecoder(message.Body), maxMailPlain+1))
-		if err != nil || len(body) > maxMailPlain {
+		body, err = io.ReadAll(io.LimitReader(ascii85.NewDecoder(message.Body), int64(maxBody)+1))
+		if err != nil || len(body) > maxBody {
 			return nil, ErrProtocol
 		}
 	}

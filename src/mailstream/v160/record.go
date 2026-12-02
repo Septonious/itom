@@ -13,7 +13,7 @@ const (
 	MaxPlaintext   = 64 << 10
 	RecordOverhead = 24 // uint64 sequence + full Poly1305 tag
 	MaxRecord      = MaxPlaintext + RecordOverhead
-	MaxContainer   = 256 << 10
+	MaxContainer   = 384 << 10
 	MaxFrames      = 128
 	MaxRecords     = 128
 	MaxData        = 32 << 10
@@ -372,6 +372,7 @@ func handshakeState(key Key, psk []byte, client bool) (*noise.HandshakeState, er
 	p := append([]byte("ITOM/1.7.0\x00"), []byte(key.User)...)
 	p = binary.BigEndian.AppendUint32(p, uint32(key.Session))
 	p = binary.BigEndian.AppendUint32(p, MaxPlaintext)
+	p = binary.BigEndian.AppendUint32(p, MaxContainer)
 	p = binary.BigEndian.AppendUint32(p, ReplaySpan)
 	return noise.NewHandshakeState(noise.Config{CipherSuite: noise.NewCipherSuite(noise.DH25519, noise.CipherChaChaPoly, noise.HashSHA256), Pattern: noise.HandshakeNN, Initiator: client, PresharedKey: psk, PresharedKeyPlacement: 0, Prologue: p})
 }
