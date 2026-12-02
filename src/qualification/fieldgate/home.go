@@ -57,14 +57,17 @@ func checkHomeGoodput(name string, d Transfer, seconds, elapsed float64, fail fu
 	}
 }
 
-func checkHomeLight(r Result, fail func(string, ...any), rtts func(string, []float64, int, bool) Distribution) {
+func checkHomeLight(r Result, speedPhases []string, fail func(string, ...any), rtts func(string, []float64, int, bool) Distribution) {
 	type workload struct{ rate, streams int }
 	expected := map[string]workload{}
 	for _, v := range []workload{{50000, 1}, {100000, 1}, {500000, 4}, {2000000, 8}, {5000000, 4}} {
 		expected[fmt.Sprintf("burst_%dk", v.rate/1000)] = v
 		expected[fmt.Sprintf("idle_after_%dk", v.rate/1000)] = workload{}
 	}
-	stages := map[string]bool{"idle": true, "download": true, "upload": true, "post_load": true}
+	stages := map[string]bool{"idle": true, "post_load": true}
+	for _, phase := range speedPhases {
+		stages[phase] = true
+	}
 	counts := map[string]int{}
 	for _, p := range r.Light {
 		w, ok := expected[p.Name]

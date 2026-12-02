@@ -178,6 +178,19 @@ func ReadResult(dir string) (Result, []float64, error) {
 // retain measurements for comparison; their forced propagation delay is not
 // confused with a transport startup failure. Recovery cannot erase a stall.
 func Assess(r Result, transport []float64, cellular, normal bool) Report {
+	want := []string{"download", "upload"}
+	if cellular {
+		want = []string{"duplex"}
+	}
+	return assess(r, transport, cellular, normal, want)
+}
+
+// AssessHomeDuplex applies the normal-network limits to one simultaneous window.
+func AssessHomeDuplex(r Result, transport []float64) Report {
+	return assess(r, transport, false, true, []string{"duplex"})
+}
+
+func assess(r Result, transport []float64, cellular, normal bool, want []string) Report {
 	out := Report{Revision: r.Diagnostics.Revision, Problems: []string{}, Directions: map[string]DirectionMetrics{}}
 	fail := func(f string, a ...any) { out.Problems = append(out.Problems, fmt.Sprintf(f, a...)) }
 	checkRTT := func(name string, v []float64, minN int, strict bool) Distribution {
@@ -207,10 +220,6 @@ func Assess(r Result, transport []float64, cellular, normal bool) Report {
 	}
 	if !r.Success || r.Stage != "complete" {
 		fail("incomplete application workload: %s %s", r.Stage, r.Error)
-	}
-	want := []string{"download", "upload"}
-	if cellular {
-		want = []string{"duplex"}
 	}
 	if len(r.Phases) != len(want) {
 		fail("expected phases %v, got %d", want, len(r.Phases))
@@ -247,7 +256,7 @@ func Assess(r Result, transport []float64, cellular, normal bool) Report {
 		}
 	}
 	if normal {
-		checkHomeLight(r, fail, checkRTT)
+		checkHomeLight(r, want, fail, checkRTT)
 	}
 	return out
 }

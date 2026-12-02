@@ -62,6 +62,23 @@ class HomeGateTests(unittest.TestCase):
         r["Provider"]["peak"]["a09"] = 3
         self.assertTrue(check(r, 15, 1))
 
+    def test_duplex_checks_both_transfers_and_pinned_probes(self):
+        r = control()
+        self.assertIn("expected speedtest phases ['duplex']", check(r, 15, 1, duplex=True))
+        download, upload = r["Phases"]
+        download.update(name="duplex", upload=upload["upload"])
+        r["Phases"] = [download]
+        r["account_samples"] = [sample for sample in r["account_samples"] if sample["phase"] != "upload"]
+        for sample in r["account_samples"]:
+            if sample["phase"] == "download":
+                sample["phase"] = "duplex"
+        self.assertEqual(check(r, 15, 1, duplex=True), [])
+        download["upload"]["verified_bytes"] = 1
+        self.assertTrue(any("duplex upload verified goodput" in e for e in check(r, 15, 1, duplex=True)))
+        r["account_samples"] = [sample for sample in r["account_samples"]
+                                if not (sample["phase"] == "duplex" and sample["account"] == "a08")]
+        self.assertIn("duplex a08 missing or invalid RTT", check(r, 15, 1, duplex=True))
+
     def test_exactly_200_mbps_does_not_exceed_the_target(self):
         r = control()
         phase = r["Phases"][0]

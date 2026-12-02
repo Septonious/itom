@@ -282,7 +282,7 @@ func run() (err error) {
 			_ = json.NewDecoder(response.Body).Decode(&r.ProviderAfterShutdown)
 		}
 	}()
-	budget := time.Duration(*lightCycles)*75*time.Second + 2*(*duration)*time.Duration(*cycles) + 90*time.Second + *transportIdle
+	budget := time.Duration(*lightCycles)*75*time.Second + 2*(*duration)*time.Duration(*cycles) + 90*time.Second + *transportIdle + *idleObserve
 	if *recoveredMiB > 0 || *recoveredVector != "" {
 		budget += 60*time.Second + 2*(*duration)
 	}

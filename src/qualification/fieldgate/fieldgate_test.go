@@ -222,7 +222,12 @@ func TestRecordedFieldQualification(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	a := Assess(r, v, os.Getenv("ITOM_FIELD_CELLULAR") == "1", os.Getenv("ITOM_FIELD_NORMAL") == "1")
+	var a Report
+	if os.Getenv("ITOM_FIELD_HOME_DUPLEX") == "1" {
+		a = AssessHomeDuplex(r, v)
+	} else {
+		a = Assess(r, v, os.Getenv("ITOM_FIELD_CELLULAR") == "1", os.Getenv("ITOM_FIELD_NORMAL") == "1")
+	}
 	b, _ := json.Marshal(a)
 	t.Log(string(b))
 	if len(a.Problems) != 0 {
@@ -296,5 +301,33 @@ func TestHomeMinimumGoodputAndUploadCompletion(t *testing.T) {
 	}
 	if p := Assess(r, ready(72), false, true).Problems; !has(p, "post-ramp 10s") {
 		t.Fatal(p)
+	}
+}
+
+func TestHomeDuplexRequiresBothVerifiedDirections(t *testing.T) {
+	r := healthy()
+	r.Diagnostics.Revision = "itom-1-7-0-dev2"
+	duplex := r.Phases[0]
+	duplex.Name = "duplex"
+	duplex.Upload = r.Phases[1].Upload
+	duplex.CompletedUploads = r.Phases[1].CompletedUploads
+	r.Phases = []Phase{duplex}
+	samples := r.Accounts[:0]
+	for _, sample := range r.Accounts {
+		if sample.Phase == "upload" {
+			continue
+		}
+		if sample.Phase == "download" {
+			sample.Phase = "duplex"
+		}
+		samples = append(samples, sample)
+	}
+	r.Accounts = samples
+	if a := AssessHomeDuplex(r, ready(150)); len(a.Problems) != 0 {
+		t.Fatal(a.Problems)
+	}
+	r.Phases[0].Upload.Bytes = 1
+	if a := AssessHomeDuplex(r, ready(150)); !has(a.Problems, "duplex upload: verified goodput") {
+		t.Fatal(a.Problems)
 	}
 }

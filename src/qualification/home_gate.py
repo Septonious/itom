@@ -21,14 +21,14 @@ def ramp_summary(rates, seconds):
             "still_ramping": tail > previous * 1.10 if previous is not None else None}
 
 
-def check(result, seconds, light_cycles):
+def check(result, seconds, light_cycles, *, duplex=False):
     problems = []
 
     def require(ok, message):
         if not ok:
             problems.append(message)
 
-    def rtts(values, where, quiet=False):
+    def rtts(values, where):
         if not values or any(not math.isfinite(x) or x <= 0 for x in values):
             problems.append(f"{where} missing or invalid RTT")
             return
@@ -76,37 +76,47 @@ def check(result, seconds, light_cycles):
                if row.get("ready") and row.get("data") and row.get("peer_verified")
                and min(row.get("UploadBytes", 0), row.get("DownloadBytes", 0)) > 65536}
     require(payload == grant_set, "eight verified bidirectional physical accounts required")
-    rtts(result.get("IdleMS"), "idle app", True)
-    rtts(result.get("AfterMS"), "post-load app", True)
+    rtts(result.get("IdleMS"), "idle app")
+    rtts(result.get("AfterMS"), "post-load app")
     phases = result.get("Phases") or []
-    require([p["name"] for p in phases] == ["download", "upload"], "missing or reordered speedtest phase")
-    for p in phases:
-        direction = p["name"]
-        if direction not in ("download", "upload"):
-            continue
-        samples = p[direction]
-        require(p.get("success") is True and p["streams"] == 8 and p["send_seconds"] == seconds,
-                f"{direction} incomplete transfer")
+    speed_phases = ["duplex"] if duplex else ["download", "upload"]
+    require([p["name"] for p in phases] == speed_phases, f"expected speedtest phases {speed_phases}")
+
+    def check_transfer(p, direction):
+        name = f"duplex {direction}" if p["name"] == "duplex" else direction
+        samples = p.get(direction)
+        if not samples:
+            problems.append(f"{name} missing receiver evidence")
+            return
         elapsed, size = p["elapsed_seconds"], samples["verified_bytes"]
-        require(math.isfinite(elapsed) and elapsed >= seconds, f"{direction} invalid phase duration")
+        require(math.isfinite(elapsed) and elapsed >= seconds, f"{name} invalid phase duration")
         rate = 8 * size / (max(elapsed, .000001) * 1e6)
-        require(math.isfinite(rate) and rate > 200, f"{direction} verified goodput {rate:.2f} Mbps")
-        require(p.get("completed_" + direction + "s") == 8, f"{direction} not all eight streams verified")
+        require(math.isfinite(rate) and rate > 200, f"{name} verified goodput {rate:.2f} Mbps")
+        require(p.get("completed_" + direction + "s") == 8, f"{name} not all eight streams verified")
         gap = samples.get("max_receiver_gap_after_ramp_ms")
-        require(isinstance(gap, (float, int)) and math.isfinite(gap) and 0 <= gap < 500, f"{direction} invalid or stalled receiver gap {gap}")
+        require(isinstance(gap, (float, int)) and math.isfinite(gap) and 0 <= gap < 500, f"{name} invalid or stalled receiver gap {gap}")
         rates = samples["half_second_mbps"]
         n = seconds * 2
         if len(rates) < n or any(not math.isfinite(x) or x < 0 for x in rates):
-            problems.append(f"{direction} incomplete or invalid receiver buckets")
+            problems.append(f"{name} incomplete or invalid receiver buckets")
         else:
-            require(n >= 30, f"{direction} too short for sustained 10s gate")
+            require(n >= 30, f"{name} too short for sustained 10s gate")
             if n >= 30:
                 floor = min(sum(rates[i:i+20])/20 for i in range(10, n - 19))
-                require(floor > 200, f"{direction} weakest post-ramp 10s {floor:.2f} Mbps")
+                require(floor > 200, f"{name} weakest post-ramp 10s {floor:.2f} Mbps")
             ramp = ramp_summary(rates, seconds)["ramp_to_200_seconds"]
             require(ramp is not None and ramp <= 5,
-                    f"{direction} failed sustained 200 Mbps ramp within 5s (observed {ramp})")
-        rtts(p.get("loaded_ms"), f"{direction} app")
+                    f"{name} failed sustained 200 Mbps ramp within 5s (observed {ramp})")
+    for p in phases:
+        phase = p["name"]
+        if phase not in speed_phases:
+            continue
+        require(p.get("success") is True and p["streams"] == 8 and p["send_seconds"] == seconds,
+                f"{phase} incomplete transfer")
+        directions = ("download", "upload") if phase == "duplex" else (phase,)
+        for direction in directions:
+            check_transfer(p, direction)
+        rtts(p.get("loaded_ms"), f"{phase} app")
     light = result.get("light") or []
     expected = {}
     for rate, streams in BURSTS.items():
@@ -122,7 +132,7 @@ def check(result, seconds, light_cycles):
         require(p["offered_bps"] == rate and p["streams"] == streams
                 and p["verified_echo_bytes"] == rate * 3 // 8, phase + " incomplete echoed payload")
         require(math.isfinite(p["elapsed_s"]) and p["elapsed_s"] >= 3, phase + " incomplete interval")
-        rtts(p["application_ms"], phase + " app", True)
+        rtts(p["application_ms"], phase + " app")
     samples = defaultdict(list)
     errors = 0
     for s in result.get("account_samples", []):
@@ -130,8 +140,10 @@ def check(result, seconds, light_cycles):
             errors += 1
         samples[s["phase"], s["account"]].append(s["rtt_ms"])
     require(errors == 0, f"{errors} account probe errors")
-    stages = ["idle", "download", "upload", "post_load", *expected] if light_cycles else ["idle", "download", "upload", "post_load"]
+    stages = ["idle", *speed_phases, "post_load"]
+    if light_cycles:
+        stages.extend(expected)
     for stage in stages:
         for who in granted:
-            rtts(samples[stage, who], f"{stage} {who}", stage not in ("download", "upload"))
+            rtts(samples[stage, who], f"{stage} {who}")
     return problems

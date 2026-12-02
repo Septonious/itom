@@ -23,7 +23,7 @@ def build(package, dest):
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
-def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, fieldgate=None, exit_rtt="20ms"):
+def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, fieldgate=None, exit_rtt="20ms", *, duplex=False, idle_seconds=0):
     dest.mkdir()
     with tempfile.TemporaryDirectory() as name, (dest / "log.txt").open("w") as log:
         state = Path(name)
@@ -49,13 +49,17 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                        "-active-grant", "8", "-production-grant", "-account-probes", "-light-cycles", str(cycles),
                        "-duration", f"{seconds}s", "-streams", "8", "-download-first",
                        "-idle-probes", "24", "-post-probes", "24"]
+            if duplex:
+                command.append("-duplex")
+            if idle_seconds:
+                command.extend(["-idle-observe", f"{idle_seconds}s"])
             if encrypted:
                 command.extend(["-encrypted-exit", "-exit-rtt", exit_rtt])
             output(dest / "fixture.json", {"provider_args": [str(x) for x in args[1:]],
                     "worker_args": [str(x) for x in command[1:]], "exit_rtt": exit_rtt if encrypted else "0ms",
                     "provider_profile": {k: cfg[k] for k in ("field_service", "field_late_visibility", "client_latency_profile", "download_fetch_delay_ms", "upload_fetch_delay_ms")}})
             result = subprocess.run(command, env=dict(os.environ, SSL_CERT_FILE=cfg["root"]),
-                                    stdout=log, stderr=log, timeout=2*seconds + 100 + 75*cycles)
+                                    stdout=log, stderr=log, timeout=2*seconds + 100 + 75*cycles + idle_seconds)
         finally:
             proc.terminate()
             try:
@@ -64,15 +68,17 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                 proc.kill()
                 proc.wait()
     data = json.loads((dest / "result.json").read_text())
-    problems = check(data, seconds, cycles)
+    problems = check(data, seconds, cycles, duplex=duplex)
     if encrypted and (data.get("encrypted_exit") is not True or data.get("exit_rtt_ms", 0) <= 0):
         problems.append("missing encrypted-exit fixture evidence")
     ramp = {}
     for phase in data.get("Phases") or []:
-        direction = phase.get("name")
-        rates = phase.get(direction, {}).get("half_second_mbps", [])
-        if direction in ("download", "upload") and len(rates) >= seconds * 2:
-            ramp[direction] = ramp_summary(rates, seconds)
+        name = phase.get("name")
+        directions = ("download", "upload") if name == "duplex" else (name,)
+        for direction in directions:
+            rates = phase.get(direction, {}).get("half_second_mbps", [])
+            if direction in ("download", "upload") and len(rates) >= seconds * 2:
+                ramp[direction] = ramp_summary(rates, seconds)
     output(dest / "ramp.json", ramp)
     if result.returncode:
         problems.append(f"worker exit {result.returncode}")
@@ -80,7 +86,7 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
         # Apply Go's strict trace-aware gate, not just the worker's legacy
         # survival targets or the Python result-only checks.
         env = dict(os.environ, ITOM_FIELD_RESULT=str(dest), ITOM_FIELD_REVISION=REVISION,
-                   ITOM_FIELD_NORMAL="1", ITOM_FIELD_CELLULAR="0",
+                   ITOM_FIELD_NORMAL="1", ITOM_FIELD_CELLULAR="0", ITOM_FIELD_HOME_DUPLEX="1" if duplex else "0",
                    ITOM_FIELD_EXIT_RTT_MS=str(int(exit_rtt.removesuffix("ms"))) if encrypted else "0")
         gate = subprocess.run([str(fieldgate), "-test.run=^TestRecordedFieldQualification$", "-test.v"],
                               env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
@@ -94,12 +100,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--screen", action="store_true", help="one short measurement; never qualifies an RC")
+    parser.add_argument("--screen-duplex", action="store_true", help="run simultaneous upload and download in the short screen")
     parser.add_argument("--screen-literal", default="minus", choices=("minus", "plus", "both"))
     parser.add_argument("--exit-rtt", default="20ms", help="measured inter-VPS RTT; default from RC2 field report")
     parser.add_argument("--encrypted-exit", action="store_true", help="test the same native path via the ITOM encrypted TLS exit")
     args = parser.parse_args()
     if not args.exit_rtt.endswith("ms") or not args.exit_rtt[:-2].isdigit() or not 1 <= int(args.exit_rtt[:-2]) <= 500:
         parser.error("--exit-rtt must be 1..500 integer milliseconds, e.g. 20ms")
+    if args.screen_duplex and not args.screen:
+        parser.error("--screen-duplex requires --screen")
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as name:
@@ -112,20 +121,23 @@ def main():
                     "repeats": 1 if args.screen else 5, "screen": args.screen, "runs": []}
         output(out / "gate.json", manifest)
         for repeat in range(manifest["repeats"]):
-            matrix = [(d, m) for m in modes for d in ((15,) if args.screen else (15, 60))]
-            for seconds, mode in matrix:
-                label = f"run-{repeat+1}-{mode}-{seconds}s"
-                problems = run(provider, worker, out / label, seconds, mode, 2, False, args.encrypted_exit, fieldgate, args.exit_rtt)
-                manifest["runs"].append({"name": label, "errors": problems})
-                output(out / "gate.json", manifest)
-                if problems:
-                    print(label, *problems, sep="\n", flush=True)
-                    if not args.screen:
-                        return 1
-                else:
-                    print(label, "passed", flush=True)
+            profiles = [(15, args.screen_duplex)] if args.screen else [(15, False), (60, False), (60, True), (180, True)]
+            for mode in modes:
+                for seconds, duplex in profiles:
+                    label = f"run-{repeat+1}-{mode}-{seconds}s" + ("-duplex" if duplex else "")
+                    problems = run(provider, worker, out / label, seconds, mode, 2, False, args.encrypted_exit, fieldgate,
+                                   args.exit_rtt, duplex=duplex, idle_seconds=0 if args.screen else 120)
+                    manifest["runs"].append({"name": label, "errors": problems})
+                    output(out / "gate.json", manifest)
+                    if problems:
+                        print(label, *problems, sep="\n", flush=True)
+                        if not args.screen:
+                            return 1
+                    else:
+                        print(label, "passed", flush=True)
         if not args.screen:
-            problems = run(provider, worker, out / "provider-delay-holdout", 15, "minus", 2, True, args.encrypted_exit, fieldgate, args.exit_rtt)
+            problems = run(provider, worker, out / "provider-delay-holdout", 60, "minus", 2, True, args.encrypted_exit, fieldgate,
+                           args.exit_rtt, duplex=True, idle_seconds=120)
             manifest["runs"].append({"name": "provider-delay-holdout", "errors": problems})
             output(out / "gate.json", manifest)
             if problems:
