@@ -698,8 +698,10 @@ func (s *compactSessionIO) consumeRound(ctx context.Context, apply func([]v160.F
 		s.receipts[seq] = struct{}{}
 		progress = true
 	}
-	if err := s.flush(ctx); err != nil && !errors.Is(err, v160.ErrCapacity) {
-		return progress, err
+	if s.asyncControl == nil || s.tuning.reference != nil {
+		if err := s.flush(ctx); err != nil && !errors.Is(err, v160.ErrCapacity) {
+			return progress, err
+		}
 	}
 	for i := range s.lanes {
 		l := &s.lanes[i]

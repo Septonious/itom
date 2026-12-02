@@ -94,6 +94,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--screen", action="store_true", help="one short measurement; never qualifies an RC")
+    parser.add_argument("--screen-literal", default="minus", choices=("minus", "plus", "both"))
     parser.add_argument("--exit-rtt", default="20ms", help="measured inter-VPS RTT; default from RC2 field report")
     parser.add_argument("--encrypted-exit", action="store_true", help="test the same native path via the ITOM encrypted TLS exit")
     args = parser.parse_args()
@@ -109,8 +110,10 @@ def main():
                     "client_full_duplex_mbps": 500, "provider_service": "rc2-home-service-v1", "exit_rtt": args.exit_rtt if args.encrypted_exit else "0ms", "modes": ["minus", "plus"],
                     "repeats": 1 if args.screen else 5, "screen": args.screen, "runs": []}
         output(out / "gate.json", manifest)
+        modes = ["minus", "plus"] if not args.screen or args.screen_literal == "both" else [args.screen_literal]
+        manifest["modes"] = modes
         for repeat in range(manifest["repeats"]):
-            matrix = [(15, "minus")] if args.screen else [(d, m) for m in ("minus", "plus") for d in (15, 60)]
+            matrix = [(d, m) for m in modes for d in ((15,) if args.screen else (15, 60))]
             for seconds, mode in matrix:
                 label = f"run-{repeat+1}-{mode}-{seconds}s"
                 problems = run(provider, worker, out / label, seconds, mode, 2, False, args.encrypted_exit, fieldgate, args.exit_rtt)
@@ -118,8 +121,10 @@ def main():
                 output(out / "gate.json", manifest)
                 if problems:
                     print(label, *problems, sep="\n", flush=True)
-                    return 1
-                print(label, "passed", flush=True)
+                    if not args.screen:
+                        return 1
+                else:
+                    print(label, "passed", flush=True)
         if not args.screen:
             problems = run(provider, worker, out / "provider-delay-holdout", 15, "minus", 2, True, args.encrypted_exit, fieldgate, args.exit_rtt)
             manifest["runs"].append({"name": "provider-delay-holdout", "errors": problems})
@@ -129,7 +134,7 @@ def main():
                 return 1
         manifest["qualified_home_matrix"] = not args.screen
         output(out / "gate.json", manifest)
-        return 0
+        return int(any(run["errors"] for run in manifest["runs"]))
 
 
 if __name__ == "__main__":

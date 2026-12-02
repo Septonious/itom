@@ -1,6 +1,7 @@
 package mailstream
 
 import (
+	"errors"
 	"time"
 
 	"itom.local/mailstream/v160"
@@ -159,6 +160,11 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 			return err
 		}
 		progress = progress || did
+		// Give a newly received same-account reply the first chance at its
+		// pinned writer. Receipts may choose any remaining control role.
+		if err := l.io.flush(ctx); err != nil && !errors.Is(err, v160.ErrCapacity) {
+			return err
+		}
 		for seq, p := range l.io.pending {
 			if !l.io.channel.HasPending(seq) {
 				if p.attempts > 0 {
