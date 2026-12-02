@@ -7,19 +7,20 @@ import (
 	"time"
 )
 
-// Cleanup of an acknowledged predecessor is independent of the receive
-// owner. The lane remains exclusively busy until its verified deletion
-// result is joined. No other operation may use its mutation socket.
+// The receive owner continues during reclamation. Each provider command
+// holds one physical role until the owner joins its result.
 type compactAsyncMaintenance struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	io      *compactSessionIO
-	wake    chan struct{}
-	results chan compactMaintenanceResult
-	wg      sync.WaitGroup
+	ctx      context.Context
+	cancel   context.CancelFunc
+	io       *compactSessionIO
+	wake     chan struct{}
+	results  chan compactMaintenanceResult
+	cleaning map[int]bool
+	wg       sync.WaitGroup
 }
 type compactMaintenanceResult struct {
 	lane       int
+	writerLane int
 	phase      int // 0 prepare, 1 marker, 2 cleanup
 	initial    v160.FolderLease
 	transition *compactTransition
@@ -31,10 +32,10 @@ func newCompactAsyncMaintenance(ctx context.Context, io *compactSessionIO, wake 
 	if io.writerBusy == nil {
 		io.writerBusy = make(map[int]bool)
 	}
-	return &compactAsyncMaintenance{ctx: ctx, cancel: cancel, io: io, wake: wake, results: make(chan compactMaintenanceResult, cap(io.lanes))}
+	return &compactAsyncMaintenance{ctx: ctx, cancel: cancel, io: io, wake: wake, results: make(chan compactMaintenanceResult, cap(io.lanes)), cleaning: make(map[int]bool)}
 }
-func (m *compactAsyncMaintenance) launch(i, phase int, op func() (*compactTransition, error)) {
-	m.io.writerBusy[i] = true
+func (m *compactAsyncMaintenance) launch(i, writerLane, phase int, op func() (*compactTransition, error)) {
+	m.io.writerBusy[writerLane] = true
 	tr := m.io.lanes[i].trace
 	m.wg.Add(1)
 	go func() {
@@ -49,7 +50,7 @@ func (m *compactAsyncMaintenance) launch(i, phase int, op func() (*compactTransi
 		case 2:
 			tr.rotateCleanup.observe(time.Since(start), 0, 1, err != nil)
 		}
-		m.results <- compactMaintenanceResult{lane: i, phase: phase, transition: t, err: err}
+		m.results <- compactMaintenanceResult{lane: i, writerLane: writerLane, phase: phase, transition: t, err: err}
 		select {
 		case m.wake <- struct{}{}:
 		default:
@@ -67,7 +68,7 @@ func (m *compactAsyncMaintenance) openInitial(i int) {
 	go func() {
 		defer m.wg.Done()
 		fl, err := writer.create(m.ctx, lease, kind, 0)
-		m.results <- compactMaintenanceResult{lane: i, phase: 3, initial: fl, err: err}
+		m.results <- compactMaintenanceResult{lane: i, writerLane: i, phase: 3, initial: fl, err: err}
 		select {
 		case m.wake <- struct{}{}:
 		default:
@@ -78,7 +79,7 @@ func (m *compactAsyncMaintenance) openInitial(i int) {
 func (m *compactAsyncMaintenance) prepare(i int) {
 	l := &m.io.lanes[i]
 	writer, lease := l.writer, l.out
-	m.launch(i, 0, func() (*compactTransition, error) { return prepareCompactTransition(m.ctx, writer, lease) })
+	m.launch(i, i, 0, func() (*compactTransition, error) { return prepareCompactTransition(m.ctx, writer, lease) })
 }
 func (m *compactAsyncMaintenance) announce(i int) error {
 	t := m.io.lanes[i].transition
@@ -96,25 +97,42 @@ func (m *compactAsyncMaintenance) announce(i int) error {
 	// Permit a valid early SlotAck before the APPEND tag is returned. The busy
 	// bit fences the successor from application writes until confirmation.
 	t.announced = true
-	m.launch(i, 1, func() (*compactTransition, error) {
+	m.launch(i, i, 1, func() (*compactTransition, error) {
 		_, e := t.owner.publish(m.ctx, t.next, [][]byte{body}, true)
 		return t, e
 	})
 	return nil
 }
 func (m *compactAsyncMaintenance) cleanup(i int) {
-	t := m.io.lanes[i].transition
-	if t == nil || !t.acknowledged || m.io.writerBusy[i] {
+	lane := &m.io.lanes[i]
+	t := lane.transition
+	if t == nil || !t.acknowledged || m.cleaning[i] || lane.out != t.next {
 		return
 	}
-	m.launch(i, 2, func() (*compactTransition, error) { return t, t.finish(m.ctx) })
+	writerLane := i
+	if i%2 == 0 && m.io.tuning.reference == nil {
+		// Once the marker is confirmed, the old slot is owned by this
+		// account and can be verified on its idle DATA writer. Keep the
+		// live CONTROL writer free for small requests and probe replies.
+		data := &m.io.lanes[i+1]
+		if !m.io.writerBusy[i+1] && data.flight == 0 && compactRoleReady(data.writer) {
+			writerLane = i + 1
+		}
+	}
+	if m.io.writerBusy[writerLane] {
+		return
+	}
+	m.cleaning[i] = true
+	cleanup := *t
+	cleanup.owner = m.io.lanes[writerLane].writer
+	m.launch(i, writerLane, 2, func() (*compactTransition, error) { return &cleanup, cleanup.finish(m.ctx) })
 }
 func (m *compactAsyncMaintenance) collect() (bool, error) {
 	progress := false
 	for {
 		select {
 		case r := <-m.results:
-			delete(m.io.writerBusy, r.lane)
+			delete(m.io.writerBusy, r.writerLane)
 			if r.err != nil {
 				return progress, r.err
 			}
@@ -124,6 +142,7 @@ func (m *compactAsyncMaintenance) collect() (bool, error) {
 			case 1:
 				m.io.lanes[r.lane].out = r.transition.next
 			case 2:
+				delete(m.cleaning, r.lane)
 				m.io.lanes[r.lane].transition = nil
 			case 3:
 				m.io.lanes[r.lane].out = r.initial

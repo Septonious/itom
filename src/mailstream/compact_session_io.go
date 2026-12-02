@@ -705,9 +705,12 @@ func (s *compactSessionIO) consumeRound(ctx context.Context, apply func([]v160.F
 	}
 	for i := range s.lanes {
 		l := &s.lanes[i]
-		if l.transition != nil && l.transition.acknowledged && !s.writerBusy[i] {
+		if l.transition != nil && l.transition.acknowledged {
 			if s.maintenance != nil {
 				s.maintenance.cleanup(i)
+				continue
+			}
+			if s.writerBusy[i] {
 				continue
 			}
 			if err := l.transition.finish(ctx); err != nil {

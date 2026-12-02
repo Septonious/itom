@@ -327,3 +327,42 @@ func TestRC5CompactBatchPartialAcceptance(t *testing.T) {
 	compactMust(t, c.retire(ctx))
 	compactMust(t, s.retire(ctx))
 }
+
+func TestCompactControlCleanupUsesIdleDataWriter(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	accounts, _ := applicationMailServerAccounts(t, true, false, nil, nil, 1)
+	r := compactRegistry(t, filepath.Join(t.TempDir(), "server.db"))
+	owner := compactOwner(t, ctx, accounts[0], r, false)
+	client, _ := compactIOPair(t, ctx, accounts[0], r, owner)
+	lane := &client.lanes[0]
+	transition, err := prepareCompactTransition(ctx, lane.writer, lane.out)
+	compactMust(t, err)
+	compactMust(t, transition.announce(ctx, client.channel))
+
+	// Model an already authenticated SlotAck from the peer. Keep the
+	// CONTROL writer occupied while the idle DATA role audits the old slot.
+	transition.acknowledged = true
+	lane.out, lane.transition = transition.next, transition
+	wake := make(chan struct{}, 1)
+	client.maintenance = newCompactAsyncMaintenance(ctx, client, wake)
+	defer client.maintenance.stop()
+	client.writerBusy[0] = true
+	client.maintenance.cleanup(0)
+	if !client.writerBusy[1] {
+		t.Fatal("idle DATA writer was not reserved for control cleanup")
+	}
+	select {
+	case <-wake:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	_, err = client.maintenance.collect()
+	compactMust(t, err)
+	if !client.writerBusy[0] || client.writerBusy[1] || lane.transition != nil {
+		t.Fatal("cleanup failed to preserve the live CONTROL operation")
+	}
+	name, err := transition.old.Folder.Name()
+	compactMust(t, err)
+	compactMust(t, lane.writer.verifyAbsent(name))
+}

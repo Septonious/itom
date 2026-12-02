@@ -25,3 +25,14 @@ The fixed grant isolates transport performance. Dynamic account allocation, Andr
 An additional `python3 src/qualification/run_home.py /tmp/itom-relay-screen --screen --encrypted-exit` run exercises the real TLS 1.3 exit and the native TCP frontend with a fresh 15-to-8 grant. The relay is local; this tests correctness and goodput, not the actual inter-VPS WAN latency. The ordinary screen remains independent.
 
 The native handover gate is `python3 src/qualification/run_handover.py /tmp/itom-handover`. It negotiates eight active accounts out of fifteen. The overlapping case sends verified echoes on the original TLS stream while the client migrates its provider sockets. The outage case blocks new provider sockets for eight seconds and then models a 49.1/4.52 Mbps cellular bearer. Fresh authenticated TLS application echoes must verify within eight seconds of restoration. The runner repeats both cases with direct and encrypted exits, and `--case overlap --repeat 1` runs only the two overlap checks.
+
+## 1.7 development checkpoint
+
+The 384 KiB carrier batches and same-account cleanup on idle data writers completed the short home screen in both literal modes. Each run used an encrypted exit with 20 ms of modeled inter-VPS RTT, eight active accounts out of fifteen, and the 500 Mbps client link in each direction.
+
+| Mode | Verified download / upload | Ramp down / up | Idle app median / max | Light-load app max | Loaded app max | Same-account max |
+|---|---:|---:|---:|---:|---:|---:|
+| LITERAL- | 247.0 / 214.8 Mbps | 3.5 / 3.0 s | 140.1 / 188.6 ms | 200.5 ms | 244.2 ms | 416.1 ms |
+| LITERAL+ | 250.0 / 240.0 Mbps | 3.5 / 3.0 s | 136.0 / 187.7 ms | 198.8 ms | 250.4 ms | 402.4 ms |
+
+Both short runs met the throughput and ramp targets and failed the 200 ms RTT ceiling. The 60-second matrix and Android field qualification remain open. The native handover fixture preserved the existing TLS stream in both overlap cases. With an eight-second outage, the fresh-session tests verified six echoes 6.9 seconds after restoration with a direct exit and 7.1 seconds with the encrypted exit.
