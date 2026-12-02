@@ -366,3 +366,39 @@ func TestCompactControlCleanupUsesIdleDataWriter(t *testing.T) {
 	compactMust(t, err)
 	compactMust(t, lane.writer.verifyAbsent(name))
 }
+
+func TestCompactWriterReopensBeforeUnsentAppend(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	accounts, _ := applicationMailServerAccounts(t, true, false, nil, nil, 1)
+	registry := compactRegistry(t, filepath.Join(t.TempDir(), "server.db"))
+	owner := compactOwner(t, ctx, accounts[0], registry, false)
+	client, _ := compactIOPair(t, ctx, accounts[0], registry, owner)
+	client.roster = &liveRoster{configs: map[string]MailAccount{accounts[0].ID: accounts[0]}}
+	link := &compactApplicationLink{io: client}
+	writer := newCompactAsyncWriters(ctx, link)
+	defer writer.stop()
+	wire, seq, err := client.channel.Send([]v160.Frame{{Kind: v160.Data, Stream: 1, Payload: []byte("verified payload")}})
+	compactMust(t, err)
+	work := []compactApplicationWork{{seq: seq, wire: wire, class: compactBulkClass}}
+	job, err := link.preparePublication(ctx, work, nil)
+	compactMust(t, err)
+	old := job.path.writer.currentPipe()
+	defer job.path.writer.close()
+	old.close()
+
+	writer.publish(job)
+	if !job.reopened || !errors.Is(job.err, v160.ErrCapacity) || len(job.res) != 0 || job.path.writer.currentPipe() == old {
+		t.Fatalf("unsent write failed to reconnect: %v", job.err)
+	}
+	work[0].reopened = true
+	retry, err := link.preparePublication(ctx, work, nil)
+	compactMust(t, err)
+	writer.publish(retry)
+	compactMust(t, retry.err)
+	usage, err := retry.path.writer.registry.Usage(retry.path.out)
+	compactMust(t, err)
+	if len(retry.res) != 1 || usage.Messages != 1 || usage.Uncertain != 0 || !bytes.Equal(job.body, retry.body) {
+		t.Fatalf("retry changed record identity or charged an unstarted APPEND: %+v", usage)
+	}
+}

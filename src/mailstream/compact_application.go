@@ -56,6 +56,7 @@ type compactApplicationWork struct {
 	payloadBytes int
 	probeKind    string
 	probeToken   uint64
+	reopened     bool
 }
 
 func newCompactApplicationSession(ctx context.Context, io *compactSessionIO, dial func(context.Context, string, string) (net.Conn, error)) (*Session, *compactApplicationLink, error) {
@@ -176,6 +177,7 @@ type compactPublishJob struct {
 	timing   compactAppendTiming
 	res      []v160.Reservation
 	err      error
+	reopened bool
 }
 
 func (l *compactApplicationLink) preparePublication(ctx context.Context, work []compactApplicationWork, busy map[int]bool) (*compactPublishJob, error) {

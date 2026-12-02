@@ -3,8 +3,6 @@ package mailstream
 import (
 	"context"
 	"errors"
-	"io"
-	"net"
 	"sync"
 	"time"
 
@@ -98,7 +96,7 @@ func (r *compactAsyncReaders) start() {
 			// cannot leave a worker blocked on publication during shutdown.
 			// A broken read has no uncertain provider mutation. Recover this
 			// socket off the session owner, then repeat from the committed cursor.
-			if r.io.roster != nil && r.ctx.Err() == nil && disposableReadError(f.err) {
+			if r.io.roster != nil && r.ctx.Err() == nil && recoverableSocketError(f.err) {
 				if e := r.recoverReader(reader, old); e == nil {
 					f = compactFetched{asyncReader: true, err: errCompactNotYetPublished}
 				} else {
@@ -157,13 +155,6 @@ func (r *compactAsyncReaders) consume(ctx context.Context, apply func([]v160.Fra
 }
 
 func (r *compactAsyncReaders) stop() { r.cancel(); r.wg.Wait() }
-
-func disposableReadError(err error) bool {
-	var network *net.OpError
-	return errors.Is(err, ErrClosed) || errors.Is(err, io.EOF) ||
-		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
-		errors.As(err, &network)
-}
 
 func (r *compactAsyncReaders) recoverReader(m *compactMailbox, failed *mailPipe) error {
 	select {

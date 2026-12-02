@@ -190,7 +190,10 @@ func (m *compactMailbox) publish(ctx context.Context, fl v160.FolderLease, bodie
 	for i, res := range reserved {
 		stop, err := m.limit(ctx)
 		if err != nil {
-			return reserved[:i], errors.Join(err, cancelTail(i))
+			if cancelErr := cancelTail(i); cancelErr != nil {
+				return reserved, errors.Join(err, cancelErr)
+			}
+			return reserved[:i], err
 		}
 		literalStart := time.Now()
 		cmd, err := m.pipe.startAppend(name, encoded[i])

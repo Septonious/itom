@@ -2,6 +2,9 @@ package mailstream
 
 import (
 	"context"
+	"errors"
+	"io"
+	"net"
 	"time"
 
 	imap "github.com/emersion/go-imap/v2"
@@ -105,4 +108,11 @@ func (m *compactMailbox) rebind(ctx, life context.Context, cfg MailAccount, expe
 	installed = true
 	old.close()
 	return nil
+}
+
+func recoverableSocketError(err error) bool {
+	var network *net.OpError
+	return errors.Is(err, ErrClosed) || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
+		errors.As(err, &network)
 }
