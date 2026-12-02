@@ -46,6 +46,8 @@ type Stats struct {
 	RTTMillis                    int64
 }
 type ClientOptions struct {
+	// Reconnect avoids bootstrap mailboxes still reserved by a preceding session.
+	PreviousAccounts []string
 	// FrontendDiagnostics supplies only cumulative, credential-free native counters.
 	FrontendDiagnostics func() any
 	Diagnostics         bool
@@ -254,10 +256,28 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 	if e := recoverStartupDebt(startup, registry, accounts, true, trace); e != nil {
 		return nil, e
 	}
+	bootstrap := make([]int, 0, len(accounts))
+	if accountpolicy.ControllerEnabled(len(accounts)) && len(o.PreviousAccounts) > 0 {
+		previous := make(map[string]bool, len(o.PreviousAccounts))
+		for _, id := range o.PreviousAccounts {
+			previous[id] = true
+		}
+		for wantPrevious := range 2 {
+			for i, account := range accounts {
+				if previous[account.ID] == (wantPrevious == 1) {
+					bootstrap = append(bootstrap, i)
+				}
+			}
+		}
+	} else {
+		for i := range accounts {
+			bootstrap = append(bootstrap, i)
+		}
+	}
 	for retry := 0; ; retry++ {
 		boot := 0
 		if accountpolicy.ControllerEnabled(len(accounts)) {
-			boot = retry % len(accounts)
+			boot = bootstrap[retry%len(bootstrap)]
 		}
 		ordered := append(append([]mailstream.MailAccount(nil), accounts[boot:]...), accounts[:boot]...)
 		link, err = mailstream.ConnectCompactEndpoint(startup, life, registry, v160.UserID(p.User.ID), key, ordered, func(next string) { stage = next; report("", nil) })
@@ -466,6 +486,17 @@ func (c *Client) samplePing(ctx context.Context) (time.Duration, error) {
 func (c *Client) Ping(ctx context.Context) (time.Duration, error) { return c.samplePing(ctx) }
 func (c *Client) Probe() ProbeSnapshot                            { c.mu.Lock(); defer c.mu.Unlock(); return c.probe }
 func (c *Client) Stats() Stats                                    { return c.Snapshot().Stats }
+// AllocatedAccountIDs takes a snapshot before a failed bearer is retired.
+func (c *Client) AllocatedAccountIDs() []string {
+	var ids []string
+	for _, line := range c.link.Snapshot().Lines {
+		if line.Allocated {
+			ids = append(ids, line.Account)
+		}
+	}
+	return ids
+}
+
 func (c *Client) RebindPaths(ctx context.Context) error {
 	return c.link.RebindPaths(ctx)
 }

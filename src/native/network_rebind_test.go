@@ -32,7 +32,7 @@ func TestRebindCoalescesAndReplacesTransport(t *testing.T) {
 	old, fresh := &rebindFake{}, &rebindFake{}
 	var starts atomic.Int32
 	c := &Client{ctx: ctx, cancel: cancel, pool: old}
-	c.startTransport = func(context.Context) (transportPool, error) {
+	c.startTransport = func(context.Context, []string) (transportPool, error) {
 		if old.closes.Load() != 1 {
 			t.Error("old generation not closed before reopening")
 		}
@@ -59,7 +59,7 @@ func TestRebindRetriesWithoutOldTransport(t *testing.T) {
 	old, fresh := &rebindFake{}, &rebindFake{}
 	var starts atomic.Int32
 	c := &Client{ctx: ctx, cancel: cancel, pool: old}
-	c.startTransport = func(context.Context) (transportPool, error) {
+	c.startTransport = func(context.Context, []string) (transportPool, error) {
 		if c.currentPool() != nil {
 			t.Error("transport visible during login")
 		}
@@ -82,7 +82,7 @@ func TestCloseCancelsInFlightRebind(t *testing.T) {
 	old, fresh := &rebindFake{}, &rebindFake{}
 	started := make(chan struct{})
 	c := &Client{ctx: ctx, cancel: cancel, pool: old}
-	c.startTransport = func(ctx context.Context) (transportPool, error) {
+	c.startTransport = func(ctx context.Context, _ []string) (transportPool, error) {
 		close(started)
 		<-ctx.Done()
 		return fresh, nil // simulate a late successful dial after cancellation
@@ -112,7 +112,7 @@ func TestRebindSupersedesStalledLogin(t *testing.T) {
 	started := make(chan struct{})
 	var starts atomic.Int32
 	c := &Client{ctx: ctx, cancel: cancel, pool: old}
-	c.startTransport = func(ctx context.Context) (transportPool, error) {
+	c.startTransport = func(ctx context.Context, _ []string) (transportPool, error) {
 		if starts.Add(1) == 1 {
 			close(started)
 			<-ctx.Done()
@@ -140,7 +140,7 @@ func TestRebindRecoversAfterThreeFailedAttempts(t *testing.T) {
 	old, fresh := &rebindFake{}, &rebindFake{}
 	var starts atomic.Int32
 	c := &Client{ctx: ctx, cancel: cancel, pool: old}
-	c.startTransport = func(context.Context) (transportPool, error) {
+	c.startTransport = func(context.Context, []string) (transportPool, error) {
 		if starts.Add(1) <= 3 {
 			return nil, errors.New("bearer unavailable")
 		}
@@ -192,7 +192,7 @@ func TestRebindPreservesInstalledSession(t *testing.T) {
 		moves.Add(1)
 		return ctx.Err()
 	}
-	c.startTransport = func(life context.Context) (transportPool, error) { generation = life; return fresh, nil }
+	c.startTransport = func(life context.Context, _ []string) (transportPool, error) { generation = life; return fresh, nil }
 	c.startNetworkRebind()
 	defer c.Close()
 	c.RebindNetwork()
@@ -202,4 +202,39 @@ func TestRebindPreservesInstalledSession(t *testing.T) {
 	if c.currentPool() != fresh || first.closes.Load() != 1 {
 		t.Fatal("incorrect session after migration")
 	}
+}
+
+type allocatedRebindPool struct {
+	rebindFake
+}
+
+func (p *allocatedRebindPool) AllocatedAccountIDs() []string { return []string{"a01"} }
+
+func TestRebindRetainsPreviousAccountsAcrossSupersededDial(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	old, fresh := &allocatedRebindPool{}, &rebindFake{}
+	c := &Client{ctx: ctx, cancel: cancel, pool: old}
+	dialStarted := make(chan struct{})
+	var attempts atomic.Int32
+	c.startTransport = func(life context.Context, previous []string) (transportPool, error) {
+		if len(previous) != 1 || previous[0] != "a01" {
+			t.Errorf("replacement lost old reservation information: %v", previous)
+		}
+		if attempts.Add(1) == 1 {
+			close(dialStarted)
+			<-life.Done()
+			return nil, life.Err()
+		}
+		return fresh, nil
+	}
+	c.startNetworkRebind()
+	defer c.Close()
+	c.RebindNetwork()
+	select {
+	case <-dialStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first replacement did not start")
+	}
+	c.RebindNetwork()
+	waitUntilRebind(t, func() bool { return c.currentPool() == fresh && !c.rebinding.Load() })
 }

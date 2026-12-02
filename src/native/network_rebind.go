@@ -166,6 +166,10 @@ func (c *Client) reconnectTransport(epoch uint64) error {
 		c.poolCancel()
 		c.poolCancel = nil
 	}
+	if accounts, ok := old.(interface{ AllocatedAccountIDs() []string }); ok {
+		c.rebindPrevious = accounts.AllocatedAccountIDs()
+	}
+	previous := c.rebindPrevious
 	c.mu.Unlock()
 	if old != nil {
 		_ = old.Close()
@@ -177,7 +181,7 @@ func (c *Client) reconnectTransport(epoch uint64) error {
 		if !waitRebind(life, rebindBackoff(attempt)) || life.Err() != nil {
 			return context.Canceled
 		}
-		fresh, err := c.startTransport(life)
+		fresh, err := c.startTransport(life, previous)
 		if err != nil || fresh == nil {
 			if fresh != nil {
 				_ = fresh.Close()
@@ -199,6 +203,7 @@ func (c *Client) reconnectTransport(epoch uint64) error {
 		c.swapPool(fresh)
 		c.rebindCancel = nil
 		c.poolCancel = cancel
+		c.rebindPrevious = nil
 		c.rebindFailure.Store(nil)
 		keep = true
 		c.mu.Unlock()

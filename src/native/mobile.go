@@ -59,7 +59,8 @@ type Client struct {
 	rebindEpoch uint64 // guarded by mu
 	rebindCancel context.CancelFunc // superseded migration or login, guarded by mu
 	poolCancel context.CancelFunc // installed replacement generation, guarded by mu
-	startTransport func(context.Context) (transportPool, error)
+	rebindPrevious []string // detached session accounts, guarded by mu
+	startTransport func(context.Context, []string) (transportPool, error)
 	rebinding atomic.Bool
 	rebindFailure atomic.Pointer[string]
 	expectedLines int
@@ -205,8 +206,8 @@ func New(raw, dir string, host Host) (*Client, error) {
 	}
 	c.swapPool(initial)
 	c.expectedLines = initial.Stats().TotalLines
-	c.startTransport = func(life context.Context) (transportPool,error) {
-		fresh, err := tunnel.StartClientWithOptions(life, cfg.Profile, filepath.Join(dir, "transport"), tunnel.NetworkDial(c.dialer), tunnel.ClientOptions{Diagnostics: cfg.Diagnostics, FrontendDiagnostics: func() any { return c.trafficSnapshot() }})
+	c.startTransport = func(life context.Context, previous []string) (transportPool, error) {
+		fresh, err := tunnel.StartClientWithOptions(life, cfg.Profile, filepath.Join(dir, "transport"), tunnel.NetworkDial(c.dialer), tunnel.ClientOptions{PreviousAccounts: previous, Diagnostics: cfg.Diagnostics, FrontendDiagnostics: func() any { return c.trafficSnapshot() }})
 		if err != nil { return nil, err }; return fresh, nil
 	}
 	sc := socks.DefaultConfig()
