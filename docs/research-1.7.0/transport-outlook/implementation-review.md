@@ -16,31 +16,46 @@ This review checks the Go and Android entry points against the repository's [tra
 
 Both runs used the local 500 Mbps model, LITERAL+, eight accounts and the encrypted exit with 20 ms of modeled inter-VPS RTT. These short runs establish the observed behavior for each implementation. Per-endpoint NOOP rates are deltas during the opening application and account probe interval.
 
-| 15-second duplex screen | Verified download / upload | Loaded application max | Client / server NOOPs per second |
+| 15-second duplex screen | Verified download / upload | Loaded application RTT min / median / p95 / max (ms) | Client / server NOOPs per second |
 |---|---:|---:|---:|
-| Dispatch isolation with existing discovery | 184.2 / 138.0 Mbps | 446.7 ms | 1,021 / 1,465 |
-| Fixed shared discovery budget | 166.1 / 118.2 Mbps | 456.5 ms | 400 / 400 |
+| Dispatch isolation with existing discovery | 184.2 / 138.0 Mbps | 126.96 / 234.26 / 404.33 / 446.73 (32) | 1,021 / 1,465 |
+| Fixed shared discovery budget | 166.1 / 118.2 Mbps | 164.25 / 247.27 / 405.27 / 456.47 (35) | 400 / 400 |
 
 The production checkpoint retains the existing discovery schedule. The lower command count came with worse application throughput and a missed latency ceiling. The earlier one-direction screens and these simultaneous screens measure different workloads.
 
 ## Sustained duplex screen
 
-The 60-second LITERAL+ run on transport checkpoint `03c3142` verified all eight uploads and eight downloads. It measured **166.6 Mbps down and 137.5 Mbps up** over the complete phase. The lowest post-ramp ten-second windows reached 159.8 and 65.1 Mbps respectively. Idle application RTT was 141 ms median and 161 ms maximum. Loaded application RTT reached 555 ms, and the highest same-account sample reached 611 ms.
+The 60-second LITERAL+ run on transport checkpoint `03c3142` verified all eight uploads and eight downloads. Idle application RTT in that run was 125.76 / 141.41 / 154.78 / 161.26 ms (24 samples, min / median / p95 / max). The measured load results are in the comparison below.
 
 Both directional schedulers retained eight bulk workers in the loaded interval. From about 43 seconds into the transfer, repeated client snapshots showed queued upload bytes and send pacing as low as 7.4 MB/s. The receipt-based delivery window also contracted. This identifies the delivery window and pacing as a remaining point of interaction after the worker-count controller has granted capacity. The trace alone cannot apportion the original delay among access queueing, provider visibility and endpoint service.
 
 
 ## Independent stream-credit admission
 
-With WINDOW and GAP on a separate publication queue, a 15-second duplex screen measured 182.2 Mbps down and 148.7 Mbps up. The loaded application maximum was 388 ms and the highest same-account sample was 574 ms. The queue isolation meets the scheduler invariant and the home performance gates remain open.
+With WINDOW and GAP on a separate publication queue, a 15-second duplex screen measured 182.2 Mbps down and 148.7 Mbps up. Loaded application RTT was 127.24 / 244.05 / 339.50 / 388.19 ms (32 samples, min / median / p95 / max). Pooled same-account RTT was 103.87 / 211.58 / 322.22 / 573.80 ms (65 samples). The queue isolation meets the scheduler invariant and the home performance gates remain open.
 
 ## Bounded pacing control
 
-A local reference based on the same transport checkpoint capped each direction at 34 MB/s and 8 MiB of wire bytes in flight. It collected receipt timing and omitted desktop window cuts based on interactive receipts for this trial. The native fixture, IMAP service model, encrypted exit and negotiated accounts matched the 60-second run.
+A local reference capped each direction at 34 MB/s and 8 MiB of wire bytes in flight. It recorded receipt timing and omitted desktop window cuts based on interactive receipts. The replay carried those changes onto the updated source with independent stream-credit admission. The batch-size trial kept the same rate and window and matched the desktop admission quantum to the 384 KiB production container cap. A separate trial preferred other CONTROL writers for routine receipts, keeping the full pool available as a fallback. Each row describes one matched 60-second native workload with the 500 Mbps home model, 20 ms modeled encrypted exit, LITERAL+ and eight of fifteen accounts. All eight streams in each direction verified receiver bytes.
 
-| 60-second simultaneous workload | Verified download / upload | Weakest post-ramp upload window | Loaded application max | Same-account max |
-|---|---:|---:|---:|---:|
-| Adaptive delivery window | 166.6 / 137.5 Mbps | 65.1 Mbps | 555 ms | 611 ms |
-| Bounded pacing control | 187.3 / 174.4 Mbps | 170.8 Mbps | 451 ms | 572 ms |
+| 60-second simultaneous workload | Verified download / upload (Mbps) | Weakest post-ramp 10 s down / up (Mbps) | Time to four consecutive bins above 200 Mbps down / up (s) |
+|---|---:|---:|---:|
+| Adaptive delivery window | 166.63 / 137.49 | 159.80 / 65.09 | 9.5 / 30.5 |
+| Bounded pacing control | 187.26 / 174.37 | 165.52 / 170.84 | 13.0 / 32.5 |
+| Bounded pacing with feedback admission | 197.99 / 178.11 | 182.98 / 172.39 | 21.5 / 29.0 |
+| Container-aligned pacing quantum | 180.36 / 162.99 | 157.39 / 155.14 | Not reached in either direction |
+| CONTROL writer preference for receipts | 177.86 / 165.30 | 159.70 / 153.62 | Not reached in either direction |
 
-The reference sustained higher upload late in its run. Both trials missed throughput, ramp and RTT requirements. The comparison measures the combined effect of fixing pacing and flight, and leaves each component's contribution unresolved.
+| Workload under duplex load | Application RTT min / median / p95 / max (ms) | Same-account RTT min / median / p95 / max (ms) |
+|---|---:|---:|
+| Adaptive delivery window | 121.55 / 252.27 / 353.62 / 555.49 (123) | 100.74 / 238.25 / 393.46 / 611.39 (224) |
+| Bounded pacing control | 160.08 / 244.87 / 334.75 / 450.64 (122) | 119.01 / 233.09 / 362.16 / 572.07 (223) |
+| Bounded pacing with feedback admission | 177.40 / 261.03 / 365.41 / 422.23 (122) | 89.27 / 214.52 / 382.80 / 575.83 (237) |
+| Container-aligned pacing quantum | 143.96 / 260.45 / 347.50 / 451.23 (122) | 87.09 / 219.78 / 352.14 / 487.54 (236) |
+| CONTROL writer preference for receipts | 142.78 / 253.54 / 348.90 / 416.34 (122) | 87.74 / 222.94 / 369.50 / 619.41 (237) |
+
+Parentheses indicate successful sample counts. Same-account columns pool pinned probes across the eight mailboxes. The replay exposed 111 of 122 application and 145 of 237 same-account samples above 200 ms during duplex. Its 100 kbps–2 Mbps burst phases gave application RTT of 98.03 / 116.13 / 159.39 / 205.68 ms (109 samples) and same-account RTT of 72.02 / 102.31 / 206.94 / 267.79 ms (149 samples).
+
+Of the replay's 237 pinned requests, 231 had all paired control timing markers inside the load interval. For the 139 matched probes above 200 ms, client request-to-submission delay was 0.07 / 19.78 / 150.76 / 302.73 ms. Server receipt-to-reply-submission delay was 0.04 / 1.33 / 89.94 / 228.84 ms. Each interval is measured on its owning endpoint. These host-side stalls can already exceed the entire RTT budget. Their separate percentiles cannot be added to compute RTT or used to infer provider-side storage time.
+
+Both changes to the replay reduced throughput. The receipt-writer preference also saw a larger worst same-account spike. The bounded replay remains the local throughput reference at `refs/checkpoints/itom-1.7/best-rtt`. All measured variants miss the RTT, throughput and ramp gates, so their pacing and writer experiments remain local. The long tail before submission supports investigating wait time by writer occupant, including slots awaiting rotation and prior APPEND completion. The current markers identify when a probe waited but cannot tell which condition held that writer.
