@@ -100,6 +100,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--screen", action="store_true", help="one short measurement; never qualifies an RC")
+    parser.add_argument("--screen-seconds", type=int, default=15, choices=(15, 60, 180))
     parser.add_argument("--screen-duplex", action="store_true", help="run simultaneous upload and download in the short screen")
     parser.add_argument("--screen-literal", default="minus", choices=("minus", "plus", "both"))
     parser.add_argument("--exit-rtt", default="20ms", help="measured inter-VPS RTT; default from RC2 field report")
@@ -107,8 +108,8 @@ def main():
     args = parser.parse_args()
     if not args.exit_rtt.endswith("ms") or not args.exit_rtt[:-2].isdigit() or not 1 <= int(args.exit_rtt[:-2]) <= 500:
         parser.error("--exit-rtt must be 1..500 integer milliseconds, e.g. 20ms")
-    if args.screen_duplex and not args.screen:
-        parser.error("--screen-duplex requires --screen")
+    if not args.screen and (args.screen_duplex or args.screen_seconds != 15):
+        parser.error("screen options require --screen")
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as name:
@@ -121,7 +122,7 @@ def main():
                     "repeats": 1 if args.screen else 5, "screen": args.screen, "runs": []}
         output(out / "gate.json", manifest)
         for repeat in range(manifest["repeats"]):
-            profiles = [(15, args.screen_duplex)] if args.screen else [(15, False), (60, False), (60, True), (180, True)]
+            profiles = [(args.screen_seconds, args.screen_duplex)] if args.screen else [(15, False), (60, False), (60, True), (180, True)]
             for mode in modes:
                 for seconds, duplex in profiles:
                     label = f"run-{repeat+1}-{mode}-{seconds}s" + ("-duplex" if duplex else "")

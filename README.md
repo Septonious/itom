@@ -8,6 +8,8 @@ The 1.7 transport on `main` is a development build. The Android client and ingre
 
 The current home qualification requires a maximum RTT of 200 ms and over 200 Mbps each way with eight accounts active. Local screens have missed both gates. The historical field measurements and the proposed design are available in the [transport outlook](docs/research-1.7.0/transport-outlook/architecture.md).
 
+The [implementation review](docs/research-1.7.0/transport-outlook/implementation-review.md) maps current code and local evidence to the design contracts.
+
 ## Repository layout
 
 | Directory | Contents |
