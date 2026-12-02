@@ -209,13 +209,14 @@ func run() (err error) {
 	cellular := flag.Bool("cellular", false, "enable production cellular controller and directional pacing")
 	exitRTT := flag.Duration("exit-rtt", 0, "additional inter-VPS round trip in encrypted-exit fixture")
 	encryptedExit := flag.Bool("encrypted-exit", false, "use authenticated TLS foreign-exit fixture")
+	handoverOverlap := flag.Bool("handover-overlap", false, "verify protected socket migration on the same established TLS stream")
 	handoverOutage := flag.Duration("handover-outage", 0, "simulate protected socket outage and bearer replacement; verify fresh native TLS after recovery")
 	accountProbes := flag.Bool("account-probes", false, "rotate real same-mailbox request/reply probes throughout the workload")
 	flag.Parse()
-	if *transportIdle < 0 || *transportIdle > 120*time.Second || *transportIdle > 0 && (*frontend != "native-tun" || *accountProbes || *lightCycles != 0 || *handoverOutage != 0) {
+	if *transportIdle < 0 || *transportIdle > 120*time.Second || *transportIdle > 0 && (*frontend != "native-tun" || *accountProbes || *lightCycles != 0 || *handoverOutage != 0 || *handoverOverlap) {
 		return errors.New("invalid idle-only fixture")
 	}
-	if *handoverOutage < 0 || *handoverOutage > 30*time.Second || (*handoverOutage > 0 && *frontend != "native-tun") {
+	if *handoverOutage < 0 || *handoverOutage > 30*time.Second || ((*handoverOutage > 0 || *handoverOverlap) && *frontend != "native-tun") || (*handoverOutage > 0 && *handoverOverlap) {
 		return errors.New("invalid handover fixture")
 	}
 	if *exitRTT < 0 || *exitRTT > 500*time.Millisecond || *exitRTT > 0 && !*encryptedExit {
@@ -659,6 +660,45 @@ func run() (err error) {
 		}
 		r.IdleMS = append(r.IdleMS, ms)
 		time.Sleep(40 * time.Millisecond)
+	}
+	if *handoverOverlap {
+		r.Stage = "handover_overlap"
+		probePhase.Store(r.Stage)
+		native := client.(*nativePerformanceClient)
+		r.Handover = map[string]any{"overlap": true}
+		begin := time.Now()
+		native.client.SetNetworkType("cellular")
+		native.client.RebindNetwork()
+		// Keep sending over the existing TLS connection during provider login.
+		// Any silent generation replacement tears down this origin stream.
+		var state struct {
+			NetworkRebinding bool
+			Error            string
+			ActiveLines      int
+		}
+		for {
+			if time.Since(begin) > 25*time.Second {
+				return errors.New("overlapping handover recovery deadline")
+			}
+			ms, e := ping()
+			if e != nil {
+				return e
+			}
+			r.AfterMS = append(r.AfterMS, ms)
+			if e := json.Unmarshal([]byte(native.client.Snapshot()), &state); e != nil {
+				return e
+			}
+			if state.Error != "" {
+				return fmt.Errorf("overlapping handover: %s", state.Error)
+			}
+			if !state.NetworkRebinding && state.ActiveLines == requiredLines {
+				break
+			}
+		}
+		r.Handover["ready_ms"] = time.Since(begin).Milliseconds()
+		r.Handover["verified_same_tls_stream_echoes"] = len(r.AfterMS)
+		r.Stage, r.Success = "complete", true
+		return nil
 	}
 	if *handoverOutage > 0 {
 		r.Stage = "handover"

@@ -196,6 +196,11 @@ func (r *liveRoster) receive(s *Session, io *compactSessionIO, f v160.Frame) err
 		return v160.ErrProtocol
 	}
 	if f.Offset == r.epoch && r.pending != "" {
+		// ACK can arrive only after the new roles are installed and the
+		// authenticated offer has been queued. Leave the reservation fenced otherwise.
+		if !io.grant[r.pending] || r.offer {
+			return v160.ErrProtocol
+		}
 		for i := range io.lanes {
 			if io.lanes[i].writer.id == r.pending {
 				io.lanes[i].standby = false
