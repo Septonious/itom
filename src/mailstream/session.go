@@ -407,6 +407,16 @@ func (s *Session) dispatchLoop() {
 				}
 				return 1
 			}
+			if compact != nil {
+				af := compact.classFor(a.packet) == compactFeedbackClass
+				bf := compact.classFor(b.packet) == compactFeedbackClass
+				if af != bf {
+					if af {
+						return -1
+					}
+					return 1
+				}
+			}
 			if a.packet.responsive != b.packet.responsive {
 				if a.packet.responsive {
 					return -1

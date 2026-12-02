@@ -110,8 +110,8 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 	defer l.io.maintenance.stop()
 	l.io.asyncControl = newCompactAsyncControl(ctx, l.io, l.wake)
 	defer l.io.asyncControl.stop()
-	var writers [4]*compactAsyncWriters
-	var next [4]*compactApplicationWork
+	var writers [compactClassCount]*compactAsyncWriters
+	var next [compactClassCount]*compactApplicationWork
 	for class := range writers {
 		w := newCompactAsyncWriters(ctx, l)
 		w.class = class
@@ -206,7 +206,8 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 		// reserve intact. Keep other CONTROL writers available for credit and ACKs.
 		writers[1].limit = max(1, n/2)
 		writers[3].limit = min(2, n)
-		for _, class := range [...]int{3, 0, 1, 2} {
+		writers[compactFeedbackClass].limit = min(2, n)
+		for _, class := range [...]int{compactEstablishedClass, compactFeedbackClass, compactControlClass, compactSetupClass, compactBulkClass} {
 			did, err = writers[class].submit(ctx, &next[class])
 			if err != nil {
 				return err

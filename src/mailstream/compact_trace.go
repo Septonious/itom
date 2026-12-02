@@ -83,26 +83,26 @@ type CompactLaneTrace struct {
 	Busy          bool                        `json:"busy"`
 }
 type CompactTraceSnapshot struct {
-	BufferedBulkBytes int64               `json:"bulk_channel_bytes"`
-	BulkWorkers       int                 `json:"bulk_worker_limit"`
-	PeerConsumedBytes uint64              `json:"peer_consumed_bytes"`
-	Schema            int                 `json:"schema"`
-	ProbeEvents       []CompactTraceEvent `json:"probe_events"`
-	ProbeEventCount   uint64              `json:"probe_event_count"`
-	Tuning            map[string]any      `json:"tuning"`
-	Session           string              `json:"session"`
-	Side              string              `json:"side"`
-	SampledAtUS       int64               `json:"sampled_at_us"`
-	Bounds            [11]uint64          `json:"hist_upper_us"`
-	Queue             [4]int              `json:"queue_depth"`
-	Rejected          [4]uint64           `json:"queue_rejected"`
-	Pending           int                 `json:"pending"`
-	Publishing        int                 `json:"publishing"`
-	Receipts          int                 `json:"receipts"`
-	SlotAcks          int                 `json:"slot_acks"`
-	Lanes             []CompactLaneTrace  `json:"lanes"`
-	Events            []CompactTraceEvent `json:"events"`
-	EventCount        uint64              `json:"event_count"`
+	BufferedBulkBytes int64                     `json:"bulk_channel_bytes"`
+	BulkWorkers       int                       `json:"bulk_worker_limit"`
+	PeerConsumedBytes uint64                    `json:"peer_consumed_bytes"`
+	Schema            int                       `json:"schema"`
+	ProbeEvents       []CompactTraceEvent       `json:"probe_events"`
+	ProbeEventCount   uint64                    `json:"probe_event_count"`
+	Tuning            map[string]any            `json:"tuning"`
+	Session           string                    `json:"session"`
+	Side              string                    `json:"side"`
+	SampledAtUS       int64                     `json:"sampled_at_us"`
+	Bounds            [11]uint64                `json:"hist_upper_us"`
+	Queue             [compactClassCount]int    `json:"queue_depth"`
+	Rejected          [compactClassCount]uint64 `json:"queue_rejected"`
+	Pending           int                       `json:"pending"`
+	Publishing        int                       `json:"publishing"`
+	Receipts          int                       `json:"receipts"`
+	SlotAcks          int                       `json:"slot_acks"`
+	Lanes             []CompactLaneTrace        `json:"lanes"`
+	Events            []CompactTraceEvent       `json:"events"`
+	EventCount        uint64                    `json:"event_count"`
 }
 
 func (l *compactApplicationLink) traceSnapshot() *CompactTraceSnapshot {

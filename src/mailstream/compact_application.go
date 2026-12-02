@@ -43,6 +43,7 @@ const (
 	compactSetupClass
 	compactBulkClass
 	compactEstablishedClass
+	compactFeedbackClass
 	compactClassCount
 )
 
@@ -64,7 +65,8 @@ func newCompactApplicationSession(ctx context.Context, io *compactSessionIO, dia
 		return nil, nil, v160.ErrState
 	}
 	link := &compactApplicationLink{probes: newCompactProbes(), io: io, queued: make(map[uint64]bool), wake: make(chan struct{}, 1), closed: make(chan struct{}), finishedRun: make(chan struct{})}
-	link.work[3] = make(chan compactApplicationWork, 32)
+	link.work[compactEstablishedClass] = make(chan compactApplicationWork, 32)
+	link.work[compactFeedbackClass] = make(chan compactApplicationWork, 64)
 	link.work[0], link.work[1], link.work[2] = make(chan compactApplicationWork, 128), make(chan compactApplicationWork, 64), make(chan compactApplicationWork, 256)
 	// The internal diagnostic identifier is not published on the wire.
 	var id SessionID
@@ -84,6 +86,9 @@ func (l *compactApplicationLink) Close() error {
 
 func (l *compactApplicationLink) classFor(p *pendingPacket) int {
 	if p.kind != frameData {
+		if l.io.tuning.reference == nil && (p.kind == frameWindow || p.kind == frameGap) {
+			return compactFeedbackClass
+		}
 		return compactControlClass
 	}
 	if !p.priority || p.payloadBytes > compactShortPayload {
@@ -222,7 +227,7 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 	// A ready CONTROL record may carry a separate authenticated receipt
 	// record in the same physical container. The session owner detaches IDs
 	// only after the lane and complete packed body have been validated.
-	if j.active[0].class == 0 && l.io.tuning.feedbackPiggyback && l.io.asyncControl != nil && len(l.io.receipts) > 0 {
+	if (j.active[0].class == compactControlClass || j.active[0].class == compactFeedbackClass) && l.io.tuning.feedbackPiggyback && l.io.asyncControl != nil && len(l.io.receipts) > 0 {
 		ids := make([]uint64, 0, min(256, len(l.io.receipts)))
 		for seq := range l.io.receipts {
 			ids = append(ids, seq)
@@ -398,7 +403,7 @@ func (l *compactApplicationLink) batchLimits(class int) (int, int) {
 		records = min(l.io.tuning.bulkRecords, v160.MaxRecords)
 	}
 	if class != 2 {
-		if class != 0 || l.io.tuning.controlBatch <= 1 {
+		if class != compactControlClass && class != compactFeedbackClass || l.io.tuning.controlBatch <= 1 {
 			return limit, 1
 		}
 		limit, records = 16<<10, min(l.io.tuning.controlBatch, 8)

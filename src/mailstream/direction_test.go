@@ -98,15 +98,26 @@ func TestCompactDispatchIsolatesFullClass(t *testing.T) {
 	client, _ := compactIOPair(t, ctx, accounts[0], registry, owner)
 	// Hold the carrier workers behind a test gate. Only the production
 	// dispatcher can admit records to these queues.
-	client.tuning.reference = func(_ *compactApplicationLink, s *Session, _ func([]v160.Frame) error) {
-		<-s.Done()
+	link := &compactApplicationLink{io: client, queued: make(map[uint64]bool), closed: make(chan struct{})}
+	for class := range link.work {
+		link.work[class] = make(chan compactApplicationWork, 8)
 	}
-	session, link, err := newCompactApplicationSession(ctx, client, nil)
-	compactMust(t, err)
-	defer session.Close()
+	session := &Session{ctx: ctx, wake: make(chan struct{}, 1), pending: make(map[uint64]*pendingPacket),
+		changed: make(chan struct{}), cipher: &cipherPair{compact: client.channel}, link: link}
+	done := make(chan struct{})
+	go func() { session.dispatchLoop(); close(done) }()
+	defer func() { cancel(); <-done }()
 	for i := 0; i <= cap(link.work[compactControlClass]); i++ {
 		compactMust(t, session.trySend(frame{kind: framePing, offset: uint64(i + 1)}, true))
 	}
+	for link.traceRejected[compactControlClass].Load() == 0 {
+		select {
+		case <-ctx.Done():
+			t.Fatal("control queue never saturated")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	compactMust(t, session.trySend(frame{kind: frameWindow, stream: 1, data: []byte{0, 0, 1, 0}}, true))
 	compactMust(t, session.trySend(frame{kind: frameData, stream: 1, data: []byte("first application bytes")}, true))
 	select {
 	case <-link.work[compactSetupClass]:
@@ -116,5 +127,10 @@ func TestCompactDispatchIsolatesFullClass(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("full control queue blocked setup DATA")
+	}
+	select {
+	case <-link.work[compactFeedbackClass]:
+	case <-ctx.Done():
+		t.Fatal("full control queue blocked stream credit")
 	}
 }
