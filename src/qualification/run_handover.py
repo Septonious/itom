@@ -10,7 +10,7 @@ import time
 from run_home import build, output
 
 
-def run(provider, worker, dest, encrypted):
+def run(provider, worker, dest, encrypted, case):
     dest.mkdir()
     with tempfile.TemporaryDirectory() as name, (dest / "log.txt").open("w") as log:
         state = Path(name)
@@ -27,8 +27,12 @@ def run(provider, worker, dest, encrypted):
                 time.sleep(.03)
             cfg = json.loads(descriptor.read_text())
             args = [worker, "-provider", descriptor, "-out", dest / "result.json", "-state", state / "state",
-                    "-frontend", "native-tun", "-active-grant", "8", "-idle-probes", "6", "-post-probes", "6",
-                    "-handover-outage", "8s", "-probe-timeout", "8s"]
+                    "-frontend", "native-tun", "-active-grant", "8", "-production-grant",
+                    "-idle-probes", "6", "-post-probes", "6", "-probe-timeout", "8s"]
+            if case == "overlap":
+                args.append("-handover-overlap")
+            else:
+                args.extend(["-handover-outage", "8s"])
             if encrypted:
                 args.append("-encrypted-exit")
             code = subprocess.run(args, env=dict(os.environ, SSL_CERT_FILE=cfg["root"]),
@@ -43,8 +47,14 @@ def run(provider, worker, dest, encrypted):
     result = json.loads((dest / "result.json").read_text())
     h = result.get("handover", {})
     passed = (code == 0 and result.get("success") is True and result.get("stage") == "complete"
-              and result.get("encrypted_exit") is encrypted and h.get("outage_ms") == 8000
-              and h.get("verified_echoes") == 6 and 0 < h.get("verified_after_restore_ms", 0) <= 8000)
+              and result.get("encrypted_exit") is encrypted)
+    if case == "overlap":
+        passed = (passed and h.get("overlap") is True
+                  and h.get("verified_same_tls_stream_echoes", 0) > 0
+                  and 0 < h.get("ready_ms", 0) <= 8000)
+    else:
+        passed = (passed and h.get("outage_ms") == 8000 and h.get("verified_echoes") == 6
+                  and 0 < h.get("verified_after_restore_ms", 0) <= 8000)
     return {"pass": passed, "exit": code, "handover": h}
 
 
@@ -52,20 +62,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--repeat", type=int, default=2, choices=(1, 2, 3))
+    parser.add_argument("--case", default="all", choices=("all", "overlap", "outage"))
     args = parser.parse_args()
     dest = args.output.resolve()
     dest.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as name:
         provider, worker = (Path(name) / key for key in ("provider", "worker"))
         gate = {"provider_sha256": build("provider", provider), "worker_sha256": build("worker", worker), "runs": []}
+        cases = ("overlap", "outage") if args.case == "all" else (args.case,)
         for iteration in range(args.repeat):
-            for encrypted in (False, True):
-                label = f"{'encrypted' if encrypted else 'direct'}-{iteration + 1}"
-                row = run(provider, worker, dest / label, encrypted)
-                row["case"] = label
-                gate["runs"].append(row)
-                output(dest / "gate.json", gate)
-                print(label, row, flush=True)
+            for case in cases:
+                for encrypted in (False, True):
+                    label = f"{case}-{'encrypted' if encrypted else 'direct'}-{iteration + 1}"
+                    row = run(provider, worker, dest / label, encrypted, case)
+                    row["case"] = label
+                    gate["runs"].append(row)
+                    output(dest / "gate.json", gate)
+                    print(label, row, flush=True)
         return int(not all(row["pass"] for row in gate["runs"]))
 
 
