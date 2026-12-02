@@ -349,6 +349,7 @@ func negotiationControl(kind byte) bool {
 func (s *Session) dispatchLoop() {
 	batch := make([]dispatchCandidate, 0, maxPendingPackets+controlReserve)
 	var lastBulkStream uint32
+	compact, _ := s.link.(*compactApplicationLink)
 	ranks := make(map[uint64]dispatchRank, maxPendingPackets)
 	used := make(map[uint32]int, maxStreams)
 	ticker := time.NewTicker(5 * time.Millisecond)
@@ -420,6 +421,7 @@ func (s *Session) dispatchLoop() {
 		// interactive publication on its independent writer. Preserve bulk
 		// backpressure and retry the blocked control path on the next wake.
 		controlBlocked := false
+		var blockedCompactClass [compactClassCount]bool
 		fast, hasFast := s.link.(interface {
 			SendInteractive(context.Context, []byte) error
 		})
@@ -436,6 +438,14 @@ func (s *Session) dispatchLoop() {
 			interactive := selected.priority && selected.attempts == 0 &&
 				(selected.kind == frameData || selected.kind == frameOpen || selected.kind == frameOpenOK || selected.kind == framePing || selected.kind == framePong)
 			negotiation := negotiationControl(selected.kind)
+			class := compactControlClass
+			if compact != nil {
+				class = compact.classFor(selected)
+				if blockedCompactClass[class] {
+					s.mu.Unlock()
+					continue
+				}
+			}
 			if controlBlocked && !interactive && !negotiation {
 				s.mu.Unlock()
 				if !selected.priority {
@@ -478,14 +488,8 @@ func (s *Session) dispatchLoop() {
 			maintenance, storage := s.link.(interface {
 				SendHousekeeping(context.Context, []byte) error
 			})
-			if compact, ok := s.link.(*compactApplicationLink); ok {
-				kind := ""
-				if selected.kind == framePing {
-					kind = "session_ping"
-				} else if selected.kind == framePong {
-					kind = "session_pong"
-				}
-				err = compact.sendRecord(s.ctx, wire, selected.kind == frameData, priority, selected.responsive, selected.payloadBytes, kind, selected.offset)
+			if compact != nil {
+				err = compact.sendRecord(s.ctx, selected, class)
 			} else if early {
 				if repair, ok := s.link.(interface {
 					SendRepair(context.Context, []byte) error
@@ -517,7 +521,14 @@ func (s *Session) dispatchLoop() {
 			} else {
 				err = s.link.Send(s.ctx, wire, priority)
 			}
+			if errors.Is(err, errCompactWorkPending) {
+				continue
+			}
 			if errors.Is(err, ErrCapacity) {
+				if compact != nil {
+					blockedCompactClass[class] = true
+					continue
+				}
 				if early {
 					continue
 				}

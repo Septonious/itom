@@ -1,7 +1,9 @@
 package mailstream
 
 import (
+	"context"
 	"itom.local/mailstream/v160"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -84,5 +86,35 @@ func TestShortDataControlLaneBounds(t *testing.T) {
 	packet.Payload = packet.Payload[:1]
 	if err := s.apply(0, []v160.Frame{packet, packet}, accept); err == nil {
 		t.Fatal("bulk batch accepted as interactive")
+	}
+}
+
+func TestCompactDispatchIsolatesFullClass(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	accounts, _ := applicationMailServerAccounts(t, true, false, nil, nil, 1)
+	registry := compactRegistry(t, filepath.Join(t.TempDir(), "server.db"))
+	owner := compactOwner(t, ctx, accounts[0], registry, false)
+	client, _ := compactIOPair(t, ctx, accounts[0], registry, owner)
+	// Hold the carrier workers behind a test gate. Only the production
+	// dispatcher can admit records to these queues.
+	client.tuning.reference = func(_ *compactApplicationLink, s *Session, _ func([]v160.Frame) error) {
+		<-s.Done()
+	}
+	session, link, err := newCompactApplicationSession(ctx, client, nil)
+	compactMust(t, err)
+	defer session.Close()
+	for i := 0; i <= cap(link.work[compactControlClass]); i++ {
+		compactMust(t, session.trySend(frame{kind: framePing, offset: uint64(i + 1)}, true))
+	}
+	compactMust(t, session.trySend(frame{kind: frameData, stream: 1, data: []byte("first application bytes")}, true))
+	select {
+	case <-link.work[compactSetupClass]:
+		if len(link.work[compactControlClass]) != cap(link.work[compactControlClass]) ||
+			link.traceRejected[compactControlClass].Load() == 0 {
+			t.Fatal("setup data bypassed an untested saturation condition")
+		}
+	case <-ctx.Done():
+		t.Fatal("full control queue blocked setup DATA")
 	}
 }

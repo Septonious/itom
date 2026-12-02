@@ -22,7 +22,7 @@ type compactApplicationLink struct {
 	io            *compactSessionIO
 	mu            sync.Mutex
 	queued        map[uint64]bool
-	work          [4]chan compactApplicationWork // control, setup DATA, bulk DATA, established small DATA
+	work          [compactClassCount]chan compactApplicationWork
 	wake          chan struct{}
 	closed        chan struct{}
 	finishedRun   chan struct{}
@@ -30,13 +30,23 @@ type compactApplicationLink struct {
 	probes        *compactProbes
 	snapshot      atomic.Pointer[MailSnapshot]
 	snapshotAt    time.Time
-	traceRejected [4]atomic.Uint64
+	traceRejected [compactClassCount]atomic.Uint64
 	bufferedBulk  atomic.Int64 // wire bytes waiting in the bulk channel
 
 	capacity  directionCapacity
 	traceAt   time.Time
 	lastTrace atomic.Pointer[CompactTraceSnapshot]
 }
+
+const (
+	compactControlClass = iota
+	compactSetupClass
+	compactBulkClass
+	compactEstablishedClass
+	compactClassCount
+)
+
+var errCompactWorkPending = errors.New("record already queued for publication")
 
 type compactApplicationWork struct {
 	seq          uint64
@@ -71,26 +81,37 @@ func (l *compactApplicationLink) Close() error {
 	return nil
 }
 
-func (l *compactApplicationLink) sendRecord(ctx context.Context, wire []byte, data, priority, established bool, payloadBytes int, probeKind string, probeToken uint64) error {
+func (l *compactApplicationLink) classFor(p *pendingPacket) int {
+	if p.kind != frameData {
+		return compactControlClass
+	}
+	if !p.priority || p.payloadBytes > compactShortPayload {
+		return compactBulkClass
+	}
+	if p.responsive && l.io.tuning.reference == nil {
+		return compactEstablishedClass
+	}
+	return compactSetupClass
+}
+
+func (l *compactApplicationLink) sendRecord(ctx context.Context, p *pendingPacket, class int) error {
+	wire := p.wire
 	if len(wire) <= v160.RecordOverhead || len(wire) > v160.MaxRecord {
 		return ErrProtocol
 	}
 	seq := binary.BigEndian.Uint64(wire[:8])
 	if !l.io.channel.HasPending(seq) {
-		return nil // receipt/terminal transition raced the dispatcher
+		return errCompactWorkPending // receipt or terminal transition raced the dispatcher
 	}
-	class := 0
-	if data {
-		if priority && payloadBytes <= compactShortPayload {
-			class = 1
-			if established && l.io.tuning.reference == nil {
-				class = 3
-			}
-		} else {
-			class = 2
-		}
-	} else {
-		payloadBytes = 0
+	var probeKind string
+	var payloadBytes int
+	switch p.kind {
+	case framePing:
+		probeKind = "session_ping"
+	case framePong:
+		probeKind = "session_pong"
+	case frameData:
+		payloadBytes = p.payloadBytes
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -102,7 +123,10 @@ func (l *compactApplicationLink) sendRecord(ctx context.Context, wire []byte, da
 	default:
 	}
 	// The producer mutex serializes enqueues. Readers only make more room.
-	if l.queued[seq] || len(l.work[class]) == cap(l.work[class]) {
+	if l.queued[seq] {
+		return errCompactWorkPending
+	}
+	if len(l.work[class]) == cap(l.work[class]) {
 		l.traceRejected[class].Add(1)
 		return ErrCapacity
 	}
@@ -110,7 +134,7 @@ func (l *compactApplicationLink) sendRecord(ctx context.Context, wire []byte, da
 		l.bufferedBulk.Add(int64(len(wire)))
 	}
 	l.queued[seq] = true
-	l.work[class] <- compactApplicationWork{seq: seq, wire: wire, class: class, payloadBytes: payloadBytes, queuedAt: time.Now(), probeKind: probeKind, probeToken: probeToken}
+	l.work[class] <- compactApplicationWork{seq: seq, wire: wire, class: class, payloadBytes: payloadBytes, queuedAt: time.Now(), probeKind: probeKind, probeToken: p.offset}
 	select {
 	case l.wake <- struct{}{}:
 	default:
