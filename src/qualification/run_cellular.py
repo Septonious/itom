@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 
-from run_home import build, output
+from run_home import build, output, write_rtt_report
 from mobile_gate import assess_mobile_cycle
 
 
@@ -47,6 +47,7 @@ def run(provider, worker, destination, encrypted, exit_rtt):
                 proc.kill()
                 proc.wait()
     data = json.loads((destination / "result.json").read_text())
+    write_rtt_report(destination, data)
     assessment = assess_mobile_cycle(data, result.returncode)
     output(destination / "assessment.json", assessment)
     return assessment["problems"]

@@ -58,27 +58,24 @@ def metric(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0
 
 
-def p95(values):
+def record_rtt(metrics, scope, values):
     if not values or not all(metric(v) and v > 0 for v in values):
-        return None
-    return sorted(values)[math.ceil(len(values) * .95) - 1]
+        return
+    distribution = run_home.historical_rtt_series(values)["distribution"]
+    metrics.update({f"{scope}_{stat}": value for stat, value in distribution.items()})
 
 
 def measured(result, kind):
     """Extract real verified receiver data; never synthesize a zero on failure."""
     out = {}
-    for name, key in (("idle_p95_ms", "IdleMS"), ("post_p95_ms", "AfterMS")):
-        v = p95(result.get(key, []))
-        if v is not None:
-            out[name] = v
+    for name, key in (("idle", "IdleMS"), ("post", "AfterMS")):
+        record_rtt(out, name, result.get(key))
     for phase in result.get("Phases") or []:
         name = phase.get("name")
         elapsed = phase.get("elapsed_seconds")
         if name not in ("download", "upload", "duplex") or phase.get("success") is not True or not metric(elapsed) or elapsed <= 0:
             continue
-        loaded = p95(phase.get("loaded_ms", []))
-        if loaded is not None:
-            out[f"{name}_loaded_p95_ms"] = loaded
+        record_rtt(out, f"{name}_loaded", phase.get("loaded_ms"))
         for direction in ((name,) if name != "duplex" else ("download", "upload")):
             data = phase.get(direction) or {}
             n = data.get("verified_bytes")

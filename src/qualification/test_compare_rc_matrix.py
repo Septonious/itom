@@ -1,6 +1,10 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from compare_rc_matrix import cases, measured, summarize
+from run_home import write_rtt_report
 
 
 class CompareMatrixTests(unittest.TestCase):
@@ -32,10 +36,26 @@ class CompareMatrixTests(unittest.TestCase):
              'download': {'verified_bytes': 0}},
             {'name': 'download', 'success': False, 'elapsed_seconds': 1,
              'download': {'verified_bytes': 1000}}]}
-        self.assertEqual(measured(result, 'home'), {'idle_p95_ms': 3,
-                         'upload_upload_mbps': 2, 'upload_loaded_p95_ms': 20})
+        self.assertEqual(measured(result, 'home'), {
+            'idle_count': 3, 'idle_min_ms': 1, 'idle_median_ms': 2, 'idle_p95_ms': 3, 'idle_max_ms': 3,
+            'upload_upload_mbps': 2, 'upload_loaded_count': 2, 'upload_loaded_min_ms': 8,
+            'upload_loaded_median_ms': 14, 'upload_loaded_p95_ms': 20, 'upload_loaded_max_ms': 20})
         self.assertEqual(measured({'handover': {'verified_echoes': 5,
                                                'verified_after_restore_ms': 50}}, 'handover'), {})
+
+    def test_frozen_worker_writes_available_samples(self):
+        legacy = {'IdleMS': [4, 1, 0, 2, 3], 'Phases': [
+            {'name': 'download', 'loaded_ms': [10, 12]},
+            {'name': 'download', 'loaded_ms': [11]}]}
+        with TemporaryDirectory() as name:
+            destination = Path(name)
+            write_rtt_report(destination, legacy)
+            report = json.loads((destination / 'rtt.json').read_text())
+        idle = report['application']['idle']
+        self.assertEqual(idle, {'failed': None, 'invalid': 1, 'distribution': {
+            'count': 4, 'min_ms': 1, 'median_ms': 2.5, 'p95_ms': 4, 'max_ms': 4}})
+        self.assertEqual(report['application']['download']['distribution']['count'], 3)
+        self.assertEqual(report['same_account_by_phase'], {})
 
 
 if __name__ == '__main__':

@@ -2,8 +2,10 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
+import statistics
 import subprocess
 import tempfile
 import time
@@ -17,8 +19,26 @@ def output(path, obj):
     path.write_text(json.dumps(obj, indent=2, allow_nan=False) + "\n")
 
 
+def historical_rtt_series(samples):
+    samples = samples or []
+    values = sorted(x for x in samples if type(x) in (int, float) and math.isfinite(x) and x > 0)
+    distribution = None
+    if values:
+        distribution = dict(count=len(values), min_ms=values[0], median_ms=statistics.median(values),
+                            p95_ms=values[math.ceil(.95 * len(values)) - 1], max_ms=values[-1])
+    return dict(distribution=distribution, failed=None, invalid=len(samples) - len(values))
+
+
 def write_rtt_report(dest, result):
-    report = result["rtt"]
+    report = result.get("rtt")
+    if report is None:
+        # The comparison matrix runs frozen workers that predate RTT reports.
+        samples = {"idle": result.get("IdleMS"), "post_load": result.get("AfterMS")}
+        for phase in result.get("Phases") or []:
+            samples.setdefault(phase["name"], [])
+            samples[phase["name"]].extend(phase.get("loaded_ms") or [])
+        report = dict(application={name: historical_rtt_series(values) for name, values in samples.items() if values},
+                      same_account_by_phase={}, same_account_by_phase_and_id={}, historical_application_only=True)
     output(dest / "rtt.json", report)
     groups = [("application", report["application"]),
               ("same-account", report["same_account_by_phase"])]
@@ -27,7 +47,9 @@ def write_rtt_report(dest, result):
     for scope, phases in groups:
         for phase, series in sorted(phases.items()):
             stats = series["distribution"]
-            status = f'{series["failed"]} failed, {series["invalid"]} invalid'
+            failures = series["failed"]
+            status = "failures unavailable" if failures is None else f"{failures} failed"
+            status += f', {series["invalid"]} invalid'
             if stats is None:
                 print(f"{dest.name} {scope} {phase} — 0 valid samples, {status}", flush=True)
                 continue
