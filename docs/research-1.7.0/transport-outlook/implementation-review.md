@@ -33,3 +33,14 @@ Both directional schedulers retained eight bulk workers in the loaded interval. 
 ## Independent stream-credit admission
 
 With WINDOW and GAP on a separate publication queue, a 15-second duplex screen measured 182.2 Mbps down and 148.7 Mbps up. The loaded application maximum was 388 ms and the highest same-account sample was 574 ms. The queue isolation meets the scheduler invariant and the home performance gates remain open.
+
+## Bounded pacing control
+
+A local reference based on the same transport checkpoint capped each direction at 34 MB/s and 8 MiB of wire bytes in flight. It collected receipt timing and omitted desktop window cuts based on interactive receipts for this trial. The native fixture, IMAP service model, encrypted exit and negotiated accounts matched the 60-second run.
+
+| 60-second simultaneous workload | Verified download / upload | Weakest post-ramp upload window | Loaded application max | Same-account max |
+|---|---:|---:|---:|---:|
+| Adaptive delivery window | 166.6 / 137.5 Mbps | 65.1 Mbps | 555 ms | 611 ms |
+| Bounded pacing control | 187.3 / 174.4 Mbps | 170.8 Mbps | 451 ms | 572 ms |
+
+The reference sustained higher upload late in its run. Both trials missed throughput, ramp and RTT requirements. The comparison measures the combined effect of fixing pacing and flight, and leaves each component's contribution unresolved.
