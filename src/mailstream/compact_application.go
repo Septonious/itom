@@ -203,10 +203,6 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 	if j.active[0].class == 2 || j.active[0].class == 1 {
 		class = 1
 	}
-	body, err := v160.Pack(wires)
-	if err != nil {
-		return nil, err
-	}
 	// Keep established interactive requests independent of bursts of new
 	// OPENs. Pinned account probes and custody traffic still own their routes.
 	if class == 0 && len(l.io.lanes) >= 12 && l.io.tuning.reference == nil && busy == nil {
@@ -241,14 +237,23 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 		}
 		if packed, e := v160.Pack(append(wires, wire)); e == nil {
 			j.feedback = ids
-			body = packed
+			j.body = packed
 			for _, seq := range ids {
 				delete(l.io.receipts, seq)
 			}
 			l.io.asyncControl.feedbackDue = time.Time{}
 		} // If the combined body cannot fit, leave receipts for standalone delivery.
 	}
-	j.lane, j.body, j.path = lane, body, &l.io.lanes[lane]
+	// A busy writer returns the immutable records for retry. Materialize
+	// their container only once a lane can take it. Pack checks the size
+	// before allocating, including when a receipt cannot fit.
+	if j.body == nil {
+		j.body, err = v160.Pack(wires)
+		if err != nil {
+			return nil, err
+		}
+	}
+	j.lane, j.path = lane, &l.io.lanes[lane]
 	return j, nil
 }
 
