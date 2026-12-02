@@ -696,6 +696,7 @@ type FolderProof struct {
 	Stage                                    SlotStage
 	UIDValidity                              uint32
 	Messages, Confirmed, Reserved, Uncertain int
+	HighestConfirmedUID                      uint32
 	Bytes                                    int
 	Drained                                  bool
 	DrainCount                               uint32
@@ -708,6 +709,7 @@ func folderProof(st slotState) FolderProof {
 		switch item.State {
 		case Confirmed:
 			p.Confirmed++
+			p.HighestConfirmedUID = max(p.HighestConfirmedUID, item.UID)
 		case Reserved:
 			p.Reserved++
 		case Uncertain:

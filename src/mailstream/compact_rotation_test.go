@@ -5,11 +5,106 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapserver"
 	"itom.local/mailstream/v160"
 )
+
+type rotationAuditCommands struct {
+	examine, search, unselect atomic.Int64
+}
+
+type rotationAuditObserver struct {
+	imapserver.Session
+	commands *rotationAuditCommands
+}
+
+func (s rotationAuditObserver) Select(name string, options *imap.SelectOptions) (*imap.SelectData, error) {
+	if options != nil && options.ReadOnly {
+		s.commands.examine.Add(1)
+	}
+	return s.Session.Select(name, options)
+}
+
+func (s rotationAuditObserver) Search(kind imapserver.NumKind, criteria *imap.SearchCriteria, options *imap.SearchOptions) (*imap.SearchData, error) {
+	s.commands.search.Add(1)
+	return s.Session.Search(kind, criteria, options)
+}
+
+func (s rotationAuditObserver) Unselect() error {
+	s.commands.unselect.Add(1)
+	return s.Session.Unselect()
+}
+
+func TestCompactRotationProvesInventoryBeforeAnnouncement(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		gap       bool
+		uncertain bool
+		uid       uint32
+		audits    int64
+	}{
+		{name: "contiguous", uid: 1},
+		{name: "expunged UID", gap: true, uid: 2, audits: 1},
+		{name: "uncertain APPEND", uncertain: true, uid: 1, audits: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			var audit rotationAuditCommands
+			accounts, _ := applicationMailServerWrapped(t, true, false, func(s imapserver.Session) imapserver.Session {
+				return rotationAuditObserver{s, &audit}
+			})
+			registry := compactRegistry(t, filepath.Join(t.TempDir(), "sender.db"))
+			sender := compactOwner(t, ctx, accounts[0], registry, true)
+			old, err := sender.create(ctx, compactLease(t, registry, 42), v160.ControlUp, 0)
+			compactMust(t, err)
+			name, err := old.Folder.Name()
+			compactMust(t, err)
+			if tc.gap {
+				external, err := openMailPipe(ctx, accounts[0])
+				compactMust(t, err)
+				defer external.close()
+				appendCmd, err := external.startAppend(name, []byte("temporary message"))
+				compactMust(t, err)
+				appended, err := appendCmd.Wait()
+				compactMust(t, err)
+				_, err = external.client.Select(name, nil).Wait()
+				compactMust(t, err)
+				uids := imap.UIDSetNum(appended.UID)
+				compactMust(t, external.client.Store(uids, &imap.StoreFlags{Op: imap.StoreFlagsAdd, Silent: true, Flags: []imap.Flag{imap.FlagDeleted}}, nil).Close())
+				compactMust(t, external.client.Expunge().Close())
+			}
+			body := []byte("owned message")
+			if tc.uncertain {
+				encoded := encodeMail(body)
+				reservations, err := registry.Reserve(old, []int{len(encoded)}, false)
+				compactMust(t, err)
+				cmd, err := sender.pipe.startAppend(name, encoded)
+				compactMust(t, err)
+				_, err = cmd.Wait()
+				compactMust(t, err)
+				// Model a stored message whose tagged response never reached the ledger.
+				compactMust(t, registry.UnknownAppend(reservations[0]))
+			} else {
+				_, err := sender.publish(ctx, old, [][]byte{body}, false)
+				compactMust(t, err)
+			}
+			transition, err := prepareCompactTransition(ctx, sender, old)
+			compactMust(t, err)
+			if len(transition.uids) != 1 || transition.uids[0] != tc.uid {
+				t.Fatalf("rotation inventory %v, want [%d]", transition.uids, tc.uid)
+			}
+			if examine, search, unselect := audit.examine.Load(), audit.search.Load(), audit.unselect.Load(); examine != tc.audits || search != tc.audits || unselect != tc.audits {
+				t.Fatalf("audit commands EXAMINE=%d SEARCH=%d UNSELECT=%d, want %d each", examine, search, unselect, tc.audits)
+			}
+		})
+	}
+}
 
 func TestRC5CompactRotationAtHardCaps(t *testing.T) {
 	for _, kind := range []v160.Traffic{v160.DataUp, v160.DataDown, v160.ControlUp, v160.ControlDown} {

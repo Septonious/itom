@@ -92,3 +92,32 @@ One trial offered ordinary receipts to ready application control batches before 
 All three runs completed eight verified streams in each direction and recorded no failed or invalid RTT samples in duplex. The CONTROL tag rates use trace counter deltas within the loaded interval. None reached sustained 200 Mbps in either direction. The larger credit interval reduced CONTROL tag rate and saw a worse maximum pinned RTT. The instrumented replay also ran slower than the previous strongest bounded run, so a single pair of screens cannot establish a repeatable gain from either change.
 
 The longest same-account RTT in each run matched the same sequence on the client writer. A feedback APPEND was followed by slot availability, maintenance, another slot availability check, and a second maintenance interval before submission. The 768 KiB trial also observed this sequence on the server reply writer for the same probe. Routine APPENDs dominate observed wait time overall. Slot rotation compounds the rare worst delays and is a distinct bottleneck from routine CONTROL command count. The two scheduling trials remain local, and the original bounded reference remains the strongest sustained throughput checkpoint.
+
+## Rotation with a confirmed UID inventory
+
+The predecessor still stops publication before its inventory is used to authenticate the successor. When the complete durable inventory has `N` distinct positive APPENDUID confirmations and the highest UID is `N`, those UIDs must be `1..N`. Provider STATUS must independently agree on UIDVALIDITY, message count `N` and UIDNEXT `N+1`. The writer can then compute the existing authenticated marker without EXAMINE, UID SEARCH and UNSELECT. Any gap, different starting UID, uncertain APPEND or insufficient confirmation retains the explicit read-only search. The peer still verifies the exact digest against the fully consumed predecessor before accepting a successor. Reclamation still audits exact provider UIDs and verifies absence before releasing storage.
+
+The integration test covers consecutive UIDs, an actual UID gap created by expunging a fixture message, and a stored APPEND whose confirmation is withheld from the ledger. Separate hard-cap tests verify slot wrap, stopped publication, rejection of a premature successor and wrong-generation acknowledgement, and deletion only after an authenticated drain.
+
+Both comparisons used 60-second LITERAL+ duplex on the 500 Mbps home model, 20 ms modeled encrypted exit, eight active accounts out of fifteen, the same writer-wait tracing, and the 34 MB/s, 8 MiB pacing checkpoint. Rotation durations below are per-completion differences in cumulative microsecond timing counters. The analysis uses snapshot intervals fully inside duplex and a single completion per lane and interval. The first pair was exploratory because test execution overlapped part of the baseline and the candidate did not yet explicitly require zero uncertain ledger entries. The repeated pair ran serially on unchanged fixture settings with the final guard.
+
+| Trial | Verified down / up (Mbps) | CONTROL rotation preparation min / median / p95 / max (ms) | DATA rotation preparation min / median / p95 / max (ms) |
+|---|---:|---:|---:|
+| Exploratory baseline | 164.33 / 123.52 | 55.09 / 117.05 / 137.62 / 137.62 (11) | 24.54 / 115.30 / 222.68 / 328.01 (155) |
+| Exploratory candidate | 181.51 / 165.60 | 20.99 / 56.19 / 81.69 / 81.69 (10) | 16.74 / 58.12 / 100.94 / 146.02 (189) |
+| Repeat baseline | 184.03 / 171.44 | 62.84 / 117.53 / 172.41 / 172.41 (11) | 40.26 / 114.37 / 175.62 / 215.65 (195) |
+| Final candidate | 159.99 / 146.99 | 25.66 / 55.66 / 103.48 / 103.48 (10) | 16.07 / 55.34 / 98.44 / 123.18 (167) |
+
+| Trial | Loaded application RTT min / median / p95 / max (ms) | Loaded same-account RTT min / median / p95 / max (ms) |
+|---|---:|---:|
+| Exploratory baseline | 147.67 / 266.77 / 386.21 / 510.72 (122) | 98.37 / 216.75 / 388.14 / 848.10 (227) |
+| Exploratory candidate | 111.47 / 260.29 / 362.88 / 415.79 (123) | 121.05 / 212.03 / 360.95 / 499.54 (241) |
+| Repeat baseline | 162.54 / 256.96 / 327.56 / 446.26 (122) | 88.33 / 221.15 / 387.29 / 772.91 (232) |
+| Final candidate | 163.03 / 256.27 / 374.53 / 425.56 (122) | 89.50 / 217.80 / 369.19 / 505.46 (234) |
+
+| Latest comparison | Idle application RTT min / median / p95 / max (ms) | Idle same-account RTT min / median / p95 / max (ms) |
+|---|---:|---:|
+| Repeat baseline | 119.55 / 139.05 / 155.30 / 189.01 (24) | 79.56 / 96.32 / 163.50 / 166.64 (36) |
+| Final candidate | 127.25 / 139.16 / 227.15 / 252.73 (24) | 74.18 / 94.82 / 175.14 / 258.70 (38) |
+
+Parentheses indicate sample counts. All four runs verified eight transfers per direction with no failed or invalid RTT attempts during idle and duplex. The final candidate reduced median CONTROL preparation by 52.6% and the highest same-account RTT under duplex by 34.6% in the repeat. The same-account p95 also fell. Idle tails and loaded application p95 worsened in the repeat. Throughput moved in opposite directions across the two comparisons, so the results establish a rotation improvement and leave the throughput effect unresolved. All versions still fail the sustained home release gates. The rotation change is independent of the local bounded pacing policy.

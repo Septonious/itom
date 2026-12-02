@@ -126,9 +126,22 @@ func prepareCompactTransition(ctx context.Context, owner *compactMailbox, old v1
 	if st.UIDValidity != proof.UIDValidity || uint64(*st.NumMessages) > uint64(proof.Messages) || uint64(*st.NumMessages) < uint64(proof.Confirmed) {
 		return t, v160.ErrConflict
 	}
-	t.uids, err = owner.auditUIDs(name, st.UIDValidity, *st.NumMessages)
-	if err != nil {
-		return t, err
+	// The ledger guarantees distinct positive APPENDUIDs. N confirmations
+	// ending at N prove 1..N. STATUS corroborates the exact count and next
+	// UID under the same validity. Gaps and uncertain appends still require
+	// a read-only search. Reclamation independently audits before deleting.
+	count := *st.NumMessages
+	confirmed := uint64(count) == uint64(proof.Messages) && proof.Messages == proof.Confirmed
+	if confirmed && proof.HighestConfirmedUID == count && uint64(st.UIDNext) == uint64(count)+1 {
+		t.uids = make([]uint32, count)
+		for i := range t.uids {
+			t.uids[i] = uint32(i) + 1
+		}
+	} else {
+		t.uids, err = owner.auditUIDs(name, st.UIDValidity, *st.NumMessages)
+		if err != nil {
+			return t, err
+		}
 	}
 	digest, err := v160.DigestUIDs(t.uids)
 	if err != nil {
