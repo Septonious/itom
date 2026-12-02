@@ -58,4 +58,37 @@ Parentheses indicate successful sample counts. Same-account columns pool pinned 
 
 Of the replay's 237 pinned requests, 231 had all paired control timing markers inside the load interval. For the 139 matched probes above 200 ms, client request-to-submission delay was 0.07 / 19.78 / 150.76 / 302.73 ms. Server receipt-to-reply-submission delay was 0.04 / 1.33 / 89.94 / 228.84 ms. Each interval is measured on its owning endpoint. These host-side stalls can already exceed the entire RTT budget. Their separate percentiles cannot be added to compute RTT or used to infer provider-side storage time.
 
-Both changes to the replay reduced throughput. The receipt-writer preference also saw a larger worst same-account spike. The bounded replay remains the local throughput reference at `refs/checkpoints/itom-1.7/best-rtt`. All measured variants miss the RTT, throughput and ramp gates, so their pacing and writer experiments remain local. The long tail before submission supports investigating wait time by writer occupant, including slots awaiting rotation and prior APPEND completion. The current markers identify when a probe waited but cannot tell which condition held that writer.
+Both changes to the replay reduced throughput. The receipt-writer preference also saw a larger worst same-account spike. The bounded replay remains the local throughput reference at `refs/checkpoints/itom-1.7/best-rtt`. All measured variants miss the RTT, throughput and ramp gates, so their pacing and writer experiments remain local.
+
+## Writer admission under duplex load
+
+The session owner now records when a pinned probe first sees a blocked writer and when the blocker changes. Markers distinguish application records including WINDOW and GAP, standalone receipts and slot acknowledgements, other probes, mailbox maintenance, writable-slot limits and authenticated record credit. Each interval below runs from the first observed blocker to the next observed reason or submission using that endpoint's monotonic clock. The interval includes owner scheduling time between observations. It does not measure work inside the provider.
+
+The instrumented replay used the 34 MB/s, 8 MiB pacing checkpoint and the same 60-second home workload. The trace matched 229 submitted requests and 229 submitted replies in the measured interval. It observed a wait for 74 requests and 79 replies. Application and feedback APPENDs accounted for 8.66 of 9.25 seconds of observed wait across both endpoints. A probe can appear in more than one row if the observed reason changed.
+
+| Endpoint and observed blocker | Probes | Admission wait min / median / p95 / max (ms) |
+|---|---:|---:|
+| Client application APPEND | 46 | 0.76 / 47.11 / 95.06 / 149.67 |
+| Client feedback APPEND | 28 | 6.38 / 62.90 / 161.47 / 162.90 |
+| Client mailbox maintenance | 2 | 138.37 / 177.73 / 217.09 / 217.09 |
+| Server application APPEND | 48 | 6.80 / 47.30 / 121.12 / 169.00 |
+| Server feedback APPEND | 31 | 0.65 / 53.31 / 112.74 / 150.16 |
+| Server mailbox maintenance | 2 | 114.82 / 118.70 / 122.58 / 122.58 |
+
+One trial offered ordinary receipts to ready application control batches before standalone APPEND. It scheduled slot acknowledgements first and attempted any remaining receipts in the same scheduling turn. The stream-credit trial increased established desktop credit intervals from 512 KiB to 768 KiB. It preserved immediate first expansion and the mobile threshold. At most 64 streams can leave less than 48 MiB of consumed payload below their next update threshold, against the 60 MiB shared bulk budget. Both trials started from the instrumented bounded replay.
+
+| 60-second home duplex trial | Verified down / up (Mbps) | Weakest post-ramp 10 s down / up (Mbps) | Client / server CONTROL APPEND tags per second |
+|---|---:|---:|---:|
+| Instrumented bounded replay | 169.13 / 158.24 | 152.20 / 144.62 | 34.08 / 36.49 |
+| Piggyback receipts before standalone publication | 173.48 / 166.61 | 150.26 / 167.41 | 34.83 / 37.57 |
+| Desktop stream credit at 768 KiB | 184.85 / 163.23 | 165.62 / 161.19 | 32.67 / 34.47 |
+
+| 60-second trial | Application RTT min / median / p95 / max (ms) | Same-account RTT min / median / p95 / max (ms) |
+|---|---:|---:|
+| Instrumented bounded replay | 179.61 / 259.83 / 358.08 / 499.72 (122) | 87.98 / 222.62 / 383.69 / 694.58 (233) |
+| Piggyback receipts before standalone publication | 132.62 / 259.97 / 345.85 / 439.82 (122) | 81.94 / 212.35 / 336.46 / 657.29 (244) |
+| Desktop stream credit at 768 KiB | 131.12 / 269.55 / 355.27 / 420.85 (123) | 102.98 / 211.80 / 365.90 / 839.04 (236) |
+
+All three runs completed eight verified streams in each direction and recorded no failed or invalid RTT samples in duplex. The CONTROL tag rates use trace counter deltas within the loaded interval. None reached sustained 200 Mbps in either direction. The larger credit interval reduced CONTROL tag rate and saw a worse maximum pinned RTT. The instrumented replay also ran slower than the previous strongest bounded run, so a single pair of screens cannot establish a repeatable gain from either change.
+
+The longest same-account RTT in each run matched the same sequence on the client writer. A feedback APPEND was followed by slot availability, maintenance, another slot availability check, and a second maintenance interval before submission. The 768 KiB trial also observed this sequence on the server reply writer for the same probe. Routine APPENDs dominate observed wait time overall. Slot rotation compounds the rare worst delays and is a distinct bottleneck from routine CONTROL command count. The two scheduling trials remain local, and the original bounded reference remains the strongest sustained throughput checkpoint.
