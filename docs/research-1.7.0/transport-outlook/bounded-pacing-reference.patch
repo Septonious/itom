@@ -1,0 +1,28 @@
+diff --git a/src/mailstream/delivery.go b/src/mailstream/delivery.go
+index 9f4d5c2b5f3eeebe3ae35c4e715982326d0f853c..6ecd5a85e6829951725e05b0df65113b2f269ae5 100644
+--- a/src/mailstream/delivery.go
++++ b/src/mailstream/delivery.go
+@@ -14,0 +15 @@ type deliveryWindow struct {
++	fixedReference bool
+@@ -68,0 +70,3 @@ func (w *deliveryWindow) allowanceAt(now time.Time) int {
++	if w.fixedReference {
++		return 8 << 20
++	}
+@@ -103,0 +108,3 @@ func (w *deliveryWindow) observeInteractive(sample time.Duration, now time.Time)
++		if w.fixedReference && !w.mobile.enabled {
++			return
++		}
+diff --git a/src/mailstream/pacing.go b/src/mailstream/pacing.go
+index 23789431b236a06b293195582821ba722e3b0991..29d160015de74adb89d31746cb7106bda32c90f5 100644
+--- a/src/mailstream/pacing.go
++++ b/src/mailstream/pacing.go
+@@ -17,0 +18,3 @@ func (w *deliveryWindow) pacingRate(now time.Time) float64 {
++	if w.fixedReference && !w.mobile.enabled {
++		return latencyFirstMaxRate
++	}
+diff --git a/src/mailstream/session.go b/src/mailstream/session.go
+index 69f0203986a79c626f0cbffab6d19bca1b625649..1116b482cbdfe24141f152c2e05f2ec7b73ee7e1 100644
+--- a/src/mailstream/session.go
++++ b/src/mailstream/session.go
+@@ -139,0 +140 @@ func newSession(parent context.Context, link Link, cipher *cipherPair, server bo
++		s.delivery.fixedReference = compact.io.tuning.reference == nil

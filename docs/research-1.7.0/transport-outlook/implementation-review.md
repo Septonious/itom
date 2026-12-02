@@ -2,6 +2,8 @@
 
 This review checks the Go and Android entry points against the repository's [transport outlook](architecture.md), including the component boundaries and acceptance criteria adopted from the two draft designs. The 200 ms ceiling applies to all qualifying application and same-account RTT samples. The throughput criterion is over 200 Mbps at verified sinks in each direction with eight of fifteen accounts. Sequential and simultaneous workloads each require evidence.
 
+The 2 December RC1 plan compares the public transport, bounded pacing and both receive-owner experiments with historical field measurements. It retains the bounded reference for throughput comparisons and gives ordinary interactive traffic and feedback first priority in the next physical writer trials. [Current measurements and development order](architecture.md#9-development-branches-and-release-decision)
+
 | Architecture contract | Implementation and evidence | Remaining gap |
 |---|---|---|
 | Session, stream mux and carrier ownership | The authenticated session retains offsets, replay state and absolute consumption credit. Independent carrier readers and publication workers hand results back to one owner. The dispatcher skips a full publication class. WINDOW and GAP use a dedicated bounded queue, and a saturation test exercises stream credit and setup DATA while the control queue is full. [Session](../../../src/mailstream/session.go) · [Direction owner](../../../src/mailstream/direction.go) | The mux still depends on the compact carrier type for dispatch. A carrier-independent session interface and a dedicated physical feedback reserve are open. |

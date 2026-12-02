@@ -6,7 +6,7 @@ ITOM carries Android VPN traffic over authenticated IMAP sessions. The Android a
 
 The 1.7 transport on `main` is a development build. The Android client and ingress must use the same 1.7 wire revision. The Android shell and manager come from the 1.6.0 RC11 field branch. A session owns logical TCP streams, stream credit, replay state and mailbox leases. Its upload and download schedulers run independently. Each endpoint can add an account to the authenticated grant while streams are open. During an Android bearer change, the client can replace provider sockets in the same session if the two paths overlap. A failed migration can require a new session.
 
-The current home qualification requires a maximum RTT of 200 ms and over 200 Mbps each way with eight accounts active. Local screens have missed both gates. The historical field measurements and the proposed design are available in the [transport outlook](docs/research-1.7.0/transport-outlook/architecture.md).
+The RC1 home gate requires at most 200 ms per application and per-account echo and over 200 Mbps each way with eight accounts active. The current 60-second duplex screens miss the gate. The revised plan compares six Android field builds with the public transport and the bounded pacing experiment, then specifies the next writer-admission trials. [Field comparison and RC1 plan](docs/research-1.7.0/transport-outlook/architecture.md)
 
 The [implementation review](docs/research-1.7.0/transport-outlook/implementation-review.md) maps current code and local evidence to the design contracts.
 

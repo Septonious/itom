@@ -8,7 +8,7 @@ The source of these documents is the previously assembled private lifetime archi
 
 ## Proposed transport architecture
 
-The December 2026 outlook compares the Rambler measurements with field results and historical RC traces. It describes the proposed transport, its limits, and the criteria for evaluating it.
+The 2 December outlook compares the Rambler measurements, six build-identified Android field traces, home Speedtests and current 1.7 duplex trials. Section 9 specifies the RC1 experiments, comparison controls and release criteria.
 
 - [Read the architecture outlook](transport-outlook/architecture.md) · [PDF](transport-outlook/ITOM-transport-architecture-outlook.pdf) · [Editable Word document](transport-outlook/ITOM-transport-architecture-outlook.docx)
 - [Browse the Go examples and tests](transport-outlook/examples) · [Download the Go module](transport-outlook/ITOM-architecture-Go-examples.zip)
