@@ -105,13 +105,12 @@ def main():
     with tempfile.TemporaryDirectory() as name:
         provider, worker, fieldgate = (Path(name) / n for n in ("provider", "worker", "fieldgate.test"))
         subprocess.run(["go", "test", "-c", "-mod=readonly", "-o", str(fieldgate), "./fieldgate"], cwd=HERE, check=True)
+        modes = ["minus", "plus"] if not args.screen or args.screen_literal == "both" else [args.screen_literal]
         manifest = {"provider_sha256": build("provider", provider), "worker_sha256": build("worker", worker),
                     "fieldgate_sha256": hashlib.sha256(fieldgate.read_bytes()).hexdigest(),
-                    "client_full_duplex_mbps": 500, "provider_service": "rc2-home-service-v1", "exit_rtt": args.exit_rtt if args.encrypted_exit else "0ms", "modes": ["minus", "plus"],
+                    "client_full_duplex_mbps": 500, "provider_service": "rc2-home-service-v1", "exit_rtt": args.exit_rtt if args.encrypted_exit else "0ms", "modes": modes,
                     "repeats": 1 if args.screen else 5, "screen": args.screen, "runs": []}
         output(out / "gate.json", manifest)
-        modes = ["minus", "plus"] if not args.screen or args.screen_literal == "both" else [args.screen_literal]
-        manifest["modes"] = modes
         for repeat in range(manifest["repeats"]):
             matrix = [(d, m) for m in modes for d in ((15,) if args.screen else (15, 60))]
             for seconds, mode in matrix:

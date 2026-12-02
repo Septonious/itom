@@ -4,7 +4,7 @@ ITOM carries Android VPN traffic over authenticated IMAP sessions. The Android a
 
 ## Development status
 
-The 1.7 transport on `main` is a development build. Both endpoints must use the 1.7 wire handshake. The Android shell and manager come from the 1.6.0 RC11 field branch. A session owns logical TCP streams, stream credit, replay state and mailbox leases. Its upload and download schedulers run independently. Each endpoint can add an account to the authenticated grant while streams are open. During an Android bearer change, the client can replace provider sockets in the same session if the two paths overlap. A failed migration can require a new session.
+The 1.7 transport on `main` is a development build. The Android client and ingress must use the same 1.7 wire revision. The Android shell and manager come from the 1.6.0 RC11 field branch. A session owns logical TCP streams, stream credit, replay state and mailbox leases. Its upload and download schedulers run independently. Each endpoint can add an account to the authenticated grant while streams are open. During an Android bearer change, the client can replace provider sockets in the same session if the two paths overlap. A failed migration can require a new session.
 
 The current home qualification requires a maximum RTT of 200 ms and over 200 Mbps each way with eight accounts active. Local screens have missed both gates. The historical field measurements and the proposed design are available in the [transport outlook](docs/research-1.7.0/transport-outlook/architecture.md).
 
@@ -17,6 +17,10 @@ The current home qualification requires a maximum RTT of 200 ms and over 200 Mbp
 | `src/mailstream` | Transport scheduler, authenticated records, IMAP role ownership and tests |
 | `src/core` | Server manager, user admission, encrypted exit and native-facing API |
 | `src/qualification` | Local provider, native TCP workload, field gates and fault fixtures |
+
+## Configure an exit
+
+On the Linux exit host, run the ITOM server binary with `sudo ./itom install-exit`, then open `sudo itom-exit`. Set the listen and advertised addresses, start the exit, and export its pairing JSON. In the ingress server manager, open **Exit routing**, paste the pairing JSON, and review the reported verification status. A verified pairing applies to new streams.
 
 ## Run the home screen
 
