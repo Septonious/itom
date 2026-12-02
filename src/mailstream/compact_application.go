@@ -22,7 +22,7 @@ type compactApplicationLink struct {
 	io            *compactSessionIO
 	mu            sync.Mutex
 	queued        map[uint64]bool
-	work          [3]chan compactApplicationWork // control, small interactive DATA, bulk DATA
+	work          [4]chan compactApplicationWork // control, setup DATA, bulk DATA, established small DATA
 	wake          chan struct{}
 	closed        chan struct{}
 	finishedRun   chan struct{}
@@ -30,19 +30,22 @@ type compactApplicationLink struct {
 	probes        *compactProbes
 	snapshot      atomic.Pointer[MailSnapshot]
 	snapshotAt    time.Time
-	traceRejected [3]atomic.Uint64
-	capacity      directionCapacity
-	traceAt       time.Time
-	lastTrace     atomic.Pointer[CompactTraceSnapshot]
+	traceRejected [4]atomic.Uint64
+	bufferedBulk  atomic.Int64 // wire bytes waiting in the bulk channel
+
+	capacity  directionCapacity
+	traceAt   time.Time
+	lastTrace atomic.Pointer[CompactTraceSnapshot]
 }
 
 type compactApplicationWork struct {
-	seq        uint64
-	wire       []byte
-	class      int
-	queuedAt   time.Time
-	probeKind  string
-	probeToken uint64
+	seq          uint64
+	wire         []byte
+	class        int
+	queuedAt     time.Time
+	payloadBytes int
+	probeKind    string
+	probeToken   uint64
 }
 
 func newCompactApplicationSession(ctx context.Context, io *compactSessionIO, dial func(context.Context, string, string) (net.Conn, error)) (*Session, *compactApplicationLink, error) {
@@ -50,6 +53,7 @@ func newCompactApplicationSession(ctx context.Context, io *compactSessionIO, dia
 		return nil, nil, v160.ErrState
 	}
 	link := &compactApplicationLink{probes: newCompactProbes(), io: io, queued: make(map[uint64]bool), wake: make(chan struct{}, 1), closed: make(chan struct{}), finishedRun: make(chan struct{})}
+	link.work[3] = make(chan compactApplicationWork, 32)
 	link.work[0], link.work[1], link.work[2] = make(chan compactApplicationWork, 128), make(chan compactApplicationWork, 64), make(chan compactApplicationWork, 256)
 	// The internal diagnostic identifier is not published on the wire.
 	var id SessionID
@@ -67,7 +71,7 @@ func (l *compactApplicationLink) Close() error {
 	return nil
 }
 
-func (l *compactApplicationLink) sendRecord(ctx context.Context, wire []byte, data, priority bool, probeKind string, probeToken uint64) error {
+func (l *compactApplicationLink) sendRecord(ctx context.Context, wire []byte, data, priority, established bool, payloadBytes int, probeKind string, probeToken uint64) error {
 	if len(wire) <= v160.RecordOverhead || len(wire) > v160.MaxRecord {
 		return ErrProtocol
 	}
@@ -77,34 +81,41 @@ func (l *compactApplicationLink) sendRecord(ctx context.Context, wire []byte, da
 	}
 	class := 0
 	if data {
-		if priority {
+		if priority && payloadBytes <= compactShortPayload {
 			class = 1
+			if established && l.io.tuning.reference == nil {
+				class = 3
+			}
 		} else {
 			class = 2
 		}
+	} else {
+		payloadBytes = 0
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.queued[seq] {
-		l.traceRejected[class].Add(1)
-		return ErrCapacity
-	}
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-l.closed:
 		return ErrClosed
-	case l.work[class] <- compactApplicationWork{seq: seq, wire: wire, class: class, queuedAt: time.Now(), probeKind: probeKind, probeToken: probeToken}:
-		l.queued[seq] = true
-		select {
-		case l.wake <- struct{}{}:
-		default:
-		}
-		return nil
 	default:
+	}
+	// The producer mutex serializes enqueues. Readers only make more room.
+	if l.queued[seq] || len(l.work[class]) == cap(l.work[class]) {
 		l.traceRejected[class].Add(1)
 		return ErrCapacity
 	}
+	if class == 2 {
+		l.bufferedBulk.Add(int64(len(wire)))
+	}
+	l.queued[seq] = true
+	l.work[class] <- compactApplicationWork{seq: seq, wire: wire, class: class, payloadBytes: payloadBytes, queuedAt: time.Now(), probeKind: probeKind, probeToken: probeToken}
+	select {
+	case l.wake <- struct{}{}:
+	default:
+	}
+	return nil
 }
 
 func (l *compactApplicationLink) finished(seq uint64) {
@@ -116,6 +127,7 @@ func (l *compactApplicationLink) finished(seq uint64) {
 // Bulk batches contain only ready immutable records. No timer delays a small
 // record, and a physical APPEND is never treated as peer delivery. Cap bodies
 // below the physical-account byte budget of a full DATA slot.
+const compactShortPayload = 4096
 const compactBulkBodyLimit = 128 << 10
 const compactBulkRecords = 8
 
@@ -157,21 +169,34 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 		return nil, nil
 	}
 	class := 0
-	if j.active[0].class != 0 {
+	if j.active[0].class == 2 || j.active[0].class == 1 {
 		class = 1
 	}
 	body, err := v160.Pack(wires)
 	if err != nil {
 		return nil, err
 	}
+	// Keep established interactive requests independent of bursts of new
+	// OPENs. Pinned account probes and custody traffic still own their routes.
+	if class == 0 && len(l.io.lanes) >= 12 && l.io.tuning.reference == nil && busy == nil {
+		busy = make(map[int]bool)
+		for i := 0; i < len(l.io.lanes); i += 2 {
+			if (i < 4) != (j.active[0].class == 3) {
+				busy[i] = true
+			}
+		}
+	}
 	lane, err := l.io.chooseExcept(ctx, class, j.recovery, busy)
+	if j.active[0].class == 3 && errors.Is(err, v160.ErrCapacity) {
+		lane, err = l.io.chooseExcept(ctx, class, j.recovery, nil)
+	}
 	if err != nil {
 		return nil, err
 	}
 	// A ready CONTROL record may carry a separate authenticated receipt
 	// record in the same physical container. The session owner detaches IDs
 	// only after the lane and complete packed body have been validated.
-	if class == 0 && l.io.tuning.feedbackPiggyback && l.io.asyncControl != nil && len(l.io.receipts) > 0 {
+	if j.active[0].class == 0 && l.io.tuning.feedbackPiggyback && l.io.asyncControl != nil && len(l.io.receipts) > 0 {
 		ids := make([]uint64, 0, min(256, len(l.io.receipts)))
 		for seq := range l.io.receipts {
 			ids = append(ids, seq)
@@ -251,6 +276,7 @@ func (l *compactApplicationLink) completePublication(j *compactPublishJob) error
 		if !l.io.channel.HasPending(w.seq) {
 			if !active.repair && !active.received.IsZero() {
 				path.delivered += uint64(len(w.wire))
+				path.deliveredPayload += uint64(w.payloadBytes)
 				path.observeReceipt(active.received.Sub(j.started))
 				if w.class != 2 && !w.queuedAt.IsZero() {
 					l.capacity.observeDelay(active.received.Sub(w.queuedAt))
@@ -267,6 +293,7 @@ func (l *compactApplicationLink) completePublication(j *compactPublishJob) error
 			l.io.lanes[p.lane].flight -= p.bytes
 		} else {
 			p.bytes = len(w.wire)
+			p.payloadBytes = w.payloadBytes
 		}
 		p.small = w.class != 2
 		p.queuedAt = w.queuedAt
@@ -370,6 +397,9 @@ func (l *compactApplicationLink) fillBatch(class int, batch []compactApplication
 		} else {
 			select {
 			case w = <-l.work[class]:
+				if class == 2 {
+					l.bufferedBulk.Add(-int64(len(w.wire)))
+				}
 			default:
 				return batch
 			}

@@ -99,7 +99,7 @@ func runReference(l *compactApplicationLink, s *Session, apply func([]v160.Frame
 		var fetched []compactFetched
 		// Bound each class's turn so sustained tiny control records cannot
 		// indefinitely starve bulk or delay incoming receipts.
-		for class := range l.work {
+		for class := range lookahead {
 			if class < 2 && controlWriters != nil {
 				w := controlWriters
 				if class == 1 {

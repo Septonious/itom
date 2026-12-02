@@ -485,7 +485,7 @@ func (s *Session) dispatchLoop() {
 				} else if selected.kind == framePong {
 					kind = "session_pong"
 				}
-				err = compact.sendRecord(s.ctx, wire, selected.kind == frameData, priority, kind, selected.offset)
+				err = compact.sendRecord(s.ctx, wire, selected.kind == frameData, priority, selected.responsive, selected.payloadBytes, kind, selected.offset)
 			} else if early {
 				if repair, ok := s.link.(interface {
 					SendRepair(context.Context, []byte) error

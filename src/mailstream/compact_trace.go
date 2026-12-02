@@ -83,6 +83,7 @@ type CompactLaneTrace struct {
 	Busy          bool                        `json:"busy"`
 }
 type CompactTraceSnapshot struct {
+	BufferedBulkBytes int64               `json:"bulk_channel_bytes"`
 	BulkWorkers       int                 `json:"bulk_worker_limit"`
 	PeerConsumedBytes uint64              `json:"peer_consumed_bytes"`
 	Schema            int                 `json:"schema"`
@@ -93,8 +94,8 @@ type CompactTraceSnapshot struct {
 	Side              string              `json:"side"`
 	SampledAtUS       int64               `json:"sampled_at_us"`
 	Bounds            [11]uint64          `json:"hist_upper_us"`
-	Queue             [3]int              `json:"queue_depth"`
-	Rejected          [3]uint64           `json:"queue_rejected"`
+	Queue             [4]int              `json:"queue_depth"`
+	Rejected          [4]uint64           `json:"queue_rejected"`
 	Pending           int                 `json:"pending"`
 	Publishing        int                 `json:"publishing"`
 	Receipts          int                 `json:"receipts"`
@@ -106,7 +107,7 @@ type CompactTraceSnapshot struct {
 
 func (l *compactApplicationLink) traceSnapshot() *CompactTraceSnapshot {
 	s := l.io
-	r := &CompactTraceSnapshot{Schema: 2, BulkWorkers: l.capacity.limit, PeerConsumedBytes: l.capacity.consumed, Session: s.candidate.lease.Key.Session.String(), Side: "server", SampledAtUS: time.Now().UnixMicro(), Bounds: compactTraceBounds, Pending: len(s.pending), Publishing: len(s.publishing), Receipts: len(s.receipts), SlotAcks: len(s.acks)}
+	r := &CompactTraceSnapshot{Schema: 2, BufferedBulkBytes: l.bufferedBulk.Load(), BulkWorkers: l.capacity.limit, PeerConsumedBytes: l.capacity.consumed, Session: s.candidate.lease.Key.Session.String(), Side: "server", SampledAtUS: time.Now().UnixMicro(), Bounds: compactTraceBounds, Pending: len(s.pending), Publishing: len(s.publishing), Receipts: len(s.receipts), SlotAcks: len(s.acks)}
 	if s.candidate.owner.client {
 		r.Side = "client"
 	}

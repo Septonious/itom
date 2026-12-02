@@ -29,11 +29,11 @@ func (l *compactApplicationLink) updateSnapshot() {
 		c, d := &l.io.lanes[i], &l.io.lanes[i+1]
 		row := MailAccountSnapshot{Account: c.writer.id, Allocated: true, PeerActive: true, Stage: "ready", Ready: compactRoleReady(c.reader), Writer: compactRoleReady(d.writer), ControlWriter: compactRoleReady(c.writer), Data: compactRoleReady(d.reader), ControlMessageLimit: v160.ControlUp.Capacity(), ControlRecoveryReserve: v160.ControlUp.Capacity() - v160.ControlUp.OrdinaryLimit(), PeerVerified: c.in.validity != 0 && d.in.validity != 0, BulkInFlightMIMEBytes: int64(d.flight), RTTMillis: c.probeRTT.Milliseconds(), RTTFresh: !c.probeAt.IsZero() && now.Sub(c.probeAt) < 10*time.Second, BulkReceiptMeanUS: d.receiptRTT.Microseconds(), BulkReceiptFresh: d.receiptRTT > 0}
 		if l.io.candidate.owner.client {
-			row.UploadBytes = d.delivered
-			row.DownloadBytes = d.received
+			row.UploadBytes = c.deliveredPayload + d.deliveredPayload
+			row.DownloadBytes = c.received + d.received
 		} else {
-			row.DownloadBytes = d.delivered
-			row.UploadBytes = d.received
+			row.DownloadBytes = c.deliveredPayload + d.deliveredPayload
+			row.UploadBytes = c.received + d.received
 		}
 		if row.Ready {
 			s.Ready++

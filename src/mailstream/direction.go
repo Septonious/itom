@@ -13,6 +13,7 @@ type directionCapacity struct {
 	grantDemandUntil   time.Time
 	slowSamples        int
 	stalled            int
+	cellular           bool
 	limit, maximum     int
 	consumed, previous uint64
 	start, holdUntil   time.Time
@@ -23,6 +24,19 @@ type directionCapacity struct {
 	referenceRate      float64
 	referenceTail      time.Duration
 	trial              bool
+}
+
+// Bulk demand is measured in bytes that have not obtained a writer. Some
+// records have been pulled out of the channel and retained for the next turn.
+func (w *compactAsyncWriters) waitingBytes(next *compactApplicationWork) int64 {
+	total := w.link.bufferedBulk.Load() + int64(compactBatchSize(w.held))
+	if next != nil {
+		total += int64(len(next.wire))
+	}
+	for _, batch := range w.retry {
+		total += int64(compactBatchSize(batch))
+	}
+	return total
 }
 
 func (d *directionCapacity) observeDelay(delay time.Duration) {
@@ -95,8 +109,8 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 	defer l.io.maintenance.stop()
 	l.io.asyncControl = newCompactAsyncControl(ctx, l.io, l.wake)
 	defer l.io.asyncControl.stop()
-	var writers [3]*compactAsyncWriters
-	var next [3]*compactApplicationWork
+	var writers [4]*compactAsyncWriters
+	var next [4]*compactApplicationWork
 	for class := range writers {
 		w := newCompactAsyncWriters(ctx, l)
 		w.class = class
@@ -105,7 +119,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 	}
 	l.io.onSmallDelay = l.capacity.observeDelay
 	n := len(l.io.lanes) / 2
-	l.capacity.maximum = max(1, n-1)
+	l.capacity.maximum = max(1, n)
 	l.capacity.limit = l.capacity.maximum
 	// result channels are bounded by max lanes, even if admission later expands.
 	tick := time.NewTicker(4 * time.Millisecond)
@@ -164,20 +178,30 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 				readers.slotDue = append(readers.slotDue, time.Time{}, time.Time{})
 				readers.emptyDelay = append(readers.emptyDelay, 0, 0)
 				n = len(l.io.lanes) / 2
-				l.capacity.maximum = max(1, n-1)
+				l.capacity.maximum = max(1, n)
 			}
 		}
 		bulk := writers[2]
-		demand := len(l.work[2]) > 0 || next[2] != nil || len(bulk.retry) > 0
+		// A TLS fragment waiting behind a tagged APPEND is common in light
+		// traffic. Require a container of queued work before resizing for load.
+		demand := bulk.waitingBytes(next[2]) >= int64(l.bulkBodyLimit())
+		if cellular := s.mobileBearer.Load(); cellular != l.capacity.cellular {
+			// A bearer change invalidates both the bandwidth trial and its delay
+			// baseline. Keep the existing grant and stream ownership intact.
+			limit := l.capacity.maximum
+			if cellular {
+				limit = min(4, limit)
+			}
+			l.capacity = directionCapacity{cellular: cellular, maximum: l.capacity.maximum, limit: limit}
+		}
 		l.capacity.update(time.Now(), s.peerConsumedBytes.Load(), demand)
 		bulk.limit = l.capacity.limit
-		// Leave one DATA writer ready for short requests while more than one exists.
-		// Control frames always have a distinct socket, including on one-account grants.
-		if n > 1 {
-			bulk.limit = min(bulk.limit, n-1)
-		}
-		for class, w := range writers {
-			did, err = w.submit(ctx, &next[class])
+		// Isolated small DATA uses ordinary CONTROL slots, leaving the recovery
+		// reserve intact. Keep other CONTROL writers available for credit and ACKs.
+		writers[1].limit = max(1, n/2)
+		writers[3].limit = min(2, n)
+		for _, class := range [...]int{3, 0, 1, 2} {
+			did, err = writers[class].submit(ctx, &next[class])
 			if err != nil {
 				return err
 			}

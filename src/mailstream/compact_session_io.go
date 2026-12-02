@@ -83,6 +83,7 @@ type compactIOLane struct {
 	in                        compactReadCursor
 	transition                *compactTransition
 	sent, delivered, received uint64
+	deliveredPayload          uint64
 	probeRTT                  time.Duration
 	probeAt                   time.Time
 	flight                    int
@@ -102,6 +103,7 @@ type compactPublication struct {
 	small                 bool
 	queuedAt              time.Time
 	lane, bytes, attempts int
+	payloadBytes          int
 	sent                  time.Time
 }
 
@@ -431,6 +433,7 @@ func (s *compactSessionIO) acknowledge(ids []uint64) error {
 		l.flight -= p.bytes
 		if !inAppend {
 			l.delivered += uint64(p.bytes)
+			l.deliveredPayload += uint64(p.payloadBytes)
 			if p.attempts == 1 {
 				l.observeReceipt(now.Sub(p.sent))
 				if p.small && !p.queuedAt.IsZero() && s.onSmallDelay != nil {
@@ -484,7 +487,10 @@ func (s *compactSessionIO) apply(lane int, frames []v160.Frame, apply func([]v16
 		return v160.ErrProtocol
 	}
 	want, err := compactApplicationLane(frames)
-	if err != nil || want != lane%2 || apply == nil {
+	// An isolated interactive DATA record may use a CONTROL mailbox. The
+	// physical size check is independent of the sender's priority hint.
+	short := lane%2 == 0 && len(frames) == 1 && frames[0].Kind == v160.Data && len(frames[0].Payload) <= compactShortPayload
+	if err != nil || (want != lane%2 && !short) || apply == nil {
 		return v160.ErrProtocol
 	}
 	for _, f := range frames {
