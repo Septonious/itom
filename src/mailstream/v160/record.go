@@ -230,15 +230,22 @@ func Pack(records [][]byte) ([]byte, error) {
 	if len(records) == 0 || len(records) > MaxRecords {
 		return nil, ErrCapacity
 	}
-	var b []byte
+	// Validate lengths and reserve the exact space up front. Growing a
+	// container while appending records copies the preceding ciphertexts.
+	var prefix [binary.MaxVarintLen64]byte
+	size := 0
 	for _, r := range records {
 		if len(r) <= RecordOverhead || len(r) > MaxRecord {
 			return nil, ErrProtocol
 		}
-		b = binary.AppendUvarint(b, uint64(len(r)))
-		if len(b)+len(r) > MaxContainer {
+		size += binary.PutUvarint(prefix[:], uint64(len(r))) + len(r)
+		if size > MaxContainer {
 			return nil, ErrCapacity
 		}
+	}
+	b := make([]byte, 0, size)
+	for _, r := range records {
+		b = binary.AppendUvarint(b, uint64(len(r)))
 		b = append(b, r...)
 	}
 	return b, nil

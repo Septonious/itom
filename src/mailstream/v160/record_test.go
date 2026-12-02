@@ -142,3 +142,27 @@ func FuzzV160Frames(f *testing.F) {
 		}
 	})
 }
+
+func TestV160PackAtPhysicalLimit(t *testing.T) {
+	full := make([]byte, MaxRecord)
+	prefix := 3 // MaxRecord and the test tail both use a three-byte length prefix.
+	count := MaxContainer / (len(full) + prefix)
+	records := make([][]byte, 0, count+1)
+	for range count {
+		records = append(records, full)
+	}
+	last := MaxContainer - count*(len(full)+prefix) - prefix
+	records = append(records, make([]byte, last))
+	packed, err := Pack(records)
+	if err != nil || len(packed) != MaxContainer {
+		t.Fatalf("exact-capacity pack length %d: %v", len(packed), err)
+	}
+	unpacked, err := Unpack(packed)
+	if err != nil || !reflect.DeepEqual(unpacked, records) {
+		t.Fatalf("packed inventory differs from input: %v", err)
+	}
+	records[len(records)-1] = make([]byte, last+1)
+	if _, err := Pack(records); err != ErrCapacity {
+		t.Fatalf("oversized container: %v", err)
+	}
+}

@@ -121,3 +121,41 @@ Both comparisons used 60-second LITERAL+ duplex on the 500 Mbps home model, 20 m
 | Final candidate | 127.25 / 139.16 / 227.15 / 252.73 (24) | 74.18 / 94.82 / 175.14 / 258.70 (38) |
 
 Parentheses indicate sample counts. All four runs verified eight transfers per direction with no failed or invalid RTT attempts during idle and duplex. The final candidate reduced median CONTROL preparation by 52.6% and the highest same-account RTT under duplex by 34.6% in the repeat. The same-account p95 also fell. Idle tails and loaded application p95 worsened in the repeat. Throughput moved in opposite directions across the two comparisons, so the results establish a rotation improvement and leave the throughput effect unresolved. All versions still fail the sustained home release gates. The rotation change is independent of the local bounded pacing policy.
+
+## Encoding and container assembly cost
+
+The profiled reference used `27ad1aa` with the rotation fix and bounded pacing. Each run used the same eight-account, 60-second LITERAL+ home duplex fixture and collected a Go CPU profile over the entire worker lifetime. The ASCII85 encoder now emits the same two lower digit pairs with a lookup table and two divisions per full word. A differential test compares the full MIME envelope with the standard encoder across payload sizes, zero shorthand and line boundaries. A 384 KiB encode microbenchmark on amd64 dropped from 1.010 ms to 0.341 ms median over three runs. An experimental decoder was slower. The standard decoder continues to handle incoming MIME.
+
+The combined change also validates record lengths before allocating the exact container size. This removes growth copies while preserving the original length prefixes and 384 KiB cap. The profile attributed 6.95 CPU seconds to `v160.Pack` in the reference and 2.27 seconds in the combined run, inclusive of calls below `Pack`. ASCII85 encoding took 6.88 CPU seconds in the reference and 3.23 seconds in the combined run. The two workers collected 119.07 and 119.56 CPU seconds in total.
+
+| Profiled 60-second trial | Verified down / up (Mbps) | Sustained 200 Mbps ramp down / up (s) | Loaded application RTT min / median / p95 / max (ms) | Loaded same-account RTT min / median / p95 / max (ms) |
+|---|---:|---|---:|---:|
+| Bounded reference with rotation fix | 182.37 / 166.30 | 51.5 / never | 160.71 / 260.76 / 361.97 / 388.30 (122) | 96.53 / 205.36 / 361.20 / 539.75 (237) |
+| ASCII85 encoder | 166.17 / 153.41 | never / never | 159.66 / 258.63 / 364.54 / 530.29 (122) | 110.89 / 223.75 / 382.29 / 568.54 (231) |
+| Encoder with longer bulk fill window | 174.82 / 161.83 | never / never | 160.02 / 267.83 / 338.54 / 388.62 (122) | 83.66 / 224.83 / 366.46 / 626.89 (234) |
+| Encoder with exact-size container | 192.44 / 170.25 | 42.0 / never | 160.93 / 253.43 / 357.72 / 439.67 (122) | 83.49 / 219.45 / 339.01 / 461.28 (237) |
+
+| Profiled 60-second trial | Idle application RTT min / median / p95 / max (ms) | Idle same-account RTT min / median / p95 / max (ms) |
+|---|---:|---:|
+| Bounded reference with rotation fix | 122.31 / 145.31 / 157.88 / 158.40 (24) | 73.19 / 99.06 / 179.85 / 185.54 (36) |
+| ASCII85 encoder | 114.44 / 137.07 / 157.59 / 202.47 (24) | 72.61 / 94.68 / 149.21 / 172.13 (37) |
+| Encoder with longer bulk fill window | 122.72 / 138.14 / 167.58 / 274.59 (24) | 72.24 / 101.14 / 172.05 / 258.04 (35) |
+| Encoder with exact-size container | 122.98 / 139.46 / 203.50 / 260.59 (24) | 78.27 / 94.77 / 219.09 / 261.18 (36) |
+
+Parentheses indicate sample counts. All four runs verified eight transfers in each direction and recorded zero failed or invalid RTT attempts in idle and duplex. The combined run achieved higher throughput and an earlier download ramp than the matched reference, with a lower same-account p95 and maximum under load. It also showed higher idle tails and a larger loaded application maximum. The longer bulk fill window and custom decoder remain local. The release gates still fail, and the measurements do not establish a repeatable improvement in end-to-end RTT.
+
+## Short-stream churn
+
+The paired churn screen started from the combined encoding and container changes. Each run repeated idle, 16 simultaneous TLS opens, and 21 simultaneous TLS opens three times. It retained the eight-account home grant and encrypted exit and verified all 111 streams. The trial allowed up to four established short records already in the queue to share one CONTROL APPEND. It did not wait for additional records or change the bulk batch.
+
+| Scope | Existing scheduling min / median / p95 / max (ms) | Already-ready short batch min / median / p95 / max (ms) |
+|---|---:|---:|
+| Idle application RTT | 96.73 / 115.59 / 165.87 / 178.83 (93) | 91.41 / 119.07 / 159.38 / 182.23 (93) |
+| Churn application RTT | 93.03 / 117.41 / 164.89 / 229.87 (182) | 96.57 / 117.94 / 163.78 / 220.26 (186) |
+| Idle same-account RTT | 72.07 / 101.41 / 179.13 / 268.74 (112) | 75.31 / 98.15 / 171.78 / 260.75 (111) |
+| Churn same-account RTT | 75.03 / 105.21 / 197.61 / 292.46 (209) | 72.32 / 108.90 / 200.83 / 307.13 (212) |
+| Idle heartbeat RTT | 84 / 90 / 117 / 117 (8) | 87 / 94.50 / 119 / 119 (8) |
+| Churn heartbeat RTT | 71 / 98 / 117 / 117 (15) | 83 / 94 / 136 / 136 (15) |
+| TLS open duration | 265.61 / 419.01 / 665.86 / 722.82 (111) | 259.80 / 403.98 / 576.81 / 620.46 (111) |
+
+Batching shortened the observed TLS open p95 and maximum. It still missed the application RTT ceiling, increased the same-account RTT tail under churn, and exceeded the heartbeat jitter limit. The short batching experiment remains local.
