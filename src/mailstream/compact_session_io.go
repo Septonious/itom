@@ -13,6 +13,16 @@ import (
 	"itom.local/mailstream/v160"
 )
 
+type compactWriterWork string
+
+const (
+	compactWriterIdle        compactWriterWork = ""
+	compactWriterApplication compactWriterWork = "application_append"
+	compactWriterFeedback    compactWriterWork = "feedback_append"
+	compactWriterProbe       compactWriterWork = "probe_append"
+	compactWriterMaintenance compactWriterWork = "mailbox_maintenance"
+)
+
 // compactSessionIO is the session-scoped carrier owner. All methods are called
 // by one receive/scheduling owner. Provider roles may be independently opened;
 // no mutable cursor, record sequence, or transition belongs to a user globally.
@@ -32,7 +42,7 @@ type compactSessionIO struct {
 	acks          [][]byte
 	receipts      map[uint64]struct{}
 	closed        bool
-	writerBusy    map[int]bool
+	writerBusy    map[int]compactWriterWork
 	publishing    map[uint64]compactActiveAppend
 	asyncControl  *compactAsyncControl
 	maintenance   *compactAsyncMaintenance
@@ -229,7 +239,7 @@ func (s *compactSessionIO) chooseExcept(ctx context.Context, class int, recovery
 		return cmp.Compare(cost(a), cost(b))
 	})
 	for _, i := range order {
-		if s.lanes[i].standby || busy[i] || s.writerBusy[i] {
+		if s.lanes[i].standby || busy[i] || s.writerBusy[i] != compactWriterIdle {
 			continue
 		}
 		if err := s.writable(ctx, i, recovery); err != nil {
@@ -251,7 +261,7 @@ func (s *compactSessionIO) writable(ctx context.Context, lane int, recovery bool
 	if s.closed || lane < 0 || lane >= len(s.lanes) {
 		return v160.ErrState
 	}
-	if s.writerBusy[lane] {
+	if s.writerBusy[lane] != compactWriterIdle {
 		return v160.ErrCapacity
 	}
 	l := &s.lanes[lane]
@@ -710,7 +720,7 @@ func (s *compactSessionIO) consumeRound(ctx context.Context, apply func([]v160.F
 				s.maintenance.cleanup(i)
 				continue
 			}
-			if s.writerBusy[i] {
+			if s.writerBusy[i] != compactWriterIdle {
 				continue
 			}
 			if err := l.transition.finish(ctx); err != nil {

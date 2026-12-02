@@ -31,7 +31,7 @@ type compactControlResult struct {
 func newCompactAsyncControl(ctx context.Context, io *compactSessionIO, wake chan struct{}) *compactAsyncControl {
 	ctx, cancel := context.WithCancel(ctx)
 	if io.writerBusy == nil {
-		io.writerBusy = make(map[int]bool)
+		io.writerBusy = make(map[int]compactWriterWork)
 	}
 	return &compactAsyncControl{ctx: ctx, cancel: cancel, io: io, wake: wake, ready: make(chan compactControlResult, cap(io.lanes)/2)}
 }
@@ -39,7 +39,7 @@ func (c *compactAsyncControl) submit(ctx context.Context, lane int, wire []byte,
 	if lane < 0 || lane >= len(c.io.lanes) || lane%2 != 0 {
 		return v160.ErrProtocol
 	}
-	if c.io.writerBusy[lane] {
+	if c.io.writerBusy[lane] != compactWriterIdle {
 		return v160.ErrCapacity
 	}
 	if err := c.io.writable(ctx, lane, recovery); err != nil {
@@ -51,7 +51,10 @@ func (c *compactAsyncControl) submit(ctx context.Context, lane int, wire []byte,
 	}
 	l := &c.io.lanes[lane]
 	writer, lease := l.writer, l.out
-	c.io.writerBusy[lane] = true
+	c.io.writerBusy[lane] = compactWriterFeedback
+	if len(probes) == 1 && probes[0] != nil {
+		c.io.writerBusy[lane] = compactWriterProbe
+	}
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()

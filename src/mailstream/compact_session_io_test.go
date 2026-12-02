@@ -328,6 +328,25 @@ func TestRC5CompactBatchPartialAcceptance(t *testing.T) {
 	compactMust(t, s.retire(ctx))
 }
 
+func TestCompactProbeTracesWriterWaitTransitions(t *testing.T) {
+	io := &compactSessionIO{
+		lanes:      []compactIOLane{{writer: &compactMailbox{id: "a01"}}},
+		writerBusy: make(map[int]compactWriterWork),
+	}
+	probe := newCompactProbes()
+	var waitReason string
+	for _, work := range []compactWriterWork{compactWriterApplication, compactWriterApplication, compactWriterMaintenance} {
+		io.writerBusy[0] = work
+		if err := probe.publish(context.Background(), io, 0, v160.AccountPing, 7, time.Time{}, &waitReason); !errors.Is(err, v160.ErrCapacity) {
+			t.Fatalf("blocked writer returned %v", err)
+		}
+	}
+	events := io.probeEvents.snapshot()
+	if len(events) != 2 || events[0].Stage != "wait_application_append" || events[1].Stage != "wait_mailbox_maintenance" || events[1].ID != 7 {
+		t.Fatalf("unexpected probe waits: %+v", events)
+	}
+}
+
 func TestCompactControlCleanupUsesIdleDataWriter(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -347,9 +366,9 @@ func TestCompactControlCleanupUsesIdleDataWriter(t *testing.T) {
 	wake := make(chan struct{}, 1)
 	client.maintenance = newCompactAsyncMaintenance(ctx, client, wake)
 	defer client.maintenance.stop()
-	client.writerBusy[0] = true
+	client.writerBusy[0] = compactWriterApplication
 	client.maintenance.cleanup(0)
-	if !client.writerBusy[1] {
+	if client.writerBusy[1] != compactWriterMaintenance {
 		t.Fatal("idle DATA writer was not reserved for control cleanup")
 	}
 	select {
@@ -359,7 +378,7 @@ func TestCompactControlCleanupUsesIdleDataWriter(t *testing.T) {
 	}
 	_, err = client.maintenance.collect()
 	compactMust(t, err)
-	if !client.writerBusy[0] || client.writerBusy[1] || lane.transition != nil {
+	if client.writerBusy[0] != compactWriterApplication || client.writerBusy[1] != compactWriterIdle || lane.transition != nil {
 		t.Fatal("cleanup failed to preserve the live CONTROL operation")
 	}
 	name, err := transition.old.Folder.Name()

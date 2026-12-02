@@ -14,18 +14,20 @@ import (
 // maps. A bounded deadline abandons an obsolete encrypted record without
 // refunding its durable mailbox charge.
 type compactProbeRequest struct {
-	ctx     context.Context
-	account string
-	token   uint64
-	start   time.Time
-	expires time.Time
-	done    chan error
-	lane    int
+	ctx        context.Context
+	account    string
+	token      uint64
+	start      time.Time
+	expires    time.Time
+	done       chan error
+	lane       int
+	waitReason string
 }
 type compactProbeReply struct {
-	lane    int
-	token   uint64
-	expires time.Time
+	lane       int
+	token      uint64
+	expires    time.Time
+	waitReason string
 }
 type compactProbes struct {
 	seq          atomic.Uint64
@@ -90,15 +92,28 @@ func (p *compactProbes) receive(io *compactSessionIO, lane int, f v160.Frame) er
 	}
 	return nil
 }
-func (p *compactProbes) publish(ctx context.Context, io *compactSessionIO, lane int, kind v160.Kind, token uint64, expiry time.Time) error {
-	if io.writerBusy[lane] {
+func (p *compactProbes) publish(ctx context.Context, io *compactSessionIO, lane int, kind v160.Kind, token uint64, expiry time.Time, waitReason *string) error {
+	markWait := func(reason string) {
+		if reason != *waitReason {
+			io.traceProbe(lane, token, 0, compactProbeKind(kind), "wait_"+reason, time.Now(), 0)
+			*waitReason = reason
+		}
+	}
+	if work := io.writerBusy[lane]; work != compactWriterIdle {
+		markWait(string(work))
 		return v160.ErrCapacity
 	}
 	if err := io.writable(ctx, lane, false); err != nil {
+		if errors.Is(err, v160.ErrCapacity) {
+			markWait("writable_slot")
+		}
 		return err
 	}
 	w, seq, err := io.channel.Send([]v160.Frame{{Kind: kind, Offset: token}})
 	if err != nil {
+		if errors.Is(err, v160.ErrCapacity) {
+			markWait("record_credit")
+		}
 		return err
 	}
 	// Probe receipts are not bulk or per-path delivery estimator samples.
@@ -124,6 +139,9 @@ func (p *compactProbes) publish(ctx context.Context, io *compactSessionIO, lane 
 	}
 	if err != nil {
 		_ = io.channel.Abandon(seq)
+		if errors.Is(err, v160.ErrCapacity) {
+			markWait("publication_admission")
+		}
 		return err
 	}
 	stage := "probe_ping_submitted"
@@ -158,7 +176,7 @@ func (p *compactProbes) step(ctx context.Context, io *compactSessionIO) (bool, e
 	for n, limit := 0, min(4, len(p.replies)); n < limit && len(p.replies) > 0 && len(p.publications) < 64; n++ {
 		r := p.replies[0]
 		if now.Before(r.expires) {
-			err := p.publish(ctx, io, r.lane, v160.AccountPong, r.token, r.expires)
+			err := p.publish(ctx, io, r.lane, v160.AccountPong, r.token, r.expires, &r.waitReason)
 			if errors.Is(err, v160.ErrCapacity) {
 				p.replies = append(p.replies[1:], r)
 				continue
@@ -205,7 +223,7 @@ drained:
 			continue
 		}
 		q.expires = expiry
-		err := p.publish(ctx, io, q.lane, v160.AccountPing, q.token, expiry)
+		err := p.publish(ctx, io, q.lane, v160.AccountPing, q.token, expiry, &q.waitReason)
 		if errors.Is(err, v160.ErrCapacity) {
 			p.deferred = append(p.deferred, q)
 			continue

@@ -30,12 +30,12 @@ type compactMaintenanceResult struct {
 func newCompactAsyncMaintenance(ctx context.Context, io *compactSessionIO, wake chan struct{}) *compactAsyncMaintenance {
 	ctx, cancel := context.WithCancel(ctx)
 	if io.writerBusy == nil {
-		io.writerBusy = make(map[int]bool)
+		io.writerBusy = make(map[int]compactWriterWork)
 	}
 	return &compactAsyncMaintenance{ctx: ctx, cancel: cancel, io: io, wake: wake, results: make(chan compactMaintenanceResult, cap(io.lanes)), cleaning: make(map[int]bool)}
 }
 func (m *compactAsyncMaintenance) launch(i, writerLane, phase int, op func() (*compactTransition, error)) {
-	m.io.writerBusy[writerLane] = true
+	m.io.writerBusy[writerLane] = compactWriterMaintenance
 	tr := m.io.lanes[i].trace
 	m.wg.Add(1)
 	go func() {
@@ -63,7 +63,7 @@ func (m *compactAsyncMaintenance) launch(i, writerLane, phase int, op func() (*c
 func (m *compactAsyncMaintenance) openInitial(i int) {
 	l := &m.io.lanes[i]
 	writer, lease, kind := l.writer, m.io.candidate.lease, l.out.Folder.Type
-	m.io.writerBusy[i] = true
+	m.io.writerBusy[i] = compactWriterMaintenance
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
@@ -115,11 +115,11 @@ func (m *compactAsyncMaintenance) cleanup(i int) {
 		// account and can be verified on its idle DATA writer. Keep the
 		// live CONTROL writer free for small requests and probe replies.
 		data := &m.io.lanes[i+1]
-		if !m.io.writerBusy[i+1] && data.flight == 0 && compactRoleReady(data.writer) {
+		if m.io.writerBusy[i+1] == compactWriterIdle && data.flight == 0 && compactRoleReady(data.writer) {
 			writerLane = i + 1
 		}
 	}
-	if m.io.writerBusy[writerLane] {
+	if m.io.writerBusy[writerLane] != compactWriterIdle {
 		return
 	}
 	m.cleaning[i] = true

@@ -30,7 +30,7 @@ func newCompactAsyncWriters(ctx context.Context, l *compactApplicationLink) *com
 	ctx, cancel := context.WithCancel(ctx)
 	n := len(l.io.lanes) / 2
 	if l.io.writerBusy == nil {
-		l.io.writerBusy = make(map[int]bool, n)
+		l.io.writerBusy = make(map[int]compactWriterWork, n)
 	}
 	if l.io.publishing == nil {
 		l.io.publishing = make(map[uint64]compactActiveAppend)
@@ -116,7 +116,7 @@ func (w *compactAsyncWriters) submit(ctx context.Context, lookahead **compactApp
 		for _, record := range j.active {
 			w.link.io.publishing[record.seq] = compactActiveAppend{repair: w.link.io.pending[record.seq].attempts > 0}
 		}
-		w.link.io.writerBusy[j.lane] = true
+		w.link.io.writerBusy[j.lane] = compactWriterApplication
 		w.batches[j.lane] = batch
 		w.wg.Add(1)
 		go func() {

@@ -122,7 +122,7 @@ func (l *compactApplicationLink) traceSnapshot() *CompactTraceSnapshot {
 		if i%2 == 1 {
 			class = "data"
 		}
-		x := CompactLaneTrace{Account: p.writer.id, Class: class, Writer: p.writer.trace.snapshot(), Reader: p.reader.trace.snapshot(), Scheduler: map[string]CompactTraceStat{}, Repairs: t.repairs, EarlyReceipts: t.earlyReceipts, Sent: p.sent, Delivered: p.delivered, Received: p.received, Flight: p.flight, Slot: p.out.Folder.Slot, Cursor: len(p.in.uids), Busy: s.writerBusy[i]}
+		x := CompactLaneTrace{Account: p.writer.id, Class: class, Writer: p.writer.trace.snapshot(), Reader: p.reader.trace.snapshot(), Scheduler: map[string]CompactTraceStat{}, Repairs: t.repairs, EarlyReceipts: t.earlyReceipts, Sent: p.sent, Delivered: p.delivered, Received: p.received, Flight: p.flight, Slot: p.out.Folder.Slot, Cursor: len(p.in.uids), Busy: s.writerBusy[i] != compactWriterIdle}
 		for k, v := range map[string]*compactTraceStat{"queue": &t.queue, "publication": &t.publish, "receipt": &t.receipt, "apply": &t.apply, "rotate_prepare": &t.rotatePrepare, "rotate_marker": &t.rotateMarker, "rotate_cleanup": &t.rotateCleanup, "probe": &t.probe} {
 			if a := v.snapshot(); a.Count > 0 {
 				x.Scheduler[k] = a
