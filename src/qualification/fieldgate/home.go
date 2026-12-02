@@ -3,7 +3,10 @@ package fieldgate
 import (
 	"fmt"
 	"math"
+	"time"
 )
+
+const HomeProbeInterval = 250 * time.Millisecond
 
 type LightPhase struct {
 	Name    string    `json:"name"`
@@ -14,11 +17,40 @@ type LightPhase struct {
 	App     []float64 `json:"application_ms"`
 }
 type AccountSample struct {
-	Phase   string  `json:"phase"`
-	Account string  `json:"account"`
-	RTT     float64 `json:"rtt_ms"`
-	SinceMS int64   `json:"since_ms"`
-	Error   string  `json:"error"`
+	Phase        string  `json:"phase"`
+	Account      string  `json:"account"`
+	RTT          float64 `json:"rtt_ms"`
+	SinceMS      int64   `json:"since_ms"`
+	IssueDelayUS int64   `json:"issue_delay_us,omitempty"`
+	TransportRTT float64 `json:"transport_rtt_ms,omitempty"`
+	Error        string  `json:"error"`
+}
+
+type AccountProbeSchedule struct {
+	StartUS    int64 `json:"start_us"`
+	EndUS      int64 `json:"end_us"`
+	IntervalUS int64 `json:"interval_us"`
+}
+
+func (p AccountProbeSchedule) check(granted []string, samples []AccountSample) error {
+	if p.StartUS < 0 || p.EndUS <= p.StartUS || p.IntervalUS != HomeProbeInterval.Microseconds() || len(granted) == 0 {
+		return fmt.Errorf("invalid account probe schedule")
+	}
+	want := 1 + (p.EndUS-p.StartUS-1)/p.IntervalUS
+	if int64(len(samples)) != want {
+		return fmt.Errorf("account probe schedule has %d observations for %d slots", len(samples), want)
+	}
+	for i, s := range samples {
+		due := p.StartUS + int64(i)*p.IntervalUS
+		if s.SinceMS != due/1000 || s.Account != granted[i%len(granted)] {
+			return fmt.Errorf("wrong account or timestamp at scheduled probe %d", i)
+		}
+		if s.Error == "" && (s.IssueDelayUS < 0 || !(s.TransportRTT > 0) || math.IsInf(s.TransportRTT, 0) ||
+			s.RTT+.001 < s.TransportRTT+float64(s.IssueDelayUS)/1000) {
+			return fmt.Errorf("inconsistent latency at scheduled probe %d", i)
+		}
+	}
+	return nil
 }
 
 // Normal-home qualification requires measured application goodput, not
@@ -59,6 +91,11 @@ func checkHomeGoodput(name string, d Transfer, seconds, elapsed float64, fail fu
 }
 
 func checkHomeLight(r Result, speedPhases []string, fail func(string, ...any), rtts func(string, []float64, int, bool) Distribution) {
+	if schedule := r.AccountSchedule; schedule != nil {
+		if err := schedule.check(r.Granted, r.Accounts); err != nil {
+			fail("%v", err)
+		}
+	}
 	type workload struct{ rate, streams int }
 	expected := map[string]workload{}
 	for _, v := range []workload{{50000, 1}, {100000, 1}, {500000, 4}, {2000000, 8}, {5000000, 4}} {

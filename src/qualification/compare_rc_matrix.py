@@ -170,7 +170,8 @@ def run(args):
                         errors = []
                         try:
                             if kind == "home":
-                                errors = run_home.run(provider, workers[rc], dest, seconds, mode, 2, holdout, encrypted, fieldgate, "20ms")
+                                errors = run_home.run(provider, workers[rc], dest, seconds, mode, 2, holdout, encrypted, fieldgate, "20ms",
+                                                      require_probe_schedule=False)
                             elif kind == "cellular":
                                 errors = run_cellular.run(provider, workers[rc], dest, encrypted, "80ms")
                             else:

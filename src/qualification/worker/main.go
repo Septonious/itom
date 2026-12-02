@@ -150,11 +150,12 @@ type result struct {
 	Phases                       []map[string]any
 	ProviderAfterShutdown        any `json:"provider_after_shutdown,omitempty"`
 	Provider                     any
-	Diagnostics                  json.RawMessage           `json:"diagnostics,omitempty"`
-	FieldBursts                  []fieldBurstPhase         `json:"field_bursts,omitempty"`
-	Light                        []lightPhase              `json:"light,omitempty"`
-	AccountSamples               []fieldgate.AccountSample `json:"account_samples,omitempty"`
-	Targets                      map[string]bool           `json:"targets"`
+	Diagnostics                  json.RawMessage                 `json:"diagnostics,omitempty"`
+	FieldBursts                  []fieldBurstPhase               `json:"field_bursts,omitempty"`
+	Light                        []lightPhase                    `json:"light,omitempty"`
+	AccountSchedule              *fieldgate.AccountProbeSchedule `json:"account_probe_schedule,omitempty"`
+	AccountSamples               []fieldgate.AccountSample       `json:"account_samples,omitempty"`
+	Targets                      map[string]bool                 `json:"targets"`
 }
 
 func main() {
@@ -195,7 +196,7 @@ func run() (err error) {
 	encryptedExit := flag.Bool("encrypted-exit", false, "use authenticated TLS foreign-exit fixture")
 	handoverOverlap := flag.Bool("handover-overlap", false, "verify protected socket migration on the same established TLS stream")
 	handoverOutage := flag.Duration("handover-outage", 0, "simulate protected socket outage and bearer replacement; verify fresh native TLS after recovery")
-	accountProbes := flag.Bool("account-probes", false, "rotate real same-mailbox request/reply probes throughout the workload")
+	accountProbes := flag.Bool("account-probes", false, "schedule staggered same-mailbox request/reply probes independently throughout the workload")
 	flag.Parse()
 	if *transportIdle < 0 || *transportIdle > 120*time.Second || *transportIdle > 0 && (*frontend != "native-tun" || *accountProbes || *lightCycles != 0 || *handoverOutage != 0 || *handoverOverlap) {
 		return errors.New("invalid idle-only fixture")
@@ -543,41 +544,11 @@ func run() (err error) {
 			}
 		}
 	}
-	var probePhase atomic.Value
-	probePhase.Store("idle")
+	var phases probePhases
+	phases.set("idle")
 	if *accountProbes {
-		stopScheduling := make(chan struct{})
-		var done sync.WaitGroup
-		done.Add(1)
-		go func() {
-			defer done.Done()
-			for ordinal := 0; ; ordinal++ {
-				select {
-				case <-stopScheduling:
-					return
-				case <-ctx.Done():
-					return
-				default:
-				}
-				account := r.Granted[ordinal%len(r.Granted)]
-				phase := probePhase.Load().(string)
-				begin := time.Now()
-				bounded, cancelProbe := context.WithTimeout(ctx, *probeTimeout)
-				elapsed, e := client.PingAccount(bounded, account)
-				cancelProbe()
-				sample := fieldgate.AccountSample{Account: account, Phase: phase, SinceMS: begin.Sub(started).Milliseconds(), RTT: float64(elapsed) / float64(time.Millisecond)}
-				if e != nil {
-					sample.Error = e.Error()
-				}
-				r.AccountSamples = append(r.AccountSamples, sample)
-				select {
-				case <-stopScheduling:
-					return
-				case <-time.After(25 * time.Millisecond):
-				}
-			}
-		}()
-		defer func() { close(stopScheduling); done.Wait() }()
+		stop := startAccountProbes(ctx, started, r.Granted, fieldgate.HomeProbeInterval, *probeTimeout, &phases, client.PingAccount)
+		defer func() { r.AccountSamples, r.AccountSchedule = stop() }()
 	}
 	open := func(call context.Context, port uint16) (net.Conn, error) {
 		stream, _, e := client.Open(call, wire.Connect{Host: "127.0.0.1", Port: port})
@@ -603,7 +574,7 @@ func run() (err error) {
 	defer chat.Close()
 	ping := func() (ms float64, err error) {
 		start := time.Now()
-		phase := probePhase.Load().(string)
+		phase := phases.at(start)
 		defer func() {
 			sample := fieldgate.ApplicationProbe{Phase: phase, StartUnixUS: start.UnixMicro(), StartUS: start.Sub(started).Microseconds(), ElapsedUS: time.Since(start).Microseconds()}
 			if err != nil {
@@ -648,7 +619,7 @@ func run() (err error) {
 	}
 	if *handoverOverlap {
 		r.Stage = "handover_overlap"
-		probePhase.Store(r.Stage)
+		phases.set(r.Stage)
 		native := client.(*nativePerformanceClient)
 		r.Handover = map[string]any{"overlap": true}
 		begin := time.Now()
@@ -687,7 +658,7 @@ func run() (err error) {
 	}
 	if *handoverOutage > 0 {
 		r.Stage = "handover"
-		probePhase.Store(r.Stage)
+		phases.set(r.Stage)
 		native, ok := client.(*nativePerformanceClient)
 		if !ok {
 			return errors.New("handover requires native frontend")
@@ -783,14 +754,14 @@ func run() (err error) {
 		}
 		if *fieldBursts > 0 {
 			r.Stage = "field_bursts"
-			if err = runFieldBursts(ctx, *fieldBursts, dial, ping, client.Diagnostics, func(phase string) { probePhase.Store(phase) }, &r.FieldBursts); err != nil {
+			if err = runFieldBursts(ctx, *fieldBursts, dial, ping, client.Diagnostics, func(phase string) { phases.set(phase) }, &r.FieldBursts); err != nil {
 				return err
 			}
 			r.Stage = "field_bursts_complete"
 			r.Success = true
 			return nil
 		}
-		if err = lightWorkload(ctx, *lightCycles, dial, ping, func(s string) { r.Stage = s; probePhase.Store(s) }, &r.Light); err != nil {
+		if err = lightWorkload(ctx, *lightCycles, dial, ping, func(s string) { r.Stage = s; phases.set(s) }, &r.Light); err != nil {
 			return err
 		}
 	}
@@ -808,7 +779,7 @@ func run() (err error) {
 			name = "duplex"
 		}
 		r.Stage = name
-		probePhase.Store(name)
+		phases.set(name)
 		if e := mark(); e != nil {
 			return e
 		}
@@ -1060,7 +1031,7 @@ func run() (err error) {
 		}
 	}
 	r.Stage = "post_load"
-	probePhase.Store("post_load")
+	phases.set("post_load")
 	// A pre-existing chat stream alone cannot prove that new browser/TLS
 	// connections still work after the speedtest resets its bulk streams.
 	freshTransport := transport.Clone()

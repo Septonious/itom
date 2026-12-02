@@ -64,7 +64,7 @@ def build(package, dest):
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
-def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, fieldgate=None, exit_rtt="20ms", *, duplex=False, idle_seconds=0):
+def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, fieldgate=None, exit_rtt="20ms", *, duplex=False, idle_seconds=0, require_probe_schedule=True):
     dest.mkdir()
     with tempfile.TemporaryDirectory() as name, (dest / "log.txt").open("w") as log:
         state = Path(name)
@@ -111,6 +111,8 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
     data = json.loads((dest / "result.json").read_text())
     write_rtt_report(dest, data)
     problems = check(data, seconds, cycles, duplex=duplex)
+    if require_probe_schedule and not data.get("account_probe_schedule"):
+        problems.append("missing fixed-rate account probe schedule")
     if encrypted and (data.get("encrypted_exit") is not True or data.get("exit_rtt_ms", 0) <= 0):
         problems.append("missing encrypted-exit fixture evidence")
     ramp = {}

@@ -2,6 +2,32 @@ package fieldgate
 
 import "testing"
 
+func TestHomeProbeScheduleDetectsOmittedSlotsAndSubstitutions(t *testing.T) {
+	grant := []string{"a", "b"}
+	schedule := AccountProbeSchedule{StartUS: 1250, EndUS: 502_000, IntervalUS: HomeProbeInterval.Microseconds()}
+	rows := []AccountSample{
+		{SinceMS: 1, Account: "a", RTT: 100, TransportRTT: 99, IssueDelayUS: 1000},
+		{SinceMS: 251, Account: "b", Error: "deadline"},
+		{SinceMS: 501, Account: "a", RTT: 100, TransportRTT: 100},
+	}
+	if err := schedule.check(grant, rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := schedule.check(grant, rows[:2]); err == nil {
+		t.Fatal("omitted last slot accepted")
+	}
+	for _, invalid := range []AccountSample{
+		{SinceMS: 500, Account: "a", RTT: 100, TransportRTT: 100},
+		{SinceMS: 501, Account: "b", RTT: 100, TransportRTT: 100},
+		{SinceMS: 501, Account: "a", RTT: 100, TransportRTT: 100, IssueDelayUS: 1000},
+	} {
+		rows[2] = invalid
+		if err := schedule.check(grant, rows); err == nil {
+			t.Fatalf("invalid slot accepted: %+v", invalid)
+		}
+	}
+}
+
 func TestRTTReportPreservesFailuresAndDistributions(t *testing.T) {
 	var probes []ApplicationProbe
 	for i := 20; i > 0; i-- {

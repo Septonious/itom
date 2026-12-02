@@ -73,18 +73,19 @@ type NativeCounters struct {
 	DNSFailures     int `json:"DNSFailures"`
 }
 type Result struct {
-	EncryptedExit bool            `json:"encrypted_exit"`
-	ExitRTTMS     int64           `json:"exit_rtt_ms"`
-	Light         []LightPhase    `json:"light"`
-	Granted       []string        `json:"granted_accounts"`
-	Accounts      []AccountSample `json:"account_samples"`
-	Success       bool            `json:"success"`
-	Stage         string          `json:"stage"`
-	Error         string          `json:"error"`
-	Idle          []float64       `json:"IdleMS"`
-	After         []float64       `json:"AfterMS"`
-	Phases        []Phase         `json:"Phases"`
-	Diagnostics   struct {
+	EncryptedExit   bool                  `json:"encrypted_exit"`
+	ExitRTTMS       int64                 `json:"exit_rtt_ms"`
+	Light           []LightPhase          `json:"light"`
+	Granted         []string              `json:"granted_accounts"`
+	Accounts        []AccountSample       `json:"account_samples"`
+	AccountSchedule *AccountProbeSchedule `json:"account_probe_schedule,omitempty"`
+	Success         bool                  `json:"success"`
+	Stage           string                `json:"stage"`
+	Error           string                `json:"error"`
+	Idle            []float64             `json:"IdleMS"`
+	After           []float64             `json:"AfterMS"`
+	Phases          []Phase               `json:"Phases"`
+	Diagnostics     struct {
 		Revision string
 		Native   *NativeCounters
 	} `json:"diagnostics"`
