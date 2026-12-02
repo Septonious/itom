@@ -17,6 +17,7 @@ type AccountSample struct {
 	Phase   string  `json:"phase"`
 	Account string  `json:"account"`
 	RTT     float64 `json:"rtt_ms"`
+	SinceMS int64   `json:"since_ms"`
 	Error   string  `json:"error"`
 }
 

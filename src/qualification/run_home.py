@@ -17,6 +17,25 @@ def output(path, obj):
     path.write_text(json.dumps(obj, indent=2, allow_nan=False) + "\n")
 
 
+def write_rtt_report(dest, result):
+    report = result["rtt"]
+    output(dest / "rtt.json", report)
+    groups = [("application", report["application"]),
+              ("same-account", report["same_account_by_phase"])]
+    if report.get("transport_idle"):
+        groups.append(("transport", {"idle": report["transport_idle"]}))
+    for scope, phases in groups:
+        for phase, series in sorted(phases.items()):
+            stats = series["distribution"]
+            status = f'{series["failed"]} failed, {series["invalid"]} invalid'
+            if stats is None:
+                print(f"{dest.name} {scope} {phase} — 0 valid samples, {status}", flush=True)
+                continue
+            print(f'{dest.name} {scope} {phase} — {stats["count"]} samples, {status} — '
+                  f'min {stats["min_ms"]:.2f} / median {stats["median_ms"]:.2f} / '
+                  f'p95 {stats["p95_ms"]:.2f} / max {stats["max_ms"]:.2f} ms', flush=True)
+
+
 def build(package, dest):
     subprocess.run(["go", "build", "-trimpath", "-mod=readonly", "-o", dest, "./" + package],
                    cwd=HERE, check=True)
@@ -68,6 +87,7 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                 proc.kill()
                 proc.wait()
     data = json.loads((dest / "result.json").read_text())
+    write_rtt_report(dest, data)
     problems = check(data, seconds, cycles, duplex=duplex)
     if encrypted and (data.get("encrypted_exit") is not True or data.get("exit_rtt_ms", 0) <= 0):
         problems.append("missing encrypted-exit fixture evidence")

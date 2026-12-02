@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import time
 
-from run_home import build, output
+from run_home import build, output, write_rtt_report
 
 
 def run(provider, worker, dest, encrypted, case):
@@ -45,6 +45,7 @@ def run(provider, worker, dest, encrypted, case):
                 proc.kill()
                 proc.wait()
     result = json.loads((dest / "result.json").read_text())
+    write_rtt_report(dest, result)
     h = result.get("handover", {})
     passed = (code == 0 and result.get("success") is True and result.get("stage") == "complete"
               and result.get("encrypted_exit") is encrypted)

@@ -16,6 +16,7 @@ import (
 
 type Distribution struct {
 	Count    int     `json:"count"`
+	Min      float64 `json:"min_ms"`
 	Median   float64 `json:"median_ms"`
 	P95      float64 `json:"p95_ms"`
 	Max      float64 `json:"max_ms"`
@@ -37,6 +38,7 @@ func Summarize(values []float64) (Distribution, error) {
 		}
 	}
 	sort.Float64s(v)
+	d.Min = v[0]
 	d.Median = (v[(len(v)-1)/2] + v[len(v)/2]) / 2
 	d.P95 = v[int(math.Ceil(.95*float64(len(v))))-1]
 	d.Max = v[len(v)-1]

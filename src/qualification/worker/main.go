@@ -33,6 +33,7 @@ import (
 	"itom.local/core/servercfg"
 	"itom.local/core/tunnel"
 	"itom.local/core/wire"
+	"itom.local/qualification/fieldgate"
 )
 
 type performanceClient interface {
@@ -128,49 +129,32 @@ func (c *clock) stop(duration time.Duration) time.Time {
 	return c.start.Add(duration)
 }
 
-type accountSample struct {
-	Account string  `json:"account"`
-	Phase   string  `json:"phase"`
-	SinceMS int64   `json:"since_ms"`
-	RTTMS   float64 `json:"rtt_ms"`
-	Error   string  `json:"error,omitempty"`
-}
-
-// Join application probes to carrier traces by wall clock. Durations and the
-// run-relative start use the worker's monotonic clock, including on failure.
-type applicationProbe struct {
-	Phase       string `json:"phase"`
-	StartUnixUS int64  `json:"start_unix_us"`
-	StartUS     int64  `json:"since_start_us"`
-	ElapsedUS   int64  `json:"elapsed_us"`
-	Error       string `json:"error,omitempty"`
-}
-
 type result struct {
-	ApplicationProbes            []applicationProbe `json:"application_probes,omitempty"`
-	Handover                     map[string]any     `json:"handover,omitempty"`
-	RecoveryCompletedBeforePhase int                `json:"recovery_completed_before_phase,omitempty"`
-	InitialRecoveredClientBytes  int64              `json:"initial_recovered_client_bytes,omitempty"`
-	Inventory                    int                `json:"configured_accounts"`
-	EncryptedExit                bool               `json:"encrypted_exit"`
-	ExitRTTMS                    int64              `json:"exit_rtt_ms"`
-	Granted                      []string           `json:"granted_accounts"`
-	Version                      string             `json:"version"`
-	Success                      bool               `json:"success"`
-	Stage                        string             `json:"stage"`
-	Error                        string             `json:"error,omitempty"`
-	StartupMS                    int64              `json:"startup_ms"`
+	RTT                          fieldgate.RTTReport          `json:"rtt"`
+	ApplicationProbes            []fieldgate.ApplicationProbe `json:"application_probes,omitempty"`
+	Handover                     map[string]any               `json:"handover,omitempty"`
+	RecoveryCompletedBeforePhase int                          `json:"recovery_completed_before_phase,omitempty"`
+	InitialRecoveredClientBytes  int64                        `json:"initial_recovered_client_bytes,omitempty"`
+	Inventory                    int                          `json:"configured_accounts"`
+	EncryptedExit                bool                         `json:"encrypted_exit"`
+	ExitRTTMS                    int64                        `json:"exit_rtt_ms"`
+	Granted                      []string                     `json:"granted_accounts"`
+	Version                      string                       `json:"version"`
+	Success                      bool                         `json:"success"`
+	Stage                        string                       `json:"stage"`
+	Error                        string                       `json:"error,omitempty"`
+	StartupMS                    int64                        `json:"startup_ms"`
 	IdleMS, LoadedMS, AfterMS    []float64
 	TransportIdleMS              []float64 `json:"transport_idle_ms,omitempty"`
 	TransportIdleFailures        uint64    `json:"transport_idle_failures,omitempty"`
 	Phases                       []map[string]any
 	ProviderAfterShutdown        any `json:"provider_after_shutdown,omitempty"`
 	Provider                     any
-	Diagnostics                  json.RawMessage   `json:"diagnostics,omitempty"`
-	FieldBursts                  []fieldBurstPhase `json:"field_bursts,omitempty"`
-	Light                        []lightPhase      `json:"light,omitempty"`
-	AccountSamples               []accountSample   `json:"account_samples,omitempty"`
-	Targets                      map[string]bool   `json:"targets"`
+	Diagnostics                  json.RawMessage           `json:"diagnostics,omitempty"`
+	FieldBursts                  []fieldBurstPhase         `json:"field_bursts,omitempty"`
+	Light                        []lightPhase              `json:"light,omitempty"`
+	AccountSamples               []fieldgate.AccountSample `json:"account_samples,omitempty"`
+	Targets                      map[string]bool           `json:"targets"`
 }
 
 func main() {
@@ -264,6 +248,7 @@ func run() (err error) {
 		if err != nil {
 			r.Error = err.Error()
 		}
+		r.RTT = fieldgate.SummarizeRTT(r.ApplicationProbes, r.AccountSamples, r.TransportIdleMS, int(r.TransportIdleFailures))
 		body, _ := json.MarshalIndent(r, "", "  ")
 		_ = os.WriteFile(*out, body, 0600)
 	}()
@@ -580,7 +565,7 @@ func run() (err error) {
 				bounded, cancelProbe := context.WithTimeout(ctx, *probeTimeout)
 				elapsed, e := client.PingAccount(bounded, account)
 				cancelProbe()
-				sample := accountSample{Account: account, Phase: phase, SinceMS: begin.Sub(started).Milliseconds(), RTTMS: float64(elapsed) / float64(time.Millisecond)}
+				sample := fieldgate.AccountSample{Account: account, Phase: phase, SinceMS: begin.Sub(started).Milliseconds(), RTT: float64(elapsed) / float64(time.Millisecond)}
 				if e != nil {
 					sample.Error = e.Error()
 				}
@@ -620,7 +605,7 @@ func run() (err error) {
 		start := time.Now()
 		phase := probePhase.Load().(string)
 		defer func() {
-			sample := applicationProbe{Phase: phase, StartUnixUS: start.UnixMicro(), StartUS: start.Sub(started).Microseconds(), ElapsedUS: time.Since(start).Microseconds()}
+			sample := fieldgate.ApplicationProbe{Phase: phase, StartUnixUS: start.UnixMicro(), StartUS: start.Sub(started).Microseconds(), ElapsedUS: time.Since(start).Microseconds()}
 			if err != nil {
 				sample.Error = err.Error()
 			}
@@ -702,6 +687,7 @@ func run() (err error) {
 	}
 	if *handoverOutage > 0 {
 		r.Stage = "handover"
+		probePhase.Store(r.Stage)
 		native, ok := client.(*nativePerformanceClient)
 		if !ok {
 			return errors.New("handover requires native frontend")
@@ -797,7 +783,7 @@ func run() (err error) {
 		}
 		if *fieldBursts > 0 {
 			r.Stage = "field_bursts"
-			if err = runFieldBursts(ctx, *fieldBursts, dial, ping, client.Diagnostics, &r.FieldBursts); err != nil {
+			if err = runFieldBursts(ctx, *fieldBursts, dial, ping, client.Diagnostics, func(phase string) { probePhase.Store(phase) }, &r.FieldBursts); err != nil {
 				return err
 			}
 			r.Stage = "field_bursts_complete"

@@ -27,7 +27,7 @@ type fieldBurstPhase struct {
 	OpenMillis    []float64 `json:"open_tls_ms"`
 }
 
-func runFieldBursts(ctx context.Context, repeats int, dial func(context.Context) (net.Conn, error), ping func() (float64, error), diagnostics func() string, results *[]fieldBurstPhase) error {
+func runFieldBursts(ctx context.Context, repeats int, dial func(context.Context) (net.Conn, error), ping func() (float64, error), diagnostics func() string, setPhase func(string), results *[]fieldBurstPhase) error {
 	var previous int64
 	read := func(p *fieldBurstPhase) error {
 		var s struct{ Probe tunnel.ProbeSnapshot }
@@ -52,6 +52,7 @@ func runFieldBursts(ctx context.Context, repeats int, dial func(context.Context)
 	for i := 0; i < repeats; i++ {
 		for _, n := range []int{0, 16, 21} {
 			phase := fieldBurstPhase{Name: fmt.Sprintf("trial_%d_open_%d", i+1, n), Streams: n}
+			setPhase(phase.Name)
 			start := time.Now()
 			runCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 			type completed struct {
