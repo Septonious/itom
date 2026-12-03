@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['src/android/app/build.gradle.kts']
+    paths: ['src/android/app/build.gradle.kts', '.github/workflows/itom-170-field.yml']
 permissions:
   contents: read
 jobs:
@@ -13,7 +13,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: src
+          sparse-checkout: |
+            src
+            docs
           fetch-depth: 1
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -70,7 +72,7 @@ jobs:
           cp src/android/app/build/outputs/apk/debug/app-debug.apk dist/itom-1.7.0-rc1-field1-arm64-testing.apk
           apk=dist/itom-1.7.0-rc1-field1-arm64-testing.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | head -n 1 > dist/package-info.txt || test -s dist/package-info.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | sed -n '1p' > dist/package-info.txt
           grep -F "name='org.itom.client.testing'" dist/package-info.txt
           grep -F "versionName='1.7.0-rc1-field1-testing'" dist/package-info.txt
           unzip -tq "$apk"
