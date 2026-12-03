@@ -55,13 +55,19 @@ func (p AccountProbeSchedule) check(granted []string, samples []AccountSample) e
 
 // Normal-home qualification requires measured application goodput, not
 // a reported rate or a successful end-of-test drain. Cellular stays separate.
-func checkHomeGoodput(name string, d Transfer, seconds, elapsed float64, fail func(string, ...any)) {
+func checkHomeGoodput(name string, d Transfer, seconds, elapsed float64, current bool, fail func(string, ...any)) {
 	if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds < 15 || seconds != math.Trunc(seconds) || seconds > 3600 || math.IsNaN(elapsed) || math.IsInf(elapsed, 0) || elapsed < seconds {
 		fail("%s: insufficient/invalid sustained workload duration", name)
 		return
 	}
 	actual := float64(d.Bytes) * 8 / elapsed / 1e6
-	if actual <= 200 || math.IsNaN(d.Goodput) || math.IsInf(d.Goodput, 0) || math.Abs(actual-d.Goodput) > .01 {
+	meetsSpeed := func(rate float64) bool {
+		if current {
+			return rate >= 150
+		}
+		return rate > 200
+	}
+	if !meetsSpeed(actual) || math.IsNaN(d.Goodput) || math.IsInf(d.Goodput, 0) || math.Abs(actual-d.Goodput) > .01 {
 		fail("%s: verified goodput %.2f Mbps (reported %.2f)", name, actual, d.Goodput)
 	}
 	n := int(seconds * 2)
@@ -70,20 +76,20 @@ func checkHomeGoodput(name string, d Transfer, seconds, elapsed float64, fail fu
 	}
 	ramp := false
 	for i := 0; i+4 <= 10; i++ {
-		if d.Rates[i] > 200 && d.Rates[i+1] > 200 && d.Rates[i+2] > 200 && d.Rates[i+3] > 200 {
+		if meetsSpeed(min(d.Rates[i], d.Rates[i+1], d.Rates[i+2], d.Rates[i+3])) {
 			ramp = true
 			break
 		}
 	}
 	if !ramp {
-		fail("%s: 200 Mbps sustained ramp missing within 5s", name)
+		fail("%s: sustained goodput ramp missing within 5s", name)
 	}
 	for i := 10; i+20 <= n; i++ {
 		var sum float64
 		for _, v := range d.Rates[i : i+20] {
 			sum += v
 		}
-		if sum/20 <= 200 {
+		if !meetsSpeed(sum / 20) {
 			fail("%s: post-ramp 10s goodput %.2f Mbps", name, sum/20)
 			break
 		}

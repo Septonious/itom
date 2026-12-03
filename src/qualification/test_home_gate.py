@@ -56,7 +56,7 @@ class HomeGateTests(unittest.TestCase):
 
     def test_throughput_window_and_grant(self):
         r = control()
-        r["Phases"][0]["download"]["half_second_mbps"][10:] = [199]*20
+        r["Phases"][0]["download"]["half_second_mbps"][10:] = [149]*20
         self.assertTrue(check(r, 15, 1))
         r = control()
         r["Provider"]["peak"]["a09"] = 3
@@ -79,10 +79,15 @@ class HomeGateTests(unittest.TestCase):
                                 if not (sample["phase"] == "duplex" and sample["account"] == "a08")]
         self.assertIn("duplex a08 missing or invalid RTT", check(r, 15, 1, duplex=True))
 
-    def test_exactly_200_mbps_does_not_exceed_the_target(self):
+    def test_acceptance_floor_and_aspirational_target(self):
         r = control()
         phase = r["Phases"][0]
-        phase["download"]["verified_bytes"] = int(25_000_000 * phase["elapsed_seconds"])
+        phase["download"]["verified_bytes"] = int(18_750_000 * phase["elapsed_seconds"])
+        phase["download"]["half_second_mbps"] = [150]*30
+        self.assertEqual(check(r, 15, 1), [])
+        self.assertEqual(ramp_summary([150]*30, 15)["ramp_to_150_seconds"], 2)
+        self.assertIsNone(ramp_summary([150]*30, 15)["ramp_to_200_seconds"])
+        phase["download"]["verified_bytes"] -= 1
         self.assertTrue(any("goodput" in e for e in check(r, 15, 1)))
 
     def test_full_profile_required(self):
@@ -95,7 +100,7 @@ class HomeGateTests(unittest.TestCase):
 
     def test_ramp_requires_four_consecutive_active_buckets(self):
         r = control()
-        r["Phases"][0]["download"]["half_second_mbps"][:10] = [500, 150] * 5
+        r["Phases"][0]["download"]["half_second_mbps"][:10] = [500, 149] * 5
         self.assertTrue(any("ramp" in e for e in check(r, 15, 1)))
         self.assertEqual(ramp_summary([100]*6 + [250]*24, 15)["ramp_to_200_seconds"], 5)
         self.assertIsNone(ramp_summary([199]*30 + [900]*4, 15)["ramp_to_200_seconds"])

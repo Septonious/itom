@@ -227,6 +227,7 @@ func assess(r Result, transport []float64, cellular, normal bool, want []string)
 	if len(r.Phases) != len(want) {
 		fail("expected phases %v, got %d", want, len(r.Phases))
 	}
+	currentHome := strings.HasPrefix(r.Diagnostics.Revision, "itom-1-7-")
 	for i, p := range r.Phases {
 		if i >= len(want) || p.Name != want[i] {
 			fail("unexpected phase %s", p.Name)
@@ -244,7 +245,7 @@ func assess(r Result, transport []float64, cellular, normal bool, want []string)
 			out.Directions[p.Name+" download"] = directionMetrics(p.Download)
 			checkTransfer(p.Name+" download", p.Download, p.SendSeconds, cellular, fail)
 			if normal {
-				checkHomeGoodput(p.Name+" download", p.Download, p.SendSeconds, p.Elapsed, fail)
+				checkHomeGoodput(p.Name+" download", p.Download, p.SendSeconds, p.Elapsed, currentHome, fail)
 			}
 		}
 		if p.Name == "upload" || p.Name == "duplex" {
@@ -254,7 +255,7 @@ func assess(r Result, transport []float64, cellular, normal bool, want []string)
 			out.Directions[p.Name+" upload"] = directionMetrics(p.Upload)
 			checkTransfer(p.Name+" upload", p.Upload, p.SendSeconds, cellular, fail)
 			if normal {
-				checkHomeGoodput(p.Name+" upload", p.Upload, p.SendSeconds, p.Elapsed, fail)
+				checkHomeGoodput(p.Name+" upload", p.Upload, p.SendSeconds, p.Elapsed, currentHome, fail)
 			}
 		}
 	}

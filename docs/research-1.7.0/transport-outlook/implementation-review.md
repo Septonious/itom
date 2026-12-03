@@ -161,3 +161,7 @@ The paired churn screen started from the combined encoding and container changes
 | TLS open duration | 265.61 / 419.01 / 665.86 / 722.82 (111) | 259.80 / 403.98 / 576.81 / 620.46 (111) |
 
 Batching shortened the observed TLS open p95 and maximum. It still missed the application RTT ceiling, increased the same-account RTT tail under churn, and exceeded the heartbeat jitter limit. The short batching experiment remains local.
+
+## Eight-account RTT-first checkpoint
+
+The home gate now requires 150 Mbps each way and reports 200 Mbps as the preferred target. The lower-rate pacing trial sustained the revised throughput floor in all three repetitions. It reduced the frequency of loaded RTT breaches while producing a larger worst ordinary spike. The updated traces identify WINDOW/GAP publications as the largest observed application writer blocker for pinned replies and requests. [Paired runs, RTT distributions and checkpoint decisions](writer-admission-and-pacing.md)

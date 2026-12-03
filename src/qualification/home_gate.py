@@ -13,9 +13,11 @@ def ramp_summary(rates, seconds):
     active = rates[:seconds * 2]
     ramp = next(((i + 4) / 2 for i in range(len(active) - 3)
                  if min(active[i:i+4]) > 200), None)
+    acceptance_ramp = next(((i + 4) / 2 for i in range(len(active) - 3)
+                            if min(active[i:i+4]) >= 150), None)
     previous = sum(active[-20:-10]) / 10 if len(active) >= 20 else None
     tail = sum(active[-10:]) / 10 if len(active) >= 10 else None
-    return {"ramp_to_200_seconds": ramp,
+    return {"ramp_to_150_seconds": acceptance_ramp, "ramp_to_200_seconds": ramp,
             "first_second_mbps": sum(active[:2]) / 2 if len(active) >= 2 else None,
             "preceding_5s_mbps": previous, "last_5s_mbps": tail,
             "still_ramping": tail > previous * 1.10 if previous is not None else None}
@@ -82,6 +84,11 @@ def check(result, seconds, light_cycles, *, duplex=False):
     speed_phases = ["duplex"] if duplex else ["download", "upload"]
     require([p["name"] for p in phases] == speed_phases, f"expected speedtest phases {speed_phases}")
 
+    current = REVISION.startswith("itom-1-7-")
+
+    def meets_speed(rate):
+        return rate >= 150 if current else rate > 200
+
     def check_transfer(p, direction):
         name = f"duplex {direction}" if p["name"] == "duplex" else direction
         samples = p.get(direction)
@@ -91,7 +98,7 @@ def check(result, seconds, light_cycles, *, duplex=False):
         elapsed, size = p["elapsed_seconds"], samples["verified_bytes"]
         require(math.isfinite(elapsed) and elapsed >= seconds, f"{name} invalid phase duration")
         rate = 8 * size / (max(elapsed, .000001) * 1e6)
-        require(math.isfinite(rate) and rate > 200, f"{name} verified goodput {rate:.2f} Mbps")
+        require(math.isfinite(rate) and meets_speed(rate), f"{name} verified goodput {rate:.2f} Mbps")
         require(p.get("completed_" + direction + "s") == 8, f"{name} not all eight streams verified")
         gap = samples.get("max_receiver_gap_after_ramp_ms")
         require(isinstance(gap, (float, int)) and math.isfinite(gap) and 0 <= gap < 500, f"{name} invalid or stalled receiver gap {gap}")
@@ -103,10 +110,11 @@ def check(result, seconds, light_cycles, *, duplex=False):
             require(n >= 30, f"{name} too short for sustained 10s gate")
             if n >= 30:
                 floor = min(sum(rates[i:i+20])/20 for i in range(10, n - 19))
-                require(floor > 200, f"{name} weakest post-ramp 10s {floor:.2f} Mbps")
-            ramp = ramp_summary(rates, seconds)["ramp_to_200_seconds"]
+                require(meets_speed(floor), f"{name} weakest post-ramp 10s {floor:.2f} Mbps")
+            minimum = 150 if current else 200
+            ramp = ramp_summary(rates, seconds)[f"ramp_to_{minimum}_seconds"]
             require(ramp is not None and ramp <= 5,
-                    f"{name} failed sustained 200 Mbps ramp within 5s (observed {ramp})")
+                    f"{name} failed sustained {minimum} Mbps ramp within 5s (observed {ramp})")
     for p in phases:
         phase = p["name"]
         if phase not in speed_phases:

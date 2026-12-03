@@ -331,3 +331,21 @@ func TestHomeDuplexRequiresBothVerifiedDirections(t *testing.T) {
 		t.Fatal(a.Problems)
 	}
 }
+
+func TestHome170AcceptanceFloor(t *testing.T) {
+	r := healthy()
+	r.Diagnostics.Revision = "itom-1-7-0-dev2"
+	p := &r.Phases[0]
+	p.Download.Bytes = uint64(18_750_000 * p.Elapsed)
+	p.Download.Goodput = 150
+	for i := range p.Download.Rates {
+		p.Download.Rates[i] = 150
+	}
+	if a := Assess(r, ready(150), false, true); len(a.Problems) != 0 {
+		t.Fatal(a.Problems)
+	}
+	p.Download.Bytes--
+	if a := Assess(r, ready(150), false, true); !has(a.Problems, "verified goodput") {
+		t.Fatal("accepted a verified rate below 150 Mbps", a.Problems)
+	}
+}

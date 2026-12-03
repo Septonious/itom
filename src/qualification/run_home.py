@@ -162,6 +162,7 @@ def main():
         modes = ["minus", "plus"] if not args.screen or args.screen_literal == "both" else [args.screen_literal]
         manifest = {"provider_sha256": build("provider", provider), "worker_sha256": build("worker", worker),
                     "fieldgate_sha256": hashlib.sha256(fieldgate.read_bytes()).hexdigest(),
+                    "minimum_goodput_mbps_per_direction": 150, "target_goodput_mbps_per_direction": 200,
                     "client_full_duplex_mbps": 500, "provider_service": "rc2-home-service-v1", "exit_rtt": args.exit_rtt if args.encrypted_exit else "0ms", "modes": modes,
                     "repeats": 1 if args.screen else 5, "screen": args.screen, "runs": []}
         output(out / "gate.json", manifest)
