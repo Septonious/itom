@@ -1,0 +1,86 @@
+name: ITOM 1.7 field packages
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['src/android/app/build.gradle.kts']
+permissions:
+  contents: read
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v1.5.0-rc20
+          path: rc20-reference
+          sparse-checkout: testing/rc20/downloads
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify and bundle actual RC20 routing data
+        run: python3 src/qualification/rc20_routing_data.py rc20-reference/testing/rc20/downloads/itom-1.5.0-rc20.apk rc20-reference/testing/rc20/downloads/SHA256SUMS src/android/app/src/main/assets/routing-data
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Build Linux ingress and exit manager
+        working-directory: src/core
+        run: |
+          mkdir -p ../../dist
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -o ../../dist/itom-1.7.0-rc1-field1-linux-amd64.bin ./cmd/itom
+          ../../dist/itom-1.7.0-rc1-field1-linux-amd64.bin version | grep -F 'itom-1-7-0-rc1-field1'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Ensure pinned Android SDK and NDK
+        run: |
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          "$manager" --sdk_root="$sdk" --channel=3 'platforms;android-29' 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Compile matching ARM64 native AAR
+        working-directory: src/native
+        run: |
+          go test . -run '^TestCandidateTransportVersion$' -count=1
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          mkdir -p "$(go env GOPATH)/pkg/gomobile" ../android/app/libs
+          gomobile bind -trimpath -target=android/arm64 -androidapi=29 -javapkg=org.itom.nativecore -o ../android/app/libs/itom.aar .
+      - name: Build testing APK
+        working-directory: src/android
+        run: gradle --no-daemon :domain:test :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify and package the matched pair
+        run: |
+          set -euo pipefail
+          cp src/android/app/build/outputs/apk/debug/app-debug.apk dist/itom-1.7.0-rc1-field1-arm64-testing.apk
+          apk=dist/itom-1.7.0-rc1-field1-arm64-testing.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | head -n 1 > dist/package-info.txt || test -s dist/package-info.txt
+          grep -F "name='org.itom.client.testing'" dist/package-info.txt
+          grep -F "versionName='1.7.0-rc1-field1-testing'" dist/package-info.txt
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libgojni.so'
+          cp docs/field-1.7.0-rc1.md dist/CONFIGURATION.md
+          cd dist
+          echo "$GITHUB_SHA" > SOURCE.txt
+          sha256sum *.apk *.bin > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: itom-1.7.0-rc1-field1
+          path: dist/
+          if-no-files-found: error
