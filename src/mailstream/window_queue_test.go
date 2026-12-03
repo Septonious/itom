@@ -47,3 +47,38 @@ func TestV160StreamReadDoesNotWaitForWindowPublisher(t *testing.T) {
 		t.Fatal(id, w, ok)
 	}
 }
+
+func TestCompactCumulativeCreditWhileReceiptOutstanding(t *testing.T) {
+	q := newWindowQueue()
+	q.inFlight = make(map[uint32]bool)
+	q.offer(1, 64<<10, streamWindow)
+	id, first, ok := q.take()
+	if !ok || id != 1 {
+		t.Fatal("initial expansion delayed")
+	}
+	q.offer(1, 512<<10, streamWindow)
+	q.complete(id, first)
+	q.offer(1, 2<<20, streamWindow)
+	q.offer(2, 64<<10, streamWindow)
+	other, w, ok := q.take()
+	if !ok || other != 2 {
+		t.Fatal("competing stream blocked")
+	}
+	q.complete(other, w)
+	if _, _, ok := q.take(); ok {
+		t.Fatal("redundant update sealed before peer receipt")
+	}
+	q.release(1)
+	id, latest, ok := q.take()
+	if !ok || id != 1 || latest.consumed != 2<<20 {
+		t.Fatalf("latest credit lost: %d %+v %v", id, latest, ok)
+	}
+	// A very fast peer can acknowledge before the publisher finishes enqueue.
+	q.release(id)
+	q.offer(id, 3<<20, streamWindow)
+	q.complete(id, latest)
+	_, next, ok := q.take()
+	if !ok || next.consumed != 3<<20 {
+		t.Fatal("lost offer racing with receipt")
+	}
+}

@@ -18,6 +18,9 @@ type windowQueue struct {
 	mu      sync.Mutex
 	pending map[uint32]windowUpdate
 	wake    chan struct{}
+	// Compact credit is cumulative. Hold later offers in plaintext until the
+	// peer acknowledges the immutable update already sent for this stream.
+	inFlight map[uint32]bool
 }
 
 func newWindowQueue() *windowQueue {
@@ -44,9 +47,23 @@ func (q *windowQueue) take() (uint32, windowUpdate, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for id, w := range q.pending {
+		if q.inFlight[id] {
+			continue
+		}
+		if q.inFlight != nil {
+			q.inFlight[id] = true
+		}
 		return id, w, true
 	}
 	return 0, windowUpdate{}, false
+}
+func (q *windowQueue) release(id uint32) {
+	q.mu.Lock()
+	delete(q.inFlight, id)
+	if _, ok := q.pending[id]; ok {
+		q.signal()
+	}
+	q.mu.Unlock()
 }
 func (q *windowQueue) complete(id uint32, w windowUpdate) {
 	q.mu.Lock()
@@ -79,6 +96,7 @@ func (s *Session) windowLoop() {
 			s.windows.complete(id, w)
 			continue
 		}
+		s.windows.release(id)
 		if !errors.Is(err, ErrCapacity) {
 			if s.ctx.Err() == nil {
 				s.fail(err)

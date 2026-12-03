@@ -137,6 +137,10 @@ func newSession(parent context.Context, link Link, cipher *cipherPair, server bo
 	s.delivery.latencyFirst = true
 	if compact, ok := link.(*compactApplicationLink); ok {
 		s.delivery.startupFlight = compact.io.tuning.initialFlight
+		s.delivery.boundedHomePacing = compact.io.tuning.reference == nil
+		if s.delivery.boundedHomePacing {
+			s.windows.inFlight = make(map[uint32]bool)
+		}
 	}
 	s.closedStreams = map[uint32]*terminalStream{}
 	s.lastInbound.Store(time.Now().UnixNano())
@@ -708,6 +712,9 @@ func (s *Session) applyReceipts(acknowledged []uint64) error {
 			}
 		}
 		s.pendingBytes -= len(p.wire)
+		if p.kind == frameWindow && s.windows != nil {
+			s.windows.release(p.stream)
+		}
 		if p.kind == frameReset {
 			creditErr = errors.Join(creditErr, s.releaseTerminalLocked(p.stream))
 		}

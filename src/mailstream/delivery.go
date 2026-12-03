@@ -12,6 +12,7 @@ type deliveryMark struct {
 }
 
 type deliveryWindow struct {
+	boundedHomePacing       bool
 	pacer                   bulkPacer
 	mobile                  mobileFlow
 	bulkFlight              int
@@ -66,6 +67,9 @@ func (w *deliveryWindow) allowanceAt(now time.Time) int {
 	if w.mobile.enabled {
 		return w.mobile.window(w.base, w.saturatedBase, now)
 	}
+	if w.boundedHomePacing {
+		return 8 << 20
+	}
 	if w.limit == 0 {
 		return w.startupWindow()
 	}
@@ -100,6 +104,9 @@ func (w *deliveryWindow) observeInteractive(sample time.Duration, now time.Time)
 		}
 		if w.controlBase == 0 || sample < w.controlBase {
 			w.controlBase = sample
+		}
+		if w.boundedHomePacing && !w.mobile.enabled {
+			return
 		}
 		// Small DATA and pings use the independent control carrier. Their
 		// queued receipts expose a shared access-link backlog, unlike a
