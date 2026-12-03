@@ -335,14 +335,19 @@ func TestCompactProbeTracesWriterWaitTransitions(t *testing.T) {
 	}
 	probe := newCompactProbes()
 	var waitReason string
-	for _, work := range []compactWriterWork{compactWriterApplication, compactWriterApplication, compactWriterMaintenance} {
+	for i, work := range []compactWriterWork{compactWriterApplication, compactWriterApplication, compactWriterApplication, compactWriterMaintenance} {
 		io.writerBusy[0] = work
+		if i == 2 {
+			io.lanes[0].publicationClass = compactFeedbackClass
+		}
 		if err := probe.publish(context.Background(), io, 0, v160.AccountPing, 7, time.Time{}, &waitReason); !errors.Is(err, v160.ErrCapacity) {
 			t.Fatalf("blocked writer returned %v", err)
 		}
 	}
 	events := io.probeEvents.snapshot()
-	if len(events) != 2 || events[0].Stage != "wait_application_append" || events[1].Stage != "wait_mailbox_maintenance" || events[1].ID != 7 {
+	if len(events) != 3 || events[0].Stage != "wait_application_append" || events[0].WriterClass != "control" ||
+		events[1].Stage != "wait_application_append" || events[1].WriterClass != "stream_credit" ||
+		events[2].Stage != "wait_mailbox_maintenance" || events[2].WriterClass != "" || events[2].ID != 7 {
 		t.Fatalf("unexpected probe waits: %+v", events)
 	}
 }

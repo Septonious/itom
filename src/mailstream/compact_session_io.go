@@ -87,6 +87,7 @@ func compactDefaultTuning() compactTuning {
 }
 
 type compactIOLane struct {
+	publicationClass          int // owned by the scheduler while an application APPEND is in flight
 	standby                   bool
 	writer, reader            *compactMailbox
 	trace                     *compactLaneTrace

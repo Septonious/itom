@@ -94,9 +94,13 @@ func (p *compactProbes) receive(io *compactSessionIO, lane int, f v160.Frame) er
 }
 func (p *compactProbes) publish(ctx context.Context, io *compactSessionIO, lane int, kind v160.Kind, token uint64, expiry time.Time, waitReason *string) error {
 	markWait := func(reason string) {
-		if reason != *waitReason {
+		key := reason
+		if reason == string(compactWriterApplication) {
+			key = compactPublicationClasses[io.lanes[lane].publicationClass]
+		}
+		if key != *waitReason {
 			io.traceProbe(lane, token, 0, compactProbeKind(kind), "wait_"+reason, time.Now(), 0)
-			*waitReason = reason
+			*waitReason = key
 		}
 	}
 	if work := io.writerBusy[lane]; work != compactWriterIdle {

@@ -145,16 +145,17 @@ func compactTraceReadFailure(err error) bool {
 // clock for joining traces; elapsed durations use monotonic time on each peer.
 // Event index permits deduplication and detection of ring overwrite.
 type CompactTraceEvent struct {
-	Index     uint64 `json:"index"`
-	Account   string `json:"account"`
-	Lane      int    `json:"lane"`
-	ID        uint64 `json:"id"`
-	Stage     string `json:"stage"`
-	AtUS      int64  `json:"at_us"`
-	ElapsedUS int64  `json:"elapsed_us,omitempty"`
-	ProbeKind string `json:"probe_kind,omitempty"`
-	Record    uint64 `json:"record,omitempty"`
-	MonoUS    int64  `json:"mono_us,omitempty"`
+	Index       uint64 `json:"index"`
+	Account     string `json:"account"`
+	Lane        int    `json:"lane"`
+	ID          uint64 `json:"id"`
+	Stage       string `json:"stage"`
+	AtUS        int64  `json:"at_us"`
+	ElapsedUS   int64  `json:"elapsed_us,omitempty"`
+	ProbeKind   string `json:"probe_kind,omitempty"`
+	WriterClass string `json:"writer_class,omitempty"`
+	Record      uint64 `json:"record,omitempty"`
+	MonoUS      int64  `json:"mono_us,omitempty"`
 }
 type compactTraceRing struct {
 	events [256]CompactTraceEvent

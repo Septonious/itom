@@ -20,6 +20,11 @@ type compactProbePublication struct {
 
 var compactTraceOrigin = time.Now()
 
+var compactPublicationClasses = [compactClassCount]string{
+	compactControlClass: "control", compactSetupClass: "setup_data", compactBulkClass: "bulk_data",
+	compactEstablishedClass: "established_data", compactFeedbackClass: "stream_credit",
+}
+
 func compactProbeKind(kind v160.Kind) string {
 	switch kind {
 	case v160.Ping:
@@ -41,7 +46,11 @@ func (s *compactSessionIO) traceProbe(lane int, token, record uint64, kind, stag
 	if at.IsZero() {
 		return
 	}
-	s.probeEvents.add(CompactTraceEvent{Account: s.lanes[lane].writer.id, Lane: lane, ID: token, Record: record, ProbeKind: kind, Stage: stage, AtUS: at.UnixMicro(), MonoUS: at.Sub(compactTraceOrigin).Microseconds(), ElapsedUS: d.Microseconds()})
+	event := CompactTraceEvent{Account: s.lanes[lane].writer.id, Lane: lane, ID: token, Record: record, ProbeKind: kind, Stage: stage, AtUS: at.UnixMicro(), MonoUS: at.Sub(compactTraceOrigin).Microseconds(), ElapsedUS: d.Microseconds()}
+	if stage == "wait_application_append" {
+		event.WriterClass = compactPublicationClasses[s.lanes[lane].publicationClass]
+	}
+	s.probeEvents.add(event)
 }
 func (s *compactSessionIO) traceAppendTiming(lane int, token, record uint64, kind string, start time.Time, t compactAppendTiming) {
 	s.traceProbe(lane, token, record, kind, "worker_start", start, 0)

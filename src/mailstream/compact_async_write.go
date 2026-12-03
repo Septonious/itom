@@ -117,6 +117,7 @@ func (w *compactAsyncWriters) submit(ctx context.Context, lookahead **compactApp
 			w.link.io.publishing[record.seq] = compactActiveAppend{repair: w.link.io.pending[record.seq].attempts > 0}
 		}
 		w.link.io.writerBusy[j.lane] = compactWriterApplication
+		j.path.publicationClass = w.class
 		w.batches[j.lane] = batch
 		w.wg.Add(1)
 		go func() {
