@@ -2,6 +2,7 @@ package mailstream
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"itom.local/mailstream/v160"
 	"sync"
@@ -55,12 +56,20 @@ func (c *compactAsyncControl) submit(ctx context.Context, lane int, wire []byte,
 	if len(probes) == 1 && probes[0] != nil {
 		c.io.writerBusy[lane] = compactWriterProbe
 	}
+	var cfg *MailAccount
+	if roster := c.io.roster; roster != nil {
+		if account, ok := roster.configs[writer.id]; ok {
+			cfg = &account
+		}
+	}
+	class := string(c.io.writerBusy[lane])
+	record := binary.BigEndian.Uint64(wire[:8])
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
 		start := time.Now()
 		var timing compactAppendTiming
-		res, e := writer.publish(c.ctx, lease, [][]byte{body}, recovery, &timing)
+		res, e := writer.publishCarrier(c.ctx, lease, body, recovery, cfg, class, record, record, &timing)
 		var probe *compactProbePublication
 		if len(probes) == 1 && probes[0] != nil {
 			p := *probes[0]

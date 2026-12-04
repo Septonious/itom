@@ -30,7 +30,7 @@ import (
 	"itom.local/mailstream/v160"
 )
 
-const TransportRevision = "itom-1-7-0-rc1-field2"
+const TransportRevision = "itom-1-7-0-rc1-field3"
 
 var ErrInsufficientAccounts = errors.New("MAILSTREAM_MINIMUM_THREE_ACCOUNTS")
 
@@ -350,17 +350,17 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 	stage = "READY"
 	progressMu.Unlock()
 	report("", link)
-	recordRuntime := func() {
-		event := map[string]any{"Event": "client_runtime", "Revision": TransportRevision, "ProbeScope": "ingress_session_echo", "StartupPathScope": "ingress_local_echo", "Client": client.Snapshot(), "Session": session.Snapshot(), "Mail": link.Snapshot(), "SampledAtMS": time.Now().UnixMilli()}
+	recordRuntime := func(final bool) {
+		event := map[string]any{"Event": "client_runtime", "Final": final, "Revision": TransportRevision, "ProbeScope": "ingress_session_echo", "StartupPathScope": "ingress_local_echo", "Client": client.Snapshot(), "Session": session.Snapshot(), "Mail": link.Snapshot(), "SampledAtMS": time.Now().UnixMilli()}
 		if o.FrontendDiagnostics != nil {
 			event["Native"] = o.FrontendDiagnostics()
 		}
 		_ = trace.record(event)
 		if metrics := link.TraceSnapshot(); metrics != nil {
-			_ = trace.record(map[string]any{"Event": "compact_metrics", "Revision": TransportRevision, "User": p.User.ID, "Metrics": metrics, "SampledAtMS": time.Now().UnixMilli()})
+			_ = trace.record(map[string]any{"Event": "compact_metrics", "Final": final, "Revision": TransportRevision, "User": p.User.ID, "Metrics": metrics, "SampledAtMS": time.Now().UnixMilli()})
 		}
 	}
-	recordRuntime()
+	recordRuntime(false)
 	owned = true
 	// Compact live physical grants are not implemented yet. Do not send legacy account-set frames.
 	client.workers.Add(1)
@@ -398,10 +398,12 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 			for {
 				select {
 				case <-life.Done():
-					recordRuntime()
+					finalCtx, stop := context.WithTimeout(context.Background(), time.Second)
+					recordRuntime(link.WaitFinalTrace(finalCtx))
+					stop()
 					return
 				case <-ticker.C:
-					recordRuntime()
+					recordRuntime(false)
 				}
 			}
 		}()
@@ -569,7 +571,7 @@ func (c *Client) Diagnostics() string {
 	raw, _ := json.Marshal(map[string]any{"Revision": TransportRevision, "ProbeScope": "ingress_session_echo", "StartupPathScope": "ingress_local_echo", "Client": c.Snapshot(), "Session": c.session.Snapshot(), "Mail": c.link.Snapshot(), "Events": c.link.Events(), "Probe": c.Probe()})
 	return string(raw)
 }
-func (c *Client) RecordNetworkEvent(code string, _ int64) {
+func (c *Client) RecordNetworkEvent(code string, handle int64) {
 	if len(code) == 0 || len(code) > 64 {
 		return
 	}
@@ -579,7 +581,11 @@ func (c *Client) RecordNetworkEvent(code string, _ int64) {
 		}
 	}
 	if c.diagnostics && strings.HasPrefix(code, "NETWORK_") {
-		_ = c.trace.record(map[string]any{"Event": "network_transition", "Revision": TransportRevision, "Code": code, "SampledAtMS": time.Now().UnixMilli(), "Session": c.link.Key().Session.String()})
+		row := map[string]any{"Event": "network_transition", "Revision": TransportRevision, "Code": code, "SampledAtMS": time.Now().UnixMilli(), "Session": c.link.Key().Session.String()}
+		if handle != 0 && strings.HasPrefix(code, "NETWORK_ANDROID_") {
+			row["NetworkHandle"] = handle
+		}
+		_ = c.trace.record(row)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

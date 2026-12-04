@@ -57,7 +57,6 @@ type compactApplicationWork struct {
 	payloadBytes int
 	probeKind    string
 	probeToken   uint64
-	reopened     bool
 }
 
 func newCompactApplicationSession(ctx context.Context, io *compactSessionIO, dial func(context.Context, string, string) (net.Conn, error)) (*Session, *compactApplicationLink, error) {
@@ -182,7 +181,6 @@ type compactPublishJob struct {
 	timing   compactAppendTiming
 	res      []v160.Reservation
 	err      error
-	reopened bool
 }
 
 func (l *compactApplicationLink) preparePublication(ctx context.Context, work []compactApplicationWork, busy map[int]bool) (*compactPublishJob, error) {
@@ -265,7 +263,14 @@ func (l *compactApplicationLink) executePublication(ctx context.Context, j *comp
 			path.trace.queue.observe(j.started.Sub(w.queuedAt), len(w.wire), 1, false)
 		}
 	}
-	j.res, j.err = path.writer.publish(ctx, path.out, [][]byte{j.body}, j.recovery, &j.timing)
+	var cfg *MailAccount
+	if roster := l.io.roster; roster != nil {
+		if account, ok := roster.configs[path.writer.id]; ok {
+			cfg = &account
+		}
+	}
+	j.res, j.err = path.writer.publishCarrier(ctx, path.out, j.body, j.recovery, cfg,
+		compactPublicationClasses[j.active[0].class], j.active[0].seq, j.active[len(j.active)-1].seq, &j.timing)
 	path.trace.publish.observe(time.Since(j.started), len(j.body), len(j.active), j.err != nil)
 }
 

@@ -33,13 +33,13 @@ jobs:
           cache: false
       - name: Reproduce field mailbox rotation in both directions
         working-directory: src/mailstream
-        run: go test -race -run '^(TestFieldRamblerRotation|TestFieldDeleteRequiresConsistentCompleteInventory|TestRC9CompactNamedMissingInitialAndSuccessor)$' -count=1 .
+        run: go test -race -run '^(TestFieldRamblerRotation|TestFieldDeleteRequiresConsistentCompleteInventory|TestRC9CompactNamedMissingInitialAndSuccessor|TestFieldControlWriterLosesAppendTag|TestFieldControlWriterSurvivesStreamOpenBurst|TestCompactWriterReopensBeforeUnsentAppend)$' -count=1 .
       - name: Build Linux ingress and exit manager
         working-directory: src/core
         run: |
           mkdir -p ../../dist
-          CGO_ENABLED=0 go build -mod=readonly -trimpath -o ../../dist/itom-1.7.0-rc1-field2-linux-amd64.bin ./cmd/itom
-          ../../dist/itom-1.7.0-rc1-field2-linux-amd64.bin version | grep -F 'itom-1-7-0-rc1-field2'
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -o ../../dist/itom-1.7.0-rc1-field3-linux-amd64.bin ./cmd/itom
+          ../../dist/itom-1.7.0-rc1-field3-linux-amd64.bin version | grep -F 'itom-1-7-0-rc1-field3'
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -72,12 +72,12 @@ jobs:
       - name: Verify and package the matched pair
         run: |
           set -euo pipefail
-          cp src/android/app/build/outputs/apk/debug/app-debug.apk dist/itom-1.7.0-rc1-field2-arm64-testing.apk
-          apk=dist/itom-1.7.0-rc1-field2-arm64-testing.apk
+          cp src/android/app/build/outputs/apk/debug/app-debug.apk dist/itom-1.7.0-rc1-field3-arm64-testing.apk
+          apk=dist/itom-1.7.0-rc1-field3-arm64-testing.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | sed -n '1p' > dist/package-info.txt
           grep -F "name='org.itom.client.testing'" dist/package-info.txt
-          grep -F "versionName='1.7.0-rc1-field2-testing'" dist/package-info.txt
+          grep -F "versionName='1.7.0-rc1-field3-testing'" dist/package-info.txt
           unzip -tq "$apk"
           unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libgojni.so'
           cp docs/field-1.7.0-rc1.md dist/CONFIGURATION.md
@@ -86,6 +86,6 @@ jobs:
           sha256sum *.apk *.bin > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: itom-1.7.0-rc1-field2
+          name: itom-1.7.0-rc1-field3
           path: dist/
           if-no-files-found: error

@@ -83,6 +83,8 @@ func (m *compactMailbox) limit(ctx context.Context) (func(), error) {
 	select {
 	case <-m.pipe.done:
 		return nil, ErrClosed
+	case <-m.pipe.client.Closed():
+		return nil, ErrClosed
 	default:
 	}
 	delay := 15 * time.Second
@@ -90,7 +92,11 @@ func (m *compactMailbox) limit(ctx context.Context) (func(), error) {
 		delay = min(delay, time.Until(deadline))
 	}
 	stop := m.pipe.limit(delay)
-	cancel := context.AfterFunc(ctx, m.pipe.close)
+	pipe := m.pipe
+	cancel := context.AfterFunc(ctx, func() {
+		pipe.closeCause.CompareAndSwap(nil, new("operation_canceled"))
+		pipe.close()
+	})
 	return func() { stop(); cancel() }, nil
 }
 
@@ -149,6 +155,12 @@ func (m *compactMailbox) publish(ctx context.Context, fl v160.FolderLease, bodie
 	m.mu.Lock()
 	m.trace.lock.observe(time.Since(started), 0, 0, false)
 	defer m.mu.Unlock()
+	var timing *compactAppendTiming
+	if len(timings) == 1 && timings[0] != nil && len(bodies) == 1 {
+		timing = timings[0]
+		timing.pipe = m.pipe.traceID
+		timing.phase = "reserve"
+	}
 	if err := m.check(fl); err != nil {
 		return nil, err
 	}
@@ -188,6 +200,10 @@ func (m *compactMailbox) publish(ctx context.Context, fl v160.FolderLease, bodie
 	}
 	name, _ := fl.Folder.Name()
 	for i, res := range reserved {
+		if timing != nil {
+			timing.phase = "before_append"
+			timing.reservation = res.ID
+		}
 		stop, err := m.limit(ctx)
 		if err != nil {
 			if cancelErr := cancelTail(i); cancelErr != nil {
@@ -197,22 +213,27 @@ func (m *compactMailbox) publish(ctx context.Context, fl v160.FolderLease, bodie
 		}
 		literalStart := time.Now()
 		cmd, err := m.pipe.startAppend(name, encoded[i])
-		if len(timings) == 1 && timings[0] != nil && len(bodies) == 1 {
-			timings[0].literalStart, timings[0].literalEnd = literalStart, time.Now()
+		if timing != nil {
+			timing.phase = "append_literal"
+			timing.literalStart, timing.literalEnd = literalStart, time.Now()
 		}
 		m.trace.literal.observe(time.Since(literalStart), len(encoded[i]), 1, err != nil)
 		var result *imap.AppendData
 		if err == nil {
 			tagStart := time.Now()
 			result, err = cmd.Wait()
-			if len(timings) == 1 && timings[0] != nil && len(bodies) == 1 {
-				timings[0].tagEnd = time.Now()
-				timings[0].tagOK = err == nil && result != nil
+			if timing != nil {
+				timing.phase = "append_tag"
+				timing.tagEnd = time.Now()
+				timing.tagOK = err == nil && result != nil
 			}
 			m.trace.appendTag.observe(time.Since(tagStart), len(encoded[i]), 1, err != nil || result == nil)
 		}
 		stop()
 		if err == nil && result != nil {
+			if timing != nil {
+				timing.phase = "ledger_confirm"
+			}
 			confirmStart := time.Now()
 			err = m.registry.ConfirmAppend(res, result.UIDValidity, uint32(result.UID))
 			m.trace.confirm.observe(time.Since(confirmStart), len(encoded[i]), 1, err != nil)
@@ -499,9 +520,10 @@ func (m *compactMailbox) readCompactAt(ctx context.Context, f v160.Folder, seque
 }
 
 type compactMessage struct {
-	body     []byte
-	validity uint32
-	uid      imap.UID
+	fetchStarted, fetchFinished time.Time
+	body                        []byte
+	validity                    uint32
+	uid                         imap.UID
 }
 
 func (m *compactMailbox) readCompactMessage(ctx context.Context, f v160.Folder, sequence, expectedValidity uint32, maxBody int) (compactMessage, error) {
@@ -624,11 +646,20 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 		}
 		return nil, errCompactNotYetPublished
 	}
+	last := min(count, sequence+uint32(page)-1)
+	messages, err = m.fetchCompactSelected(sequence, last, validity, maxBody)
+	if err == nil {
+		m.anchorSeq, m.anchorUID = last, messages[len(messages)-1].uid
+	}
+	return messages, err
+}
+
+// Caller holds the mailbox lock and an active command deadline.
+func (m *compactMailbox) fetchCompactSelected(sequence, last, validity uint32, maxBody int) (messages []compactMessage, readErr error) {
 	// A malicious provider that ignores PARTIAL is still bounded by the literal
 	// size check before allocation. Allow modest MIME refolding overhead.
 	maxMIME := 2*int64(maxBody) + 2048
 	section := &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Size: maxMIME + 1}}
-	last := min(count, sequence+uint32(page)-1)
 	var set imap.SeqSet
 	set.AddRange(sequence, last)
 	fetchStart := time.Now()
@@ -656,10 +687,10 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 					m.pipe.close()
 					return nil, v160.ErrCapacity
 				}
-				raw, err = readMailLiteralBounded(item.Literal, maxMIME)
-				if err != nil {
+				raw, readErr = readMailLiteralBounded(item.Literal, maxMIME)
+				if readErr != nil {
 					m.pipe.close()
-					return nil, err
+					return nil, readErr
 				}
 			}
 		}
@@ -685,7 +716,10 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 	if m.pipe.invalid.Load() || len(result) != cap(result) {
 		return nil, v160.ErrProtocol
 	}
-	m.anchorSeq, m.anchorUID = last, previousUID
+	finished := time.Now()
+	for i := range result {
+		result[i].fetchStarted, result[i].fetchFinished = fetchStart, finished
+	}
 	return result, nil
 }
 

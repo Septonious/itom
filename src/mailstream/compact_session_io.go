@@ -629,6 +629,14 @@ func (s *compactSessionIO) consumeRound(ctx context.Context, apply func([]v160.F
 				var result compactReadResult
 				applyStart := time.Now()
 				result, err = l.in.consume(msg, s.channel, func(fs []v160.Frame) error {
+					for _, f := range fs {
+						switch f.Kind {
+						case v160.Ping, v160.Pong, v160.AccountPing, v160.AccountPong:
+							kind := compactProbeKind(f.Kind)
+							s.traceProbe(i, f.Offset, 0, kind, "reader_fetch_start", msg.fetchStarted, 0)
+							s.traceProbe(i, f.Offset, 0, kind, "reader_fetch_done", msg.fetchFinished, msg.fetchFinished.Sub(msg.fetchStarted))
+						}
+					}
 					err := s.apply(i, fs, apply)
 					if err == nil {
 						for _, f := range fs {

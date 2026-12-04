@@ -1825,7 +1825,11 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 	return s
 }
 
+var mailPipeTraceID atomic.Uint64
+
 type mailPipe struct {
+	traceID             uint64
+	closeCause          atomic.Pointer[string]
 	waitingRoute        bool
 	resumeRoute         func(context.Context) error
 	pauseRead           chan struct{}
@@ -1895,7 +1899,7 @@ func openMailPipeAttempt(attempt, ctx context.Context, a MailAccount) (*mailPipe
 		}
 		return nil, ErrClosed
 	}
-	p := &mailPipe{pauseRead: make(chan struct{}), conn: conn, interactiveTags: make(chan struct{}, 2), wake: make(chan struct{}, 1), done: make(chan struct{})}
+	p := &mailPipe{traceID: mailPipeTraceID.Add(1), pauseRead: make(chan struct{}), conn: conn, interactiveTags: make(chan struct{}, 2), wake: make(chan struct{}, 1), done: make(chan struct{})}
 	p.commands = make(chan mailCommand, 1)
 
 	changed := func() {
@@ -1910,7 +1914,11 @@ func openMailPipeAttempt(attempt, ctx context.Context, a MailAccount) (*mailPipe
 		}
 		changed()
 	}}})
-	p.cancel = context.AfterFunc(ctx, func() { raw.Close(); p.client.Close() })
+	p.cancel = context.AfterFunc(ctx, func() {
+		p.closeCause.CompareAndSwap(nil, new("lifetime_canceled"))
+		raw.Close()
+		p.client.Close()
+	})
 	if err = p.client.Login(a.Username, a.Password).Wait(); err != nil {
 		p.close()
 		var status *imap.Error
@@ -1929,12 +1937,17 @@ func openMailPipeAttempt(attempt, ctx context.Context, a MailAccount) (*mailPipe
 // The IMAP decoder changes read deadlines internally; a socket deadline alone
 // cannot bound LOGIN/SELECT. A timer interrupts the underlying transport.
 func (p *mailPipe) limit(d time.Duration) func() bool {
-	timer := time.AfterFunc(d, func() { p.conn.NetConn().Close(); p.client.Close() })
+	timer := time.AfterFunc(d, func() {
+		p.closeCause.CompareAndSwap(nil, new("command_timeout"))
+		p.conn.NetConn().Close()
+		p.client.Close()
+	})
 	return timer.Stop
 }
 
 func (p *mailPipe) close() {
 	p.closeOnce.Do(func() {
+		p.closeCause.CompareAndSwap(nil, new("local_close"))
 		close(p.done)
 		p.cancel()
 		// TLS CloseNotify can wait for a peer which is stuck in an IMAP
@@ -2030,10 +2043,10 @@ func (p *mailPipe) selectLog(folder string, tail bool) (*imap.SelectData, error)
 func (p *mailPipe) startAppend(folder string, body []byte) (*imapclient.AppendCommand, error) {
 	cmd := p.client.Append(folder, int64(len(body)), nil)
 	if _, err := cmd.Write(body); err != nil {
-		return nil, ErrClosed
+		return nil, errors.Join(ErrClosed, err)
 	}
 	if err := cmd.Close(); err != nil {
-		return nil, ErrClosed
+		return nil, errors.Join(ErrClosed, err)
 	}
 	return cmd, nil
 }

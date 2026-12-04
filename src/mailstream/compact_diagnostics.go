@@ -1,8 +1,10 @@
 package mailstream
 
 import (
-	"itom.local/mailstream/v160"
+	"context"
 	"time"
+
+	"itom.local/mailstream/v160"
 )
 
 // Only the session owner reads mutable lane state. Frontend snapshots are immutable.
@@ -10,8 +12,11 @@ func compactRoleReady(m *compactMailbox) bool {
 	if m == nil {
 		return false
 	}
+	pipe := m.currentPipe()
 	select {
-	case <-m.currentPipe().done:
+	case <-pipe.done:
+		return false
+	case <-pipe.client.Closed():
 		return false
 	default:
 		return true
@@ -121,6 +126,19 @@ func (c *CompactConnection) TraceSnapshot() *CompactTraceSnapshot {
 		return l.lastTrace.Load()
 	}
 	return nil
+}
+
+// WaitFinalTrace waits for publication workers to finish before exporting terminal evidence.
+func (c *CompactConnection) WaitFinalTrace(ctx context.Context) bool {
+	if l, ok := c.Session.link.(*compactApplicationLink); ok {
+		select {
+		case <-l.finishedRun:
+			return true
+		case <-ctx.Done():
+			return c.FinalTraceReady()
+		}
+	}
+	return true
 }
 
 // FinalTraceReady prevents exporting a pre-failure sample as final.

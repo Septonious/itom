@@ -10,6 +10,8 @@ import (
 type compactAppendTiming struct {
 	literalStart, literalEnd, tagEnd time.Time
 	tagOK                            bool
+	phase                            string
+	pipe, reservation                uint64
 }
 type compactProbePublication struct {
 	token, record uint64

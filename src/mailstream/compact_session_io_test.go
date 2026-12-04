@@ -400,8 +400,6 @@ func TestCompactWriterReopensBeforeUnsentAppend(t *testing.T) {
 	client, _ := compactIOPair(t, ctx, accounts[0], registry, owner)
 	client.roster = &liveRoster{configs: map[string]MailAccount{accounts[0].ID: accounts[0]}}
 	link := &compactApplicationLink{io: client}
-	writer := newCompactAsyncWriters(ctx, link)
-	defer writer.stop()
 	wire, seq, err := client.channel.Send([]v160.Frame{{Kind: v160.Data, Stream: 1, Payload: []byte("verified payload")}})
 	compactMust(t, err)
 	work := []compactApplicationWork{{seq: seq, wire: wire, class: compactBulkClass}}
@@ -409,20 +407,15 @@ func TestCompactWriterReopensBeforeUnsentAppend(t *testing.T) {
 	compactMust(t, err)
 	old := job.path.writer.currentPipe()
 	defer job.path.writer.close()
-	old.close()
+	_ = old.client.Close() // decoder stopped before the role owner closes its pipe
 
-	writer.publish(job)
-	if !job.reopened || !errors.Is(job.err, v160.ErrCapacity) || len(job.res) != 0 || job.path.writer.currentPipe() == old {
-		t.Fatalf("unsent write failed to reconnect: %v", job.err)
-	}
-	work[0].reopened = true
-	retry, err := link.preparePublication(ctx, work, nil)
+	link.executePublication(ctx, job)
+	compactMust(t, job.err)
+	usage, err := job.path.writer.registry.Usage(job.path.out)
 	compactMust(t, err)
-	writer.publish(retry)
-	compactMust(t, retry.err)
-	usage, err := retry.path.writer.registry.Usage(retry.path.out)
-	compactMust(t, err)
-	if len(retry.res) != 1 || usage.Messages != 1 || usage.Uncertain != 0 || !bytes.Equal(job.body, retry.body) {
-		t.Fatalf("retry changed record identity or charged an unstarted APPEND: %+v", usage)
+	faults, _ := job.path.writer.trace.writes.snapshot()
+	if job.path.writer.currentPipe() == old || len(job.res) != 1 || usage.Messages != 1 || usage.Confirmed != 1 ||
+		len(faults) != 1 || faults[0].Outcome != "retried_unstarted" || faults[0].KeptReservations != 0 || !faults[0].DecoderClosed {
+		t.Fatalf("unsent write failed to reconnect: usage=%+v faults=%+v", usage, faults)
 	}
 }

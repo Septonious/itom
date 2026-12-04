@@ -49,6 +49,7 @@ func (s *compactTraceStat) snapshot() CompactTraceStat {
 }
 
 type compactMailboxTrace struct {
+	writes                                                                                                                                compactWriteTrace
 	connect, list, lock, encode, reserve, literal, appendTag, confirm, selectBox, noop, fetch, fetchEmpty, decode, create, delete, status compactTraceStat
 }
 
@@ -67,20 +68,22 @@ type compactLaneTrace struct {
 	repairs, earlyReceipts                                                            uint64
 }
 type CompactLaneTrace struct {
-	Account       string                      `json:"account"`
-	Class         string                      `json:"class"`
-	Writer        map[string]CompactTraceStat `json:"writer"`
-	Reader        map[string]CompactTraceStat `json:"reader"`
-	Scheduler     map[string]CompactTraceStat `json:"scheduler"`
-	Repairs       uint64                      `json:"repairs"`
-	EarlyReceipts uint64                      `json:"early_receipts"`
-	Sent          uint64                      `json:"sent_bytes"`
-	Delivered     uint64                      `json:"delivered_bytes"`
-	Received      uint64                      `json:"received_payload_bytes"`
-	Flight        int                         `json:"flight_bytes"`
-	Slot          uint8                       `json:"slot"`
-	Cursor        int                         `json:"cursor"`
-	Busy          bool                        `json:"busy"`
+	WriteFailures     []CompactWriteFailure       `json:"write_failures,omitempty"`
+	WriteFailureCount uint64                      `json:"write_failure_count,omitempty"`
+	Account           string                      `json:"account"`
+	Class             string                      `json:"class"`
+	Writer            map[string]CompactTraceStat `json:"writer"`
+	Reader            map[string]CompactTraceStat `json:"reader"`
+	Scheduler         map[string]CompactTraceStat `json:"scheduler"`
+	Repairs           uint64                      `json:"repairs"`
+	EarlyReceipts     uint64                      `json:"early_receipts"`
+	Sent              uint64                      `json:"sent_bytes"`
+	Delivered         uint64                      `json:"delivered_bytes"`
+	Received          uint64                      `json:"received_payload_bytes"`
+	Flight            int                         `json:"flight_bytes"`
+	Slot              uint8                       `json:"slot"`
+	Cursor            int                         `json:"cursor"`
+	Busy              bool                        `json:"busy"`
 }
 type CompactTraceSnapshot struct {
 	BufferedBulkBytes int64                     `json:"bulk_channel_bytes"`
@@ -107,7 +110,7 @@ type CompactTraceSnapshot struct {
 
 func (l *compactApplicationLink) traceSnapshot() *CompactTraceSnapshot {
 	s := l.io
-	r := &CompactTraceSnapshot{Schema: 2, BufferedBulkBytes: l.bufferedBulk.Load(), BulkWorkers: l.capacity.limit, PeerConsumedBytes: l.capacity.consumed, Session: s.candidate.lease.Key.Session.String(), Side: "server", SampledAtUS: time.Now().UnixMicro(), Bounds: compactTraceBounds, Pending: len(s.pending), Publishing: len(s.publishing), Receipts: len(s.receipts), SlotAcks: len(s.acks)}
+	r := &CompactTraceSnapshot{Schema: 3, BufferedBulkBytes: l.bufferedBulk.Load(), BulkWorkers: l.capacity.limit, PeerConsumedBytes: l.capacity.consumed, Session: s.candidate.lease.Key.Session.String(), Side: "server", SampledAtUS: time.Now().UnixMicro(), Bounds: compactTraceBounds, Pending: len(s.pending), Publishing: len(s.publishing), Receipts: len(s.receipts), SlotAcks: len(s.acks)}
 	if s.candidate.owner.client {
 		r.Side = "client"
 	}
@@ -123,6 +126,7 @@ func (l *compactApplicationLink) traceSnapshot() *CompactTraceSnapshot {
 			class = "data"
 		}
 		x := CompactLaneTrace{Account: p.writer.id, Class: class, Writer: p.writer.trace.snapshot(), Reader: p.reader.trace.snapshot(), Scheduler: map[string]CompactTraceStat{}, Repairs: t.repairs, EarlyReceipts: t.earlyReceipts, Sent: p.sent, Delivered: p.delivered, Received: p.received, Flight: p.flight, Slot: p.out.Folder.Slot, Cursor: len(p.in.uids), Busy: s.writerBusy[i] != compactWriterIdle}
+		x.WriteFailures, x.WriteFailureCount = p.writer.trace.writes.snapshot()
 		for k, v := range map[string]*compactTraceStat{"queue": &t.queue, "publication": &t.publish, "receipt": &t.receipt, "apply": &t.apply, "rotate_prepare": &t.rotatePrepare, "rotate_marker": &t.rotateMarker, "rotate_cleanup": &t.rotateCleanup, "probe": &t.probe} {
 			if a := v.snapshot(); a.Count > 0 {
 				x.Scheduler[k] = a
@@ -133,7 +137,6 @@ func (l *compactApplicationLink) traceSnapshot() *CompactTraceSnapshot {
 	r.Events = s.traceEvents.snapshot()
 	r.EventCount = s.traceEvents.count
 	r.ProbeEvents, r.ProbeEventCount = s.probeEvents.snapshot(), s.probeEvents.count
-	r.Schema = 2
 	r.Tuning = map[string]any{"feedback_piggyback": s.tuning.feedbackPiggyback, "feedback_coalesce_us": s.tuning.feedbackCoalesce.Microseconds(), "bulk_coalesce_us": s.tuning.bulkCoalesce.Microseconds(), "feedback_paths": max(1, s.tuning.feedbackPaths), "batch_ledger": s.tuning.batchLedger, "control_poll_backoff_us": s.tuning.pollControlBackoff.Microseconds(), "data_poll_backoff_us": s.tuning.pollDataBackoff.Microseconds()}
 	return r
 }

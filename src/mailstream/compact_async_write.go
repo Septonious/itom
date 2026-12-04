@@ -48,11 +48,6 @@ func (w *compactAsyncWriters) collect() (bool, error) {
 			delete(w.link.io.writerBusy, j.lane)
 			err := w.link.completePublication(j)
 			if errors.Is(err, v160.ErrCapacity) {
-				if j.reopened {
-					for i := range batch {
-						batch[i].reopened = true
-					}
-				}
 				w.retry = append(w.retry, batch)
 				continue
 			}
@@ -122,7 +117,7 @@ func (w *compactAsyncWriters) submit(ctx context.Context, lookahead **compactApp
 		w.wg.Add(1)
 		go func() {
 			defer w.wg.Done()
-			w.publish(j)
+			w.link.executePublication(w.ctx, j)
 			w.ready <- j
 			select {
 			case w.link.wake <- struct{}{}:
@@ -132,32 +127,6 @@ func (w *compactAsyncWriters) submit(ctx context.Context, lookahead **compactApp
 		progress = true
 	}
 	return progress, nil
-}
-
-// A failed writer can be replaced in the same session if the mailbox owner
-// proved that no APPEND started. The registry retains every uncertain write.
-func (w *compactAsyncWriters) publish(j *compactPublishJob) {
-	writer := j.path.writer
-	failed := writer.currentPipe()
-	w.link.executePublication(w.ctx, j)
-	if j.err == nil || len(j.res) != 0 || !recoverableSocketError(j.err) || w.ctx.Err() != nil {
-		return
-	}
-	roster := w.link.io.roster
-	if roster == nil {
-		return
-	}
-	for _, work := range j.active {
-		if work.reopened {
-			return // One socket recovery per queued publication.
-		}
-	}
-	failed.close()
-	if err := writer.rebind(w.ctx, w.ctx, roster.configs[writer.id], failed); err != nil {
-		j.err = errors.Join(j.err, err)
-		return
-	}
-	j.reopened, j.err = true, v160.ErrCapacity
 }
 
 func (w *compactAsyncWriters) stop() { w.cancel(); w.wg.Wait() }

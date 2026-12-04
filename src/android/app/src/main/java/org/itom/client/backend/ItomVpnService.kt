@@ -99,7 +99,7 @@ class ItomVpnService : VpnService() {
         var diagnosticsEnabled = false
         val traceClient = AtomicReference<Client?>(null)
         fun networkEvent(kind: String, network: Network?) {
-            traceClient.get()?.recordNetworkEvent(kind, network?.networkHandle ?: 0L)
+            traceClient.get()?.recordNetworkEvent("NETWORK_ANDROID_$kind", network?.networkHandle ?: 0L)
         }
         try {
             currentCoroutineContext().ensureActive()
@@ -136,6 +136,12 @@ class ItomVpnService : VpnService() {
                     it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> NetworkKind.MOBILE
                     else -> NetworkKind.OTHER
                 }
+            }
+            fun capabilityEvent(source: String, network: Network, caps: NetworkCapabilities) {
+                val kind = kindOf(caps)?.name?.lowercase() ?: "other"
+                val validation = if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) "validated" else "unvalidated"
+                val availability = if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)) "active" else "suspended"
+                networkEvent("${source}_${kind}_${validation}_$availability", network)
             }
             fun selectedNetwork(): Network? = synchronized(networkSelectionLock) {
                 if (stoppedByNetworkPolicy.get() || backend.snapshot.value.generation != g) return@synchronized null
@@ -174,7 +180,7 @@ class ItomVpnService : VpnService() {
             }
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) { callbacks.call("UNDERLYING_NETWORK_FAILED", Unit) { networkEvent("available", network) } }
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { callbacks.call("UNDERLYING_NETWORK_FAILED", Unit) { networkEvent("capabilities", network); capabilities[network] = caps; remember(network); selectedNetwork(); Unit } }
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { callbacks.call("UNDERLYING_NETWORK_FAILED", Unit) { capabilityEvent("capabilities", network, caps); capabilities[network] = caps; remember(network); selectedNetwork(); Unit } }
                 override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) { callbacks.call("UNDERLYING_NETWORK_FAILED", Unit) { networkEvent("link_properties", network); links[network] = properties; remember(network); selectedNetwork(); Unit } }
                 override fun onLost(network: Network) { callbacks.call("UNDERLYING_NETWORK_FAILED", Unit) { networkEvent("lost", network); underlying.remove(network); capabilities.remove(network); links.remove(network); selectedNetwork(); Unit } }
             }
@@ -185,7 +191,7 @@ class ItomVpnService : VpnService() {
             manager.registerNetworkCallback(request, callback)
             networkCallback = callback
             val defaults = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) { callbacks.call("UNDERLYING_NETWORK_FAILED", Unit) { defaultUnderlying.set(network) } }
+                override fun onAvailable(network: Network) { callbacks.call("UNDERLYING_NETWORK_FAILED", Unit) { networkEvent("default_available", network); defaultUnderlying.set(network) } }
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     callbacks.call("UNDERLYING_NETWORK_FAILED", Unit) { if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
                         capabilities[network] = caps
