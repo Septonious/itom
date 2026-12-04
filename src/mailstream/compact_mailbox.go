@@ -589,7 +589,8 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 		if count < sequence {
 			pollStart := time.Now()
 			e := m.pipe.client.Noop().Wait()
-			m.trace.noop.observe(time.Since(pollStart), 0, 1, e != nil)
+			pollEnd := time.Now()
+			m.trace.noop.observe(pollEnd.Sub(pollStart), 0, 1, e != nil)
 			if e != nil {
 				return nil, e
 			}
@@ -597,6 +598,8 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 			if box == nil || box.Name != name || m.pipe.invalid.Load() {
 				return nil, fmt.Errorf("reader invalidated after NOOP: %w", v160.ErrConflict)
 			}
+			m.pipe.latency.Store(int64(pollEnd.Sub(pollStart)))
+			m.pipe.latencyAt.Store(pollEnd.UnixNano())
 			count = box.NumMessages
 		}
 	} else {

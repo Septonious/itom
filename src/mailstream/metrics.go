@@ -106,3 +106,9 @@ func (s *Session) ActiveStreams() map[uint32]bool {
 	}
 	return active
 }
+
+func (s *Session) ActiveStreamCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.streams)
+}

@@ -9,7 +9,7 @@ import (
 func TestObservationDistinguishesConnectionsFromTunnelStreams(t *testing.T) {
 	c := new(Client)
 	n := trafficSnapshot{ActiveTCP: 6, Opening: 5, Upload: 100, Download: 200}
-	s := tunnel.ClientSnapshot{Stats: tunnel.Stats{TCP: 11}, TransportStreams: 11, Lines: []tunnel.LineDiagnostic{{AccountID: "a01", TCPStreams: 4, UpBps: 8000, RateReady: true}}}
+	s := tunnel.ClientSnapshot{Stats: tunnel.Stats{TCP: 11}, TransportStreams: 11, Lines: []tunnel.LineDiagnostic{{AccountID: "a01", IMAPLatencyMillis: 52, IMAPLatencyFresh: true, UpBps: 8000, RateReady: true}}}
 	raw, err := json.Marshal(c.decorateSnapshot(s, n))
 	if err != nil {
 		t.Fatal(err)
@@ -22,7 +22,8 @@ func TestObservationDistinguishesConnectionsFromTunnelStreams(t *testing.T) {
 		t.Fatalf("confused counter meanings: %s", raw)
 	}
 	line := fields["Lines"].([]any)[0].(map[string]any)
-	if line["UpBps"] != float64(8000) || line["TCPStreams"] != float64(4) || line["RateReady"] != true {
+	_, hasAccountStreamCount := line["TCPStreams"]
+	if line["UpBps"] != float64(8000) || line["IMAPLatencyMillis"] != float64(52) || line["IMAPLatencyFresh"] != true || line["RateReady"] != true || hasAccountStreamCount {
 		t.Fatalf("lost line observation: %s", raw)
 	}
 }

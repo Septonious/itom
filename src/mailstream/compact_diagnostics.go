@@ -12,7 +12,13 @@ func compactRoleReady(m *compactMailbox) bool {
 	if m == nil {
 		return false
 	}
-	pipe := m.currentPipe()
+	return compactPipeReady(m.currentPipe())
+}
+
+func compactPipeReady(pipe *mailPipe) bool {
+	if pipe.invalid.Load() {
+		return false
+	}
 	select {
 	case <-pipe.done:
 		return false
@@ -32,7 +38,14 @@ func (l *compactApplicationLink) updateSnapshot() {
 	s := MailSnapshot{Accounts: len(l.io.grant), AllocatedAccounts: len(l.io.grant), GrantNegotiated: true, Durable: true}
 	for i := 0; i < len(l.io.lanes); i += 2 {
 		c, d := &l.io.lanes[i], &l.io.lanes[i+1]
-		row := MailAccountSnapshot{Account: c.writer.id, Allocated: true, PeerActive: true, Stage: "ready", Ready: compactRoleReady(c.reader), Writer: compactRoleReady(d.writer), ControlWriter: compactRoleReady(c.writer), Data: compactRoleReady(d.reader), ControlMessageLimit: v160.ControlUp.Capacity(), ControlRecoveryReserve: v160.ControlUp.Capacity() - v160.ControlUp.OrdinaryLimit(), PeerVerified: c.in.validity != 0 && d.in.validity != 0, BulkInFlightMIMEBytes: int64(d.flight), RTTMillis: c.probeRTT.Milliseconds(), RTTFresh: !c.probeAt.IsZero() && now.Sub(c.probeAt) < 10*time.Second, BulkReceiptMeanUS: d.receiptRTT.Microseconds(), BulkReceiptFresh: d.receiptRTT > 0}
+		controlReader := c.reader.currentPipe()
+		row := MailAccountSnapshot{Account: c.writer.id, Allocated: true, PeerActive: true, Stage: "ready", Ready: compactPipeReady(controlReader), Writer: compactRoleReady(d.writer), ControlWriter: compactRoleReady(c.writer), Data: compactRoleReady(d.reader), ControlMessageLimit: v160.ControlUp.Capacity(), ControlRecoveryReserve: v160.ControlUp.Capacity() - v160.ControlUp.OrdinaryLimit(), PeerVerified: c.in.validity != 0 && d.in.validity != 0, BulkInFlightMIMEBytes: int64(d.flight), RTTMillis: c.probeRTT.Milliseconds(), RTTFresh: !c.probeAt.IsZero() && now.Sub(c.probeAt) < 10*time.Second, BulkReceiptMeanUS: d.receiptRTT.Microseconds(), BulkReceiptFresh: d.receiptRTT > 0}
+		// The production reader already polls with NOOP. Time that command
+		// on this socket generation without introducing another probe.
+		if sampledAt := controlReader.latencyAt.Load(); sampledAt != 0 {
+			row.IMAPLatencyMillis = measuredMillis(time.Duration(controlReader.latency.Load()))
+			row.IMAPLatencyFresh = row.Ready && now.Sub(time.Unix(0, sampledAt)) < 10*time.Second
+		}
 		if l.io.candidate.owner.client {
 			row.UploadBytes = c.deliveredPayload + d.deliveredPayload
 			row.DownloadBytes = c.received + d.received
@@ -107,6 +120,7 @@ func (c *CompactConnection) Snapshot() MailSnapshot {
 		for i := range s.Lines {
 			r := &s.Lines[i]
 			r.Ready, r.Writer, r.ControlWriter, r.Data = false, false, false, false
+			r.RTTFresh, r.IMAPLatencyFresh = false, false
 			if r.Allocated {
 				r.Stage = "closed"
 			}
@@ -116,9 +130,7 @@ func (c *CompactConnection) Snapshot() MailSnapshot {
 	return s
 }
 
-// The compact multiplexer does not pin streams to one physical mailbox.
-func (c *CompactConnection) AccountStreams(_ string, _ map[uint32]bool) int { return 0 }
-func (c *CompactConnection) Events() []MailEvent                            { return nil }
+func (c *CompactConnection) Events() []MailEvent { return nil }
 
 // TraceSnapshot returns immutable diagnostic data, separately from UI snapshots.
 func (c *CompactConnection) TraceSnapshot() *CompactTraceSnapshot {

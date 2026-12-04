@@ -208,6 +208,12 @@ func testRC5CompactEndpointDevices(t *testing.T, pooled bool, wraps ...func(imap
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		tr := b.TraceSnapshot()
+		var currentCommandRTTs int
+		for _, line := range b.Snapshot().Lines {
+			if line.Allocated && line.IMAPLatencyFresh && line.IMAPLatencyMillis > 0 {
+				currentCommandRTTs++
+			}
+		}
 		if tr != nil && tr.EventCount > 0 {
 			probes, appends, reads := uint64(0), uint64(0), uint64(0)
 			for _, lane := range tr.Lanes {
@@ -218,12 +224,12 @@ func testRC5CompactEndpointDevices(t *testing.T, pooled bool, wraps ...func(imap
 			if tr.Session != b.Key().Session.String() || tr.Side != "client" || len(tr.Lanes) != 6 {
 				t.Fatal("invalid trace identity")
 			}
-			if probes >= 3 && appends > 0 && reads > 0 {
+			if probes >= 3 && appends > 0 && reads > 0 && currentCommandRTTs == len(accounts) {
 				break
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("missing probe/publication/fetch telemetry")
+			t.Fatalf("missing probe, publication, fetch or IMAP command telemetry (%d/%d live command RTTs)", currentCommandRTTs, len(accounts))
 		}
 		time.Sleep(25 * time.Millisecond)
 	}

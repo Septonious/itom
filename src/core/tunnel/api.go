@@ -83,9 +83,8 @@ type LineDiagnostic struct {
 	Ready                           bool
 	ActiveLines, TotalLines         int
 	RTTMillis, IMAPLatencyMillis    int64
-	RTTFresh                        bool
+	RTTFresh, IMAPLatencyFresh      bool
 	UploadBytes, DownloadBytes      uint64
-	TCPStreams                      int
 	UpBps, DownBps                  uint64
 	RateReady                       bool
 	ControlMessageReservations      uint64
@@ -520,9 +519,9 @@ func (c *Client) Snapshot() ClientSnapshot {
 	c.snapshotMu.Lock()
 	defer c.snapshotMu.Unlock()
 	mail := c.link.Snapshot()
-	streams := c.session.ActiveStreams()
+	streams := c.session.ActiveStreamCount()
 	capacity := mailstream.ConnectionsPerAccount * mail.AllocatedAccounts
-	s := ClientSnapshot{UsableAccounts: usableAccounts(mail), MinimumAccountsDegraded: usableAccounts(mail) < accountpolicy.MinimumAccounts, Stats: Stats{TotalLines: capacity, TCP: len(streams)}, TransportStreams: len(streams), SampledAtMS: time.Now().UnixMilli(), ConfiguredAccounts: len(c.profile.Accounts), AllocatedAccounts: mail.AllocatedAccounts, AssignedSocketCapacity: capacity, GrantNegotiated: mail.GrantNegotiated}
+	s := ClientSnapshot{UsableAccounts: usableAccounts(mail), MinimumAccountsDegraded: usableAccounts(mail) < accountpolicy.MinimumAccounts, Stats: Stats{TotalLines: capacity, TCP: streams}, TransportStreams: streams, SampledAtMS: time.Now().UnixMilli(), ConfiguredAccounts: len(c.profile.Accounts), AllocatedAccounts: mail.AllocatedAccounts, AssignedSocketCapacity: capacity, GrantNegotiated: mail.GrantNegotiated}
 	if mail.GrantNegotiated {
 		target := c.session.ActiveAccountLimit()
 		if target <= 0 || target > mail.AllocatedAccounts {
@@ -557,8 +556,8 @@ func (c *Client) Snapshot() ClientSnapshot {
 			lineCapacity = mailstream.ConnectionsPerAccount
 		}
 		s.Lines = append(s.Lines, LineDiagnostic{Account: account, AccountID: line.Account, Stage: line.Stage, ReadinessReason: line.Failure, Ready: active == mailstream.ConnectionsPerAccount, ActiveLines: active, TotalLines: lineCapacity,
-			RTTMillis: line.RTTMillis, RTTFresh: line.RTTFresh, IMAPLatencyMillis: line.IMAPLatencyMillis,
-			UploadBytes: line.UploadBytes, DownloadBytes: line.DownloadBytes, TCPStreams: c.link.AccountStreams(line.Account, streams), ControlMessageReservations: line.ControlMessageReservations, ControlMessageLimit: line.ControlMessageLimit, ControlBackpressure: line.ControlBackpressure})
+			RTTMillis: line.RTTMillis, RTTFresh: line.RTTFresh, IMAPLatencyMillis: line.IMAPLatencyMillis, IMAPLatencyFresh: line.IMAPLatencyFresh,
+			UploadBytes: line.UploadBytes, DownloadBytes: line.DownloadBytes, ControlMessageReservations: line.ControlMessageReservations, ControlMessageLimit: line.ControlMessageLimit, ControlBackpressure: line.ControlBackpressure})
 	}
 	c.mu.Lock()
 	c.sampleAccountRates(s.Lines, time.Now())
