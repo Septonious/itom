@@ -521,6 +521,7 @@ func (m *compactMailbox) readCompactAt(ctx context.Context, f v160.Folder, seque
 
 type compactMessage struct {
 	fetchStarted, fetchFinished time.Time
+	inventoryVisible, uidObserved, decoded time.Time
 	body                        []byte
 	validity                    uint32
 	uid                         imap.UID
@@ -649,9 +650,15 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 		}
 		return nil, errCompactNotYetPublished
 	}
+	// This is the first observation in this read of a sufficient validated
+	// inventory, not the actual provider publication time.
+	visible := time.Now()
 	last := min(count, sequence+uint32(page)-1)
 	messages, err = m.fetchCompactSelected(sequence, last, validity, maxBody)
 	if err == nil {
+		for i := range messages {
+			messages[i].inventoryVisible = visible
+		}
 		m.anchorSeq, m.anchorUID = last, messages[len(messages)-1].uid
 	}
 	return messages, err
@@ -679,10 +686,12 @@ func (m *compactMailbox) fetchCompactSelected(sequence, last, validity uint32, m
 		var raw []byte
 		var size int64
 		var uid imap.UID
+		var uidObserved time.Time
 		for item := msg.Next(); item != nil; item = msg.Next() {
 			switch item := item.(type) {
 			case imapclient.FetchItemDataUID:
 				uid = item.UID
+				uidObserved = time.Now()
 			case imapclient.FetchItemDataRFC822Size:
 				size = item.Size
 			case imapclient.FetchItemDataBodySection:
@@ -710,7 +719,7 @@ func (m *compactMailbox) fetchCompactSelected(sequence, last, validity uint32, m
 			m.pipe.close()
 			return nil, errors.Join(v160.ErrProtocol, err)
 		}
-		result = append(result, compactMessage{body: body, validity: validity, uid: uid})
+		result = append(result, compactMessage{body: body, validity: validity, uid: uid, uidObserved: uidObserved, decoded: time.Now()})
 		previousUID = uid
 	}
 	if err := cmd.Close(); err != nil {

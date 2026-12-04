@@ -636,6 +636,15 @@ func (s *compactSessionIO) consumeRound(ctx context.Context, apply func([]v160.F
 						switch f.Kind {
 						case v160.Ping, v160.Pong, v160.AccountPing, v160.AccountPong:
 							kind := compactProbeKind(f.Kind)
+							if !msg.inventoryVisible.IsZero() {
+								s.traceProbe(i, f.Offset, 0, kind, "reader_inventory_visible", msg.inventoryVisible, 0)
+							}
+							if !msg.uidObserved.IsZero() {
+								s.traceProbe(i, f.Offset, 0, kind, "reader_uid_observed", msg.uidObserved, 0)
+							}
+							if !msg.decoded.IsZero() {
+								s.traceProbe(i, f.Offset, 0, kind, "reader_mime_decoded", msg.decoded, 0)
+							}
 							s.traceProbe(i, f.Offset, 0, kind, "reader_fetch_start", msg.fetchStarted, 0)
 							s.traceProbe(i, f.Offset, 0, kind, "reader_fetch_done", msg.fetchFinished, msg.fetchFinished.Sub(msg.fetchStarted))
 						}

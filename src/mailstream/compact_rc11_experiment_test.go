@@ -144,7 +144,7 @@ func verifyRC11ProbeTrace(t *testing.T, client, server *compactApplicationLink) 
 		valid := true
 		for i, link := range []*compactApplicationLink{client, server} {
 			snap := link.lastTrace.Load()
-			if snap == nil || snap.Schema != 2 || snap.Tuning["feedback_piggyback"] != true {
+			if snap == nil || snap.Schema != 3 || snap.Tuning["feedback_piggyback"] != true {
 				valid = false
 				break
 			}
@@ -159,14 +159,25 @@ func verifyRC11ProbeTrace(t *testing.T, client, server *compactApplicationLink) 
 						continue
 					}
 					var literalEnd, received bool
+					var visible, uid, decoded, fetchDone int64
+					var visibilityOK bool
 					for _, e := range snap.ProbeEvents {
 						if e.ID != event.ID {
 							continue
 						}
 						literalEnd = literalEnd || e.ProbeKind == event.ProbeKind && e.Record == event.Record && e.Stage == "literal_end" && e.MonoUS <= event.MonoUS
 						received = received || e.ProbeKind == prefix+in && e.Stage == "authenticated_receive"
+						if e.ProbeKind == prefix+in {
+							switch e.Stage {
+							case "reader_inventory_visible": visible = e.MonoUS
+							case "reader_uid_observed": uid = e.MonoUS
+							case "reader_mime_decoded": decoded = e.MonoUS
+							case "reader_fetch_done": fetchDone = e.MonoUS
+							}
+						}
 					}
-					found = found || literalEnd && received
+					visibilityOK = visible > 0 && visible <= uid && uid <= decoded && decoded <= fetchDone
+					found = found || literalEnd && received && visibilityOK
 				}
 				valid = valid && found
 			}
