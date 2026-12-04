@@ -50,3 +50,34 @@ The guarded timed speed-test replay completed after adding the two-severe-probe 
 The timed run verifies continued transport and new connections following a speed-test-style cancellation. Large loaded spikes remain. The parallel 45-second workload above still serves as a separate incomplete result, since its amount of buffered data and end conditions differ from the timed workload.
 
 The final guard also completed all sixteen home streams without changing pacing mode. Goodput was 177.11 / 165.92 Mbps, and the weakest post-ramp ten-second windows reached 153.67 / 155.77 Mbps. Ramp took 7.5 / 7.0 seconds. Loaded application RTT was **141.8 / 251.5 / 320.5 / 436.2 ms** and same-account RTT was **83.5 / 209.4 / 341.4 / 602.9 ms**. Both the ramp and RTT gates remained open in this run.
+
+## Go regression gate
+
+The Linux replay runs the native TUN frontend, encrypted exit, and production account grant against a local IMAP fixture. It models the measured slow Wi-Fi capacity at 4 Mbps down and 5 Mbps up. Variable access-side delay is synthetic. The test starts with idle observation, cycles 100 kbps, 500 kbps and 2 Mbps bursts back to idle, and ramps through eight timed downloads followed by three verified uploads. All eight streams must receive data before the deliberate 16-second cancellation. The test then requires all uploads to finish, recovery HTTPS probes to succeed, and both endpoints to record constrained pacing early in the download. It records application and pinned-account RTT separately and fails on missing echoes, account coverage, or session continuity.
+
+The 500 Mbps home control uses the same eight-of-fifteen grant. It checks all sixteen duplex streams, Rambler DATA rotation, and freedom from false constrained-mode transitions, then applies the existing home release gate. The release gate includes the 200 ms RTT maximum, the 150 Mbps sustained floor in both directions, and ramp limits.
+
+The live reader regression runs with both standalone and pooled discovery. It keeps an origin TCP stream open, closes one selected DATA reader, rejects the first two replacement dials, and checks delivery on the same stream and a fresh one. Its fixture closes the socket directly to keep the test short. The field failure was reported after a 15-second FETCH deadline.
+
+```bash
+cd src/mailstream
+go test -race -v . -run '^TestRC5CompactDiscoveredEndpointSameUserDevices$' -count=5
+cd ../qualification
+go test -tags itom_fieldtest -timeout 10m -v . -run '^TestFieldWiFi$/^slow$' -count=2
+go test -tags itom_fieldtest -timeout 7m -v . -run '^TestFieldWiFi$/^fast$' -count=1
+```
+
+Set `ITOM_FIELDTEST_OUTPUT` to an existing directory to retain the JSON and carrier traces locally. GitHub Actions retains the fixture summaries for each run.
+
+The original Field 3 source (`69e5e8e`) failed the matched Go replay during the download. One ordinary application echo and 37 pinned probes failed. The guarded source completed both initial local runs, reaching 2.42 / 3.19 Mbps and 1.89 / 2.61 Mbps down/up. Both runs completed all three uploads and all 12 post-load echoes. The RTT table pools their successful download and upload observations and includes failed attempts in the denominators.
+
+| Go replay phase and probe | Replies / attempts | Minimum / median / nearest-rank p95 / maximum |
+|---|---:|---:|
+| Field 3 download application | 3 / 4 | 384.0 / 1,546.5 / 4,305.7 / 4,305.7 ms |
+| Field 3 download same-account | 10 / 47 | 353.6 / 2,652.3 / 3,165.1 / 3,165.1 ms |
+| Guarded download application | 54 / 54 | 336.8 / 518.7 / 1,181.8 / 2,445.2 ms |
+| Guarded download same-account | 138 / 138 | 273.3 / 555.5 / 1,306.2 / 1,802.5 ms |
+| Guarded upload application | 91 / 91 | 327.7 / 477.4 / 1,006.8 / 1,235.4 ms |
+| Guarded upload same-account | 215 / 215 | 290.1 / 574.4 / 1,084.3 / 1,426.4 ms |
+
+A third run completed the speed test and all recovery echoes with 2.33 / 3.26 Mbps. It missed one scheduled opportunity because the preceding authenticated reply on that account took more than the two-second per-account period. The slow-link replay now offers one pinned probe per 500 ms across the eight accounts, so each account has a four-second period. The home gate retains its 250 ms spacing across the eight accounts. Both preserve the same RTT deadline and report any missed opportunities.

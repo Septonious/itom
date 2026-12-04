@@ -36,9 +36,11 @@ jobs:
           mkdir -p "$ITOM_FIELDTEST_OUTPUT"
           go test -tags itom_fieldtest -timeout 10m -v . -run '^TestFieldWiFi$/^slow$' -count=2
       - name: Check eight-account throughput on the 500 Mbps home model
+        if: success() || failure()
         working-directory: src/qualification
         run: |
           export ITOM_FIELDTEST_OUTPUT="$RUNNER_TEMP/itom-wifi"
+          mkdir -p "$ITOM_FIELDTEST_OUTPUT"
           go test -tags itom_fieldtest -timeout 7m -v . -run '^TestFieldWiFi$/^fast$' -count=1
       - uses: actions/upload-artifact@v4
         if: always()

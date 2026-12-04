@@ -197,6 +197,7 @@ func run() (err error) {
 	handoverOverlap := flag.Bool("handover-overlap", false, "verify protected socket migration on the same established TLS stream")
 	handoverOutage := flag.Duration("handover-outage", 0, "simulate protected socket outage and bearer replacement; verify fresh native TLS after recovery")
 	accountProbes := flag.Bool("account-probes", false, "schedule staggered same-mailbox request/reply probes independently throughout the workload")
+	accountProbeInterval := flag.Duration("account-probe-interval", fieldgate.HomeProbeInterval, "spacing between staggered account probes")
 	flag.Parse()
 	if *transportIdle < 0 || *transportIdle > 120*time.Second || *transportIdle > 0 && (*frontend != "native-tun" || *accountProbes || *lightCycles != 0 || *handoverOutage != 0 || *handoverOverlap) {
 		return errors.New("invalid idle-only fixture")
@@ -547,7 +548,10 @@ func run() (err error) {
 	var phases probePhases
 	phases.set("idle")
 	if *accountProbes {
-		stop := startAccountProbes(ctx, started, r.Granted, fieldgate.HomeProbeInterval, *probeTimeout, &phases, client.PingAccount)
+		if *accountProbeInterval <= 0 {
+			return errors.New("account probe interval must be positive")
+		}
+		stop := startAccountProbes(ctx, started, r.Granted, *accountProbeInterval, *probeTimeout, &phases, client.PingAccount)
 		defer func() { r.AccountSamples, r.AccountSchedule = stop() }()
 	}
 	open := func(call context.Context, port uint16) (net.Conn, error) {

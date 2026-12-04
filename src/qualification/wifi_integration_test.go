@@ -101,7 +101,8 @@ func runWiFi(t *testing.T, c wifiScenario, provider, worker string) {
 		"-duration", c.duration.String(), "-streams", "8", "-download-first", "-probe-timeout", "5s", "-idle-probes", "12", "-post-probes", "12"}
 	if c.slow {
 		args = append(args, "-idle-observe", "9s", "-light-cycles", "1",
-			"-timed-speedtest", "-cancel-download-after", c.duration.String(), "-upload-streams", "3")
+			"-timed-speedtest", "-cancel-download-after", c.duration.String(), "-upload-streams", "3",
+			"-account-probe-interval", "500ms")
 	} else {
 		args = append(args, "-light-cycles", "2", "-duplex")
 	}
@@ -189,6 +190,14 @@ func runWiFi(t *testing.T, c wifiScenario, provider, worker string) {
 	requireGoodput(t, "home download", p.Download, p.Elapsed, 150)
 	requireGoodput(t, "home upload", p.Upload, p.Elapsed, 150)
 	requireEchoCoverage(t, r, "duplex")
+	result, transport, err := fieldgate.ReadResult(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := fieldgate.AssessHomeDuplex(result, transport)
+	for _, issue := range gate.Problems {
+		t.Errorf("home qualification: %s", issue)
+	}
 }
 
 func requireBurstCycles(t *testing.T, light []fieldgate.LightPhase, cycles int) {
