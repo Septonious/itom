@@ -22,7 +22,7 @@ func TestLiveRosterAckFollowsGrantPublication(t *testing.T) {
 	}
 	roster.offer = false
 	carrier.lanes = []compactIOLane{{standby: true, writer: &compactMailbox{id: "a09"}}}
-	if err := roster.receive(server, carrier, ack); err != nil || carrier.lanes[0].standby || roster.pending != "" {
+	if err := roster.receive(server, carrier, ack); err != nil || carrier.lanes[0].standby || roster.pending != "" || roster.trace.AcksReceived != 1 {
 		t.Fatalf("published grant did not become writable: %v", err)
 	}
 }

@@ -86,6 +86,7 @@ type CompactLaneTrace struct {
 	Busy              bool                        `json:"busy"`
 }
 type CompactTraceSnapshot struct {
+	Roster *CompactRosterTrace `json:"roster,omitempty"`
 	DirectionWindows     []CompactDirectionWindow `json:"direction_windows,omitempty"`
 	DirectionWindowCount uint64                   `json:"direction_window_count,omitempty"`
 	BufferedBulkBytes int64                     `json:"bulk_channel_bytes"`
@@ -115,6 +116,13 @@ func (l *compactApplicationLink) traceSnapshot() *CompactTraceSnapshot {
 	r := &CompactTraceSnapshot{Schema: 3, BufferedBulkBytes: l.bufferedBulk.Load(), BulkWorkers: l.capacity.limit, PeerConsumedBytes: l.capacity.consumed, Session: s.candidate.lease.Key.Session.String(), Side: "server", SampledAtUS: time.Now().UnixMicro(), Bounds: compactTraceBounds, Pending: len(s.pending), Publishing: len(s.publishing), Receipts: len(s.receipts), SlotAcks: len(s.acks)}
 	r.DirectionWindows = l.directionWindows.snapshot()
 	r.DirectionWindowCount = l.directionWindows.count
+	if s.roster != nil {
+		x := s.roster.trace
+		x.Configured, x.Granted, x.RequestedMaximum, x.NegotiatedMaximum = len(s.roster.configs), len(s.grant), s.candidate.requestedMax, s.roster.maximum
+		x.Epoch, x.Pending, x.Opening = s.roster.epoch, s.roster.pending, s.roster.opening
+		x.RemoteDemandActive = time.Now().Before(s.roster.remoteDemandUntil)
+		r.Roster = &x
+	}
 	if s.candidate.owner.client {
 		r.Side = "client"
 	}

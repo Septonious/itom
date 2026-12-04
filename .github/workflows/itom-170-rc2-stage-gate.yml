@@ -35,7 +35,7 @@ jobs:
         working-directory: src/core
         run: |
           set -o pipefail
-          go test -race -v ./tunnel -run '^(TestCompactSessionNegotiatedAccountCeiling|TestCompactAdmissionPrefersUnusedAccounts)$' -count=5 | tee "$RUNNER_TEMP/itom-rc2-ceiling-core.log"
+          go test -race -v ./tunnel -run '^(TestCompactSessionNegotiatedAccountCeiling|TestCompactAdmissionPrefersUnusedAccounts|TestCompactGrantDecisionTrace)$' -count=5 | tee "$RUNNER_TEMP/itom-rc2-ceiling-core.log"
           go test -race ./accountpolicy ./servercfg
       - name: Archive exact source for local continuation
         if: always()

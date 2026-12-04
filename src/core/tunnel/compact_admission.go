@@ -166,11 +166,17 @@ func (a *compactAdmission) acquireLimited(key v160.Key, bootstrap string, reques
 // reserveNext extends a live grant under the same physical socket constraints
 // as initial admission. Already assigned streams and grants never move.
 func (a *compactAdmission) reserveNext(key v160.Key, demand bool) string {
+	return a.reserveNextDetailed(key, demand).Account
+}
+
+func (a *compactAdmission) reserveNextDetailed(key v160.Key, demand bool) mailstream.CompactGrantDecision {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	ids := a.grants[key]
+	d := mailstream.CompactGrantDecision{Configured: len(a.accounts), Granted: len(ids), ServerMaximum: a.limits.MaxGrantAccounts, SessionMaximum: a.caps[key], EndpointUsed: a.endpointCount(), EndpointLimit: a.limits.EndpointConnections, AccountSessionLimit: a.limits.AccountSessions, Demand: demand}
 	if len(ids) == 0 {
-		return ""
+		d.Reason = "no_session"
+		return d
 	}
 	users := make(map[v160.UserID]bool)
 	for k := range a.grants {
@@ -186,8 +192,13 @@ func (a *compactAdmission) reserveNext(key v160.Key, demand bool) string {
 	if cap := a.caps[key]; cap > 0 {
 		goal = min(goal, cap)
 	}
+	d.Goal = goal
 	if len(ids) >= goal {
-		return ""
+		d.Reason = "baseline_reached"
+		if demand || (d.ServerMaximum > 0 && len(ids) >= d.ServerMaximum) || (d.SessionMaximum > 0 && len(ids) >= d.SessionMaximum) {
+			d.Reason = "ceiling_reached"
+		}
+		return d
 	}
 	for pass := 0; pass < 2; pass++ {
 		for _, id := range a.accounts {
@@ -200,12 +211,18 @@ func (a *compactAdmission) reserveNext(key v160.Key, demand bool) string {
 				extra = 4
 			}
 			if 8*(a.uses[id]+1) > a.limits.AccountSessions || a.endpointCount()+extra > a.limits.EndpointConnections {
+				d.PhysicalDenials++
 				continue
 			}
 			a.grants[key] = append(ids, id)
 			a.uses[id]++
-			return id
+			d.Account, d.Reason = id, "reserved"
+			return d
 		}
 	}
-	return ""
+	d.Reason = "no_available_account"
+	if d.PhysicalDenials > 0 {
+		d.Reason = "physical_capacity"
+	}
+	return d
 }

@@ -19,6 +19,8 @@ type liveRoster struct {
 	maximum                       int // negotiated ceiling; zero retains legacy fixture behavior
 	discovery                     *CompactDiscovery
 	expand                        func(v160.Key, bool) string
+	expandDetailed                func(v160.Key, bool) CompactGrantDecision
+	trace                         CompactRosterTrace
 	ready                         chan openedAccount
 	joined                        []openedAccount
 	wg                            sync.WaitGroup
@@ -94,14 +96,27 @@ func (r *liveRoster) advance(s *Session, io *compactSessionIO, demand bool) (boo
 	if !s.server && demand && !now.Before(r.nextDemand) && len(io.grant) < len(r.configs) && (r.maximum == 0 || len(io.grant) < r.maximum) {
 		err := s.trySend(frame{kind: frameGrantDemand, offset: 1}, true)
 		if err == nil {
+			r.trace.DemandSent++
 			r.nextDemand = now.Add(2 * time.Second)
 		} else if !errors.Is(err, ErrCapacity) {
 			return false, err
 		}
 	}
-	if s.server && r.expand != nil && r.pending == "" && !now.Before(r.next) {
+	if s.server && (r.expand != nil || r.expandDetailed != nil) && r.pending == "" && !now.Before(r.next) {
 		r.next = now.Add(time.Second)
-		if id := r.expand(io.candidate.lease.Key, demand || now.Before(r.remoteDemandUntil)); id != "" {
+		want := demand || now.Before(r.remoteDemandUntil)
+		var decision CompactGrantDecision
+		if r.expandDetailed != nil {
+			decision = r.expandDetailed(io.candidate.lease.Key, want)
+		} else {
+			decision.Account = r.expand(io.candidate.lease.Key, want)
+			decision.Demand = want
+			decision.Reason = "legacy_callback"
+		}
+		decision.AtUS = now.UnixMicro()
+		r.trace.Decisions++
+		r.trace.LastDecision = decision
+		if id := decision.Account; id != "" {
 			if _, known := r.configs[id]; !known || io.grant[id] {
 				return false, v160.ErrProtocol
 			}
@@ -111,6 +126,7 @@ func (r *liveRoster) advance(s *Session, io *compactSessionIO, demand bool) (boo
 		}
 	}
 	if r.pending != "" && !io.grant[r.pending] && !r.opening && !now.Before(r.next) {
+		r.trace.OpenAttempts++
 		r.open(s, io)
 	}
 	grew := false
@@ -118,6 +134,7 @@ func (r *liveRoster) advance(s *Session, io *compactSessionIO, demand bool) (boo
 	case g := <-r.ready:
 		r.opening = false
 		if g.err != nil {
+			r.trace.OpenFailures++
 			g.close(r.discovery)
 			r.next = now.Add(2 * time.Second)
 			return false, nil
@@ -128,6 +145,7 @@ func (r *liveRoster) advance(s *Session, io *compactSessionIO, demand bool) (boo
 			g.close(r.discovery)
 			return false, err
 		}
+		r.trace.Opened++
 		r.joined = append(r.joined, g)
 		grew = true
 		if s.server {
@@ -148,7 +166,10 @@ func (r *liveRoster) advance(s *Session, io *compactSessionIO, demand bool) (boo
 		err := s.trySend(f, true)
 		if err == nil {
 			if r.ack {
+				r.trace.AcksSent++
 				r.pending = ""
+			} else {
+				r.trace.OffersSent++
 			}
 			r.offer, r.ack = false, false
 		} else if !errors.Is(err, ErrCapacity) {
@@ -176,6 +197,7 @@ func (r *liveRoster) receive(s *Session, io *compactSessionIO, f v160.Frame) err
 		if !s.server || f.Offset != 1 {
 			return v160.ErrProtocol
 		}
+		r.trace.DemandReceived++
 		r.remoteDemandUntil = time.Now().Add(3 * time.Second)
 		return nil
 	}
@@ -190,6 +212,7 @@ func (r *liveRoster) receive(s *Session, io *compactSessionIO, f v160.Frame) err
 		if f.Offset != r.epoch+1 || r.pending != "" || io.grant[id] || r.configs[id].ID != id || id == "" || (r.maximum > 0 && len(io.grant) >= r.maximum) {
 			return v160.ErrProtocol
 		}
+		r.trace.OffersReceived++
 		r.epoch, r.pending, r.next = f.Offset, id, time.Time{}
 		return nil
 	}
@@ -207,6 +230,7 @@ func (r *liveRoster) receive(s *Session, io *compactSessionIO, f v160.Frame) err
 				io.lanes[i].standby = false
 			}
 		}
+		r.trace.AcksReceived++
 		r.pending = ""
 	}
 	return nil

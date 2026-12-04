@@ -178,6 +178,7 @@ func (c *compactCandidate) confirmReadyWithLimit(ctx context.Context, admit func
 	if frames[0].Kind == v160.ReadyLimit {
 		requested = int(frames[0].Value)
 	}
+	c.requestedMax = requested
 	grant, effective, release, err := admit(c.lease.Key, requested)
 	if err != nil {
 		if release != nil {

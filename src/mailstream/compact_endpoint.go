@@ -19,6 +19,7 @@ import (
 // include the bootstrap account in the authenticated grant.
 type CompactEndpointOptions struct {
 	Expand              func(v160.Key, bool) string
+	ExpandDetailed      func(v160.Key, bool) CompactGrantDecision
 	Admit               func(v160.Key, string) ([]string, func(), error)
 	AdmitLimited        func(v160.Key, string, int) ([]string, int, func(), error)
 	Connected           func(v160.Key, *Session)
@@ -146,7 +147,7 @@ func openCompactStartupRole(startup, life context.Context, cfg MailAccount, r *v
 	return nil, fmt.Errorf("compact startup socket account=%s: %w", cfg.ID, err)
 }
 
-func attachCompactEndpoint(startup, life context.Context, candidate *compactCandidate, byID map[string]MailAccount, dial func(context.Context, string, string) (net.Conn, error), discovery *CompactDiscovery, expand func(v160.Key, bool) string) (_ *CompactConnection, err error) {
+func attachCompactEndpoint(startup, life context.Context, candidate *compactCandidate, byID map[string]MailAccount, dial func(context.Context, string, string) (net.Conn, error), discovery *CompactDiscovery, expand func(v160.Key, bool) string, detailed func(v160.Key, bool) CompactGrantDecision) (_ *CompactConnection, err error) {
 	grant, err := parseCompactGrant(candidate.grant)
 	if err != nil {
 		return nil, err
@@ -275,7 +276,7 @@ func attachCompactEndpoint(startup, life context.Context, candidate *compactCand
 	lanes := make([]compactIOLane, len(io.lanes), 2*len(byID))
 	copy(lanes, io.lanes)
 	io.lanes = lanes
-	io.roster = &liveRoster{configs: byID, maximum: candidate.maxAccounts, discovery: discovery, expand: expand, ready: make(chan openedAccount, 1), snapshots: make(chan chan []*compactMailbox)}
+	io.roster = &liveRoster{configs: byID, maximum: candidate.maxAccounts, discovery: discovery, expand: expand, expandDetailed: detailed, ready: make(chan openedAccount, 1), snapshots: make(chan chan []*compactMailbox)}
 	s, _, err := newCompactApplicationSession(life, io, dial)
 	if err != nil {
 		return nil, err
@@ -361,7 +362,7 @@ func ConnectCompactEndpointWithLimit(startup, life context.Context, r *v160.Regi
 		return nil, err
 	}
 	report("ROSTER")
-	return attachCompactEndpoint(startup, life, c, byID, nil, nil, nil)
+	return attachCompactEndpoint(startup, life, c, byID, nil, nil, nil, nil)
 }
 
 // ServeCompactEndpoint performs bounded discovery on the deterministic
@@ -585,7 +586,7 @@ func ServeCompactEndpoint(ctx context.Context, r *v160.Registry, user v160.UserI
 							}
 							return
 						}
-						conn, e := attachCompactEndpoint(startup, life, c, byID, dial, o.Discovery, o.Expand)
+						conn, e := attachCompactEndpoint(startup, life, c, byID, dial, o.Discovery, o.Expand, o.ExpandDetailed)
 						if e != nil {
 							failure("ROSTER", e)
 							_ = c.fail(e)

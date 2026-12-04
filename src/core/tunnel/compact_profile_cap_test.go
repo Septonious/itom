@@ -62,3 +62,28 @@ func TestCompactSessionNegotiatedAccountCeiling(t *testing.T) {
 	}
 }
 
+
+func TestCompactGrantDecisionTrace(t *testing.T) {
+	accounts := make([]mailstream.MailAccount, 15)
+	for i := range accounts {
+		accounts[i].ID = fmt.Sprintf("a%02d", i+1)
+	}
+	a := newCompactAdmission(accounts, servercfg.Transport{AccountSessions: 16, EndpointConnections: 128, MaxGrantAccounts: 10})
+	key := v160.Key{User: "a7K9", Session: 1}
+	cancel, err := a.reserve(key, "a01")
+	if err != nil { t.Fatal(err) }
+	defer cancel()
+	_, _, release, err := a.acquireLimited(key, "a01", 9)
+	if err != nil { t.Fatal(err) }
+	defer release()
+	d := a.reserveNextDetailed(key, false)
+	if d.Reason != "baseline_reached" || d.Granted != 8 || d.Goal != 8 || d.Configured != 15 || d.ServerMaximum != 10 || d.SessionMaximum != 9 { t.Fatalf("baseline: %+v", d) }
+	a.limits.EndpointConnections = a.endpointCount()
+	d = a.reserveNextDetailed(key, true)
+	if d.Reason != "physical_capacity" || d.PhysicalDenials == 0 || d.Account != "" { t.Fatalf("physical: %+v", d) }
+	a.limits.EndpointConnections = 128
+	d = a.reserveNextDetailed(key, true)
+	if d.Reason != "reserved" || d.Account != "a09" { t.Fatalf("reserve: %+v", d) }
+	d = a.reserveNextDetailed(key, true)
+	if d.Reason != "ceiling_reached" || d.Granted != 9 || d.Goal != 9 { t.Fatalf("ceiling: %+v", d) }
+}
