@@ -25,6 +25,40 @@ jobs:
         run: |
           set -o pipefail
           go test -race -v . -run '^(TestDirectionAdmission|TestDirectionWindowGrantPressure|TestDirectionWindowBlockReasons|TestDirectionWindowRingBounded|TestDirectionMeasuresWaitingBytesAcrossBurstAndIdle|TestRC5CompactTraceConcurrentHistogram|TestRC5CompactTraceBoundedRing)$' -count=5 | tee "$RUNNER_TEMP/itom-rc2-targeted.log"
+      - name: Targeted negotiated ceiling and roster tests
+        working-directory: src/mailstream
+        run: |
+          set -o pipefail
+          go test -race -v . -run '^(TestCompactAuthenticatedAccountCeiling|TestCompactClientRejectsGrantAboveNegotiatedCeiling|TestLiveRosterAckFollowsGrantPublication|TestRC5CompactBootstrapSameUserDevices)
+        if: always()
+        run: git archive --format=zip --output="$RUNNER_TEMP/itom-rc2-source.zip" HEAD src
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: itom-rc2-stage-evidence
+          path: |
+            ${{ runner.temp }}/itom-rc2-source.zip
+            ${{ runner.temp }}/itom-rc2-*.log
+          if-no-files-found: warn
+ -count=3 | tee "$RUNNER_TEMP/itom-rc2-ceiling-mailstream.log"
+          go test -race ./v160/... -count=1
+      - name: Targeted physical admission tests
+        working-directory: src/core
+        run: |
+          set -o pipefail
+          go test -race -v ./tunnel -run '^(TestCompactSessionNegotiatedAccountCeiling|TestCompactAdmissionPrefersUnusedAccounts)
+        if: always()
+        run: git archive --format=zip --output="$RUNNER_TEMP/itom-rc2-source.zip" HEAD src
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: itom-rc2-stage-evidence
+          path: |
+            ${{ runner.temp }}/itom-rc2-source.zip
+            ${{ runner.temp }}/itom-rc2-targeted.log
+          if-no-files-found: warn
+ -count=5 | tee "$RUNNER_TEMP/itom-rc2-ceiling-core.log"
+          go test -race ./accountpolicy ./servercfg
       - name: Archive exact source for local continuation
         if: always()
         run: git archive --format=zip --output="$RUNNER_TEMP/itom-rc2-source.zip" HEAD src

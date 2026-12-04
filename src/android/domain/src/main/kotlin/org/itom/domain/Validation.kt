@@ -24,6 +24,7 @@ object Validation {
         demand(p.transportProfile in setOf("balanced-lab-v1", "imap-tcp-v1"), "TRANSPORT_PROFILE")
         demand(validDialIP(p.imapDialIP), "IMAP_DIAL_IP_INVALID")
         demand(p.accounts.isNotEmpty() && p.accounts.any { it.enabled }, "ACCOUNT_COUNT")
+        demand(p.maximumAllocatedAccounts == 0 || p.maximumAllocatedAccounts in p.profileAccountMinimum..p.profileAccountMaximum, "MAXIMUM_ALLOCATED_ACCOUNTS")
         val resources = p.transportResources
         demand(resources.layout in setOf("auto", "mixed", "split") && resources.dataShards in setOf(1, 2, 4) &&
             resources.participants in 1..10 && resources.accountSessions in (2 * resources.participants)..128 &&

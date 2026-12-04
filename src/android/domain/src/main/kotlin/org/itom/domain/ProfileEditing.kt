@@ -13,6 +13,7 @@ data class ProfileDraft(
     val name: String, val serverId: String, val userId: String, val providerId: String,
     val mailboxNamespace: String, val pairId: String, val pskBase64: String,
     val accounts: List<MailAccountDraft>, val imapDialIP: String = "",
+    val maximumAllocatedAccounts: Int = 0,
 ) { override fun toString() = "ProfileDraft(<redacted>)" }
 
 class ProfileEditSession(val profileId: String, val revision: Long, val initial: ProfileDraft) {
@@ -28,7 +29,7 @@ object ProfileEditing {
                 val credential = vault.credentials[account.credentialRef]
                 MailAccountDraft(account.credentialRef, account.id, account.name, account.host, account.port.toString(),
                     account.enabled, credential?.username.orEmpty(), credential?.password.orEmpty(), account.dialIP)
-            }, p.effectiveIMAPDialIP())
+            }, p.effectiveIMAPDialIP(), p.maximumAllocatedAccounts)
         return ProfileEditSession(profileId, vault.revision, draft)
     }
 
@@ -52,7 +53,7 @@ object ProfileEditing {
         }
         val profile = old.copy(name = draft.name.trim(), serverId = draft.serverId.trim().lowercase(Locale.ROOT),
             userId = draft.userId.trim(), providerId = provider, mailboxNamespace = draft.mailboxNamespace.trim(),
-            imapDialIP = draft.imapDialIP.trim(), accounts = accounts)
+            imapDialIP = draft.imapDialIP.trim(), accounts = accounts, maximumAllocatedAccounts = draft.maximumAllocatedAccounts)
         Validation.profile(profile)
         val credentials = draft.accounts.map { a ->
             a.localRef to MailCredential(a.username, a.password) // Passwords must not be trimmed.

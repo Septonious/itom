@@ -130,7 +130,8 @@ func profileConfigHash(p servercfg.Profile) string {
 	value := struct {
 		Identity string
 		Accounts []account
-	}{Identity: profileIdentity(p)}
+		MaximumAllocatedAccounts int `json:",omitempty"`
+	}{Identity: profileIdentity(p), MaximumAllocatedAccounts: p.MaximumAllocatedAccounts}
 	for _, a := range p.Accounts {
 		value.Accounts = append(value.Accounts, account{a.ID, a.Mail.Host, a.Mail.Username, a.Mail.Port})
 	}
@@ -148,12 +149,18 @@ func profileAccounts(p servercfg.Profile, d Dial, roots *tls.Config) ([]mailstre
 	if err := (servercfg.Config{Schema: 1, Server: p.Server, Provider: p.Provider, Users: []servercfg.User{p.User}, Accounts: p.Accounts, Transport: p.Transport}).Validate(); err != nil {
 		return nil, nil, err
 	}
+	if p.MaximumAllocatedAccounts < 0 || (p.MaximumAllocatedAccounts > 0 && (p.MaximumAllocatedAccounts < accountpolicy.MinimumAccounts || p.MaximumAllocatedAccounts > len(p.Accounts))) {
+		return nil, nil, servercfg.ErrConfig
+	}
 	limits := p.Transport.Effective()
 	// Each peer bootstraps on one control socket. An admitted pair adds
 	// six sockets, giving four real lines per account at each endpoint.
 	baseline := accountpolicy.BaselineCount(len(p.Accounts), 1, 0)
 	if limits.MaxGrantAccounts > 0 {
 		baseline = min(baseline, limits.MaxGrantAccounts)
+	}
+	if p.MaximumAllocatedAccounts > 0 {
+		baseline = min(baseline, p.MaximumAllocatedAccounts)
 	}
 	if limits.AccountSessions < 8 || limits.EndpointConnections < len(p.Accounts)+3*baseline {
 		return nil, nil, errors.New("MAILSTREAM_SOCKET_BUDGET")
@@ -281,7 +288,7 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 			boot = bootstrap[retry%len(bootstrap)]
 		}
 		ordered := append(append([]mailstream.MailAccount(nil), accounts[boot:]...), accounts[:boot]...)
-		link, err = mailstream.ConnectCompactEndpoint(startup, life, registry, v160.UserID(p.User.ID), key, ordered, func(next string) { stage = next; report("", nil) })
+		link, err = mailstream.ConnectCompactEndpointWithLimit(startup, life, registry, v160.UserID(p.User.ID), key, ordered, p.MaximumAllocatedAccounts, func(next string) { stage = next; report("", nil) })
 		if err == nil {
 			break
 		}

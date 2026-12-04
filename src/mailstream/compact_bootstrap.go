@@ -3,6 +3,8 @@ package mailstream
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 
 	"itom.local/mailstream/v160"
 )
@@ -19,6 +21,8 @@ type compactCandidate struct {
 	peerValidity uint32
 	peerUIDs     []uint32
 	grant        []byte
+	requestedMax int
+	maxAccounts  int
 	ioBound      bool
 	initiator    *v160.Initiator
 	cipher       *v160.RecordCipher
@@ -122,7 +126,11 @@ func (c *compactCandidate) sendReady(ctx context.Context) error {
 	if err != nil {
 		return c.fail(err)
 	}
-	ready, seq, err := c.cipher.Seal([]v160.Frame{{Kind: v160.Ready}})
+	frame := v160.Frame{Kind: v160.Ready}
+	if c.requestedMax > 0 {
+		frame = v160.Frame{Kind: v160.ReadyLimit, Value: uint64(c.requestedMax)}
+	}
+	ready, seq, err := c.cipher.Seal([]v160.Frame{frame})
 	if err != nil || seq != 0 {
 		return c.fail(errors.Join(v160.ErrProtocol, err))
 	}
@@ -137,6 +145,21 @@ func (c *compactCandidate) sendReady(ctx context.Context) error {
 // authenticated initial grant and an idempotent release function. Before
 // READY no server resources other than the bounded candidate are allocated.
 func (c *compactCandidate) confirmReady(ctx context.Context, admit func(v160.Key) ([]byte, func(), error)) error {
+	if admit == nil {
+		return v160.ErrState
+	}
+	return c.confirmReadyWithLimit(ctx, func(key v160.Key, requested int) ([]byte, int, func(), error) {
+		if requested != 0 {
+			return nil, 0, nil, v160.ErrProtocol
+		}
+		grant, release, err := admit(key)
+		return grant, 0, release, err
+	})
+}
+
+// ReadyLimit is encrypted by the same fresh session keys as READY. The
+// server returns its effective ceiling before activating the DATA roster.
+func (c *compactCandidate) confirmReadyWithLimit(ctx context.Context, admit func(v160.Key, int) ([]byte, int, func(), error)) error {
 	if c.owner.client || c.phase != compactAcceptSent || admit == nil {
 		return v160.ErrState
 	}
@@ -148,10 +171,14 @@ func (c *compactCandidate) confirmReady(ctx context.Context, admit func(v160.Key
 		return c.fail(v160.ErrConflict)
 	}
 	frames, seq, err := c.cipher.Open(msg.body)
-	if err != nil || seq != 0 || len(frames) != 1 || frames[0].Kind != v160.Ready {
+	if err != nil || seq != 0 || len(frames) != 1 || (frames[0].Kind != v160.Ready && frames[0].Kind != v160.ReadyLimit) {
 		return c.fail(errors.Join(v160.ErrProtocol, err))
 	}
-	grant, release, err := admit(c.lease.Key)
+	requested := 0
+	if frames[0].Kind == v160.ReadyLimit {
+		requested = int(frames[0].Value)
+	}
+	grant, effective, release, err := admit(c.lease.Key, requested)
 	if err != nil {
 		if release != nil {
 			release()
@@ -169,7 +196,19 @@ func (c *compactCandidate) confirmReady(ctx context.Context, admit func(v160.Key
 	if len(grant) == 0 || len(grant) > 4096 {
 		return c.fail(v160.ErrProtocol)
 	}
-	ack, seq, err := c.cipher.Seal([]v160.Frame{{Kind: v160.ReadyAck, Payload: grant}})
+	payload := grant
+	if requested > 0 {
+		ids, e := parseCompactGrant(grant)
+		if e != nil || effective <= 0 || effective > requested || len(ids) > effective {
+			return c.fail(v160.ErrProtocol)
+		}
+		payload = []byte("@" + strconv.Itoa(effective) + ":" + string(grant))
+		if len(payload) > 4096 {
+			return c.fail(v160.ErrProtocol)
+		}
+	}
+	c.maxAccounts = effective
+	ack, seq, err := c.cipher.Seal([]v160.Frame{{Kind: v160.ReadyAck, Payload: payload}})
 	if err != nil || seq != 0 {
 		return c.fail(errors.Join(v160.ErrProtocol, err))
 	}
@@ -203,14 +242,31 @@ func (c *compactCandidate) finishReady(ctx context.Context, validateGrant func([
 	if string(frames[0].Payload) == "!BUSY" {
 		return c.fail(ErrBusy)
 	}
-	if err := validateGrant(frames[0].Payload); err != nil {
+	raw := frames[0].Payload
+	if c.requestedMax > 0 {
+		value, ids, ok := strings.Cut(string(raw), ":")
+		if !ok || !strings.HasPrefix(value, "@") {
+			return c.fail(v160.ErrProtocol)
+		}
+		effective, e := strconv.Atoi(value[1:])
+		if e != nil || effective <= 0 || effective > c.requestedMax || value != "@"+strconv.Itoa(effective) {
+			return c.fail(v160.ErrProtocol)
+		}
+		raw = []byte(ids)
+		grant, e := parseCompactGrant(raw)
+		if e != nil || len(grant) > effective {
+			return c.fail(v160.ErrProtocol)
+		}
+		c.maxAccounts = effective
+	}
+	if err := validateGrant(raw); err != nil {
 		return c.fail(err)
 	}
 	if err := c.owner.registry.Activate(c.lease); err != nil {
 		return c.fail(err)
 	}
 	c.peerUIDs = append(c.peerUIDs, uint32(msg.uid))
-	c.grant = append([]byte(nil), frames[0].Payload...)
+	c.grant = append([]byte(nil), raw...)
 	c.phase = compactActive
 	return nil
 }

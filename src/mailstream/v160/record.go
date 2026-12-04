@@ -48,6 +48,7 @@ const (
 	AccountPing
 	AccountPong
 	GrantDemand
+	ReadyLimit // authenticated client account ceiling, only in the initial READY record
 )
 
 type Frame struct {
@@ -68,6 +69,8 @@ func schema(k Kind) (int, int) {
 	switch k {
 	case Ready:
 		return 0, 0
+	case ReadyLimit:
+		return fieldValue, 0
 	case ReadyAck:
 		return fieldPayload, 4096
 	case Open:
@@ -113,6 +116,8 @@ func (f Frame) valid() bool {
 		return false
 	}
 	switch f.Kind {
+	case ReadyLimit:
+		return f.Value > 0 && f.Value <= math.MaxInt32
 	case Data:
 		return len(f.Payload) > 0 && f.Offset <= math.MaxUint64-uint64(len(f.Payload))
 	case Open, Datagram, Receipt, Grant, SlotChange:

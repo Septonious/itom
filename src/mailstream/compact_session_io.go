@@ -359,7 +359,7 @@ func compactApplicationLane(frames []v160.Frame) (int, error) {
 	}
 	for _, f := range frames {
 		switch f.Kind {
-		case v160.Ready, v160.ReadyAck, v160.Receipt, v160.SequenceFloor, v160.SlotChange, v160.SlotAck:
+		case v160.Ready, v160.ReadyLimit, v160.ReadyAck, v160.Receipt, v160.SequenceFloor, v160.SlotChange, v160.SlotAck:
 			return 0, v160.ErrProtocol
 		case v160.Data, v160.Datagram:
 			if lane != 1 {

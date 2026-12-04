@@ -92,6 +92,7 @@ class VaultStore(private val context: Context) {
         val server = org.json.JSONArray(); p.serverId.chunked(2).forEach { server.put(it.toInt(16)) }
         val profile = org.json.JSONObject().put("schema", 1).put("kind", "itom-android")
             .put("server", server).put("provider", p.providerId).put("imap_dial_ip", pinnedIMAPIP).put("user", user).put("accounts", accounts)
+            .put("maximum_allocated_accounts", p.effectiveMaximumAllocatedAccounts)
         val resources = p.transportResources
         profile.put("transport", org.json.JSONObject().put("layout", resources.layout)
             .put("data_shards", resources.dataShards).put("account_sessions", resources.accountSessions)
