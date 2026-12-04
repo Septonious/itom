@@ -12,18 +12,20 @@ import (
 // Every admitted pair owns four role sockets on each peer. One warm server
 // reader is borrowed by the first pair; unused accounts retain that socket.
 // Reserve the two bootstrap sockets before opening the server candidate.
-// Grants are static until authenticated live draining is implemented.
+// Grants can grow through authenticated live offers; the negotiated maximum
+// remains bound to the session key until that session is released.
 type compactAdmission struct {
 	mu         sync.Mutex
 	accounts   []string
 	limits     servercfg.Transport
 	grants     map[v160.Key][]string
+	caps       map[v160.Key]int
 	candidates map[v160.Key]string
 	uses       map[string]int
 }
 
 func newCompactAdmission(accounts []mailstream.MailAccount, limits servercfg.Transport) *compactAdmission {
-	a := &compactAdmission{limits: limits, grants: make(map[v160.Key][]string), candidates: make(map[v160.Key]string), uses: make(map[string]int)}
+	a := &compactAdmission{limits: limits, grants: make(map[v160.Key][]string), caps: make(map[v160.Key]int), candidates: make(map[v160.Key]string), uses: make(map[string]int)}
 	for _, x := range accounts {
 		a.accounts = append(a.accounts, x.ID)
 	}
@@ -67,10 +69,15 @@ func (a *compactAdmission) reserve(key v160.Key, id string) (func(), error) {
 	return func() { once.Do(func() { a.mu.Lock(); delete(a.candidates, key); a.mu.Unlock() }) }, nil
 }
 func (a *compactAdmission) acquire(key v160.Key, bootstrap string) ([]string, func(), error) {
+	ids, _, release, err := a.acquireLimited(key, bootstrap, 0)
+	return ids, release, err
+}
+
+func (a *compactAdmission) acquireLimited(key v160.Key, bootstrap string, requested int) ([]string, int, func(), error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.candidates[key] != bootstrap || a.grants[key] != nil {
-		return nil, nil, mailstream.ErrBusy
+		return nil, 0, nil, mailstream.ErrBusy
 	}
 	users := map[v160.UserID]bool{key.User: true}
 	sameUser := false
@@ -78,13 +85,20 @@ func (a *compactAdmission) acquire(key v160.Key, bootstrap string) ([]string, fu
 		users[k.User] = true
 		sameUser = sameUser || k.User == key.User
 	}
-	count := accountpolicy.BaselineCount(len(a.accounts), len(users), 0)
-	if a.limits.MaxGrantAccounts > 0 {
-		count = min(count, a.limits.MaxGrantAccounts)
+	if requested < 0 || requested > 0 && requested < min(accountpolicy.MinimumAccounts, len(a.accounts)) {
+		return nil, 0, nil, v160.ErrProtocol
 	}
+	effective := len(a.accounts)
+	if a.limits.MaxGrantAccounts > 0 {
+		effective = min(effective, a.limits.MaxGrantAccounts)
+	}
+	if requested > 0 {
+		effective = min(effective, requested)
+	}
+	count := min(accountpolicy.BaselineCount(len(a.accounts), len(users), 0), effective)
 	can := func(id string) bool { return 8*(a.uses[id]+1)+2*a.pending(id, key) <= a.limits.AccountSessions }
 	if !can(bootstrap) {
-		return nil, nil, mailstream.ErrBusy
+		return nil, 0, nil, mailstream.ErrBusy
 	}
 	exclusive := 0
 	for _, id := range a.accounts {
@@ -98,7 +112,7 @@ func (a *compactAdmission) acquire(key v160.Key, bootstrap string) ([]string, fu
 	passes := 2
 	if accountpolicy.ControllerEnabled(len(a.accounts)) && len(a.grants) > 0 && exclusive >= accountpolicy.MinimumGrantAccounts {
 		if a.uses[bootstrap] != 0 {
-			return nil, nil, mailstream.ErrBusy
+			return nil, 0, nil, mailstream.ErrBusy
 		}
 		count = min(count, exclusive)
 		passes = 1
@@ -113,10 +127,10 @@ func (a *compactAdmission) acquire(key v160.Key, bootstrap string) ([]string, fu
 	}
 	floor := count
 	if sameUser && accountpolicy.ControllerEnabled(len(a.accounts)) {
-		floor = accountpolicy.MinimumGrantAccounts
+		floor = min(count, accountpolicy.MinimumGrantAccounts)
 	}
 	if len(ids) < floor {
-		return nil, nil, mailstream.ErrBusy
+		return nil, 0, nil, mailstream.ErrBusy
 	}
 	endpoint := a.endpointCount() - 1
 	for _, id := range ids {
@@ -127,15 +141,16 @@ func (a *compactAdmission) acquire(key v160.Key, bootstrap string) ([]string, fu
 		}
 	}
 	if endpoint > a.limits.EndpointConnections {
-		return nil, nil, mailstream.ErrBusy
+		return nil, 0, nil, mailstream.ErrBusy
 	}
 	delete(a.candidates, key)
 	a.grants[key] = ids
+	a.caps[key] = effective
 	for _, id := range ids {
 		a.uses[id]++
 	}
 	var once sync.Once
-	return append([]string(nil), ids...), func() {
+	return append([]string(nil), ids...), effective, func() {
 		once.Do(func() {
 			a.mu.Lock()
 			defer a.mu.Unlock()
@@ -143,6 +158,7 @@ func (a *compactAdmission) acquire(key v160.Key, bootstrap string) ([]string, fu
 				a.uses[id]--
 			}
 			delete(a.grants, key)
+			delete(a.caps, key)
 		})
 	}, nil
 }
@@ -166,6 +182,9 @@ func (a *compactAdmission) reserveNext(key v160.Key, demand bool) string {
 	}
 	if a.limits.MaxGrantAccounts > 0 {
 		goal = min(goal, a.limits.MaxGrantAccounts)
+	}
+	if cap := a.caps[key]; cap > 0 {
+		goal = min(goal, cap)
 	}
 	if len(ids) >= goal {
 		return ""

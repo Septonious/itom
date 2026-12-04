@@ -61,6 +61,7 @@ type Config struct {
 	RetiredUsers     []UserIdentity    `json:"retired_users,omitempty"`
 }
 type Profile struct {
+	MaximumAllocatedAccounts int `json:"maximum_allocated_accounts,omitempty"` // client-requested session ceiling; zero is legacy/default
 	Transport Transport `json:"transport,omitempty"`
 	Schema    int       `json:"schema"`
 	Kind      string    `json:"kind"`

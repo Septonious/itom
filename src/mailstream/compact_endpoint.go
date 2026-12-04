@@ -20,6 +20,7 @@ import (
 type CompactEndpointOptions struct {
 	Expand              func(v160.Key, bool) string
 	Admit               func(v160.Key, string) ([]string, func(), error)
+	AdmitLimited        func(v160.Key, string, int) ([]string, int, func(), error)
 	Connected           func(v160.Key, *Session)
 	ConnectedConnection func(*CompactConnection)
 	IdleTimeout         time.Duration
@@ -274,7 +275,7 @@ func attachCompactEndpoint(startup, life context.Context, candidate *compactCand
 	lanes := make([]compactIOLane, len(io.lanes), 2*len(byID))
 	copy(lanes, io.lanes)
 	io.lanes = lanes
-	io.roster = &liveRoster{configs: byID, discovery: discovery, expand: expand, ready: make(chan openedAccount, 1), snapshots: make(chan chan []*compactMailbox)}
+	io.roster = &liveRoster{configs: byID, maximum: candidate.maxAccounts, discovery: discovery, expand: expand, ready: make(chan openedAccount, 1), snapshots: make(chan chan []*compactMailbox)}
 	s, _, err := newCompactApplicationSession(life, io, dial)
 	if err != nil {
 		return nil, err
@@ -294,7 +295,11 @@ func attachCompactEndpoint(startup, life context.Context, candidate *compactCand
 // ConnectCompactEndpoint is the real mailbox-driven client bootstrap. It does
 // not receive a peer's folder/lease from a test harness. The first provisioned
 // account is the deterministic bootstrap; any retry must use a fresh session.
-func ConnectCompactEndpoint(startup, life context.Context, r *v160.Registry, user v160.UserID, psk []byte, accounts []MailAccount, progress ...func(string)) (_ *CompactConnection, err error) {
+func ConnectCompactEndpoint(startup, life context.Context, r *v160.Registry, user v160.UserID, psk []byte, accounts []MailAccount, progress ...func(string)) (*CompactConnection, error) {
+	return ConnectCompactEndpointWithLimit(startup, life, r, user, psk, accounts, 0, progress...)
+}
+
+func ConnectCompactEndpointWithLimit(startup, life context.Context, r *v160.Registry, user v160.UserID, psk []byte, accounts []MailAccount, requestedMax int, progress ...func(string)) (_ *CompactConnection, err error) {
 	report := func(stage string) {
 		if len(progress) > 0 && progress[0] != nil {
 			progress[0](stage)
@@ -302,7 +307,7 @@ func ConnectCompactEndpoint(startup, life context.Context, r *v160.Registry, use
 	}
 	report("IMAP")
 	byID, err := compactAccountMap(accounts)
-	if err != nil || r == nil || !user.Valid() || len(psk) != 32 {
+	if err != nil || r == nil || !user.Valid() || len(psk) != 32 || requestedMax < 0 || requestedMax > len(accounts) {
 		return nil, errors.Join(v160.ErrProtocol, err)
 	}
 	if err = r.RegisterUser(user); err != nil && !errors.Is(err, v160.ErrConflict) {
@@ -332,6 +337,7 @@ func ConnectCompactEndpoint(startup, life context.Context, r *v160.Registry, use
 	if err != nil {
 		return nil, err
 	}
+	c.requestedMax = requestedMax
 	if err = compactWait(startup, func() error { return c.sendReady(startup) }); err != nil {
 		return nil, err
 	}
@@ -365,7 +371,7 @@ func ConnectCompactEndpoint(startup, life context.Context, r *v160.Registry, use
 // The caller owns the endpoint-wide registry and physical-account allocator.
 func ServeCompactEndpoint(ctx context.Context, r *v160.Registry, user v160.UserID, psk []byte, accounts []MailAccount, dial func(context.Context, string, string) (net.Conn, error), o CompactEndpointOptions) error {
 	byID, err := compactAccountMap(accounts)
-	if err != nil || r == nil || !user.Valid() || len(psk) != 32 || o.Admit == nil {
+	if err != nil || r == nil || !user.Valid() || len(psk) != 32 || (o.Admit == nil && o.AdmitLimited == nil) {
 		return errors.Join(v160.ErrProtocol, err)
 	}
 	if err = r.RegisterUser(user); err != nil && !errors.Is(err, v160.ErrConflict) {
@@ -525,23 +531,33 @@ func ServeCompactEndpoint(ctx context.Context, r *v160.Registry, user v160.UserI
 						}()
 
 						if e = compactWait(startup, func() error {
-							return c.confirmReady(startup, func(k v160.Key) ([]byte, func(), error) {
-								ids, release, e := o.Admit(k, owner.id)
+							return c.confirmReadyWithLimit(startup, func(k v160.Key, requested int) ([]byte, int, func(), error) {
+								var ids []string
+								var effective int
+								var release func()
+								var e error
+								if o.AdmitLimited != nil {
+									ids, effective, release, e = o.AdmitLimited(k, owner.id, requested)
+								} else if requested == 0 {
+									ids, release, e = o.Admit(k, owner.id)
+								} else {
+									return nil, 0, nil, v160.ErrProtocol
+								}
 								heldRelease = release
 								if e != nil {
-									return nil, nil, e
+									return nil, 0, nil, e
 								}
 								raw := []byte(strings.Join(ids, ","))
 								grant, e := parseCompactGrant(raw)
 								if e != nil || !grant[owner.id] {
-									return nil, nil, v160.ErrProtocol
+									return nil, 0, nil, v160.ErrProtocol
 								}
 								for id := range grant {
 									if _, ok := byID[id]; !ok {
-										return nil, nil, fmt.Errorf("%w: unknown account", v160.ErrProtocol)
+										return nil, 0, nil, fmt.Errorf("%w: unknown account", v160.ErrProtocol)
 									}
 								}
-								return raw, nil, nil
+								return raw, effective, nil, nil
 							})
 						}); e != nil {
 							failure("NOISE_GRANT", e)
