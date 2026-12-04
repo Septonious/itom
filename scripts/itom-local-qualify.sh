@@ -20,7 +20,9 @@ if [[ "${1:-}" == "--verify" ]]; then
     echo "Local qualification receipt matches $tree"
     exit 0
 fi
-if [[ $# -gt 1 ]]; then echo "Usage: $0 [log-directory] | --verify" >&2; exit 2; fi
+if [[ $# -gt 1 ]]; then echo "Usage: $0 [new-log-directory] | --verify" >&2; exit 2; fi
+# A failed repeat must not leave a previous pass receipt in the checkout.
+rm -f -- "$receipt"
 if [[ -n "$(git status --porcelain --untracked-files=all -- src)" ]]; then
     echo "Commit or remove source-tree changes before full qualification." >&2
     exit 1
@@ -32,7 +34,9 @@ version=$(go env GOVERSION)
 [[ "$version" == go1.27.1 ]] || { echo "Expected go1.27.1; got $version" >&2; exit 1; }
 # Retain logs even on failure. Never test mutable checkout files.
 logdir="${1:-$(git rev-parse --absolute-git-dir)/itom-local-qualification/$(date -u +%Y%m%dT%H%M%SZ)-${commit:0:12}}"
-mkdir -p "$logdir"
+mkdir -p "$(dirname "$logdir")"
+# Refuse to overwrite an earlier run, especially failed evidence.
+mkdir -- "$logdir"
 logdir=$(cd "$logdir" && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -76,6 +80,7 @@ mkdir -p "$(dirname "$receipt")"
     echo "completed_utc=$(date -u +%FT%TZ)"
     echo 'result=pass'
 } > "$logdir/local-qualification.txt"
-cp "$logdir/local-qualification.txt" "$receipt"
+cp "$logdir/local-qualification.txt" "$receipt.tmp"
+mv -- "$receipt.tmp" "$receipt"
 bash "$root/scripts/itom-local-qualify.sh" --verify
 echo "Full suites passed. Archive $logdir; commit the receipt and then push the qualified candidate."
