@@ -157,15 +157,32 @@ func (r *compactAsyncReaders) consume(ctx context.Context, apply func([]v160.Fra
 func (r *compactAsyncReaders) stop() { r.cancel(); r.wg.Wait() }
 
 func (r *compactAsyncReaders) recoverReader(m *compactMailbox, failed *mailPipe) error {
-	select {
-	case r.recoveries <- struct{}{}:
-	case <-r.ctx.Done():
-		return r.ctx.Err()
-	}
-	defer func() { <-r.recoveries }()
-	if m.currentPipe() != failed {
-		return nil
-	}
+	ctx, cancel := context.WithTimeout(r.ctx, 12*time.Second)
+	defer cancel()
 	failed.close()
-	return m.rebind(r.ctx, r.ctx, r.io.roster.configs[m.id], failed)
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		select {
+		case r.recoveries <- struct{}{}:
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		}
+		if m.currentPipe() == failed {
+			err = m.rebind(ctx, r.ctx, r.io.roster.configs[m.id], failed)
+		} else {
+			err = nil // A bearer migration already replaced this reader.
+		}
+		<-r.recoveries
+		if err == nil || !recoverableSocketError(err) || attempt == 2 {
+			return err
+		}
+		timer := time.NewTimer(time.Duration(attempt+1) * 250 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.Join(err, ctx.Err())
+		case <-timer.C:
+		}
+	}
+	return err
 }

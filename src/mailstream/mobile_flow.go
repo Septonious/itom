@@ -310,8 +310,13 @@ func (s *Session) setCellularLocked(enabled bool) {
 func (s *Session) SetCellular(enabled bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.setCellularLocked(enabled)
+	if enabled != s.physicalCellular {
+		s.bearerDelay = bearerDelayGuard{}
+	}
+	s.physicalCellular = enabled
+	s.setCellularLocked(enabled || s.bearerDelay.active)
 }
+
 func (s *Session) observePeerBearer(token uint64) {
 	if !s.server || token&bearerMarker == 0 {
 		return
@@ -328,8 +333,19 @@ func (s *Session) observePeerBearer(token uint64) {
 func (s *Session) ObserveApplicationRTT(sample time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if sample <= 0 {
+		return
+	}
+	now := time.Now()
+	if !s.server && !s.physicalCellular && s.delivery.boundedHomePacing {
+		busy := s.delivery.bulkFlight > 0 || s.pendingBytes > maxWire ||
+			(s.peerBulkPending > 0 && !s.peerDemandAt.IsZero() && now.Sub(s.peerDemandAt) < 6*time.Second) || s.receiveBuffered.Load() > 0
+		if s.bearerDelay.observe(sample, now, busy) {
+			s.setCellularLocked(s.bearerDelay.active)
+		}
+	}
 	m := &s.delivery.mobile
-	if !m.enabled || sample <= 0 {
+	if !m.enabled {
 		return
 	}
 	if m.appBase == 0 || sample < m.appBase {
@@ -339,8 +355,6 @@ func (s *Session) ObserveApplicationRTT(sample time.Duration) {
 	if m.idleBase > 0 {
 		baseline = m.idleBase + min(150*time.Millisecond, 3*m.idleSigma)
 	}
-	now := time.Now()
-
 	m.observeDelay(sample, baseline, now, s.delivery.bulkFlight > 0)
 	// Severe application delay with little/no bulk flight is not a capacity
 	// measurement. It does justify a conservative next-burst probe; keep

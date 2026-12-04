@@ -105,6 +105,8 @@ type Session struct {
 	pings                                                                            map[uint64]chan struct{}
 	nextPing                                                                         uint64
 	peerBearerSequence                                                               uint64
+	physicalCellular                                                                 bool
+	bearerDelay                                                                      bearerDelayGuard
 	bearerAdvertised                                                                 bool
 	bearerEpoch, bearerAckEpoch                                                      uint64        // guarded by mu
 	bearerConfirm                                                                    chan struct{} // one in-flight confirmation
@@ -1064,6 +1066,7 @@ type Snapshot struct {
 	PeerDemandFresh            bool             `json:"peer_demand_fresh"`
 	PeerDraining               bool             `json:"peer_draining"`
 	MobilePacing               bool             `json:"mobile_pacing"`
+	ConstrainedByDelay         bool             `json:"constrained_by_delay,omitempty"`
 	MobileDraining             bool             `json:"mobile_draining"`
 	ExitOpens                  ExitOpenSnapshot `json:"exit_opens"`
 	BulkPacingRateBPS          int64            `json:"bulk_pacing_bytes_per_second"`
@@ -1141,6 +1144,7 @@ func (s *Session) Snapshot() Snapshot {
 		snapshot.PeerDraining = s.peerDraining
 	}
 	snapshot.MobilePacing = s.delivery.mobile.enabled
+	snapshot.ConstrainedByDelay = s.bearerDelay.active
 	snapshot.MobileDraining = s.delivery.mobile.draining
 	if s.err != nil {
 		snapshot.Failure = s.err.Error()
