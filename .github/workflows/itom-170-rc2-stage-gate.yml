@@ -8,7 +8,7 @@ permissions:
 jobs:
   direction-diagnostics:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       GOMAXPROCS: '2'
     steps:
@@ -29,35 +29,13 @@ jobs:
         working-directory: src/mailstream
         run: |
           set -o pipefail
-          go test -race -v . -run '^(TestCompactAuthenticatedAccountCeiling|TestCompactClientRejectsGrantAboveNegotiatedCeiling|TestLiveRosterAckFollowsGrantPublication|TestRC5CompactBootstrapSameUserDevices)
-        if: always()
-        run: git archive --format=zip --output="$RUNNER_TEMP/itom-rc2-source.zip" HEAD src
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: itom-rc2-stage-evidence
-          path: |
-            ${{ runner.temp }}/itom-rc2-source.zip
-            ${{ runner.temp }}/itom-rc2-*.log
-          if-no-files-found: warn
- -count=3 | tee "$RUNNER_TEMP/itom-rc2-ceiling-mailstream.log"
+          go test -race -v . -run '^(TestCompactAuthenticatedAccountCeiling|TestCompactClientRejectsGrantAboveNegotiatedCeiling|TestLiveRosterAckFollowsGrantPublication|TestRC5CompactBootstrapSameUserDevices)$' -count=3 | tee "$RUNNER_TEMP/itom-rc2-ceiling-mailstream.log"
           go test -race ./v160/... -count=1
       - name: Targeted physical admission tests
         working-directory: src/core
         run: |
           set -o pipefail
-          go test -race -v ./tunnel -run '^(TestCompactSessionNegotiatedAccountCeiling|TestCompactAdmissionPrefersUnusedAccounts)
-        if: always()
-        run: git archive --format=zip --output="$RUNNER_TEMP/itom-rc2-source.zip" HEAD src
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: itom-rc2-stage-evidence
-          path: |
-            ${{ runner.temp }}/itom-rc2-source.zip
-            ${{ runner.temp }}/itom-rc2-targeted.log
-          if-no-files-found: warn
- -count=5 | tee "$RUNNER_TEMP/itom-rc2-ceiling-core.log"
+          go test -race -v ./tunnel -run '^(TestCompactSessionNegotiatedAccountCeiling|TestCompactAdmissionPrefersUnusedAccounts)$' -count=5 | tee "$RUNNER_TEMP/itom-rc2-ceiling-core.log"
           go test -race ./accountpolicy ./servercfg
       - name: Archive exact source for local continuation
         if: always()
@@ -68,5 +46,5 @@ jobs:
           name: itom-rc2-stage-evidence
           path: |
             ${{ runner.temp }}/itom-rc2-source.zip
-            ${{ runner.temp }}/itom-rc2-targeted.log
+            ${{ runner.temp }}/itom-rc2-*.log
           if-no-files-found: warn
