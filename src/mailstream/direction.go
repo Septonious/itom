@@ -22,6 +22,7 @@ type directionCapacity struct {
 	sampled            time.Time
 	worst              time.Duration
 	observations       int
+	delayBuckets       [4]int
 	referenceRate      float64
 	referenceTail      time.Duration
 	trial              bool
@@ -43,6 +44,16 @@ func (w *compactAsyncWriters) waitingBytes(next *compactApplicationWork) int64 {
 func (d *directionCapacity) observeDelay(delay time.Duration) {
 	if delay > 0 {
 		d.observations++
+		switch {
+		case delay <= 100*time.Millisecond:
+			d.delayBuckets[0]++
+		case delay <= 200*time.Millisecond:
+			d.delayBuckets[1]++
+		case delay <= 300*time.Millisecond:
+			d.delayBuckets[2]++
+		default:
+			d.delayBuckets[3]++
+		}
 		if delay > 300*time.Millisecond {
 			d.slowSamples++
 		}
@@ -50,11 +61,11 @@ func (d *directionCapacity) observeDelay(delay time.Duration) {
 	}
 }
 
-func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) {
+func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) (CompactDirectionWindow, bool) {
 	d.consumed = consumed
 	if d.start.IsZero() {
 		d.start, d.sampled, d.previous = now, now, consumed
-		return
+		return CompactDirectionWindow{}, false
 	}
 	if demand {
 		d.backlogged += now.Sub(d.sampled)
@@ -62,14 +73,38 @@ func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) 
 	d.sampled = now
 	elapsed := now.Sub(d.start)
 	if elapsed < time.Second {
-		return
+		return CompactDirectionWindow{}, false
 	}
 	rate := float64(consumed-d.previous) / elapsed.Seconds()
 	busy := d.backlogged >= elapsed/2
+	window := CompactDirectionWindow{
+		AtUS: now.UnixMicro(), MonoUS: now.Sub(compactTraceOrigin).Microseconds(),
+		ElapsedUS: elapsed.Microseconds(), BackloggedUS: d.backlogged.Microseconds(),
+		PeerConsumedDelta: consumed - d.previous, RateBytesPerSecond: rate,
+		DelaySamples: d.observations, DelayMaxUS: d.worst.Microseconds(), DelayBuckets: d.delayBuckets,
+		SlowSamples: d.slowSamples, WorkerBefore: d.limit, WorkerMaximum: d.maximum,
+		TrialBefore: d.trial, HoldBeforeUS: max(0, d.holdUntil.Sub(now).Microseconds()),
+		Cellular: d.cellular, WorkerAction: "unchanged",
+	}
+	switch {
+	case !busy:
+		window.BlockReason = "insufficient_backlog"
+	case rate <= 0:
+		window.BlockReason = "no_receiver_progress"
+	case d.observations == 0:
+		window.BlockReason = "no_delay_samples"
+	case d.worst > 200*time.Millisecond:
+		window.BlockReason = "delay_above_200ms"
+	case d.limit != d.maximum:
+		window.BlockReason = "workers_below_maximum"
+	default:
+		window.BlockReason = "awaiting_second_window"
+	}
 	if busy && rate > 0 && d.observations > 0 && d.worst <= 200*time.Millisecond && d.limit == d.maximum {
 		d.pressured++
 		if d.pressured >= 2 {
 			d.grantDemandUntil = now.Add(2 * time.Second)
+			window.BlockReason = "eligible"
 		}
 	} else {
 		d.pressured = 0
@@ -84,17 +119,27 @@ func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) 
 		if !busy || d.observations == 0 || rate <= d.referenceRate*1.05 || d.worst > min(200*time.Millisecond, d.referenceTail+15*time.Millisecond) {
 			d.limit = max(1, d.limit-1)
 			d.holdUntil = now.Add(2 * time.Second)
+			window.WorkerAction = "trial_rejected"
+		} else {
+			window.WorkerAction = "trial_accepted"
 		}
 		d.trial = false
 	case busy && (d.stalled >= 2 || (d.slowSamples >= 3 && 2*d.slowSamples >= d.observations)):
 		d.limit = max(1, d.limit-1)
 		d.holdUntil = now.Add(time.Second)
+		window.WorkerAction = "backoff"
 	case busy && d.observations > 0 && d.worst <= 200*time.Millisecond && rate > 0 && !now.Before(d.holdUntil) && d.limit < d.maximum:
 		d.referenceRate, d.referenceTail, d.trial = rate, d.worst, true
 		d.limit++
+		window.WorkerAction = "trial_started"
 	}
 	d.start, d.previous, d.backlogged = now, consumed, 0
+	window.WorkerAfter, window.Pressure, window.Stalled = d.limit, d.pressured, d.stalled
+	window.TrialAfter = d.trial
+	window.GrantDemandRemainingUS = max(0, d.grantDemandUntil.Sub(now).Microseconds())
 	d.observations, d.worst, d.slowSamples = 0, 0, 0
+	d.delayBuckets = [4]int{}
+	return window, true
 }
 
 // Completion and authenticated feedback are serviced before admitting work.
@@ -191,7 +236,8 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 		bulk := writers[2]
 		// A TLS fragment waiting behind a tagged APPEND is common in light
 		// traffic. Require a container of queued work before resizing for load.
-		demand := bulk.waitingBytes(next[2]) >= int64(l.bulkBodyLimit())
+		waiting := bulk.waitingBytes(next[2])
+		demand := waiting >= int64(l.bulkBodyLimit())
 		if cellular := s.mobileBearer.Load(); cellular != l.capacity.cellular {
 			// A bearer change invalidates both the bandwidth trial and its delay
 			// baseline. Keep the existing grant and stream ownership intact.
@@ -201,7 +247,10 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 			}
 			l.capacity = directionCapacity{cellular: cellular, maximum: l.capacity.maximum, limit: limit}
 		}
-		l.capacity.update(time.Now(), s.peerConsumedBytes.Load(), demand)
+		if window, sampled := l.capacity.update(time.Now(), s.peerConsumedBytes.Load(), demand); sampled {
+			window.WaitingBytes = waiting
+			l.directionWindows.add(window)
+		}
 		bulk.limit = l.capacity.limit
 		// Isolated small DATA uses ordinary CONTROL slots, leaving the recovery
 		// reserve intact. Keep other CONTROL writers available for credit and ACKs.

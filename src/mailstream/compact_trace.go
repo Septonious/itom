@@ -86,6 +86,8 @@ type CompactLaneTrace struct {
 	Busy              bool                        `json:"busy"`
 }
 type CompactTraceSnapshot struct {
+	DirectionWindows     []CompactDirectionWindow `json:"direction_windows,omitempty"`
+	DirectionWindowCount uint64                   `json:"direction_window_count,omitempty"`
 	BufferedBulkBytes int64                     `json:"bulk_channel_bytes"`
 	BulkWorkers       int                       `json:"bulk_worker_limit"`
 	PeerConsumedBytes uint64                    `json:"peer_consumed_bytes"`
@@ -111,6 +113,8 @@ type CompactTraceSnapshot struct {
 func (l *compactApplicationLink) traceSnapshot() *CompactTraceSnapshot {
 	s := l.io
 	r := &CompactTraceSnapshot{Schema: 3, BufferedBulkBytes: l.bufferedBulk.Load(), BulkWorkers: l.capacity.limit, PeerConsumedBytes: l.capacity.consumed, Session: s.candidate.lease.Key.Session.String(), Side: "server", SampledAtUS: time.Now().UnixMicro(), Bounds: compactTraceBounds, Pending: len(s.pending), Publishing: len(s.publishing), Receipts: len(s.receipts), SlotAcks: len(s.acks)}
+	r.DirectionWindows = l.directionWindows.snapshot()
+	r.DirectionWindowCount = l.directionWindows.count
 	if s.candidate.owner.client {
 		r.Side = "client"
 	}

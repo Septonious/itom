@@ -33,7 +33,8 @@ type compactApplicationLink struct {
 	traceRejected [compactClassCount]atomic.Uint64
 	bufferedBulk  atomic.Int64 // wire bytes waiting in the bulk channel
 
-	capacity  directionCapacity
+	capacity         directionCapacity
+	directionWindows compactDirectionWindowRing
 	traceAt   time.Time
 	lastTrace atomic.Pointer[CompactTraceSnapshot]
 }
