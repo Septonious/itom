@@ -64,7 +64,7 @@ def build(package, dest):
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
-def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, fieldgate=None, exit_rtt="20ms", *, duplex=False, idle_seconds=0, require_probe_schedule=True):
+def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, fieldgate=None, exit_rtt="20ms", *, duplex=False, idle_seconds=0, require_probe_schedule=True, rambler_delete_audit=False):
     dest.mkdir()
     with tempfile.TemporaryDirectory() as name, (dest / "log.txt").open("w") as log:
         state = Path(name)
@@ -72,6 +72,8 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
         args = [provider, "-dir", state, "-accounts", "15", "-client-latency-profile", "rambler-home",
                 "-client-upload-mbps", "500", "-client-download-mbps", "500", "-variable=true",
                 "-field-service", "rc2-home-service-v1", "-download-fetch-delay", "10ms", "-upload-fetch-delay", "15ms"]
+        if rambler_delete_audit:
+            args.append("-rambler-delete-audit")
         if mode == "minus":
             args.append("-literal-minus")
         if service:
@@ -111,6 +113,10 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
     data = json.loads((dest / "result.json").read_text())
     write_rtt_report(dest, data)
     problems = check(data, seconds, cycles, duplex=duplex)
+    if rambler_delete_audit:
+        commands = (data.get("Provider") or {}).get("commands", {})
+        if commands.get("DATA_SLOT_INVENTORY_OK", 0) == 0:
+            problems.append("provider did not complete a DATA slot absence audit during traffic")
     if require_probe_schedule and not data.get("account_probe_schedule"):
         problems.append("missing fixed-rate account probe schedule")
     if encrypted and (data.get("encrypted_exit") is not True or data.get("exit_rtt_ms", 0) <= 0):
@@ -149,6 +155,8 @@ def main():
     parser.add_argument("--screen-literal", default="minus", choices=("minus", "plus", "both"))
     parser.add_argument("--exit-rtt", default="20ms", help="measured inter-VPS RTT; default from RC2 field report")
     parser.add_argument("--encrypted-exit", action="store_true", help="test the same native path via the ITOM encrypted TLS exit")
+    parser.add_argument("--rambler-delete-audit", action="store_true",
+                        help="simulate Rambler named missing DATA slot responses and require a live inventory audit")
     args = parser.parse_args()
     if not args.exit_rtt.endswith("ms") or not args.exit_rtt[:-2].isdigit() or not 1 <= int(args.exit_rtt[:-2]) <= 500:
         parser.error("--exit-rtt must be 1..500 integer milliseconds, e.g. 20ms")
@@ -164,6 +172,7 @@ def main():
                     "fieldgate_sha256": hashlib.sha256(fieldgate.read_bytes()).hexdigest(),
                     "minimum_goodput_mbps_per_direction": 150, "target_goodput_mbps_per_direction": 200,
                     "client_full_duplex_mbps": 500, "provider_service": "rc2-home-service-v1", "exit_rtt": args.exit_rtt if args.encrypted_exit else "0ms", "modes": modes,
+                    "rambler_delete_audit": args.rambler_delete_audit,
                     "repeats": 1 if args.screen else 5, "screen": args.screen, "runs": []}
         output(out / "gate.json", manifest)
         for repeat in range(manifest["repeats"]):
@@ -172,7 +181,8 @@ def main():
                 for seconds, duplex in profiles:
                     label = f"run-{repeat+1}-{mode}-{seconds}s" + ("-duplex" if duplex else "")
                     problems = run(provider, worker, out / label, seconds, mode, 2, False, args.encrypted_exit, fieldgate,
-                                   args.exit_rtt, duplex=duplex, idle_seconds=0 if args.screen else 120)
+                                   args.exit_rtt, duplex=duplex, idle_seconds=0 if args.screen else 120,
+                                   rambler_delete_audit=args.rambler_delete_audit)
                     manifest["runs"].append({"name": label, "errors": problems})
                     output(out / "gate.json", manifest)
                     if problems:
@@ -183,7 +193,7 @@ def main():
                         print(label, "passed", flush=True)
         if not args.screen:
             problems = run(provider, worker, out / "provider-delay-holdout", 60, "minus", 2, True, args.encrypted_exit, fieldgate,
-                           args.exit_rtt, duplex=True, idle_seconds=120)
+                           args.exit_rtt, duplex=True, idle_seconds=120, rambler_delete_audit=True)
             manifest["runs"].append({"name": "provider-delay-holdout", "errors": problems})
             output(out / "gate.json", manifest)
             if problems:

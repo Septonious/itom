@@ -68,6 +68,7 @@ type session struct {
 	appendOrdinal              uint64
 	fieldService               bool
 	fieldLateVisibility        bool
+	ramblerDeleteAudit         bool
 	fieldServer                bool
 	rejectSelectedStatus       bool
 	mutated                    bool
@@ -146,6 +147,25 @@ func (s *session) List(w *imapserver.ListWriter, ref string, patterns []string, 
 		return &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeUnavailable, Text: "fixture account unavailable"}
 	}
 	defer s.accountWork(true)()
+	if s.ramblerDeleteAudit && len(patterns) == 1 {
+		name := patterns[0]
+		if _, err := v160.ParseFolder(name); err == nil {
+			if _, err := s.Session.Status(name, &imap.StatusOptions{}); missingDataSlot(name, err) {
+				s.count("NAMED_MISSING_DATA_LIST")
+				return namedMissingSlot(name)
+			}
+		}
+		if prefix, ok := strings.CutSuffix(name, "*"); ok {
+			f, err := v160.ParseFolder(prefix + "0")
+			if err == nil && (f.Type == v160.DataUp || f.Type == v160.DataDown) {
+				if err := s.Session.List(w, ref, patterns, o); err != nil {
+					return err
+				}
+				s.count("DATA_SLOT_INVENTORY_OK")
+				return nil
+			}
+		}
+	}
 	return s.Session.List(w, ref, patterns, o)
 }
 func (s *session) Append(folder string, r imap.LiteralReader, o *imap.AppendOptions) (*imap.AppendData, error) {
@@ -441,7 +461,25 @@ func (s *session) Status(folder string, o *imap.StatusOptions) (*imap.StatusData
 		s.count("REJECTED_SELECTED_STATUS")
 		return nil, &imap.Error{Type: imap.StatusResponseTypeNo, Text: "post-mutation selected STATUS unsupported in fixture"}
 	}
-	return s.Session.Status(folder, o)
+	status, err := s.Session.Status(folder, o)
+	if s.ramblerDeleteAudit && missingDataSlot(folder, err) {
+		s.count("NAMED_MISSING_DATA_STATUS")
+		return nil, namedMissingSlot(folder)
+	}
+	return status, err
+}
+
+func missingDataSlot(name string, err error) bool {
+	var status *imap.Error
+	if !errors.As(err, &status) || status.Type != imap.StatusResponseTypeNo || status.Code != imap.ResponseCodeNonExistent {
+		return false
+	}
+	f, e := v160.ParseFolder(name)
+	return e == nil && (f.Type == v160.DataUp || f.Type == v160.DataDown)
+}
+
+func namedMissingSlot(name string) error {
+	return &imap.Error{Type: imap.StatusResponseTypeNo, Text: "Mailbox doesn't exist: " + name + " (0.002 + 0.000 + 0.001 secs)."}
 }
 func (s *session) Poll(w *imapserver.UpdateWriter, expunge bool) error {
 	s.count("POLL")
@@ -527,6 +565,7 @@ func run() error {
 	historyFolders := flag.Int("history-folders", 0, "old retained DATA folders per account")
 	early := flag.Bool("early-store-expunge", false, "provider emits EXPUNGE during UID STORE")
 	literalMinus := flag.Bool("literal-minus", false, "advertise LITERAL- with synchronizing literals over 4096 bytes")
+	ramblerDelete := flag.Bool("rambler-delete-audit", false, "return Rambler-style named missing replies for DATA slot audits")
 	flag.Parse()
 	if *fieldService != "" && *fieldService != rc2HomeService {
 		return errors.New("unknown field service profile")
@@ -602,7 +641,7 @@ func run() error {
 			delay = *uploadFetchDelay
 			serverSide = true
 		}
-		return &session{fieldService: *fieldService != "", fieldLateVisibility: *fieldLateVisibility, fieldServer: serverSide, historyBytes: historyBytes, freshControlAccounts: *freshControlAccounts, missingControlDelay: *missingControlDelay, unavailableControlAccounts: *unavailableControlAccounts, oversizedExpungeDelay: *oversizedDelay, maxExpungeBytes: *maxExpungeMiB * (1 << 20), largeDataDelayOnly: *largeDataDelayOnly, mutationRowCost: *mutationRowCost, appendService: *appendService, rejectSelectedStatus: *rejectSelected, existingCreateStall: *existingStall, selectRefusals: *selectRefusals, dataFetchDelay: delay, Session: backend.NewSession(), counts: stats, bulkDelay: *bulkDelay, prefill: *prefill, earlyExpunge: *early, metadataDelay: *metadataDelay, historyFolders: *historyFolders}, nil, nil
+		return &session{fieldService: *fieldService != "", fieldLateVisibility: *fieldLateVisibility, fieldServer: serverSide, ramblerDeleteAudit: *ramblerDelete, historyBytes: historyBytes, freshControlAccounts: *freshControlAccounts, missingControlDelay: *missingControlDelay, unavailableControlAccounts: *unavailableControlAccounts, oversizedExpungeDelay: *oversizedDelay, maxExpungeBytes: *maxExpungeMiB * (1 << 20), largeDataDelayOnly: *largeDataDelayOnly, mutationRowCost: *mutationRowCost, appendService: *appendService, rejectSelectedStatus: *rejectSelected, existingCreateStall: *existingStall, selectRefusals: *selectRefusals, dataFetchDelay: delay, Session: backend.NewSession(), counts: stats, bulkDelay: *bulkDelay, prefill: *prefill, earlyExpunge: *early, metadataDelay: *metadataDelay, historyFolders: *historyFolders}, nil, nil
 	}})
 	defer provider.Close()
 	clientNet := &network{start: time.Now(), bitsPerSecond: *clientMbps * 1_000_000, step: 500 * time.Millisecond, rtts: []time.Duration{0}}
