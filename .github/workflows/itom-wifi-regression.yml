@@ -1,0 +1,51 @@
+name: ITOM Wi-Fi transport regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/core/**'
+      - 'src/mailstream/**'
+      - 'src/native/**'
+      - 'src/qualification/**'
+      - '.github/workflows/itom-wifi-regression.yml'
+permissions:
+  contents: read
+jobs:
+  wifi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    env:
+      GOMAXPROCS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Recover an active TCP stream after two reader redial failures
+        working-directory: src/mailstream
+        run: go test -race -v . -run '^TestRC5CompactDiscoveredEndpointSameUserDevices$' -count=5
+      - name: Replay the constrained Wi-Fi speed test twice
+        working-directory: src/qualification
+        run: |
+          export ITOM_FIELDTEST_OUTPUT="$RUNNER_TEMP/itom-wifi"
+          mkdir -p "$ITOM_FIELDTEST_OUTPUT"
+          go test -tags itom_fieldtest -timeout 10m -v . -run '^TestFieldWiFi$/^slow$' -count=2
+      - name: Check eight-account throughput on the 500 Mbps home model
+        working-directory: src/qualification
+        run: |
+          export ITOM_FIELDTEST_OUTPUT="$RUNNER_TEMP/itom-wifi"
+          go test -tags itom_fieldtest -timeout 7m -v . -run '^TestFieldWiFi$/^fast$' -count=1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: itom-wifi-measurements
+          path: |
+            ${{ runner.temp }}/itom-wifi/*/result.json
+            ${{ runner.temp }}/itom-wifi/*/process.log
+          if-no-files-found: ignore
+          retention-days: 10

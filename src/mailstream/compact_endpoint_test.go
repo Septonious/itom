@@ -3,15 +3,33 @@ package mailstream
 import (
 	"bytes"
 	"context"
-	"github.com/emersion/go-imap/v2/imapserver"
+	"errors"
 	"io"
-	"itom.local/mailstream/v160"
 	"net"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/emersion/go-imap/v2/imapserver"
+	"itom.local/mailstream/v160"
 )
+
+type compactReaderFaultDialer struct {
+	net.Dialer
+	failuresRemaining atomic.Int32
+	failures          atomic.Int32
+}
+
+func (d *compactReaderFaultDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	for remaining := d.failuresRemaining.Load(); remaining > 0; remaining = d.failuresRemaining.Load() {
+		if d.failuresRemaining.CompareAndSwap(remaining, remaining-1) {
+			d.failures.Add(1)
+			return nil, errors.New("fixture: transient reader redial failure")
+		}
+	}
+	return d.Dialer.DialContext(ctx, network, address)
+}
 
 func TestRC5CompactDiscoveredEndpointSameUserDevices(t *testing.T) {
 	for _, pooled := range []bool{false, true} {
@@ -30,6 +48,13 @@ func testRC5CompactEndpointDevices(t *testing.T, pooled bool, wraps ...func(imap
 		wrap = wraps[0]
 	}
 	accounts, _ := applicationMailServerAccounts(t, true, false, wrap, nil, 3)
+	clientAccounts := append([]MailAccount(nil), accounts...)
+	readerFaults := make(map[string]*compactReaderFaultDialer, len(clientAccounts))
+	for i := range clientAccounts {
+		fault := new(compactReaderFaultDialer)
+		clientAccounts[i].Dialer = fault
+		readerFaults[clientAccounts[i].ID] = fault
+	}
 	r := compactRegistry(t, filepath.Join(t.TempDir(), "server.db"))
 	var discovery *CompactDiscovery
 	if pooled {
@@ -65,7 +90,7 @@ func testRC5CompactEndpointDevices(t *testing.T, pooled bool, wraps ...func(imap
 		reg := compactRegistry(t, filepath.Join(t.TempDir(), "client.db"))
 		startup, stop := context.WithTimeout(ctx, 5*time.Second)
 		defer stop()
-		conn, err := ConnectCompactEndpoint(startup, ctx, reg, "a7K9", psk, accounts)
+		conn, err := ConnectCompactEndpoint(startup, ctx, reg, "a7K9", psk, clientAccounts)
 		compactMust(t, err)
 		defer func() {
 			if t.Failed() {
@@ -135,17 +160,31 @@ func testRC5CompactEndpointDevices(t *testing.T, pooled bool, wraps ...func(imap
 			t.Fatal("old role leaked")
 		}
 	}
-	// Lose a selected reader between publications. Only that reader may
-	// reconnect, and the same origin stream must keep its byte sequence.
+	// Lose a reader while the origin stream is open and reject the first two
+	// replacement TCP dials. Use the same stream while the reader recovers.
 	reader := a.io.lanes[1].reader
 	old := reader.currentPipe()
+	for i, m := range a.roles {
+		before[i] = m.currentPipe()
+	}
+	fault := readerFaults[reader.id]
+	fault.failuresRemaining.Store(2)
 	old.close()
+	echo()
 	deadlineRepair := time.Now().Add(4 * time.Second)
 	for reader.currentPipe() == old && time.Now().Before(deadlineRepair) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if reader.currentPipe() == old {
 		t.Fatalf("reader recovery: %v", a.Session.Err())
+	}
+	if count := fault.failures.Load(); count != 2 {
+		t.Fatalf("reader did not recover from two failed redials: got %d", count)
+	}
+	for i, m := range a.roles {
+		if m != reader && before[i] != m.currentPipe() {
+			t.Fatal("reader recovery replaced an unrelated role")
+		}
 	}
 	echo()
 	_ = conn.Close()

@@ -58,6 +58,7 @@ type Phase struct {
 	Success            bool      `json:"success"`
 	CompletedDownloads int       `json:"completed_downloads"`
 	CompletedUploads   int       `json:"completed_uploads"`
+	TimedOutDownloads  int       `json:"deadline_aborted_downloads"`
 	Elapsed            float64   `json:"elapsed_seconds"`
 	SendSeconds        float64   `json:"send_seconds"`
 	Loaded             []float64 `json:"loaded_ms"`
