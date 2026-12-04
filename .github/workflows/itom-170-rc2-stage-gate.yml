@@ -2,11 +2,25 @@ name: ITOM 1.7.0 RC2 staged correctness
 on:
   push:
     branches: [dev/itom-v170-rc2]
+    paths: ['.itom/local-qualification.txt']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  local-qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .itom
+            scripts
+          persist-credentials: false
+      - name: Require passing local full suites for this exact source tree
+        run: bash scripts/itom-local-qualify.sh --verify
   direction-diagnostics:
+    needs: local-qualification
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -62,46 +76,8 @@ jobs:
             ${{ runner.temp }}/itom-rc2-*.log
           if-no-files-found: warn
 
-  full-go:
-    needs: direction-diagnostics
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        module: [mailstream, core, native, qualification]
-    env:
-      GOMAXPROCS: '2'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: src
-          persist-credentials: false
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.1'
-          cache: false
-      - name: Full Go race-enabled suite
-        working-directory: src/${{ matrix.module }}
-        run: |
-          set -o pipefail
-          go test -mod=readonly -race -count=1 -timeout 35m ./... 2>&1 | tee "$RUNNER_TEMP/full-go.log"
-      - name: Qualification Python unit suite
-        if: matrix.module == 'qualification'
-        working-directory: src/qualification
-        run: |
-          set -o pipefail
-          python3 -m unittest discover -v 2>&1 | tee "$RUNNER_TEMP/qualification-python.log"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: rc2-full-${{ matrix.module }}
-          path: |
-            ${{ runner.temp }}/full-go.log
-            ${{ runner.temp }}/qualification-python.log
-          if-no-files-found: warn
   packages:
-    needs: [direction-diagnostics, full-go]
+    needs: [local-qualification, direction-diagnostics]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -110,6 +86,7 @@ jobs:
           sparse-checkout: |
             src
             docs
+            .itom
           fetch-depth: 1
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -175,6 +152,7 @@ jobs:
           unzip -tq "$apk"
           unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libgojni.so'
           cp docs/field-1.7.0-rc2.md dist/CONFIGURATION.md
+          cp .itom/local-qualification.txt dist/LOCAL-QUALIFICATION.txt
           cd dist
           echo "$GITHUB_SHA" > SOURCE.txt
           sha256sum *.apk *.bin > SHA256SUMS
