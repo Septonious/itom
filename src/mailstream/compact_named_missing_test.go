@@ -80,3 +80,48 @@ func TestRC9CompactNamedMissingInitialAndSuccessor(t *testing.T) {
 func TestRC9CompactNamedMissingFullEndpoint(t *testing.T) {
 	testRC5CompactEndpointDevices(t, true, func(s imapserver.Session) imapserver.Session { return compactNamedMissingSession{s} })
 }
+
+type inconsistentSlotInventory struct {
+	compactNamedMissingSession
+	name    string
+	entry   string
+	listErr error
+}
+
+func (s inconsistentSlotInventory) List(w *imapserver.ListWriter, ref string, patterns []string, options *imap.ListOptions) error {
+	if len(patterns) == 1 && patterns[0] == s.name[:len(s.name)-1]+"*" {
+		if s.entry != "" {
+			if err := w.WriteList(&imap.ListData{Mailbox: s.entry}); err != nil {
+				return err
+			}
+		}
+		return s.listErr
+	}
+	return s.compactNamedMissingSession.List(w, ref, patterns, options)
+}
+
+func TestFieldDeleteRequiresConsistentCompleteInventory(t *testing.T) {
+	f := v160.Folder{Key: v160.Key{User: "a7K9", Session: 42}, Type: v160.DataDown}
+	name, err := f.Name()
+	compactMust(t, err)
+	for _, tc := range []struct {
+		name, entry string
+		listErr     error
+	}{
+		{"old slot listed", name, nil},
+		{"foreign entry", "INBOX", nil},
+		{"partial inventory", "", &imap.Error{Type: imap.StatusResponseTypeNo, Text: "temporarily unavailable"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			accounts, _ := applicationMailServerWrapped(t, true, false, func(s imapserver.Session) imapserver.Session {
+				return inconsistentSlotInventory{compactNamedMissingSession{s}, name, tc.entry, tc.listErr}
+			})
+			owner := compactOwner(t, ctx, accounts[0], compactRegistry(t, filepath.Join(t.TempDir(), "state.db")), false)
+			if err := owner.auditAbsence(name, true); err == nil {
+				t.Fatal("contradictory or incomplete inventory accepted")
+			}
+		})
+	}
+}

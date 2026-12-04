@@ -1,4 +1,4 @@
-# ITOM 1.7.0 RC1 field build 1
+# ITOM 1.7.0 RC1 field build 2
 
 Use the matching Linux x86-64 binary and Android ARM64 testing APK. The app requires Android 10 or later. This build is for measuring real networks. Its home targets are at least 150 Mbps of verified traffic in each direction with eight active accounts, ideally 200 Mbps, and at most 200 ms for every application and same-account echo.
 
@@ -13,12 +13,12 @@ sha256sum -c SHA256SUMS
 On the ingress server, with the binary in /tmp, run
 
 ```sh
-cd /tmp && chmod +x itom-1.7.0-rc1-field1-linux-amd64.bin && ./itom-1.7.0-rc1-field1-linux-amd64.bin version && sudo ./itom-1.7.0-rc1-field1-linux-amd64.bin install
+cd /tmp && chmod +x itom-1.7.0-rc1-field2-linux-amd64.bin && ./itom-1.7.0-rc1-field2-linux-amd64.bin version && sudo ./itom-1.7.0-rc1-field2-linux-amd64.bin install
 sudo itom version
 sudo itom
 ```
 
-Check for `itom-1-7-0-rc1-field1`. Installation updates the manager and systemd service. An active installation may restart immediately, so schedule the upgrade around any active sessions. For an existing installation, retain the previous server binary and back up /var/lib/itom while the service is stopped if you need to roll back. The installer preserves this directory. Use your existing accounts and clients.
+Check for `itom-1-7-0-rc1-field2`. Installation updates the manager and systemd service. An active installation may restart immediately, so schedule the upgrade around any active sessions. For an existing installation, retain the previous server binary and back up /var/lib/itom while the service is stopped if you need to roll back. The installer preserves this directory. Use your existing accounts and clients.
 
 For a new installation, use the numbered manager options in this order.
 
@@ -35,7 +35,7 @@ For comparison with the home fixture, configure fifteen usable mailboxes and con
 On the separate exit host, copy the same binary to /tmp and run
 
 ```sh
-cd /tmp && chmod +x itom-1.7.0-rc1-field1-linux-amd64.bin && sudo ./itom-1.7.0-rc1-field1-linux-amd64.bin install-exit
+cd /tmp && chmod +x itom-1.7.0-rc1-field2-linux-amd64.bin && sudo ./itom-1.7.0-rc1-field2-linux-amd64.bin install-exit
 sudo itom-exit
 ```
 
@@ -43,7 +43,7 @@ Select **1. Set up exit**. Enter the external host and TCP port reachable from t
 
 ## Android and measurement
 
-Install the ARM64 testing APK, or run `adb install -r itom-1.7.0-rc1-field1-arm64-testing.apk` on a connected device. The package is org.itom.client.testing. If Android rejects an upgrade because an older testing APK used a different signing key, preserve the old profiles and settings before removing that testing installation or use a separate device.
+Install the ARM64 testing APK, or run `adb install -r itom-1.7.0-rc1-field2-arm64-testing.apk` on a connected device. The package is org.itom.client.testing. If Android rejects an upgrade because an older testing APK used a different signing key, preserve the old profiles and settings before removing that testing installation or use a separate device.
 
 Open **ITOM Development → Profiles → Import from clipboard**, select the imported profile, then connect from **Home** and approve Android's VPN prompt. Use the same Speedtest endpoint for repeated comparisons and ensure the workload's routing rule sends it through ITOM. Record the network type, active grant, route and revision along with each result.
 

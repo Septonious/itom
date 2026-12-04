@@ -107,11 +107,19 @@ func TestCompactRotationProvesInventoryBeforeAnnouncement(t *testing.T) {
 }
 
 func TestRC5CompactRotationAtHardCaps(t *testing.T) {
-	for _, kind := range []v160.Traffic{v160.DataUp, v160.DataDown, v160.ControlUp, v160.ControlDown} {
+	testSlotRotations(t, []v160.Traffic{v160.DataUp, v160.DataDown, v160.ControlUp, v160.ControlDown}, nil)
+}
+
+func TestFieldRamblerRotation(t *testing.T) {
+	testSlotRotations(t, []v160.Traffic{v160.DataDown, v160.DataUp}, func(s imapserver.Session) imapserver.Session { return compactNamedMissingSession{s} })
+}
+
+func testSlotRotations(t *testing.T, kinds []v160.Traffic, wrap func(imapserver.Session) imapserver.Session) {
+	for _, kind := range kinds {
 		t.Run(kind.String(), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			defer cancel()
-			accounts, _ := applicationMailServer(t, true, false)
+			accounts, _ := applicationMailServerWrapped(t, true, false, wrap)
 			sr := compactRegistry(t, filepath.Join(t.TempDir(), "sender.db"))
 			rr := compactRegistry(t, filepath.Join(t.TempDir(), "receiver.db"))
 			up := kind == v160.DataUp || kind == v160.ControlUp
@@ -223,7 +231,11 @@ func TestRC5CompactRotationAtHardCaps(t *testing.T) {
 			compactMust(t, err)
 			compactMust(t, trans.acceptAck(ctx, send, wires[0]))
 			name, _ := old.Folder.Name()
-			compactMust(t, sender.verifyAbsent(name))
+			if wrap == nil {
+				compactMust(t, sender.verifyAbsent(name))
+			} else if err := sender.verifyAbsent(name); err == nil {
+				t.Fatal("unconfirmed deletion accepted provider-specific absence")
+			}
 			if _, err := sr.Proof(old); err == nil {
 				t.Fatal("verified old slot still charged")
 			}

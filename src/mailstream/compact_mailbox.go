@@ -236,19 +236,49 @@ func definitelyAbsent(err error) bool {
 // Require an explicit NONEXISTENT status AND an empty exact LIST. Generic NO,
 // partial listings, inaccessible folders and timed-out checks are not proofs.
 func (m *compactMailbox) verifyAbsent(name string) error {
+	return m.auditAbsence(name, false)
+}
+
+// After a tagged successful DELETE on a verified owned folder, Rambler can
+// return a NO without a response code for both STATUS and an exact LIST of its old
+// name. Enumerate the same session and direction and require tagged LIST
+// success. An uncertain DELETE or a prepared lease needs the stricter proof.
+func (m *compactMailbox) auditAbsence(name string, deleteConfirmed bool) error {
 	_, err := m.status(name)
+	pattern := name
 	if !definitelyAbsent(err) {
-		return errors.Join(v160.ErrConflict, err)
+		if !deleteConfirmed || !namedPeerMissing(err, name) {
+			return errors.Join(v160.ErrConflict, err)
+		}
+		if _, err := v160.ParseFolder(name); err != nil {
+			return err
+		}
+		// Canonical slot names end in a single base64url slot character.
+		pattern = name[:len(name)-1] + "*"
 	}
-	cmd := m.pipe.client.List("", name, nil)
-	found := false
-	for f := cmd.Next(); f != nil; f = cmd.Next() {
-		found = true // exact name query: any result is contradictory
+	cmd := m.pipe.client.List("", pattern, nil)
+	conflict := false
+	for count := 0; ; count++ {
+		entry := cmd.Next()
+		if entry == nil {
+			break
+		}
+		if count >= v160.MaxAccountFolders {
+			m.pipe.close()
+			return v160.ErrCapacity
+		}
+		// An exact query must be empty. A scoped inventory may contain
+		// canonical siblings only. Any unexpected entry invalidates the proof.
+		if pattern == name || entry.Mailbox == name {
+			conflict = true
+		} else if _, err := v160.ParseFolder(entry.Mailbox); err != nil || !strings.HasPrefix(entry.Mailbox, strings.TrimSuffix(pattern, "*")) {
+			conflict = true
+		}
 	}
 	if err := cmd.Close(); err != nil {
 		return err
 	}
-	if found {
+	if conflict {
 		return v160.ErrConflict
 	}
 	return nil
@@ -285,6 +315,7 @@ func (m *compactMailbox) deleteOwned(ctx context.Context, fl v160.FolderLease) (
 	if err := m.registry.Seal(fl, true); err != nil {
 		return err
 	}
+	deleteConfirmed := false
 	st, err := m.status(name)
 	if err == nil {
 		if proof.UIDValidity == 0 || st.UIDValidity != proof.UIDValidity || uint64(*st.NumMessages) > uint64(proof.Messages) || uint64(*st.NumMessages) < uint64(proof.Confirmed) {
@@ -311,10 +342,11 @@ func (m *compactMailbox) deleteOwned(ctx context.Context, fl v160.FolderLease) (
 			}
 			return m.registry.VerifyDeleted(fl, true)
 		}
+		deleteConfirmed = true
 	} else if !definitelyAbsent(err) {
 		return err
 	}
-	if err := m.verifyAbsent(name); err != nil {
+	if err := m.auditAbsence(name, deleteConfirmed); err != nil {
 		return err
 	}
 	return m.registry.VerifyDeleted(fl, true)
