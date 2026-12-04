@@ -187,6 +187,33 @@ func testRC5CompactEndpointDevices(t *testing.T, pooled bool, wraps ...func(imap
 		}
 	}
 	echo()
+	// Field 4 lost the idle upload writers while the download still worked.
+	// Replace two readied roles while the TCP stream is quiet so it can start
+	// uploading without discovering a closed connection at its first APPEND.
+	for i, m := range a.roles {
+		before[i] = m.currentPipe()
+	}
+	deadWriters := []*compactMailbox{a.io.lanes[1].writer, a.io.lanes[3].writer}
+	var deadPipes [2]*mailPipe
+	for i, m := range deadWriters {
+		deadPipes[i] = m.currentPipe()
+		compactMust(t, deadPipes[i].client.Close())
+	}
+	deadlineRepair = time.Now().Add(4 * time.Second)
+	for (deadWriters[0].currentPipe() == deadPipes[0] || deadWriters[1].currentPipe() == deadPipes[1]) && time.Now().Before(deadlineRepair) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	for i, m := range deadWriters {
+		if m.currentPipe() == deadPipes[i] || !compactRoleReady(m) {
+			t.Fatalf("DATA writer %d was not reopened while the stream was idle: %v", i, a.Session.Err())
+		}
+	}
+	for i, m := range a.roles {
+		if m != deadWriters[0] && m != deadWriters[1] && before[i] != m.currentPipe() {
+			t.Fatal("DATA writer recovery replaced an unrelated role")
+		}
+	}
+	echo()
 	_ = conn.Close()
 	exchange(a, "device A")
 	exchange(b, "device B")

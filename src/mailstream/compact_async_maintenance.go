@@ -2,10 +2,14 @@ package mailstream
 
 import (
 	"context"
-	"itom.local/mailstream/v160"
+	"errors"
 	"sync"
 	"time"
+
+	"itom.local/mailstream/v160"
 )
+
+const compactMaintenanceRecoverWriter = 4
 
 // The receive owner continues during reclamation. Each provider command
 // holds one physical role until the owner joins its result.
@@ -17,6 +21,10 @@ type compactAsyncMaintenance struct {
 	results  chan compactMaintenanceResult
 	cleaning map[int]bool
 	wg       sync.WaitGroup
+
+	nextWriterCheck time.Time
+	writerRetryAt   map[int]time.Time
+	reopening       int
 }
 type compactMaintenanceResult struct {
 	lane       int
@@ -25,6 +33,7 @@ type compactMaintenanceResult struct {
 	initial    v160.FolderLease
 	transition *compactTransition
 	err        error
+	started    time.Time
 }
 
 func newCompactAsyncMaintenance(ctx context.Context, io *compactSessionIO, wake chan struct{}) *compactAsyncMaintenance {
@@ -32,7 +41,48 @@ func newCompactAsyncMaintenance(ctx context.Context, io *compactSessionIO, wake 
 	if io.writerBusy == nil {
 		io.writerBusy = make(map[int]compactWriterWork)
 	}
-	return &compactAsyncMaintenance{ctx: ctx, cancel: cancel, io: io, wake: wake, results: make(chan compactMaintenanceResult, cap(io.lanes)), cleaning: make(map[int]bool)}
+	return &compactAsyncMaintenance{ctx: ctx, cancel: cancel, io: io, wake: wake, results: make(chan compactMaintenanceResult, cap(io.lanes)), cleaning: make(map[int]bool), writerRetryAt: make(map[int]time.Time)}
+}
+
+// DATA writers may receive no commands for an entire idle period or a
+// one-way transfer. Restore a dead socket before the next APPEND needs it.
+// The owner fences the physical role until the replacement finishes logging in.
+func (m *compactAsyncMaintenance) recoverDataWriters(now time.Time) {
+	if m.io.roster == nil || m.reopening >= 2 || now.Before(m.nextWriterCheck) {
+		return
+	}
+	m.nextWriterCheck = now.Add(250 * time.Millisecond)
+	for i := 1; i < len(m.io.lanes) && m.reopening < 2; i += 2 {
+		lane := &m.io.lanes[i]
+		if lane.standby || m.io.writerBusy[i] != compactWriterIdle || now.Before(m.writerRetryAt[i]) {
+			continue
+		}
+		writer := lane.writer
+		pipe := writer.currentPipe()
+		if !compactDataWriterDisconnected(pipe) {
+			continue
+		}
+		cfg, ok := m.io.roster.configs[writer.id]
+		if !ok {
+			continue
+		}
+		m.io.writerBusy[i] = compactWriterMaintenance
+		m.reopening++
+		m.io.traceEvent(i, 0, "data_writer_reopen_started", now, 0)
+		m.wg.Go(func() {
+			err := writer.rebind(m.ctx, m.ctx, cfg, pipe)
+			m.results <- compactMaintenanceResult{lane: i, writerLane: i, phase: compactMaintenanceRecoverWriter, err: err, started: now}
+			select {
+			case m.wake <- struct{}{}:
+			default:
+			}
+		})
+	}
+}
+
+func compactDataWriterDisconnected(pipe *mailPipe) bool {
+	// A UID or mailbox identity conflict must follow the existing terminal path.
+	return !pipe.invalid.Load() && !compactPipeReady(pipe)
 }
 func (m *compactAsyncMaintenance) launch(i, writerLane, phase int, op func() (*compactTransition, error)) {
 	m.io.writerBusy[writerLane] = compactWriterMaintenance
@@ -119,7 +169,8 @@ func (m *compactAsyncMaintenance) cleanup(i int) {
 			writerLane = i + 1
 		}
 	}
-	if m.io.writerBusy[writerLane] != compactWriterIdle {
+	if m.io.writerBusy[writerLane] != compactWriterIdle ||
+		writerLane%2 == 1 && m.io.roster != nil && compactDataWriterDisconnected(m.io.lanes[writerLane].writer.currentPipe()) {
 		return
 	}
 	m.cleaning[i] = true
@@ -133,6 +184,22 @@ func (m *compactAsyncMaintenance) collect() (bool, error) {
 		select {
 		case r := <-m.results:
 			delete(m.io.writerBusy, r.writerLane)
+			if r.phase == compactMaintenanceRecoverWriter {
+				m.reopening--
+				now := time.Now()
+				if r.err == nil {
+					delete(m.writerRetryAt, r.lane)
+					m.io.traceEvent(r.lane, 0, "data_writer_reopened", now, now.Sub(r.started))
+				} else {
+					m.io.traceEvent(r.lane, 0, "data_writer_reopen_failed", now, now.Sub(r.started))
+					if errors.Is(r.err, v160.ErrConflict) || errors.Is(r.err, v160.ErrProtocol) {
+						return progress, r.err
+					}
+					m.writerRetryAt[r.lane] = now.Add(15 * time.Second)
+				}
+				progress = true
+				continue
+			}
 			if r.err != nil {
 				return progress, r.err
 			}

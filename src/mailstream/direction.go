@@ -137,6 +137,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 		if err != nil {
 			return err
 		}
+		l.io.maintenance.recoverDataWriters(time.Now())
 		did, err := l.io.asyncControl.collect()
 		if err != nil {
 			return err

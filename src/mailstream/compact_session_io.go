@@ -266,6 +266,9 @@ func (s *compactSessionIO) writable(ctx context.Context, lane int, recovery bool
 		return v160.ErrCapacity
 	}
 	l := &s.lanes[lane]
+	if lane%2 == 1 && s.maintenance != nil && s.roster != nil && compactDataWriterDisconnected(l.writer.currentPipe()) {
+		return v160.ErrCapacity
+	}
 	if l.out.Generation == 0 {
 		if s.maintenance != nil && s.tuning.reference == nil {
 			s.maintenance.openInitial(lane)
