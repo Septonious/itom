@@ -51,8 +51,10 @@ type ClientOptions struct {
 	// FrontendDiagnostics supplies only cumulative, credential-free native counters.
 	FrontendDiagnostics func() any
 	Diagnostics         bool
-	TLSConfig           *tls.Config
-	Progress            func(StartupProgress)
+	// SampleAccountRTT enables the live diagnostics sweep. Qualification uses its own schedule.
+	SampleAccountRTT bool
+	TLSConfig        *tls.Config
+	Progress         func(StartupProgress)
 }
 type StartupProgress struct {
 	Stage, ConfigHash, FailureReason string
@@ -381,6 +383,10 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 			}
 		}
 	}()
+	if o.Diagnostics && o.SampleAccountRTT {
+		client.workers.Add(1)
+		go client.sampleAccountRTT(life)
+	}
 	// Sample independently of the ping worker: a five-second ping timeout
 	// must not suppress the evidence explaining that very stall.
 	if o.Diagnostics {
@@ -486,6 +492,7 @@ func (c *Client) samplePing(ctx context.Context) (time.Duration, error) {
 func (c *Client) Ping(ctx context.Context) (time.Duration, error) { return c.samplePing(ctx) }
 func (c *Client) Probe() ProbeSnapshot                            { c.mu.Lock(); defer c.mu.Unlock(); return c.probe }
 func (c *Client) Stats() Stats                                    { return c.Snapshot().Stats }
+
 // AllocatedAccountIDs takes a snapshot before a failed bearer is retired.
 func (c *Client) AllocatedAccountIDs() []string {
 	var ids []string

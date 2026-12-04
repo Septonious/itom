@@ -129,9 +129,30 @@ func TestRealNativeClientProcessHelper(t *testing.T) {
 	if evidence := c.Diagnostics(); !strings.Contains(evidence, `"Session":`) || !strings.Contains(evidence, `"Native":`) {
 		t.Fatal("runtime/bridge evidence missing", evidence)
 	}
-	trace, e := os.ReadFile(filepath.Join(os.Getenv("ITOM_NATIVE_TEST_STATE"), "transport", "transport-trace.jsonl"))
-	if e != nil || !bytes.Contains(trace, []byte(`"client_runtime"`)) {
-		t.Fatal("running client omitted runtime trace", e)
+	tracePath := filepath.Join(os.Getenv("ITOM_NATIVE_TEST_STATE"), "transport", "transport-trace.jsonl")
+	for deadline := time.Now().Add(4 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		trace, e := os.ReadFile(tracePath)
+		if e != nil || !bytes.Contains(trace, []byte(`"client_runtime"`)) {
+			t.Fatal("running client omitted runtime trace", e)
+		}
+		accounts := make(map[string]bool)
+		for _, line := range bytes.Split(trace, []byte{'\n'}) {
+			var event struct {
+				Event, Account, Failure           string
+				RTTUS, ScheduledAtUS, StartedAtUS int64
+			}
+			if json.Unmarshal(line, &event) == nil && event.Event == "client_account_probe" &&
+				event.Account != "" && event.Failure == "" && event.RTTUS > 0 &&
+				event.ScheduledAtUS > 0 && event.StartedAtUS >= event.ScheduledAtUS {
+				accounts[event.Account] = true
+			}
+		}
+		if len(accounts) >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("native diagnostics did not record successful probes for two accounts")
+		}
 	}
 	if err = os.WriteFile(os.Getenv("ITOM_NATIVE_TEST_STOP"), []byte("intentional fixture owner shutdown"), 0600); err != nil {
 		t.Fatal(err)
