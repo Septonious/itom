@@ -225,6 +225,8 @@ Use a server-owned background export with a job ID; the app can leave the tab an
 
 ## 9. Development branches and release decision
 
+The December 4 update compares the Field 2 rotation fix against lower home pacing and larger credit thresholds. The mobile field trace shows a separate session failure on an uplink CONTROL writer. [Home qualification](field2-home-pacing.md) · [Cellular incident](field2-cellular-disconnect.md)
+
 ### Current measurement and choice of reference
 
 The public transport at `2de89a9` and the bounded desktop pacing checkpoint `2e8d864` share the verified UID rotation, encoder and container changes. Keep both as controls. The latter fixes the non-mobile pacing limit at 34 MB/s of authenticated wire bytes and the flight allowance at 8 MiB. A review of the receiver bookkeeping and a trial also limiting completed DATA reads to two per owner turn were measured on top of it. One unprofiled run per row used the native TUN frontend, the same 500 Mbps full-duplex client fixture, LITERAL+, the encrypted exit with 20 ms modeled RTT, eight granted accounts out of fifteen, and eight verified streams *in each direction* for 60 seconds simultaneously.
