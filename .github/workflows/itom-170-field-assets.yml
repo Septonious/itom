@@ -1,0 +1,55 @@
+name: Attach verified 1.7 field assets
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Successful ITOM 1.7 field packages run on main
+        required: true
+      tag:
+        description: Existing draft field release tag
+        required: true
+permissions:
+  actions: read
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.build_run }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check build and release provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$TAG" =~ ^v1\.7\.0-rc1-field[0-9]+$ ]]
+          run=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
+          jq -e '.conclusion=="success" and .head_branch=="main" and .path==".github/workflows/itom-170-field.yml"' <<< "$run"
+          sha=$(jq -r '.head_sha' <<< "$run")
+          draft=$(gh release view "$TAG" --json isDraft,targetCommitish)
+          jq -e --arg sha "$sha" '.isDraft and .targetCommitish==$sha' <<< "$draft"
+          echo "BUILD_SHA=$sha" >> "$GITHUB_ENV"
+          echo "ASSET_NAME=itom-${TAG#v}" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.ASSET_NAME }}
+          path: dist
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run }}
+      - name: Verify and attach matched assets
+        working-directory: dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat SOURCE.txt)" = "$BUILD_SHA"
+          base="itom-${TAG#v}"
+          apk="$base-arm64-testing.apk"
+          bin="$base-linux-amd64.bin"
+          test -s "$apk" && test -s "$bin"
+          sha256sum -c SHA256SUMS
+          chmod +x "$bin"
+          zip -q "../$base.zip" "$apk" "$bin" SHA256SUMS CONFIGURATION.md SOURCE.txt package-info.txt
+          unzip -tq "../$base.zip"
+          gh release upload "$TAG" "$apk" "$bin" SHA256SUMS CONFIGURATION.md "../$base.zip"
