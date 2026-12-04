@@ -101,7 +101,8 @@ class VaultStore(private val context: Context) {
             .put("Username", v.socksCredential?.username ?: "").put("Password", v.socksCredential?.password ?: "")
         RuntimeConfig(p, v.settings, org.json.JSONObject().put("Profile", profile).put("DNS", org.json.JSONArray(dns)).put("Socks", socks)
             .put("DNSResolver", org.json.JSONObject(Codec.json.encodeToString(DNSSettings.serializer(), v.settings.dnsResolver)))
-            .put("Diagnostics", v.settings.diagnosticsEnabled).toString())
+            .put("Diagnostics", v.settings.diagnosticsEnabled)
+            .put("SampleAccountRTT", v.settings.diagnosticsEnabled).toString())
     } }
     private fun publish(v: VaultDocument) {
         mutable.value = PublicConfig(profiles = v.profiles, selectedProfileId = v.selectedProfileId, settings = v.settings,

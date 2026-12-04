@@ -168,7 +168,7 @@ func TestNativeVPNProcessUsesReplacement(t *testing.T) {
 	socksPort := portListener.Addr().(*net.TCPAddr).Port
 	portListener.Close()
 	profile := servercfg.Profile{Schema: 1, Kind: "itom-android", Server: cfg.Server, Provider: cfg.Provider, Accounts: cfg.Accounts, User: u, Transport: cfg.TransportForUsers()}
-	runtimeConfig := map[string]any{"Profile": profile, "DNS": []string{"127.0.0.1"}, "Socks": map[string]any{"Port": socksPort, "Authentication": false}, "Diagnostics": true}
+	runtimeConfig := map[string]any{"Profile": profile, "DNS": []string{"127.0.0.1"}, "Socks": map[string]any{"Port": socksPort, "Authentication": false}, "Diagnostics": true, "SampleAccountRTT": true}
 	raw, _ := json.Marshal(runtimeConfig)
 	configPath := filepath.Join(root, "native.json")
 	if err = os.WriteFile(configPath, raw, 0600); err != nil {
