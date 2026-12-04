@@ -20,6 +20,11 @@ jobs:
         with:
           go-version: '1.27.1'
           cache: false
+      - name: Reproduce all previously failing full-suite cases
+        working-directory: src/mailstream
+        run: |
+          set -o pipefail
+          go test -race -v . -run '^(TestInitialMessageCountUsesConservativeAuditedUIDSpan|TestInteractiveReceiptsBoundSharedWeakLinkQueue|TestMeasuredBulkBurstLeavesInteractivePublicationImmediate|TestGuardedFlightEnvelopePersistsUntilIdle|TestPacingOnlyFollowsObservedCongestionUntilBulkIdle)$' -count=10 | tee "$RUNNER_TEMP/itom-rc2-full-suite-repair.log"
       - name: Targeted controller and trace race tests
         working-directory: src/mailstream
         run: |

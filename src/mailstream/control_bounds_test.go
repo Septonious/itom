@@ -291,7 +291,9 @@ func TestQuietLowByteControlBacklogIsCollectedWhileConnected(t *testing.T) {
 func TestInitialMessageCountUsesConservativeAuditedUIDSpan(t *testing.T) {
 	a := &mailAccountState{link: &IMAPLink{}}
 	a.maintenance.initialOut = uidWatermark{77, 1_000_000}
-	a.maintenance.initialMessages = controlCollectionMessages - 1
+	// A startup inventory may exceed the current live collection threshold.
+	// Use a fixed audited count, independent of the configured runtime cap.
+	a.maintenance.initialMessages = 1000
 	if e := a.refundControlLocked(uidWatermark{77, 256}); e != nil {
 		t.Fatal(e)
 	}

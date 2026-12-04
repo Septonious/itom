@@ -2,6 +2,7 @@ package mailstream
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -55,12 +56,29 @@ func TestMeasuredBulkBurstLeavesInteractivePublicationImmediate(t *testing.T) {
 	s.delivery.controlBase = 200 * time.Millisecond
 	s.delivery.observeInteractive(900*time.Millisecond, time.Now())
 	s.mu.Unlock()
+	// The latency-first queue deliberately admits only one flight plus one
+	// frame. Fill it until backpressure rather than assuming an obsolete
+	// twenty-frame lookahead. The queued burst still exceeds one MIME batch.
+	accepted := 0
 	for range 20 {
-		if err = s.trySend(frame{kind: frameData, stream: 1, data: make([]byte, 32<<10)}, false); err != nil {
+		err = s.trySend(frame{kind: frameData, stream: 1, data: make([]byte, 32<<10)}, false)
+		if errors.Is(err, ErrCapacity) {
+			break
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
+		accepted++
 	}
-	first := <-link.sent
+	if !errors.Is(err, ErrCapacity) || accepted*(32<<10) <= maxMailPlain {
+		t.Fatalf("fixture did not fill bounded bulk queue: accepted=%d err=%v", accepted, err)
+	}
+	var first publicationProbe
+	select {
+	case first = <-link.sent:
+	case <-time.After(time.Second):
+		t.Fatal("bulk fixture did not publish")
+	}
 	if first.priority {
 		t.Fatal("bulk fixture did not publish DATA")
 	}

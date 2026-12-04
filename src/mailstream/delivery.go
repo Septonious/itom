@@ -80,10 +80,19 @@ func (w *deliveryWindow) allowanceAt(now time.Time) int {
 	if w.limit == 0 {
 		return w.startupWindow()
 	}
+	limit := w.limit
 	if w.latencyFirst && w.adaptive {
-		return min(w.limit, latencyFirstMaxFlight)
+		limit = min(limit, latencyFirstMaxFlight)
 	}
-	return w.limit
+	// Once combined bulk/interactive delay or severe interactive delay has
+	// armed the guard, keep a measured envelope for the rest of the burst.
+	// Expiry of the short alarm is not proof of recovered capacity; immediate
+	// ACK-clocked regrowth can refill the same weak shared access queue.
+	if w.adaptive && w.pacer.guarded && w.rate > 0 {
+		budget := min(maxBulkDeliveryHorizon, max(750*time.Millisecond, max(w.base, w.saturatedBase)+150*time.Millisecond))
+		limit = min(limit, max(initialDeliveryWindow, int(w.rate*budget.Seconds())))
+	}
+	return limit
 }
 
 func (w *deliveryWindow) homeAllowance(now time.Time) int {
