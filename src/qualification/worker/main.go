@@ -50,6 +50,7 @@ type providerConfig struct {
 	Root, Key, Metrics string
 	Accounts           int
 	CellularCycle      bool `json:"cellular_cycle"`
+	HomeUploadDip      bool `json:"home_upload_dip"`
 }
 type clock struct {
 	mu              sync.Mutex
@@ -774,6 +775,17 @@ func run() (err error) {
 	}}
 	defer transport.CloseIdleConnections()
 	httpClient := &http.Client{Transport: transport, Timeout: *duration + 30*time.Second}
+	startScenario := func() error {
+		response, err := (&http.Client{Timeout: 2 * time.Second}).Post(strings.TrimSuffix(p.Metrics, "/metrics")+"/scenario-start", "", nil)
+		if err != nil {
+			return err
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusNoContent {
+			return fmt.Errorf("provider rate scenario returned %s", response.Status)
+		}
+		return nil
+	}
 	phase := func(upload, download bool) error {
 		name := "upload"
 		if !upload {
@@ -786,6 +798,11 @@ func run() (err error) {
 		phases.set(name)
 		if e := mark(); e != nil {
 			return e
+		}
+		if p.HomeUploadDip && upload {
+			if e := startScenario(); e != nil {
+				return e
+			}
 		}
 		loadedStart := len(r.LoadedMS)
 		begin := time.Now()
@@ -969,13 +986,8 @@ func run() (err error) {
 		}
 	}
 	if p.CellularCycle {
-		response, e := (&http.Client{Timeout: 2 * time.Second}).Post(strings.TrimSuffix(p.Metrics, "/metrics")+"/scenario-start", "", nil)
-		if e != nil {
+		if e := startScenario(); e != nil {
 			return e
-		}
-		response.Body.Close()
-		if response.StatusCode != http.StatusNoContent {
-			return errors.New("cellular scenario did not start")
 		}
 	}
 	for cycle := 0; cycle < *cycles; cycle++ {

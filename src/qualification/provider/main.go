@@ -535,6 +535,7 @@ func run() error {
 	mobileLatency := flag.Bool("mobile-latency", false, "independent variable 30-100 ms client IMAP path RTT")
 	clientLatencyProfile := flag.String("client-latency-profile", "historical", "home, mobile, rambler-home, rambler-slow-wifi, or rambler-cellular")
 	cellularCycle := flag.Bool("rambler-cellular-cycle", false, "30/30 → 49.1/4.52 → 2.5/1.5 → outage → recovered link, activated by worker")
+	homeUploadDip := flag.Bool("rambler-home-upload-dip", false, "brief 500 to 50 Mbps uplink drop after the upload starts")
 	rateDip := flag.Bool("client-rate-dip", false, "100 to 1 to 100 Mbps shared link: dip from second 10 through 25")
 	historyVector := flag.String("history-bytes", "", "generated fixture only: per-account debt used for physically seeded old DATA")
 	dir := flag.String("dir", "", "private fixture directory")
@@ -662,6 +663,12 @@ func run() error {
 		clientNet.readBitsPerSecond, clientNet.writeBitsPerSecond = 4_520_000, 49_100_000
 		clientNet.scenario = []rateStage{{8 * time.Second, 30_000_000, 30_000_000}, {12 * time.Second, 4_520_000, 49_100_000}, {8 * time.Second, 1_500_000, 2_500_000}, {2 * time.Second, 0, 0}}
 	}
+	if *homeUploadDip {
+		if *rateDip || *cellularCycle || *clientUpload != 500 || *clientDownload != 500 {
+			return errors.New("home upload dip requires an independent 500/500 Mbps link")
+		}
+		clientNet.scenario = []rateStage{{6 * time.Second, 500_000_000, 500_000_000}, {6 * time.Second, 50_000_000, 500_000_000}}
+	}
 	serverNet := &network{start: clientNet.start, bitsPerSecond: 1_000_000_000, step: 700 * time.Millisecond, rtts: []time.Duration{0}}
 	if *variable {
 		clientNet.rtts = []time.Duration{10 * time.Millisecond, 25 * time.Millisecond, 50 * time.Millisecond, 35 * time.Millisecond}
@@ -771,7 +778,7 @@ func run() error {
 	web := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
 	defer web.Close()
 	go web.Serve(control)
-	ready := map[string]any{"client_port": ports[0], "server_port": ports[1], "root": certPath, "key": keyPath, "metrics": "http://" + control.Addr().String() + "/metrics", "accounts": *accounts, "variable": *variable, "cellular_cycle": *cellularCycle, "client_upload_mbps": *clientUpload, "client_download_mbps": *clientDownload, "client_shared_mbps": *clientMbps, "server_shared_mbps": 1000, "field_service": *fieldService, "field_late_visibility": *fieldLateVisibility, "client_latency_profile": *clientLatencyProfile, "download_fetch_delay_ms": downloadFetchDelay.Milliseconds(), "upload_fetch_delay_ms": uploadFetchDelay.Milliseconds()}
+	ready := map[string]any{"client_port": ports[0], "server_port": ports[1], "root": certPath, "key": keyPath, "metrics": "http://" + control.Addr().String() + "/metrics", "accounts": *accounts, "variable": *variable, "cellular_cycle": *cellularCycle, "home_upload_dip": *homeUploadDip, "client_upload_mbps": *clientUpload, "client_download_mbps": *clientDownload, "client_shared_mbps": *clientMbps, "server_shared_mbps": 1000, "field_service": *fieldService, "field_late_visibility": *fieldLateVisibility, "client_latency_profile": *clientLatencyProfile, "download_fetch_delay_ms": downloadFetchDelay.Milliseconds(), "upload_fetch_delay_ms": uploadFetchDelay.Milliseconds()}
 	body, _ := json.MarshalIndent(ready, "", "  ")
 	if err = os.WriteFile(filepath.Join(*dir, "provider.json"), body, 0600); err != nil {
 		return err

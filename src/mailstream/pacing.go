@@ -16,7 +16,7 @@ type bulkPacer struct {
 
 func (w *deliveryWindow) pacingRate(now time.Time) float64 {
 	if w.boundedHomePacing && !w.mobile.enabled {
-		return 27_000_000
+		return desktopPacingRate
 	}
 	rate := w.measuredPacingRate(now)
 	if w.latencyFirst && w.adaptive && !w.mobile.enabled {

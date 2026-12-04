@@ -13,6 +13,11 @@ type deliveryMark struct {
 
 type deliveryWindow struct {
 	boundedHomePacing       bool
+	homeFlightCap           int
+	homeDrainUntil          time.Time
+	homeLastFastReceipt     time.Time
+	homeDrainProbeUntil     time.Time
+	homeQueueLimits         uint64
 	pacer                   bulkPacer
 	mobile                  mobileFlow
 	bulkFlight              int
@@ -42,6 +47,8 @@ type deliveryWindow struct {
 }
 
 const initialDeliveryWindow = 512 << 10
+const desktopDeliveryWindow = 8 << 20
+const desktopPacingRate = 27_000_000
 
 // Experimental latency-first desktop envelope: leave capacity for CONTROL
 // rather than filling all available pending storage. Measured rate adaptation
@@ -68,7 +75,7 @@ func (w *deliveryWindow) allowanceAt(now time.Time) int {
 		return w.mobile.window(w.base, w.saturatedBase, now)
 	}
 	if w.boundedHomePacing {
-		return 8 << 20
+		return w.homeAllowance(now)
 	}
 	if w.limit == 0 {
 		return w.startupWindow()
@@ -77,6 +84,42 @@ func (w *deliveryWindow) allowanceAt(now time.Time) int {
 		return min(w.limit, latencyFirstMaxFlight)
 	}
 	return w.limit
+}
+
+func (w *deliveryWindow) homeAllowance(now time.Time) int {
+	if w.homeFlightCap == 0 {
+		return desktopDeliveryWindow
+	}
+	// Restore up to 2 MiB of flight per second after the last congestion
+	// observation. Returning directly to 8 MiB can refill the same queue.
+	recovery := min(4*time.Second, max(0, now.Sub(w.homeDrainUntil)))
+	return min(desktopDeliveryWindow, w.homeFlightCap+int(recovery.Seconds()*(2<<20)))
+}
+
+func (w *deliveryWindow) observeHomeQueue(sample time.Duration, now time.Time) {
+	// Require fresh, independent evidence from local outbound DATA and
+	// interactive receipts. A slow reply or the remote sender's backlog
+	// should not shrink the healthy local sender's flight.
+	baseline := w.saturatedBase
+	if baseline == 0 {
+		baseline = max(200*time.Millisecond, w.base)
+	}
+	if w.bulkFlight < 2<<20 || w.rate <= 0 || now.Sub(w.last) > 500*time.Millisecond ||
+		sample < max(350*time.Millisecond, w.controlBase+125*time.Millisecond) ||
+		w.bulkRTT < max(450*time.Millisecond, min(350*time.Millisecond, baseline)+175*time.Millisecond) {
+		return
+	}
+	current := w.homeAllowance(now)
+	budget := min(350*time.Millisecond, baseline+50*time.Millisecond)
+	target := max(2<<20, int(min(desktopPacingRate, w.rate)*budget.Seconds()))
+	if current == desktopDeliveryWindow && target < current && now.Sub(w.homeLastFastReceipt) <= 5*time.Second {
+		w.homeDrainProbeUntil = now.Add(6 * time.Second)
+	}
+	if target < current {
+		w.homeQueueLimits++
+	}
+	w.homeFlightCap = min(current, target)
+	w.homeDrainUntil = now.Add(750 * time.Millisecond)
 }
 
 func (w *deliveryWindow) deliveryHorizon(now time.Time) time.Duration {
@@ -106,6 +149,7 @@ func (w *deliveryWindow) observeInteractive(sample time.Duration, now time.Time)
 			w.controlBase = sample
 		}
 		if w.boundedHomePacing && !w.mobile.enabled {
+			w.observeHomeQueue(sample, now)
 			return
 		}
 		// Small DATA and pings use the independent control carrier. Their
@@ -253,6 +297,9 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 			w.ratePeak, w.ratePeakAt = rate, now
 		}
 		w.rate = w.ratePeak
+		if w.boundedHomePacing && !w.mobile.enabled && rate >= 18_000_000 {
+			w.homeLastFastReceipt = now
+		}
 		// Use the minimum bulk path RTT plus a finite queue allowance. A
 		// small setup response can have a much faster FETCH/receipt path than
 		// full DATA. When we blocked queued bytes, probe beyond that baseline

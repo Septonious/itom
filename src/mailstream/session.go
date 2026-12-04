@@ -1074,6 +1074,7 @@ type Snapshot struct {
 	InteractiveReceiptRTTMS    int64            `json:"interactive_receipt_rtt_ms"`
 	InteractiveReceiptMinRTTMS int64            `json:"interactive_receipt_min_rtt_ms"`
 	InteractiveQueueLimited    bool             `json:"interactive_queue_limited"`
+	HomeQueueLimits            uint64           `json:"home_queue_limits,omitempty"`
 	BulkSaturatedMinRTTMS      int64            `json:"bulk_saturated_round_rtt_ms"`
 	BulkDeliveryHorizonMS      int64            `json:"bulk_delivery_horizon_ms"`
 	BulkSmoothedRTTMS          int64            `json:"bulk_receipt_rtt_ms"`
@@ -1120,7 +1121,7 @@ func (s *Session) Snapshot() Snapshot {
 	snapshot := Snapshot{BulkDelivered: s.delivery.totalDelivered, ReceivedPayload: s.receivedPayload.Load(), ExitOpens: s.exitOpens.snapshot(), BulkPacingRateBPS: int64(s.delivery.pacingRate(time.Now())), BulkPacingDeferrals: s.delivery.pacer.deferrals, InteractiveReceiptRTTMS: s.delivery.controlRTT.Milliseconds(), InteractiveReceiptMinRTTMS: s.delivery.controlBase.Milliseconds(), InteractiveQueueLimited: time.Now().Before(s.delivery.controlSlowUntil), BulkSaturatedMinRTTMS: s.delivery.saturatedBase.Milliseconds(), BulkDeliveryHorizonMS: s.delivery.horizon.Milliseconds(), BulkSmoothedRTTMS: s.delivery.bulkRTT.Milliseconds(), BulkReceiptRTTMS: s.delivery.base.Milliseconds(), BulkDeliveryRateBPS: int64(s.delivery.rate), BulkWindowLimited: s.delivery.limited && s.delivery.flight+maxPayload > s.delivery.allowance(), OpenRefusals: s.openRefusals.Load(), OpenWaits: s.openWaits.Load(), Streams: len(s.streams), PendingPackets: len(s.pending), PendingBytes: s.pendingBytes,
 		DeliveryRTTMS: s.rtt.Milliseconds(), Closed: s.err != nil, BulkOutstanding: s.bulkOutstanding,
 		ReceiveBuffered: s.receiveBuffered.Load(), ReadyBuffered: s.readyBuffered.Load(), GapBuffered: s.gapBuffered.Load(), ConsumedPayload: s.consumedPayload.Load(), DuplicatePayload: s.duplicatePayload.Load(), GapOpened: s.gapOpened.Load(), GapResolved: s.gapResolved.Load(), GapAborted: s.gapAborted.Load(), GapWaitNS: s.gapWaitNS.Load(), ReceiptBackpressure: s.receiptRetries.Load(), Retransmissions: s.retransmissions,
-		DeliveryFlight: s.delivery.flight, DeliveryWindow: s.delivery.allowance()}
+		DeliveryFlight: s.delivery.flight, DeliveryWindow: s.delivery.allowance(), HomeQueueLimits: s.delivery.homeQueueLimits}
 	for _, p := range s.pending {
 		if p.kind == frameData && !p.priority && p.attempts == 0 {
 			snapshot.UnsentBulkBytes += len(p.wire)

@@ -340,7 +340,11 @@ func (s *Session) ObserveApplicationRTT(sample time.Duration) {
 	if !s.server && !s.physicalCellular && s.delivery.boundedHomePacing {
 		busy := s.delivery.bulkFlight > 0 || s.pendingBytes > maxWire ||
 			(s.peerBulkPending > 0 && !s.peerDemandAt.IsZero() && now.Sub(s.peerDemandAt) < 6*time.Second) || s.receiveBuffered.Load() > 0
-		if s.bearerDelay.observe(sample, now, busy) {
+		// A recently fast Wi-Fi upload gets one bounded desktop drain before
+		// queueing by itself can switch the whole session to cellular pacing.
+		if !s.bearerDelay.active && s.delivery.bulkFlight > 0 && now.Before(s.delivery.homeDrainProbeUntil) && sample < 1500*time.Millisecond {
+			s.bearerDelay = bearerDelayGuard{}
+		} else if s.bearerDelay.observe(sample, now, busy) {
 			s.setCellularLocked(s.bearerDelay.active)
 		}
 	}

@@ -23,6 +23,7 @@ type wifiScenario struct {
 	name, profile string
 	upload, down  int
 	slow          bool
+	uploadDip     bool
 	duration      time.Duration
 }
 
@@ -45,6 +46,7 @@ func TestFieldWiFi(t *testing.T) {
 	for _, c := range []wifiScenario{
 		{name: "slow", profile: "rambler-slow-wifi", upload: 5, down: 4, slow: true, duration: 16 * time.Second},
 		{name: "fast", profile: "rambler-home", upload: 500, down: 500, duration: 60 * time.Second},
+		{name: "upload_dip", profile: "rambler-home", upload: 500, down: 500, uploadDip: true, duration: 24 * time.Second},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			runWiFi(t, c, provider, worker)
@@ -86,6 +88,9 @@ func runWiFi(t *testing.T, c wifiScenario, provider, worker string) {
 	providerCmd := exec.CommandContext(ctx, provider, "-dir", dir, "-accounts", "15",
 		"-client-latency-profile", c.profile, "-client-upload-mbps", strconv.Itoa(c.upload), "-client-download-mbps", strconv.Itoa(c.down),
 		"-field-service", "rc2-home-service-v1", "-download-fetch-delay", "10ms", "-upload-fetch-delay", "15ms", "-rambler-delete-audit")
+	if c.uploadDip {
+		providerCmd.Args = append(providerCmd.Args, "-rambler-home-upload-dip")
+	}
 	providerCmd.Stdout, providerCmd.Stderr = log, log
 	if err := providerCmd.Start(); err != nil {
 		t.Fatal(err)
@@ -102,6 +107,9 @@ func runWiFi(t *testing.T, c wifiScenario, provider, worker string) {
 	if c.slow {
 		args = append(args, "-idle-observe", "9s", "-light-cycles", "1",
 			"-timed-speedtest", "-cancel-download-after", c.duration.String(), "-upload-streams", "3",
+			"-account-probe-interval", "500ms")
+	} else if c.uploadDip {
+		args = append(args, "-timed-speedtest", "-cancel-download-after", "10s", "-upload-streams", "8",
 			"-account-probe-interval", "500ms")
 	} else {
 		args = append(args, "-light-cycles", "2", "-duplex")
@@ -143,6 +151,8 @@ func runWiFi(t *testing.T, c wifiScenario, provider, worker string) {
 	cycles := 2
 	if c.slow {
 		cycles = 1
+	} else if c.uploadDip {
+		cycles = 0
 	}
 	requireBurstCycles(t, r.Light, cycles)
 	var guardDeadline int64
@@ -158,7 +168,28 @@ func runWiFi(t *testing.T, c wifiScenario, provider, worker string) {
 			t.Fatal("missing timestamp of the first download probe")
 		}
 	}
-	assertWiFiMode(t, dir, guardDeadline)
+	assertWiFiMode(t, dir, guardDeadline, c.uploadDip)
+	if c.uploadDip {
+		if len(r.Phases) != 2 || r.Phases[0].Name != "download" || r.Phases[1].Name != "upload" ||
+			r.Phases[0].TimedOutDownloads != 8 || len(r.Phases[0].Download.First) != 8 || r.Phases[1].CompletedUploads != 8 {
+			t.Fatalf("incomplete timed speed-test replay: %+v", r.Phases)
+		}
+		requireEchoCoverage(t, r, "upload")
+		p := r.Phases[1]
+		requireGoodput(t, "dip upload", p.Upload, p.Elapsed, 60)
+		if len(p.Upload.Rates) < 48 {
+			t.Fatal("incomplete upload recovery interval")
+		}
+		var total float64
+		for _, rate := range p.Upload.Rates[38:48] {
+			total += rate
+		}
+		t.Logf("last five seconds of the upload delivered %.2f Mbps", total/10)
+		if total/10 < 100 {
+			t.Errorf("upload did not recover to 100 Mbps after the scripted dip")
+		}
+		return
+	}
 	if c.slow {
 		if len(r.Phases) != 2 || r.Phases[0].Name != "download" || r.Phases[1].Name != "upload" {
 			t.Fatalf("missing timed download/upload phases: %+v", r.Phases)
@@ -284,7 +315,7 @@ func awaitProvider(t *testing.T, ctx context.Context, descriptor string) string 
 	}
 }
 
-func assertWiFiMode(t *testing.T, dir string, guardDeadline int64) {
+func assertWiFiMode(t *testing.T, dir string, guardDeadline int64, desktopDip bool) {
 	t.Helper()
 	slow := guardDeadline != 0
 	var sessions = map[string]bool{}
@@ -312,6 +343,12 @@ func assertWiFiMode(t *testing.T, dir string, guardDeadline int64) {
 		if slow && rows.adaptiveAt > guardDeadline {
 			t.Errorf("%s entered constrained pacing %d ms after the permitted startup window", side, rows.adaptiveAt-guardDeadline)
 		}
+		if desktopDip && side == "client" {
+			t.Logf("%d desktop queue reductions, smallest flight allowance %d bytes", rows.homeLimits, rows.homeAllowance)
+			if rows.homeLimits == 0 || rows.homeAllowance <= 0 || rows.homeAllowance >= 8<<20 {
+				t.Error("upload slowdown did not reduce the desktop sender's flight allowance")
+			}
+		}
 	}
 	if len(sessions) != 1 {
 		t.Errorf("expected a single continuous session at both endpoints: %v", sessions)
@@ -323,6 +360,8 @@ type wifiTraceEvidence struct {
 	runtime                    int
 	adaptiveAt                 int64
 	delayGuard, boundedWorkers bool
+	homeLimits                 uint64
+	homeAllowance              int
 }
 
 func readWiFiTrace(paths []string) (wifiTraceEvidence, error) {
@@ -354,8 +393,10 @@ func readWiFiTrace(paths []string) (wifiTraceEvidence, error) {
 			}
 			if row.Event == "runtime" || row.Event == "client_runtime" {
 				var s *struct {
-					Mobile bool `json:"mobile_pacing"`
-					Guard  bool `json:"constrained_by_delay"`
+					Mobile        bool   `json:"mobile_pacing"`
+					Guard         bool   `json:"constrained_by_delay"`
+					HomeLimits    uint64 `json:"home_queue_limits"`
+					DeliveryLimit int    `json:"delivery_window_bytes"`
 				}
 				if err := json.Unmarshal(row.Session, &s); err == nil && s != nil {
 					out.runtime++
@@ -363,6 +404,10 @@ func readWiFiTrace(paths []string) (wifiTraceEvidence, error) {
 						out.adaptiveAt = row.SampledAtMS
 					}
 					out.delayGuard = out.delayGuard || s.Guard
+					if s.HomeLimits > 0 && !s.Mobile && s.DeliveryLimit > 0 && (out.homeAllowance == 0 || s.DeliveryLimit < out.homeAllowance) {
+						out.homeAllowance = s.DeliveryLimit
+					}
+					out.homeLimits = max(out.homeLimits, s.HomeLimits)
 				}
 			}
 		}
