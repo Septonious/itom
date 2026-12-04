@@ -81,3 +81,27 @@ The original Field 3 source (`69e5e8e`) failed the matched Go replay during the 
 | Guarded upload same-account | 215 / 215 | 290.1 / 574.4 / 1,084.3 / 1,426.4 ms |
 
 A third run completed the speed test and all recovery echoes with 2.33 / 3.26 Mbps. It missed one scheduled opportunity because the preceding authenticated reply on that account took more than the two-second per-account period. The slow-link replay now offers one pinned probe per 500 ms across the eight accounts, so each account has a four-second period. The home gate retains its 250 ms spacing across the eight accounts. Both preserve the same RTT deadline and report any missed opportunities.
+
+The two updated local slow replays passed at **1.92 / 2.66** and **2.52 / 2.76 Mbps** down/up. GitHub Actions passed both slow replays and five race-detector repetitions of the live reader fault. An additional matched run against original Field 3 used the updated cadence and again stopped on an application timeout during download.
+
+| Updated slow replay phase and probe | Replies / attempts | Minimum / median / nearest-rank p95 / maximum |
+|---|---:|---:|
+| Field 3 download application | 2 / 3 | 419.8 / 1,148.6 / 1,877.5 / 1,877.5 ms |
+| Field 3 download same-account | 4 / 16 | 358.9 / 2,179.7 / 3,838.1 / 3,838.1 ms |
+| Download application | 45 / 45 | 317.1 / 574.9 / 1,326.7 / 1,492.8 ms |
+| Download same-account | 65 / 65 | 298.6 / 684.9 / 1,432.2 / 1,587.7 ms |
+| Upload application | 88 / 88 | 283.6 / 491.6 / 1,079.5 / 1,595.5 ms |
+| Upload same-account | 108 / 108 | 297.9 / 547.8 / 1,161.6 / 1,608.5 ms |
+
+Two eight-account home controls sustained **154.76 / 146.60** and **178.42 / 143.63 Mbps** down/up over the full duplex phase. Both missed the upload floor and the 200 ms RTT ceiling.
+
+| Home loaded probe | Replies / attempts | Minimum / median / nearest-rank p95 / maximum |
+|---|---:|---:|
+| First application | 125 / 125 | 168.2 / 284.6 / 392.4 / 624.3 ms |
+| First same-account | 251 / 251 | 90.7 / 248.6 / 458.5 / 773.4 ms |
+| Second application | 122 / 122 | 135.0 / 215.0 / 310.9 / 459.4 ms |
+| Second same-account | 246 / 246 | 115.4 / 212.0 / 373.2 / 472.2 ms |
+
+The second home trace recorded 91 of 119 pinned-probe waits behind an application APPEND while stream-credit work occupied the writer. Standalone feedback accounted for another 64 wait events. A worktree trial increased the desktop credit-update threshold in `Stream.Read` from 512 KiB to 768 KiB. It reached **178.66 / 162.35 Mbps**, with weakest ten-second windows at **161.59 / 151.91 Mbps** and ramp at **3.5 / 3.0 seconds**. Loaded application RTT was **122.7 / 247.9 / 342.4 / 620.6 ms**. Same-account RTT was **94.9 / 236.5 / 420.5 / 661.9 ms**. The trial cleared the speed and ramp gates. Its RTT exceeded the ceiling, and its loaded tails fell between those of the two home controls. The trial is an experimental patch.
+
+The home trial used nearly the full two-CPU quota during a sampled eight-second loaded interval. The local fixture runs the provider, native frontend, and ingress together, so its CPU saturation can influence transfer rates. The strict release decision still uses the measured RTT and payload results.
