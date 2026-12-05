@@ -32,7 +32,7 @@ func TestRC3QuietNotificationPolicy(t *testing.T) {
 func TestRC3CombinedQuietNotificationCarrier(t *testing.T) {
 	tune := compactDefaultTuning()
 	tune.useCurrentRuntime = true
-	tune.quietControlNotifications, tune.quietOnlyCombined = true, true
+	tune.quietControlNotifications, tune.quietOnlyCombined, tune.interruptibleQuietNotifications = true, true, true
 	tune.controlPipeline, tune.priorityReceiptIsolation, tune.setupOnControl = true, true, true
 	tune.interactiveHedge, tune.dataHedge, tune.responseIsolation, tune.applicationPipeline, tune.tripleDataHedge = true, true, true, true, true
 	runCompactCarrierWithSkew(t, tune, 2<<20, 3*time.Millisecond, 15*time.Millisecond, true, 4, "duplex", rc11CarrierConfig{idle: true})
@@ -71,5 +71,39 @@ func TestRC3CombinedQuietFallback(t *testing.T) {
 	l.updateQuietPolicy(true, false, now.Add(2*time.Second))
 	if io.quietFastPath {
 		t.Fatal("cellular fast path enabled")
+	}
+}
+
+func TestRC3InterruptibleQuietRead(t *testing.T) {
+	r := &compactAsyncReaders{io: &compactSessionIO{tuning: compactTuning{interruptibleQuietNotifications: true}}}
+	a := r.setQuietRead(true)
+	if a == nil || a != r.setQuietRead(true) {
+		t.Fatal("quiet signal not retained")
+	}
+	select {
+	case <-a:
+		t.Fatal("quiet signal closed")
+	default:
+	}
+	if r.setQuietRead(false) != nil {
+		t.Fatal("bulk signal retained")
+	}
+	select {
+	case <-a:
+	default:
+		t.Fatal("old notification reader not interrupted")
+	}
+	b := r.setQuietRead(true)
+	if b == nil || b == a {
+		t.Fatal("new quiet epoch reused old signal")
+	}
+	r.io.tuning.interruptibleQuietNotifications = false
+	if r.setQuietRead(true) != nil {
+		t.Fatal("disabled policy active")
+	}
+	select {
+	case <-b:
+	default:
+		t.Fatal("disabled policy did not stop old epoch")
 	}
 }

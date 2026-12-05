@@ -15,6 +15,7 @@ import (
 // another lane's ready result. Writers are still committed before consumption.
 type compactAsyncReaders struct {
 	recoveries chan struct{}
+	quietStop  chan struct{} // owner-only; readers capture a receive-only signal
 	ctx        context.Context
 	cancel     context.CancelFunc
 	io         *compactSessionIO
@@ -38,7 +39,24 @@ func newCompactAsyncReaders(ctx context.Context, io *compactSessionIO, wake chan
 	return &compactAsyncReaders{recoveries: make(chan struct{}, 2), ctx: ctx, cancel: cancel, io: io, wake: wake, busy: make([]bool, n), due: make([]time.Time, n), slotDue: make([]time.Time, n), emptyDelay: make([]time.Duration, n), ready: make(chan compactAsyncResult, cap(io.lanes))}
 }
 
+// End any outstanding quiet IDLE normally, without canceling its connection.
+func (r *compactAsyncReaders) setQuietRead(quiet bool) <-chan struct{} {
+	if !quiet || !r.io.tuning.interruptibleQuietNotifications {
+		if r.quietStop != nil {
+			close(r.quietStop)
+			r.quietStop = nil
+		}
+		return nil
+	}
+	if r.quietStop == nil {
+		r.quietStop = make(chan struct{})
+	}
+	return r.quietStop
+}
+
 func (r *compactAsyncReaders) start(quiet ...bool) {
+	quietActive := len(quiet) > 0 && quiet[0] && r.io.tuning.quietControlNotifications
+	stopIdle := r.setQuietRead(quietActive)
 	if len(r.io.receipts) > v160.ReplaySpan-v160.MaxRecords {
 		return
 	}
@@ -63,7 +81,15 @@ func (r *compactAsyncReaders) start(quiet ...bool) {
 		}
 		reader, folder, sequence, validity := l.reader, l.in.folder, uint32(len(l.in.uids)+1), l.in.validity
 		probe := validity != 0 && sequence > 1 && !now.Before(r.slotDue[i]) && (sequence > uint32(folder.Type.OrdinaryLimit()) || i%2 == 1 && r.io.tuning.rotateBytes > 0)
-		useNotifications := len(quiet) > 0 && quiet[0] && r.io.tuning.quietControlNotifications && i%2 == 0
+		useNotifications := quietActive && i%2 == 0
+		var notifications []compactIdleRead
+		if useNotifications && (stopIdle == nil || !probe) {
+			hold := 120 * time.Millisecond
+			if stopIdle != nil {
+				hold = 500 * time.Millisecond
+			}
+			notifications = []compactIdleRead{{hold: hold, stop: stopIdle}}
+		}
 		r.busy[i] = true
 		r.wg.Add(1)
 		go func() {
@@ -73,7 +99,7 @@ func (r *compactAsyncReaders) start(quiet ...bool) {
 			if sequence > uint32(folder.Type.Capacity()) {
 				f.err = errCompactNotYetPublished
 			} else {
-				f.messages, f.err = reader.readCompactRange(r.ctx, folder, sequence, validity, v160.MaxContainer, true, page, useNotifications)
+				f.messages, f.err = reader.readCompactRange(r.ctx, folder, sequence, validity, v160.MaxContainer, true, page, notifications...)
 			}
 			if probe && errors.Is(f.err, errCompactNotYetPublished) {
 				next := folder

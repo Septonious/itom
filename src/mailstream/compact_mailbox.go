@@ -565,7 +565,12 @@ func (m *compactMailbox) compactReadReady(f v160.Folder, sequence uint32) bool {
 	return box != nil && box.Name == name && box.NumMessages >= sequence
 }
 
-func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, sequence, expectedValidity uint32, maxBody int, reuse bool, page int, idleControl ...bool) (messages []compactMessage, readErr error) {
+type compactIdleRead struct {
+	hold time.Duration
+	stop <-chan struct{}
+}
+
+func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, sequence, expectedValidity uint32, maxBody int, reuse bool, page int, idleControl ...compactIdleRead) (messages []compactMessage, readErr error) {
 	started := time.Now()
 	defer func() {
 		if len(messages) == 0 {
@@ -590,7 +595,7 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 	box := m.pipe.client.Mailbox()
 	if reuse && box != nil && box.Name == name && m.selectedName == name && m.selectedValidity != 0 {
 		validity, count = m.selectedValidity, box.NumMessages
-		if count < sequence && len(idleControl) > 0 && idleControl[0] && expectedValidity != 0 && expectedValidity == validity && m.pipe.client.Caps().Has(imap.CapIdle) {
+		if count < sequence && len(idleControl) == 1 && idleControl[0].hold > 0 && expectedValidity != 0 && expectedValidity == validity && m.pipe.client.Caps().Has(imap.CapIdle) {
 			// The selected CONTROL reader owns its socket. Observe EXISTS
 			// while idle, then pipeline a bounded sequence FETCH after DONE.
 			// Never commit a message until the IDLE and FETCH tags both pass.
@@ -598,7 +603,7 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 			if e != nil {
 				return nil, e
 			}
-			timer := time.NewTimer(120 * time.Millisecond)
+			timer := time.NewTimer(idleControl[0].hold)
 		waiting:
 			for {
 				box = m.pipe.client.Mailbox()
@@ -608,6 +613,8 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 				select {
 				case <-m.pipe.wake:
 				case <-timer.C:
+					break waiting
+				case <-idleControl[0].stop:
 					break waiting
 				case <-ctx.Done():
 					break waiting
