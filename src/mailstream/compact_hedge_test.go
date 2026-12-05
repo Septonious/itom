@@ -12,12 +12,17 @@ import (
 
 // Exercise the real async writer, physical storage accounting and replay
 // owner with two copies of one authenticated interactive record.
-func TestRC3InteractiveHedgeExactlyOnce(t *testing.T) { testRC3HedgeExactlyOnce(t, false) }
-func TestRC3CrossRoleHedgeExactlyOnce(t *testing.T)   { testRC3HedgeExactlyOnce(t, true) }
-func testRC3HedgeExactlyOnce(t *testing.T, dataHedge bool) {
+func TestRC3InteractiveHedgeExactlyOnce(t *testing.T) { testRC3HedgeExactlyOnce(t, false, false) }
+func TestRC3CrossRoleHedgeExactlyOnce(t *testing.T)   { testRC3HedgeExactlyOnce(t, true, false) }
+func TestRC3TripleDataHedgeExactlyOnce(t *testing.T)  { testRC3HedgeExactlyOnce(t, true, true) }
+func testRC3HedgeExactlyOnce(t *testing.T, dataHedge, triple bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	accounts, _ := applicationMailServerAccounts(t, true, false, nil, nil, 4)
+	n, copies := 4, 1
+	if triple {
+		n, copies = 6, 2
+	}
+	accounts, _ := applicationMailServerAccounts(t, true, false, nil, nil, n)
 	ids := make([]string, len(accounts))
 	for i, a := range accounts {
 		ids[i] = a.ID
@@ -41,6 +46,7 @@ func testRC3HedgeExactlyOnce(t *testing.T, dataHedge bool) {
 	}
 	c.tuning.interactiveHedge = true
 	c.tuning.dataHedge = dataHedge
+	c.tuning.tripleDataHedge = triple
 	c.publishing = make(map[uint64]compactActiveAppend)
 	l := &compactApplicationLink{io: c, wake: make(chan struct{}, 1), probes: newCompactProbes()}
 	c.asyncControl = newCompactAsyncControl(ctx, c, l.wake)
@@ -85,20 +91,26 @@ func testRC3HedgeExactlyOnce(t *testing.T, dataHedge bool) {
 	}
 	l.probes.replies = nil
 	compactMust(t, l.tryInteractiveHedge(ctx, j))
-	if l.hedgeInFlight != 1 || !c.publishing[seq].hedged {
+	if l.hedgeInFlight != copies || !c.publishing[seq].hedged {
 		t.Fatal("hedge not admitted")
 	}
-	secondary := -1
+	physical := []int{j.lane}
+	seen := map[int]bool{j.lane / 2: true}
 	for i, k := range c.writerBusy {
-		if k == compactWriterHedge {
-			secondary = i
+		if k != compactWriterHedge {
+			continue
 		}
+		if seen[i/2] || (i%2 == 1) != dataHedge {
+			t.Fatal("not independent physical writer")
+		}
+		seen[i/2] = true
+		physical = append(physical, i)
 	}
-	if secondary < 0 || secondary/2 == j.lane/2 || (secondary%2 == 1) != dataHedge {
-		t.Fatal("not independent physical writer")
+	if len(physical) != copies+1 {
+		t.Fatal("wrong copy count", physical)
 	}
 	compactMust(t, l.tryInteractiveHedge(ctx, j))
-	if l.hedgeInFlight != 1 {
+	if l.hedgeInFlight != copies {
 		t.Fatal("duplicate hedge")
 	}
 	l.executePublication(ctx, j)
@@ -113,7 +125,7 @@ func testRC3HedgeExactlyOnce(t *testing.T, dataHedge bool) {
 		case <-time.After(time.Millisecond):
 		}
 	}
-	for _, lane := range []int{j.lane, secondary} {
+	for _, lane := range physical {
 		p, e := c.lanes[lane].writer.registry.Proof(c.lanes[lane].out)
 		compactMust(t, e)
 		if p.Confirmed != before[lane]+1 || p.Reserved != 0 {
@@ -144,7 +156,7 @@ func testRC3HedgeExactlyOnce(t *testing.T, dataHedge bool) {
 	if applied != 1 || delivered != 1 || c.channel.HasPending(seq) || len(c.pending) != 0 {
 		t.Fatalf("logical accounting: applied=%d receipt=%d pending=%d", applied, delivered, len(c.pending))
 	}
-	for _, lane := range []int{j.lane, secondary} {
+	for _, lane := range physical {
 		p := c.lanes[lane]
 		if p.flight != 0 || p.receiptRTT != 0 || p.delivered != 0 {
 			t.Fatalf("ambiguous receipt trained path %d", lane)

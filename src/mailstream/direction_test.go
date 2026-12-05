@@ -51,8 +51,8 @@ func TestNewTransportTLSIMAPDuplex(t *testing.T) {
 
 func TestDirectionMeasuresWaitingBytesAcrossBurstAndIdle(t *testing.T) {
 	l := &compactApplicationLink{}
-	w := &compactAsyncWriters{link: l, batches: map[int][]compactApplicationWork{
-		1: {{wire: make([]byte, 256<<10)}},
+	w := &compactAsyncWriters{link: l, batches: map[*compactPublishJob][]compactApplicationWork{
+		&compactPublishJob{lane: 1}: {{wire: make([]byte, 256<<10)}},
 	}}
 	if n := w.waitingBytes(nil); n != 0 {
 		t.Fatalf("already publishing %d bytes counted as backlog", n)

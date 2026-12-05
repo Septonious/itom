@@ -56,7 +56,7 @@ type compactSessionIO struct {
 // Zero values retain the original checkpoint behavior. All variants preserve
 // provider hard caps and the single authenticated replay/receipt owner.
 type compactTuning struct {
-	responseIsolation, dataHedge, setupOnControl, priorityReceiptIsolation                                                       bool
+	tripleDataHedge, applicationPipeline, responseIsolation, dataHedge, setupOnControl, priorityReceiptIsolation                 bool
 	controlPipeline, interactiveHedge                                                                                            bool
 	useCurrentRuntime                                                                                                            bool
 	reference                                                                                                                    func(*compactApplicationLink, *Session, func([]v160.Frame) error)

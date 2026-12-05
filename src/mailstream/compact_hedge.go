@@ -24,10 +24,16 @@ func (l *compactApplicationLink) tryInteractiveHedge(ctx context.Context, j *com
 	if l.io.tuning.dataHedge && (w.kind != frameData || j.lane%2 != 0 || len(encodeMail(j.body)) > 4096) {
 		return nil
 	}
+	maxCopies := 1
+	interval := 20 * time.Millisecond
+	if l.io.tuning.dataHedge && l.io.tuning.tripleDataHedge {
+		maxCopies = 2
+		interval = 100 * time.Millisecond
+	}
 	now := time.Now()
 	// Match the historical quiet-only policy. No duplicate control writes
 	// during an active bulk burst in either direction, including recovery.
-	if now.Sub(l.lastHedge) < 20*time.Millisecond || now.Sub(l.lastBulkActivity) < time.Second || l.bufferedBulk.Load() > 0 {
+	if now.Sub(l.lastHedge) < interval || now.Sub(l.lastBulkActivity) < time.Second || l.bufferedBulk.Load() > 0 {
 		return nil
 	}
 	// Always leave two spare ready CONTROL roles for ordinary credit and
@@ -63,39 +69,40 @@ func (l *compactApplicationLink) tryInteractiveHedge(ctx context.Context, j *com
 		}
 		free++
 	}
-	if free < 3 {
-		return nil
-	}
-	lane, err := l.io.chooseExcept(ctx, class, false, busy)
-	if errors.Is(err, v160.ErrCapacity) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	err = l.io.asyncControl.submitClass(ctx, lane, w.wire, false, compactWriterHedge, func(e error) error {
-		l.hedgeInFlight--
-		if e == nil {
-			l.io.lanes[lane].sent += uint64(len(w.wire))
-			l.io.traceRecord(lane, w.seq, "hedge_confirmed", time.Now(), 0)
+	for copies := 0; copies < maxCopies && free >= 3; copies++ {
+		lane, err := l.io.chooseExcept(ctx, class, false, busy)
+		if errors.Is(err, v160.ErrCapacity) {
+			break
 		}
-		return nil
-	})
-	if errors.Is(err, v160.ErrCapacity) {
-		return nil
+		if err != nil {
+			return err
+		}
+		err = l.io.asyncControl.submitClass(ctx, lane, w.wire, false, compactWriterHedge, func(e error) error {
+			l.hedgeInFlight--
+			if e == nil {
+				l.io.lanes[lane].sent += uint64(len(w.wire))
+				l.io.traceRecord(lane, w.seq, "hedge_confirmed", time.Now(), 0)
+			}
+			return nil
+		})
+		if errors.Is(err, v160.ErrCapacity) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		busy[lane] = true
+		free--
+		l.lastHedge = now
+		l.hedgeInFlight++
+		active := l.io.publishing[w.seq]
+		active.hedged = true
+		l.io.publishing[w.seq] = active
+		pending := l.io.pending[w.seq]
+		pending.hedged = true
+		l.io.pending[w.seq] = pending
+		l.io.traceRecord(lane, w.seq, "hedge_submitted", now, 0)
 	}
-	if err != nil {
-		return err
-	}
-	l.lastHedge = now
-	l.hedgeInFlight++
-	active := l.io.publishing[w.seq]
-	active.hedged = true
-	l.io.publishing[w.seq] = active
-	pending := l.io.pending[w.seq]
-	pending.hedged = true
-	l.io.pending[w.seq] = pending
-	l.io.traceRecord(lane, w.seq, "hedge_submitted", now, 0)
 	return nil
 }
 

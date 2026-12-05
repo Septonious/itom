@@ -258,8 +258,16 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 		class = 1
 		lane, err = l.io.chooseExcept(ctx, class, j.recovery, nil)
 	}
-	if j.active[0].class == 3 && errors.Is(err, v160.ErrCapacity) {
+	if j.active[0].class == compactEstablishedClass && errors.Is(err, v160.ErrCapacity) {
 		lane, err = l.io.chooseExcept(ctx, class, j.recovery, nil)
+	}
+	// Only when no independent idle writer can accept the record, admit a
+	// second established short publication on a fenced CONTROL writer.
+	// This does not consume a third tag, bulk credit or a rotation slot.
+	if errors.Is(err, v160.ErrCapacity) && l.io.tuning.applicationPipeline && !l.capacity.cellular && !j.recovery && j.active[0].class == compactEstablishedClass && len(wires) == 1 && len(l.io.lanes) >= 12 {
+		if packed, e := v160.Pack(wires); e == nil && len(encodeMail(packed)) <= 4096 {
+			lane, err = l.chooseSharedResponse(ctx, packed)
+		}
 	}
 	if err != nil {
 		return nil, err

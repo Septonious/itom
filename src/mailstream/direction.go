@@ -207,7 +207,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 		}
 		progress = progress || did
 		if l.io.tuning.priorityReceiptIsolation && len(l.io.acks) == 0 {
-			writers[compactEstablishedClass].limit = min(l.io.responsePartition()/2, n)
+			writers[compactEstablishedClass].limit = l.responseWriterLimit(n)
 			did, err = writers[compactEstablishedClass].submit(ctx, &next[compactEstablishedClass])
 			if err != nil {
 				return err
@@ -269,7 +269,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 		if l.io.tuning.setupOnControl && !l.capacity.cellular {
 			writers[1].limit = min(2, writers[1].limit)
 		}
-		writers[3].limit = min(l.io.responsePartition()/2, n)
+		writers[3].limit = l.responseWriterLimit(n)
 		writers[compactFeedbackClass].limit = min(2, n)
 		for _, class := range [...]int{compactEstablishedClass, compactFeedbackClass, compactControlClass, compactSetupClass, compactBulkClass} {
 			did, err = writers[class].submit(ctx, &next[class])
@@ -290,4 +290,12 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 			}
 		}
 	}
+}
+
+func (l *compactApplicationLink) responseWriterLimit(n int) int {
+	limit := min(l.io.responsePartition()/2, n)
+	if l.io.tuning.applicationPipeline && !l.capacity.cellular && n >= 6 {
+		limit = min(n, 2*limit)
+	}
+	return limit
 }

@@ -17,7 +17,7 @@ type compactAsyncWriters struct {
 	cancel  context.CancelFunc
 	link    *compactApplicationLink
 	ready   chan *compactPublishJob
-	batches map[int][]compactApplicationWork
+	batches map[*compactPublishJob][]compactApplicationWork
 	retry   [][]compactApplicationWork
 	wg      sync.WaitGroup
 	limit   int
@@ -35,7 +35,7 @@ func newCompactAsyncWriters(ctx context.Context, l *compactApplicationLink) *com
 	if l.io.publishing == nil {
 		l.io.publishing = make(map[uint64]compactActiveAppend)
 	}
-	return &compactAsyncWriters{ctx: ctx, cancel: cancel, link: l, ready: make(chan *compactPublishJob, cap(l.io.lanes)/2), batches: make(map[int][]compactApplicationWork, n), limit: min(n, max(1, l.io.tuning.bulkPaths)), class: 2}
+	return &compactAsyncWriters{ctx: ctx, cancel: cancel, link: l, ready: make(chan *compactPublishJob, cap(l.io.lanes)), batches: make(map[*compactPublishJob][]compactApplicationWork, n), limit: min(n, max(1, l.io.tuning.bulkPaths)), class: 2}
 }
 
 func (w *compactAsyncWriters) collect() (bool, error) {
@@ -43,8 +43,8 @@ func (w *compactAsyncWriters) collect() (bool, error) {
 	for {
 		select {
 		case j := <-w.ready:
-			batch := w.batches[j.lane]
-			delete(w.batches, j.lane)
+			batch := w.batches[j]
+			delete(w.batches, j)
 			w.link.io.releasePublicationWriter(j.lane, j.pipeline)
 			err := w.link.completePublication(j)
 			if errors.Is(err, v160.ErrCapacity) {
@@ -114,7 +114,7 @@ func (w *compactAsyncWriters) submit(ctx context.Context, lookahead **compactApp
 		j.pipeline = w.link.io.pipelineEligible(j.lane, j.body)
 		w.link.io.claimPublicationWriter(j.lane, compactWriterApplication, j.pipeline)
 		j.path.publicationClass = w.class
-		w.batches[j.lane] = batch
+		w.batches[j] = batch
 		if err := w.link.tryInteractiveHedge(ctx, j); err != nil {
 			return progress, err
 		}

@@ -217,3 +217,41 @@ func (m *compactMailbox) runAppendGroup(g *compactAppendGroup) {
 		close(q.done)
 	}
 }
+
+// A second application tag is a last-resort admission, after the owner has
+// given ready pinned replies and independent idle writers their opportunity.
+func (l *compactApplicationLink) chooseSharedResponse(ctx context.Context, body []byte) (int, error) {
+	for i := 0; i < l.io.responsePartition(); i += 2 {
+		lane := &l.io.lanes[i]
+		if lane.standby || lane.publicationClass != compactEstablishedClass || !l.io.canShareControl(i) || !l.io.pipelineEligible(i, body) {
+			continue
+		}
+		protected := false
+		if l.probes != nil {
+			for _, q := range l.probes.replies {
+				if q.lane == i {
+					protected = true
+				}
+			}
+			for _, q := range l.probes.deferred {
+				if q.account == lane.writer.id {
+					protected = true
+				}
+			}
+			for _, q := range l.probes.waiting {
+				if q.lane == i {
+					protected = true
+				}
+			}
+		}
+		if protected {
+			continue
+		}
+		if e := l.io.writable(ctx, i, false, true); e == nil {
+			return i, nil
+		} else if !errors.Is(e, v160.ErrCapacity) {
+			return 0, e
+		}
+	}
+	return 0, v160.ErrCapacity
+}
