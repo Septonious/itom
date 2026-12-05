@@ -70,7 +70,7 @@ jobs:
         working-directory: src/mailstream
         run: |
           set -o pipefail
-          go test -mod=readonly -race -v . -run '^(TestRC4QuietPollingPreservesFastPath|TestRC4PollingDiscoversQueuedInventory|TestRC3AuditedIdleDiscoversQueuedInventory|TestRC3InterruptibleQuietRead)$' -count=5 | tee "$RUNNER_TEMP/itom-rc4-quiet-polling.log"
+          go test -mod=readonly -race -v . -run '^(TestRC4QuietPollingPreservesFastPath|TestRC4PollingDiscoversQueuedInventory|TestRC4SharedControlLeavesOrdinaryHeadroom|TestRC4ProbeRetriesUnsentReservationCapacity|TestRC3AuditedIdleDiscoversQueuedInventory|TestRC3InterruptibleQuietRead)$' -count=5 | tee "$RUNNER_TEMP/itom-rc4-quiet-polling.log"
       - name: RC4 deterministic provider tail model
         working-directory: src/qualification
         run: go test -mod=readonly -race ./provider -run '^TestRC4ControlPollTailDeterministic$' -count=1
