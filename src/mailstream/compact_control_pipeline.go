@@ -13,15 +13,25 @@ import (
 // Only the session owner manages depth. Other users of writerBusy (including
 // rotation and migration scheduling) still see a busy writer until both jobs
 // have completed. A probe may share a small CONTROL publication, never DATA.
+// Only independent small CONTROL commands can use this policy during bulk.
+// Speculative DATA copies and application second tags remain quiet-only.
+func (s *compactSessionIO) controlPipelinePolicy() bool {
+	return s.tuning.controlPipeline && s.tuning.reference == nil && (s.fastPolicy(true) || s.tuning.loadedControlPipeline && s.desktopControlPath)
+}
+
+func (s *compactSessionIO) receiptPipelinePolicy() bool {
+	return s.tuning.receiptPipeline && s.controlPipelinePolicy()
+}
+
 func (s *compactSessionIO) pipelineEligible(lane int, body []byte) bool {
-	if !s.fastPolicy(s.tuning.controlPipeline) || lane%2 != 0 || s.tuning.reference != nil || lane < 0 || lane >= len(s.lanes) {
+	if !s.controlPipelinePolicy() || lane%2 != 0 || s.tuning.reference != nil || lane < 0 || lane >= len(s.lanes) {
 		return false
 	}
 	l := &s.lanes[lane]
 	return l.transition == nil && l.writer.currentPipe().client.Caps().Has(imap.CapLiteralMinus) && len(encodeMail(body)) <= 4096
 }
 func (s *compactSessionIO) canShareControl(lane int) bool {
-	return s.fastPolicy(s.tuning.controlPipeline) && lane >= 0 && lane < len(s.lanes) && lane%2 == 0 && s.pipelineDepth[lane] == 1 && (s.writerBusy[lane] == compactWriterApplication || s.writerBusy[lane] == compactWriterHedge || s.fastPolicy(s.tuning.receiptPipeline) && s.writerBusy[lane] == compactWriterReceipt) && s.lanes[lane].transition == nil
+	return s.controlPipelinePolicy() && lane >= 0 && lane < len(s.lanes) && lane%2 == 0 && s.pipelineDepth[lane] == 1 && (s.writerBusy[lane] == compactWriterApplication || s.writerBusy[lane] == compactWriterHedge || s.receiptPipelinePolicy() && s.writerBusy[lane] == compactWriterReceipt) && s.lanes[lane].transition == nil
 }
 func (s *compactSessionIO) claimPublicationWriter(lane int, work compactWriterWork, pipeline bool) {
 	if pipeline {

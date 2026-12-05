@@ -31,33 +31,35 @@ const (
 // The application endpoint must not publish to these folders through IMAPLink.
 // Production endpoints and carrier regression fixtures share this owner.
 type compactSessionIO struct {
-	roster        *liveRoster
-	tuning        compactTuning
-	traceEvents   compactTraceRing
-	probeEvents   compactTraceRing
-	candidate     *compactCandidate
-	channel       *v160.ReliableChannel
-	lanes         []compactIOLane // per account: CONTROL, DATA
-	grant         map[string]bool
-	pending       map[uint64]compactPublication
-	nextPath      [2]int
-	acks          [][]byte
-	receipts      map[uint64]struct{}
-	closed        bool
-	writerBusy    map[int]compactWriterWork
-	pipelineDepth map[int]int
-	quietFastPath bool // scheduler owner; jobs retain their admission mode
-	publishing    map[uint64]compactActiveAppend
-	asyncControl  *compactAsyncControl
-	maintenance   *compactAsyncMaintenance
-	onSmallDelay  func(time.Duration)
-	onReceipt     func([]uint64) error
-	onPathControl func(int, v160.Frame) error
+	roster             *liveRoster
+	tuning             compactTuning
+	traceEvents        compactTraceRing
+	probeEvents        compactTraceRing
+	candidate          *compactCandidate
+	channel            *v160.ReliableChannel
+	lanes              []compactIOLane // per account: CONTROL, DATA
+	grant              map[string]bool
+	pending            map[uint64]compactPublication
+	nextPath           [2]int
+	acks               [][]byte
+	receipts           map[uint64]struct{}
+	closed             bool
+	writerBusy         map[int]compactWriterWork
+	pipelineDepth      map[int]int
+	quietFastPath      bool // scheduler owner; jobs retain their admission mode
+	desktopControlPath bool // owner-only; independent of quiet speculation
+	publishing         map[uint64]compactActiveAppend
+	asyncControl       *compactAsyncControl
+	maintenance        *compactAsyncMaintenance
+	onSmallDelay       func(time.Duration)
+	onReceipt          func([]uint64) error
+	onPathControl      func(int, v160.Frame) error
 }
 
 // Zero values retain the original checkpoint behavior. All variants preserve
 // provider hard caps and the single authenticated replay/receipt owner.
 type compactTuning struct {
+	loadedControlPipeline                                                                                                        bool
 	hedgeAccountIsolation                                                                                                        bool
 	receiptPipeline                                                                                                              bool
 	auditedQuietNotifications                                                                                                    bool

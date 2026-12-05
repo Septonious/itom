@@ -314,5 +314,6 @@ func (l *compactApplicationLink) updateQuietPolicy(cellular, bulk bool, now time
 	if bulk || l.bufferedBulk.Load() > 0 {
 		l.lastBulkActivity = now
 	}
+	l.io.desktopControlPath = !cellular && l.io.tuning.reference == nil
 	l.io.quietFastPath = !cellular && l.io.tuning.reference == nil && now.Sub(l.lastBulkActivity) >= time.Second && l.bufferedBulk.Load() == 0
 }

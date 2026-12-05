@@ -15,6 +15,12 @@ import (
 )
 
 func TestRC3ReceiptPipelineProtectsPinnedProbe(t *testing.T) {
+	testRC3ReceiptPipelineProtectsPinnedProbe(t, false)
+}
+func TestRC3LoadedReceiptPipelineProtectsPinnedProbe(t *testing.T) {
+	testRC3ReceiptPipelineProtectsPinnedProbe(t, true)
+}
+func testRC3ReceiptPipelineProtectsPinnedProbe(t *testing.T, loaded bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	var armed atomic.Bool
@@ -29,6 +35,10 @@ func TestRC3ReceiptPipelineProtectsPinnedProbe(t *testing.T) {
 	c, s := compactIOPair(t, ctx, accounts[0], r, compactOwner(t, ctx, accounts[0], r, false))
 	c.tuning.controlPipeline, c.tuning.receiptPipeline = true, true
 	c.tuning.feedbackCoalesce = 0
+	if loaded {
+		c.tuning.quietOnlyCombined, c.tuning.loadedControlPipeline = true, true
+		c.desktopControlPath, c.quietFastPath = true, false
+	}
 	l := &compactApplicationLink{io: c, probes: newCompactProbes(), wake: make(chan struct{}, 1)}
 	c.asyncControl = newCompactAsyncControl(ctx, c, l.wake)
 	defer func() {
@@ -110,4 +120,26 @@ func TestRC3ReceiptPipelineProtectsPinnedProbe(t *testing.T) {
 	c.asyncControl = nil
 	compactMust(t, c.retire(ctx))
 	compactMust(t, s.retire(ctx))
+}
+
+func TestRC3LoadedControlPipelinePolicy(t *testing.T) {
+	s := &compactSessionIO{tuning: compactTuning{controlPipeline: true, receiptPipeline: true, quietOnlyCombined: true, loadedControlPipeline: true}, lanes: make([]compactIOLane, 2), writerBusy: make(map[int]compactWriterWork)}
+	s.claimPublicationWriter(0, compactWriterReceipt, true)
+	if s.canShareControl(0) {
+		t.Fatal("cellular admitted")
+	}
+	s.desktopControlPath = true
+	if !s.canShareControl(0) || s.fastPolicy(true) {
+		t.Fatal("bulk control policy not isolated")
+	}
+	s.claimPublicationWriter(0, compactWriterProbe, true)
+	if s.canShareControl(0) {
+		t.Fatal("third tag admitted")
+	}
+	s.releasePublicationWriter(0, true)
+	s.releasePublicationWriter(0, true)
+	s.claimPublicationWriter(0, compactWriterFeedback, true)
+	if s.canShareControl(0) {
+		t.Fatal("urgent feedback shareable")
+	}
 }

@@ -78,7 +78,7 @@ func (c *compactAsyncControl) submitClass(ctx context.Context, lane int, wire []
 	// Ordinary idempotent receipt inventories may also own the first
 	// non-synchronizing tag. A pending probe can join them, but urgent slot
 	// acknowledgements and maintenance remain exclusive.
-	pipeline := (work == compactWriterProbe || work == compactWriterHedge || work == compactWriterReceipt && c.io.fastPolicy(c.io.tuning.receiptPipeline)) && c.io.pipelineEligible(lane, body)
+	pipeline := (work == compactWriterProbe || work == compactWriterHedge || work == compactWriterReceipt && c.io.receiptPipelinePolicy()) && c.io.pipelineEligible(lane, body)
 	if err := c.io.writable(ctx, lane, recovery, pipeline && work == compactWriterProbe); err != nil {
 		return err
 	}
@@ -229,7 +229,7 @@ func (s *compactSessionIO) flushAsync(ctx context.Context) error {
 		return err
 	}
 	work := compactWriterFeedback
-	if s.fastPolicy(s.tuning.receiptPipeline) {
+	if s.receiptPipelinePolicy() {
 		work = compactWriterReceipt
 	}
 	err = c.submitClass(ctx, lane, wire, true, work, func(e error) error {
