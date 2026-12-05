@@ -307,7 +307,16 @@ func (l *compactApplicationLink) responseWriterLimit(n int) int {
 // A carrier that becomes busy may have at most the bounded existing IDLE
 // command outstanding on each CONTROL reader; new reads poll normally.
 func (l *compactApplicationLink) quietReadNotifications(cellular bool, now time.Time) bool {
-	return l.io.tuning.quietControlNotifications && !cellular && l.io.tuning.reference == nil && l.bufferedBulk.Load() == 0 && now.Sub(l.lastBulkActivity) >= time.Second
+	if !l.io.tuning.quietControlNotifications || cellular || l.io.tuning.reference != nil {
+		return false
+	}
+	// CONTROL receives may remain notification-driven during desktop bulk,
+	// independently of speculative application publication. Require the
+	// audited entry and interruptible epoch, and never enable DATA IDLE.
+	if l.io.tuning.loadedControlNotifications && l.io.tuning.auditedQuietNotifications && l.io.tuning.interruptibleQuietNotifications {
+		return true
+	}
+	return l.bufferedBulk.Load() == 0 && now.Sub(l.lastBulkActivity) >= time.Second
 }
 
 func (l *compactApplicationLink) updateQuietPolicy(cellular, bulk bool, now time.Time) {
