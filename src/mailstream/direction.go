@@ -10,22 +10,25 @@ import (
 // One owner per sending endpoint. The receiver's authenticated stream WINDOW
 // updates supply the only bytes used to compare service rates across trials.
 type directionCapacity struct {
-	pressured          int
-	grantDemandUntil   time.Time
-	slowSamples        int
-	stalled            int
-	cellular           bool
-	limit, maximum     int
-	consumed, previous uint64
-	start, holdUntil   time.Time
-	backlogged         time.Duration
-	sampled            time.Time
-	worst              time.Duration
-	observations       int
-	delayBuckets       [4]int
-	referenceRate      float64
-	referenceTail      time.Duration
-	trial              bool
+	pressured           int
+	grantDemandUntil    time.Time
+	slowSamples         int
+	stalled             int
+	cellular            bool
+	limit, maximum      int
+	consumed, previous  uint64
+	start, holdUntil    time.Time
+	backlogged          time.Duration
+	sampled             time.Time
+	worst               time.Duration
+	observations        int
+	delayBuckets        [4]int
+	referenceRate       float64
+	referenceTail       time.Duration
+	trial               bool
+	corroboratedBackoff bool
+	localQueueLimited   bool
+	restoreTrial        bool
 }
 
 // Bulk demand is measured in bytes that have not obtained a writer. Some
@@ -115,6 +118,19 @@ func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) 
 		d.stalled = 0
 	}
 	switch {
+	case d.restoreTrial:
+		// Reopen only an already granted worker, and only retain the step
+		// when independently authenticated progress improves without a worse
+		// local queue or materially higher receipt tail. This is not a grant
+		// expansion: the original 200ms grant gate above remains unchanged.
+		if !busy || d.localQueueLimited || d.observations == 0 || rate <= d.referenceRate*1.05 || d.worst > d.referenceTail+15*time.Millisecond {
+			d.limit = max(1, d.limit-1)
+			window.WorkerAction = "restore_rejected"
+		} else {
+			window.WorkerAction = "restore_accepted"
+		}
+		d.restoreTrial = false
+		d.holdUntil = now.Add(3 * time.Second)
 	case d.trial:
 		if !busy || d.observations == 0 || rate <= d.referenceRate*1.05 || d.worst > min(200*time.Millisecond, d.referenceTail+15*time.Millisecond) {
 			d.limit = max(1, d.limit-1)
@@ -125,9 +141,22 @@ func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) 
 		}
 		d.trial = false
 	case busy && (d.stalled >= 2 || (d.slowSamples >= 3 && 2*d.slowSamples >= d.observations)):
-		d.limit = max(1, d.limit-1)
-		d.holdUntil = now.Add(time.Second)
-		window.WorkerAction = "backoff"
+		// Small-record receipt delays include provider visibility and the
+		// remote sender's backlog. For an unconstrained desktop, require the
+		// existing independent local delivery-queue guard before treating an
+		// ordinary control tail as proof that fewer DATA workers are needed.
+		// Hard stalls, severe delay and cellular use the original backoff.
+		if d.corroboratedBackoff && !d.cellular && d.stalled < 2 && d.worst < 750*time.Millisecond && !d.localQueueLimited {
+			window.WorkerAction = "uncorroborated_delay"
+		} else {
+			d.limit = max(1, d.limit-1)
+			d.holdUntil = now.Add(time.Second)
+			window.WorkerAction = "backoff"
+		}
+	case d.corroboratedBackoff && !d.cellular && busy && !d.localQueueLimited && d.observations > 0 && d.worst < 350*time.Millisecond && rate > 0 && !now.Before(d.holdUntil) && d.limit < d.maximum:
+		d.referenceRate, d.referenceTail, d.restoreTrial = rate, d.worst, true
+		d.limit++
+		window.WorkerAction = "restore_started"
 	case busy && d.observations > 0 && d.worst <= 200*time.Millisecond && rate > 0 && !now.Before(d.holdUntil) && d.limit < d.maximum:
 		d.referenceRate, d.referenceTail, d.trial = rate, d.worst, true
 		d.limit++
@@ -167,6 +196,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 	n := len(l.io.lanes) / 2
 	l.capacity.maximum = max(1, n)
 	l.capacity.limit = l.capacity.maximum
+	l.capacity.corroboratedBackoff = l.io.tuning.desktopCorroboratedBackoff
 	// result channels are bounded by max lanes, even if admission later expands.
 	tick := time.NewTicker(4 * time.Millisecond)
 	defer tick.Stop()
@@ -259,9 +289,16 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 			if cellular {
 				limit = min(4, limit)
 			}
-			l.capacity = directionCapacity{cellular: cellular, maximum: l.capacity.maximum, limit: limit}
+			l.capacity = directionCapacity{cellular: cellular, maximum: l.capacity.maximum, limit: limit, corroboratedBackoff: l.io.tuning.desktopCorroboratedBackoff}
 		}
-		if window, sampled := l.capacity.update(time.Now(), s.peerConsumedBytes.Load(), demand); sampled {
+		now := time.Now()
+		if l.capacity.corroboratedBackoff && !l.capacity.cellular && now.Sub(l.capacity.start) >= time.Second {
+			// Read Session-owned flight evidence only at a controller boundary.
+			s.mu.Lock()
+			l.capacity.localQueueLimited = !s.delivery.boundedHomePacing || s.delivery.mobile.enabled || s.delivery.homeAllowance(now) < desktopDeliveryWindow
+			s.mu.Unlock()
+		}
+		if window, sampled := l.capacity.update(now, s.peerConsumedBytes.Load(), demand); sampled {
 			window.WaitingBytes = waiting
 			l.directionWindows.add(window)
 		}
