@@ -10,25 +10,67 @@ import (
 // One owner per sending endpoint. The receiver's authenticated stream WINDOW
 // updates supply the only bytes used to compare service rates across trials.
 type directionCapacity struct {
-	pressured           int
-	grantDemandUntil    time.Time
-	slowSamples         int
-	stalled             int
-	cellular            bool
-	limit, maximum      int
-	consumed, previous  uint64
-	start, holdUntil    time.Time
-	backlogged          time.Duration
-	sampled             time.Time
-	worst               time.Duration
-	observations        int
-	delayBuckets        [4]int
-	referenceRate       float64
-	referenceTail       time.Duration
-	trial               bool
-	corroboratedBackoff bool
-	localQueueLimited   bool
-	restoreTrial        bool
+	pressured                         int
+	grantDemandUntil                  time.Time
+	slowSamples                       int
+	stalled                           int
+	cellular                          bool
+	limit, maximum                    int
+	consumed, previous                uint64
+	start, holdUntil                  time.Time
+	backlogged                        time.Duration
+	sampled                           time.Time
+	worst                             time.Duration
+	observations                      int
+	delayBuckets                      [4]int
+	referenceRate                     float64
+	referenceTail                     time.Duration
+	trial                             bool
+	corroboratedBackoff               bool
+	localQueueLimited                 bool
+	restoreTrial                      bool
+	stableRestore                     bool
+	restoreReference, restoreObserved directionRestoreEvidence
+}
+
+// Use complete, consecutive receiver-progress windows at the same worker
+// count, rather than a single noisy reference. No extra probes are emitted.
+const directionRestoreWindows = 3
+
+type directionRestoreSample struct {
+	rate          float64
+	tail          time.Duration
+	slow, samples int
+}
+type directionRestoreEvidence struct {
+	windows              [directionRestoreWindows]directionRestoreSample
+	count, next, workers int
+}
+
+func (e *directionRestoreEvidence) add(workers int, s directionRestoreSample) {
+	if e.workers != workers {
+		*e = directionRestoreEvidence{workers: workers}
+	}
+	e.windows[e.next] = s
+	e.next = (e.next + 1) % len(e.windows)
+	e.count = min(e.count+1, len(e.windows))
+}
+func (e *directionRestoreEvidence) summary() (rate float64, tail time.Duration, slow float64) {
+	var bad, total int
+	for i := 0; i < e.count; i++ {
+		s := e.windows[i]
+		rate += s.rate
+		tail = max(tail, s.tail)
+		bad += s.slow
+		total += s.samples
+	}
+	if e.count > 0 {
+		rate /= float64(e.count)
+	}
+	if total > 0 {
+		slow = float64(bad) / float64(total)
+	}
+	return
 }
 
 // Bulk demand is measured in bytes that have not obtained a writer. Some
@@ -117,7 +159,40 @@ func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) 
 	} else {
 		d.stalled = 0
 	}
+	restoreSample := directionRestoreSample{rate: rate, tail: d.worst, slow: d.slowSamples, samples: d.observations}
+	stableEvidence := d.stableRestore && d.corroboratedBackoff && !d.cellular && busy && !d.localQueueLimited && d.observations > 0 && rate > 0 && d.worst < 750*time.Millisecond
+	if d.stableRestore && !d.restoreTrial {
+		if stableEvidence && !d.trial {
+			d.restoreReference.add(d.limit, restoreSample)
+		} else {
+			d.restoreReference = directionRestoreEvidence{}
+		}
+	}
 	switch {
+	case d.restoreTrial && d.stableRestore:
+		if !stableEvidence {
+			d.limit = max(1, d.limit-1)
+			window.WorkerAction = "restore_rejected"
+			d.restoreTrial = false
+		} else {
+			d.restoreObserved.add(d.limit, restoreSample)
+			window.WorkerAction = "restore_observed"
+			if d.restoreObserved.count >= directionRestoreWindows {
+				baseRate, baseTail, baseSlow := d.restoreReference.summary()
+				trialRate, trialTail, trialSlow := d.restoreObserved.summary()
+				if trialRate <= baseRate*1.05 || trialTail > baseTail+15*time.Millisecond || trialSlow > baseSlow+.03 {
+					d.limit = max(1, d.limit-1)
+					window.WorkerAction = "restore_rejected"
+				} else {
+					window.WorkerAction = "restore_accepted"
+				}
+				d.restoreTrial = false
+			}
+		}
+		if !d.restoreTrial {
+			d.restoreReference, d.restoreObserved = directionRestoreEvidence{}, directionRestoreEvidence{}
+			d.holdUntil = now.Add(3 * time.Second)
+		}
 	case d.restoreTrial:
 		// Reopen only an already granted worker, and only retain the step
 		// when independently authenticated progress improves without a worse
@@ -153,7 +228,8 @@ func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) 
 			d.holdUntil = now.Add(time.Second)
 			window.WorkerAction = "backoff"
 		}
-	case d.corroboratedBackoff && !d.cellular && busy && !d.localQueueLimited && d.observations > 0 && d.worst < 350*time.Millisecond && rate > 0 && !now.Before(d.holdUntil) && d.limit < d.maximum:
+	case d.corroboratedBackoff && !d.cellular && busy && !d.localQueueLimited && d.observations > 0 && d.worst < 350*time.Millisecond && rate > 0 && !now.Before(d.holdUntil) && d.limit < d.maximum && (!d.stableRestore || d.restoreReference.count >= directionRestoreWindows):
+		d.restoreObserved = directionRestoreEvidence{}
 		d.referenceRate, d.referenceTail, d.restoreTrial = rate, d.worst, true
 		d.limit++
 		window.WorkerAction = "restore_started"
@@ -197,6 +273,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 	l.capacity.maximum = max(1, n)
 	l.capacity.limit = l.capacity.maximum
 	l.capacity.corroboratedBackoff = l.io.tuning.desktopCorroboratedBackoff
+	l.capacity.stableRestore = l.io.tuning.desktopStableRestore
 	// result channels are bounded by max lanes, even if admission later expands.
 	tick := time.NewTicker(4 * time.Millisecond)
 	defer tick.Stop()
@@ -289,7 +366,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 			if cellular {
 				limit = min(4, limit)
 			}
-			l.capacity = directionCapacity{cellular: cellular, maximum: l.capacity.maximum, limit: limit, corroboratedBackoff: l.io.tuning.desktopCorroboratedBackoff}
+			l.capacity = directionCapacity{cellular: cellular, maximum: l.capacity.maximum, limit: limit, corroboratedBackoff: l.io.tuning.desktopCorroboratedBackoff, stableRestore: l.io.tuning.desktopStableRestore}
 		}
 		now := time.Now()
 		if l.capacity.corroboratedBackoff && !l.capacity.cellular && now.Sub(l.capacity.start) >= time.Second {
