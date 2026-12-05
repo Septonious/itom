@@ -20,6 +20,7 @@ import (
 	"io"
 	"itom.local/mailstream"
 	"math/big"
+	mrand "math/rand/v2"
 	"net"
 	"os"
 	"strconv"
@@ -175,6 +176,7 @@ type Dialer struct {
 	retry                                                  time.Time
 	probing                                                bool
 	generation                                             uint64
+	dialFailures                                           int
 	fallbackAttempts, fallbackEstablished, exitUnavailable atomic.Uint64
 	creditConnections                                      atomic.Uint64
 	Log                                                    func(string)
@@ -198,8 +200,8 @@ func New(c Config) (*Dialer, error) {
 	return &Dialer{cfg: c, tls: p}, nil
 }
 
-// Dial automatically uses ingress-side direct egress when the encrypted
-// exit is unavailable. Only setup failures qualify: a confirmed destination
+// Dial uses ingress-side direct egress only for legacy unpaired exits when
+// the encrypted exit is unavailable. Only setup failures qualify: a confirmed destination
 // denial is not an exit outage, and no application bytes have been sent yet.
 // A single recovery attempt after cooldown prevents a reconnect storm.
 func (d *Dialer) Dial(ctx context.Context, target string, direct func(context.Context, string) (net.Conn, error)) (net.Conn, error) {
@@ -229,13 +231,14 @@ func (d *Dialer) Dial(ctx context.Context, target string, direct func(context.Co
 				d.probing = false
 			}
 			if available {
+				d.dialFailures = 0
 				recovered = retrying
 				if recovered {
 					d.generation++
 					d.retry = time.Time{}
 				}
 			} else if !canceled {
-				d.retry = time.Now().Add(time.Duration(d.cfg.RetrySeconds) * time.Second)
+				d.retry = time.Now().Add(d.retryDelay(err))
 				d.generation++
 				failed = true
 			}
@@ -247,13 +250,17 @@ func (d *Dialer) Dial(ctx context.Context, target string, direct func(context.Co
 		if failed {
 			d.exitUnavailable.Add(1)
 			if d.Log != nil {
-				d.Log("event=exit_unavailable route=direct protocol=" + Protocol)
+				route := "direct"
+				if d.cfg.Version == 2 {
+					route = "blocked"
+				}
+				d.Log("event=exit_unavailable route=" + route + " protocol=" + Protocol)
 			}
 		}
 		if err == nil {
 			return conn, nil
 		}
-		if available || canceled {
+		if available || canceled || d.cfg.Version == 2 {
 			return nil, err
 		}
 	}
@@ -261,7 +268,7 @@ func (d *Dialer) Dial(ctx context.Context, target string, direct func(context.Co
 		return nil, err
 	}
 	if d.cfg.Version == 2 {
-		return nil, mailstream.ErrExitRelayDial
+		return nil, mailstream.ErrExitRelayCooldown
 	}
 	d.fallbackAttempts.Add(1)
 	conn, err := direct(ctx, target)
@@ -269,6 +276,26 @@ func (d *Dialer) Dial(ctx context.Context, target string, direct func(context.Co
 		d.fallbackEstablished.Add(1)
 	}
 	return conn, err
+}
+
+// retryDelay is called only under mu for a new outage generation. A paired
+// exit is fail-closed: a single transient dial error should not deny every
+// new OPEN for the entire configured cooldown. Probe only on demand, one
+// at a time; repeated failures back off to the configured upper bound. TLS
+// and setup errors retain the ordinary cooldown (including wrong identities).
+func (d *Dialer) retryDelay(err error) time.Duration {
+	ceiling := time.Duration(d.cfg.RetrySeconds) * time.Second
+	if d.cfg.Version != 2 || !errors.Is(err, mailstream.ErrExitRelayDial) {
+		d.dialFailures = 0
+		return ceiling
+	}
+	d.dialFailures = min(d.dialFailures+1, 10)
+	base := min(ceiling, time.Second<<(d.dialFailures-1))
+	jitter := min(base/4, ceiling-base)
+	if jitter > 0 {
+		base += time.Duration(mrand.Int64N(int64(jitter) + 1))
+	}
+	return base
 }
 
 // ai-generated: authenticate one TLS connection and wait for a bounded destination acknowledgement.
