@@ -302,8 +302,72 @@ func runCompactCarrierWithSkew(t *testing.T, tune compactTuning, payloadSize int
 	}
 	cl.Close()
 	sl.Close()
-	// Retire on a still-live provider context after all session workers joined.
-	compactMust(t, cIO.retire(ctx))
+	// Use the production teardown path: canceling an in-flight role command
+	// can legitimately close its socket. A direct retire has no reconnect
+	// fallback; CompactConnection.Close retries only registry-owned debt.
+	compactMust(t, carrierFixtureConnection(client, cIO, accounts).Close())
+	compactMust(t, carrierFixtureConnection(server, sIO, accounts).Close())
+}
+
+// The carrier matrix constructs the roles directly rather than discovering
+// them through ConnectCompactEndpoint. Give teardown the same physical
+// account map and role ownership as the production endpoint.
+func carrierFixtureConnection(session *Session, io *compactSessionIO, accounts []MailAccount) *CompactConnection {
+	physical := make(map[string]MailAccount, len(accounts))
+	for _, cfg := range accounts {
+		physical[string(retentionKey(cfg))] = cfg
+	}
+	roles := make([]*compactMailbox, 0, 2*len(io.lanes))
+	for _, lane := range io.lanes {
+		roles = append(roles, lane.writer, lane.reader)
+	}
+	return &CompactConnection{Session: session, io: io, roles: roles, accounts: physical}
+}
+
+func TestRC3CompactClosedWriterRetirementRecovery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	accounts, _ := applicationMailServer(t, true, false)
+	r := compactRegistry(t, filepath.Join(t.TempDir(), "server.db"))
+	owner := compactOwner(t, ctx, accounts[0], r, false)
+	cIO, sIO := compactIOPair(t, ctx, accounts[0], r, owner)
+	writer := cIO.lanes[1].writer
+	cr := writer.registry
+	lease := cIO.candidate.lease
+	fl, err := writer.create(ctx, lease, v160.DataUp, 63)
+	compactMust(t, err)
+	_, err = writer.publish(ctx, fl, [][]byte{[]byte("retirement recovery fixture")}, false)
+	compactMust(t, err)
+	usage, err := cr.Usage(fl)
+	compactMust(t, err)
+	if usage.Bytes == 0 || usage.Confirmed != 1 {
+		t.Fatal("fixture did not durably charge an APPEND", usage)
+	}
+	client, link, err := newCompactApplicationSession(ctx, cIO, nil)
+	compactMust(t, err)
+	defer link.Close()
+	compactMust(t, client.Close())
+	// Force the same failure mode as cancellation of an in-flight role
+	// command, after all application workers have joined.
+	writer.close()
+	if compactRoleReady(writer) {
+		t.Fatal("fixture writer remained usable")
+	}
+	before := cr.RecoveredBytes()
+	compactMust(t, carrierFixtureConnection(client, cIO, accounts).Close())
+	if cr.RecoveredBytes()-before < usage.Bytes {
+		t.Fatal("teardown did not audit the debt through a fresh connection")
+	}
+	fenced, err := cr.FencedSessions()
+	compactMust(t, err)
+	if slices.Contains(fenced, lease) {
+		t.Fatal("success left the lease fenced")
+	}
+	// Verify the exact folder is gone on an independent provider socket.
+	fresh := compactOwner(t, ctx, accounts[0], cr, true)
+	name, err := fl.Folder.Name()
+	compactMust(t, err)
+	compactMust(t, fresh.verifyAbsent(name))
 	compactMust(t, sIO.retire(ctx))
 }
 
