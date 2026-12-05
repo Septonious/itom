@@ -27,6 +27,7 @@ type compactControlResult struct {
 	err      error
 	complete func(error) error
 	probe    *compactProbePublication
+	pipeline bool
 }
 
 func newCompactAsyncControl(ctx context.Context, io *compactSessionIO, wake chan struct{}) *compactAsyncControl {
@@ -34,42 +35,47 @@ func newCompactAsyncControl(ctx context.Context, io *compactSessionIO, wake chan
 	if io.writerBusy == nil {
 		io.writerBusy = make(map[int]compactWriterWork)
 	}
-	return &compactAsyncControl{ctx: ctx, cancel: cancel, io: io, wake: wake, ready: make(chan compactControlResult, cap(io.lanes)/2)}
+	return &compactAsyncControl{ctx: ctx, cancel: cancel, io: io, wake: wake, ready: make(chan compactControlResult, cap(io.lanes))}
 }
 func (c *compactAsyncControl) submit(ctx context.Context, lane int, wire []byte, recovery bool, complete func(error) error, probes ...*compactProbePublication) error {
 	if lane < 0 || lane >= len(c.io.lanes) || lane%2 != 0 {
 		return v160.ErrProtocol
 	}
-	if c.io.writerBusy[lane] != compactWriterIdle {
-		return v160.ErrCapacity
-	}
-	if err := c.io.writable(ctx, lane, recovery); err != nil {
-		return err
-	}
 	body, err := v160.Pack([][]byte{wire})
 	if err != nil {
 		return err
 	}
+	work := compactWriterFeedback
+	if len(probes) == 1 && probes[0] != nil {
+		work = compactWriterProbe
+	}
+	// Only pinned probes may join a busy small application writer. Feedback
+	// and rotation continue to use an exclusive writer.
+	pipeline := work == compactWriterProbe && c.io.pipelineEligible(lane, body)
+	if err := c.io.writable(ctx, lane, recovery, pipeline); err != nil {
+		return err
+	}
 	l := &c.io.lanes[lane]
 	writer, lease := l.writer, l.out
-	c.io.writerBusy[lane] = compactWriterFeedback
-	if len(probes) == 1 && probes[0] != nil {
-		c.io.writerBusy[lane] = compactWriterProbe
-	}
+	c.io.claimPublicationWriter(lane, work, pipeline)
 	var cfg *MailAccount
 	if roster := c.io.roster; roster != nil {
 		if account, ok := roster.configs[writer.id]; ok {
 			cfg = &account
 		}
 	}
-	class := string(c.io.writerBusy[lane])
+	class := string(work)
 	record := binary.BigEndian.Uint64(wire[:8])
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
 		start := time.Now()
 		var timing compactAppendTiming
-		res, e := writer.publishCarrier(c.ctx, lease, body, recovery, cfg, class, record, record, &timing)
+		fn := writer.publishCarrier
+		if pipeline {
+			fn = writer.publishPipelinedCarrier
+		}
+		res, e := fn(c.ctx, lease, body, recovery, cfg, class, record, record, &timing)
 		var probe *compactProbePublication
 		if len(probes) == 1 && probes[0] != nil {
 			p := *probes[0]
@@ -77,7 +83,7 @@ func (c *compactAsyncControl) submit(ctx context.Context, lane int, wire []byte,
 			probe = &p
 		}
 		l.trace.publish.observe(time.Since(start), len(body), 1, e != nil)
-		c.ready <- compactControlResult{lane: lane, reserved: res, err: e, complete: complete, probe: probe}
+		c.ready <- compactControlResult{lane: lane, reserved: res, err: e, complete: complete, probe: probe, pipeline: pipeline}
 		select {
 		case c.wake <- struct{}{}:
 		default:
@@ -90,7 +96,7 @@ func (c *compactAsyncControl) collect() (bool, error) {
 	for {
 		select {
 		case r := <-c.ready:
-			delete(c.io.writerBusy, r.lane)
+			c.io.releasePublicationWriter(r.lane, r.pipeline)
 			if p := r.probe; p != nil {
 				c.io.traceAppendTiming(r.lane, p.token, p.record, p.kind, p.started, p.timing)
 			}

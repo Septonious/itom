@@ -19,6 +19,9 @@ import (
 // is not wired to this owner yet; migration must not run both on a mailbox.
 type compactMailbox struct {
 	mu                sync.Mutex
+	pipelineMu        sync.Mutex
+	pipelineSerial    sync.Mutex
+	pipeline          *compactAppendGroup
 	pipeMu            sync.RWMutex // publishes replacement sockets to scheduling hints
 	anchorSeq         uint32
 	anchorUID         imap.UID
@@ -520,11 +523,11 @@ func (m *compactMailbox) readCompactAt(ctx context.Context, f v160.Folder, seque
 }
 
 type compactMessage struct {
-	fetchStarted, fetchFinished time.Time
+	fetchStarted, fetchFinished            time.Time
 	inventoryVisible, uidObserved, decoded time.Time
-	body                        []byte
-	validity                    uint32
-	uid                         imap.UID
+	body                                   []byte
+	validity                               uint32
+	uid                                    imap.UID
 }
 
 func (m *compactMailbox) readCompactMessage(ctx context.Context, f v160.Folder, sequence, expectedValidity uint32, maxBody int) (compactMessage, error) {

@@ -43,6 +43,7 @@ type compactSessionIO struct {
 	receipts      map[uint64]struct{}
 	closed        bool
 	writerBusy    map[int]compactWriterWork
+	pipelineDepth map[int]int
 	publishing    map[uint64]compactActiveAppend
 	asyncControl  *compactAsyncControl
 	maintenance   *compactAsyncMaintenance
@@ -54,6 +55,7 @@ type compactSessionIO struct {
 // Zero values retain the original checkpoint behavior. All variants preserve
 // provider hard caps and the single authenticated replay/receipt owner.
 type compactTuning struct {
+	controlPipeline                                                                                                              bool
 	useCurrentRuntime                                                                                                            bool
 	reference                                                                                                                    func(*compactApplicationLink, *Session, func([]v160.Frame) error)
 	readPage, bulkBody, bulkPaths, controlBatch, rotateBytes, bulkRecords, initialFlight, feedbackPaths                          int
@@ -258,11 +260,14 @@ func (s *compactSessionIO) chooseExcept(ctx context.Context, class int, recovery
 // Ensure a writable slot before allocating a record sequence. Only one
 // predecessor per lane can await acknowledgement, so a slow peer cannot
 // consume all 64 slots. A failed transition remains fenced/owned for cleanup.
-func (s *compactSessionIO) writable(ctx context.Context, lane int, recovery bool) error {
+func (s *compactSessionIO) writable(ctx context.Context, lane int, recovery bool, share ...bool) error {
 	if s.closed || lane < 0 || lane >= len(s.lanes) {
 		return v160.ErrState
 	}
 	if s.writerBusy[lane] != compactWriterIdle {
+		if len(share) == 1 && share[0] && s.canShareControl(lane) {
+			return nil
+		}
 		return v160.ErrCapacity
 	}
 	l := &s.lanes[lane]

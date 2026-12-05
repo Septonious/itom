@@ -103,11 +103,11 @@ func (p *compactProbes) publish(ctx context.Context, io *compactSessionIO, lane 
 			*waitReason = key
 		}
 	}
-	if work := io.writerBusy[lane]; work != compactWriterIdle {
+	if work := io.writerBusy[lane]; work != compactWriterIdle && !io.canShareControl(lane) {
 		markWait(string(work))
 		return v160.ErrCapacity
 	}
-	if err := io.writable(ctx, lane, false); err != nil {
+	if err := io.writable(ctx, lane, false, io.canShareControl(lane)); err != nil {
 		if errors.Is(err, v160.ErrCapacity) {
 			markWait("writable_slot")
 		}

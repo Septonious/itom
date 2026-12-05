@@ -45,7 +45,7 @@ func (w *compactAsyncWriters) collect() (bool, error) {
 		case j := <-w.ready:
 			batch := w.batches[j.lane]
 			delete(w.batches, j.lane)
-			delete(w.link.io.writerBusy, j.lane)
+			w.link.io.releasePublicationWriter(j.lane, j.pipeline)
 			err := w.link.completePublication(j)
 			if errors.Is(err, v160.ErrCapacity) {
 				w.retry = append(w.retry, batch)
@@ -111,7 +111,8 @@ func (w *compactAsyncWriters) submit(ctx context.Context, lookahead **compactApp
 		for _, record := range j.active {
 			w.link.io.publishing[record.seq] = compactActiveAppend{repair: w.link.io.pending[record.seq].attempts > 0}
 		}
-		w.link.io.writerBusy[j.lane] = compactWriterApplication
+		j.pipeline = w.link.io.pipelineEligible(j.lane, j.body)
+		w.link.io.claimPublicationWriter(j.lane, compactWriterApplication, j.pipeline)
 		j.path.publicationClass = w.class
 		w.batches[j.lane] = batch
 		w.wg.Add(1)

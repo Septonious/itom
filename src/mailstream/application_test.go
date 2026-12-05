@@ -321,6 +321,11 @@ func applicationMailServerObserved(t *testing.T, maintenance, stalled bool, wrap
 
 func applicationMailServerAccounts(t *testing.T, maintenance, stalled bool, wrap func(imapserver.Session) imapserver.Session, debug io.Writer, accountCount int, connectionWrap ...func(imapserver.Session, *imapserver.Conn) imapserver.Session) ([]MailAccount, *cleanupCounters) {
 	t.Helper()
+	return applicationMailServerAccountsCaps(t, maintenance, stalled, wrap, debug, accountCount, imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapIdle: {}, imap.CapUIDPlus: {}}, connectionWrap...)
+}
+
+func applicationMailServerAccountsCaps(t *testing.T, maintenance, stalled bool, wrap func(imapserver.Session) imapserver.Session, debug io.Writer, accountCount int, caps imap.CapSet, connectionWrap ...func(imapserver.Session, *imapserver.Conn) imapserver.Session) ([]MailAccount, *cleanupCounters) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -348,7 +353,7 @@ func applicationMailServerAccounts(t *testing.T, maintenance, stalled bool, wrap
 		backend.AddUser(imapmemserver.NewUser(username, "fixture-private"))
 		accounts = append(accounts, MailAccount{ID: username, Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, Username: username, Password: "fixture-private", Roots: roots})
 	}
-	server := imapserver.New(&imapserver.Options{DebugWriter: debug, Caps: imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapIdle: {}, imap.CapUIDPlus: {}}, NewSession: func(conn *imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+	server := imapserver.New(&imapserver.Options{DebugWriter: debug, Caps: caps, NewSession: func(conn *imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
 		var session imapserver.Session = noCleanupSession{backend.NewSession(), calls, maintenance, map[string]int{}}
 		if wrap != nil {
 			session = wrap(session)

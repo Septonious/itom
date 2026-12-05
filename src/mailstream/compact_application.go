@@ -35,8 +35,8 @@ type compactApplicationLink struct {
 
 	capacity         directionCapacity
 	directionWindows compactDirectionWindowRing
-	traceAt   time.Time
-	lastTrace atomic.Pointer[CompactTraceSnapshot]
+	traceAt          time.Time
+	lastTrace        atomic.Pointer[CompactTraceSnapshot]
 }
 
 const (
@@ -178,6 +178,7 @@ type compactPublishJob struct {
 	lane     int
 	body     []byte
 	recovery bool
+	pipeline bool
 	started  time.Time
 	timing   compactAppendTiming
 	res      []v160.Reservation
@@ -270,7 +271,11 @@ func (l *compactApplicationLink) executePublication(ctx context.Context, j *comp
 			cfg = &account
 		}
 	}
-	j.res, j.err = path.writer.publishCarrier(ctx, path.out, j.body, j.recovery, cfg,
+	fn := path.writer.publishCarrier
+	if j.pipeline {
+		fn = path.writer.publishPipelinedCarrier
+	}
+	j.res, j.err = fn(ctx, path.out, j.body, j.recovery, cfg,
 		compactPublicationClasses[j.active[0].class], j.active[0].seq, j.active[len(j.active)-1].seq, &j.timing)
 	path.trace.publish.observe(time.Since(j.started), len(j.body), len(j.active), j.err != nil)
 }

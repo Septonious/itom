@@ -91,6 +91,10 @@ func (m *compactMailbox) observeUncertainAppend(ctx context.Context, res v160.Re
 func (m *compactMailbox) publishCarrier(ctx context.Context, fl v160.FolderLease, body []byte, recovery bool, cfg *MailAccount, class string, first, last uint64, timing *compactAppendTiming) ([]v160.Reservation, error) {
 	failed := m.currentPipe()
 	res, err := m.publish(ctx, fl, [][]byte{body}, recovery, timing)
+	return m.recoverCarrierAppend(ctx, fl, body, recovery, cfg, class, first, last, timing, failed, res, err)
+}
+
+func (m *compactMailbox) recoverCarrierAppend(ctx context.Context, fl v160.FolderLease, body []byte, recovery bool, cfg *MailAccount, class string, first, last uint64, timing *compactAppendTiming, failed *mailPipe, res []v160.Reservation, err error) ([]v160.Reservation, error) {
 	if err == nil || errors.Is(err, v160.ErrCapacity) && len(res) == 0 {
 		return res, err
 	}
