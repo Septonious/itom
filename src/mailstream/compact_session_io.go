@@ -54,6 +54,7 @@ type compactSessionIO struct {
 // Zero values retain the original checkpoint behavior. All variants preserve
 // provider hard caps and the single authenticated replay/receipt owner.
 type compactTuning struct {
+	quietInteractiveRanking                                                                                                      bool
 	useCurrentRuntime                                                                                                            bool
 	reference                                                                                                                    func(*compactApplicationLink, *Session, func([]v160.Frame) error)
 	readPage, bulkBody, bulkPaths, controlBatch, rotateBytes, bulkRecords, initialFlight, feedbackPaths                          int
@@ -209,6 +210,10 @@ func (s *compactSessionIO) choose(ctx context.Context, class int, recovery bool)
 }
 
 func (s *compactSessionIO) chooseExcept(ctx context.Context, class int, recovery bool, busy map[int]bool) (int, error) {
+	return s.chooseExceptRanked(ctx, class, recovery, busy, false)
+}
+
+func (s *compactSessionIO) chooseExceptRanked(ctx context.Context, class int, recovery bool, busy map[int]bool, quiet bool) (int, error) {
 	if s.closed || class < 0 || class > 1 || len(s.lanes) == 0 {
 		return 0, v160.ErrState
 	}
@@ -217,10 +222,13 @@ func (s *compactSessionIO) chooseExcept(ctx context.Context, class int, recovery
 	for i := range order {
 		order[i] = 2*((s.nextPath[class]+i)%n) + class
 	}
+	now := time.Now()
 	cost := func(i int) time.Duration {
 		l := &s.lanes[i]
 		rtt := l.receiptRTT
-		if rtt == 0 {
+		if quiet && !recovery && class == 0 {
+			rtt = quietPathRTT(l, now)
+		} else if rtt == 0 {
 			rtt = 100 * time.Millisecond
 		}
 		// Initial 4 MiB/s service proxy; bounded and deliberately not a claimed

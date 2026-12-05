@@ -237,6 +237,9 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 		// A TLS fragment waiting behind a tagged APPEND is common in light
 		// traffic. Require a container of queued work before resizing for load.
 		waiting := bulk.waitingBytes(next[2])
+		if waiting > 0 || len(bulk.batches) > 0 {
+			l.lastBulkActivity = time.Now()
+		}
 		demand := waiting >= int64(l.bulkBodyLimit())
 		if cellular := s.mobileBearer.Load(); cellular != l.capacity.cellular {
 			// A bearer change invalidates both the bandwidth trial and its delay

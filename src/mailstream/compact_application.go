@@ -19,24 +19,25 @@ import (
 // sent over this path. The single carrier owner dispatches authenticated frames
 // and receipts directly to the multiplexor, not through the old replay cache.
 type compactApplicationLink struct {
-	io            *compactSessionIO
-	mu            sync.Mutex
-	queued        map[uint64]bool
-	work          [compactClassCount]chan compactApplicationWork
-	wake          chan struct{}
-	closed        chan struct{}
-	finishedRun   chan struct{}
-	once          sync.Once
-	probes        *compactProbes
-	snapshot      atomic.Pointer[MailSnapshot]
-	snapshotAt    time.Time
-	traceRejected [compactClassCount]atomic.Uint64
-	bufferedBulk  atomic.Int64 // wire bytes waiting in the bulk channel
+	io               *compactSessionIO
+	mu               sync.Mutex
+	queued           map[uint64]bool
+	work             [compactClassCount]chan compactApplicationWork
+	wake             chan struct{}
+	closed           chan struct{}
+	finishedRun      chan struct{}
+	once             sync.Once
+	probes           *compactProbes
+	snapshot         atomic.Pointer[MailSnapshot]
+	snapshotAt       time.Time
+	traceRejected    [compactClassCount]atomic.Uint64
+	bufferedBulk     atomic.Int64 // wire bytes waiting in the bulk channel
+	lastBulkActivity time.Time    // owner-only, incoming or outgoing bulk
 
 	capacity         directionCapacity
 	directionWindows compactDirectionWindowRing
-	traceAt   time.Time
-	lastTrace atomic.Pointer[CompactTraceSnapshot]
+	traceAt          time.Time
+	lastTrace        atomic.Pointer[CompactTraceSnapshot]
 }
 
 const (
@@ -204,7 +205,8 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 	}
 	// Keep established interactive requests independent of bursts of new
 	// OPENs. Pinned account probes and custody traffic still own their routes.
-	if class == 0 && len(l.io.lanes) >= 12 && l.io.tuning.reference == nil && busy == nil {
+	quiet := class == 0 && l.quietInteractiveRank(j.active[0], time.Now())
+	if !quiet && class == 0 && len(l.io.lanes) >= 12 && l.io.tuning.reference == nil && busy == nil {
 		busy = make(map[int]bool)
 		for i := 0; i < len(l.io.lanes); i += 2 {
 			if (i < 4) != (j.active[0].class == 3) {
@@ -212,7 +214,7 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 			}
 		}
 	}
-	lane, err := l.io.chooseExcept(ctx, class, j.recovery, busy)
+	lane, err := l.io.chooseExceptRanked(ctx, class, j.recovery, busy, quiet)
 	if j.active[0].class == 3 && errors.Is(err, v160.ErrCapacity) {
 		lane, err = l.io.chooseExcept(ctx, class, j.recovery, nil)
 	}
@@ -490,6 +492,9 @@ func (l *compactApplicationLink) run(s *Session) {
 		f, err := fromCompactFrame(fs[0])
 		if err != nil {
 			return err
+		}
+		if f.kind == frameData && len(f.data) > compactShortPayload {
+			l.lastBulkActivity = time.Now()
 		}
 		err = s.apply(f)
 		if errors.Is(err, ErrCapacity) {
