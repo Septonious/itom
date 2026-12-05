@@ -30,6 +30,9 @@ func TestRC3ReceiptPipelineProtectsPinnedProbe(t *testing.T) {
 	c.tuning.controlPipeline, c.tuning.receiptPipeline = true, true
 	c.tuning.feedbackCoalesce = 0
 	l := &compactApplicationLink{io: c, probes: newCompactProbes(), wake: make(chan struct{}, 1)}
+	// Exercise the real quiet-epoch admission policy in both default and
+	// benchmark-enabled tuning. The load fallback is tested separately.
+	l.updateQuietPolicy(false, false, time.Now())
 	c.asyncControl = newCompactAsyncControl(ctx, c, l.wake)
 	defer func() {
 		unblock()
