@@ -29,6 +29,7 @@ type directionCapacity struct {
 	corroboratedBackoff               bool
 	localQueueLimited                 bool
 	restoreTrial                      bool
+	flightOwnsBackoff, homeQueueOwner bool
 	stableRestore                     bool
 	restoreReference, restoreObserved directionRestoreEvidence
 }
@@ -221,8 +222,14 @@ func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) 
 		// existing independent local delivery-queue guard before treating an
 		// ordinary control tail as proof that fewer DATA workers are needed.
 		// Hard stalls, severe delay and cellular use the original backoff.
-		if d.corroboratedBackoff && !d.cellular && d.stalled < 2 && d.worst < 750*time.Millisecond && !d.localQueueLimited {
+		if d.corroboratedBackoff && !d.cellular && d.stalled < 2 && d.worst < 750*time.Millisecond && (!d.localQueueLimited || d.flightOwnsBackoff && d.homeQueueOwner) {
 			window.WorkerAction = "uncorroborated_delay"
+			// The desktop delivery window already reduced physical flight
+			// using both independent DATA and CONTROL delay signals. Do not
+			// simultaneously reduce the writer count for the same event.
+			if d.localQueueLimited {
+				window.WorkerAction = "flight_guard_backoff"
+			}
 		} else {
 			d.limit = max(1, d.limit-1)
 			d.holdUntil = now.Add(time.Second)
@@ -274,6 +281,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 	l.capacity.limit = l.capacity.maximum
 	l.capacity.corroboratedBackoff = l.io.tuning.desktopCorroboratedBackoff
 	l.capacity.stableRestore = l.io.tuning.desktopStableRestore
+	l.capacity.flightOwnsBackoff = l.io.tuning.desktopFlightOwnsBackoff
 	// result channels are bounded by max lanes, even if admission later expands.
 	tick := time.NewTicker(4 * time.Millisecond)
 	defer tick.Stop()
@@ -366,13 +374,14 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 			if cellular {
 				limit = min(4, limit)
 			}
-			l.capacity = directionCapacity{cellular: cellular, maximum: l.capacity.maximum, limit: limit, corroboratedBackoff: l.io.tuning.desktopCorroboratedBackoff, stableRestore: l.io.tuning.desktopStableRestore}
+			l.capacity = directionCapacity{cellular: cellular, maximum: l.capacity.maximum, limit: limit, corroboratedBackoff: l.io.tuning.desktopCorroboratedBackoff, stableRestore: l.io.tuning.desktopStableRestore, flightOwnsBackoff: l.io.tuning.desktopFlightOwnsBackoff}
 		}
 		now := time.Now()
 		if l.capacity.corroboratedBackoff && !l.capacity.cellular && now.Sub(l.capacity.start) >= time.Second {
 			// Read Session-owned flight evidence only at a controller boundary.
 			s.mu.Lock()
-			l.capacity.localQueueLimited = !s.delivery.boundedHomePacing || s.delivery.mobile.enabled || s.delivery.homeAllowance(now) < desktopDeliveryWindow
+			l.capacity.homeQueueOwner = s.delivery.boundedHomePacing && !s.delivery.mobile.enabled
+			l.capacity.localQueueLimited = !l.capacity.homeQueueOwner || s.delivery.homeAllowance(now) < desktopDeliveryWindow
 			s.mu.Unlock()
 		}
 		if window, sampled := l.capacity.update(now, s.peerConsumedBytes.Load(), demand); sampled {
