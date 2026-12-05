@@ -28,6 +28,8 @@ type compactControlResult struct {
 	complete func(error) error
 	probe    *compactProbePublication
 	pipeline bool
+	small    bool
+	timing   compactAppendTiming
 }
 
 func newCompactAsyncControl(ctx context.Context, io *compactSessionIO, wake chan struct{}) *compactAsyncControl {
@@ -128,7 +130,7 @@ func (c *compactAsyncControl) submitClass(ctx context.Context, lane int, wire []
 			probe = &p
 		}
 		l.trace.publish.observe(time.Since(start), len(body), 1, e != nil)
-		c.ready <- compactControlResult{lane: lane, reserved: res, err: e, complete: complete, probe: probe, pipeline: pipeline}
+		c.ready <- compactControlResult{lane: lane, reserved: res, err: e, complete: complete, probe: probe, pipeline: pipeline, small: !recovery && len(body) <= 4096 && len(encodeMail(body)) <= 4096, timing: timing}
 		select {
 		case c.wake <- struct{}{}:
 		default:
@@ -142,6 +144,9 @@ func (c *compactAsyncControl) collect() (bool, error) {
 		select {
 		case r := <-c.ready:
 			c.io.releasePublicationWriter(r.lane, r.pipeline)
+			if r.err == nil && r.small {
+				c.io.lanes[r.lane].observeSmallService(r.timing)
+			}
 			if p := r.probe; p != nil {
 				c.io.traceAppendTiming(r.lane, p.token, p.record, p.kind, p.started, p.timing)
 			}

@@ -59,6 +59,7 @@ type compactSessionIO struct {
 // Zero values retain the original checkpoint behavior. All variants preserve
 // provider hard caps and the single authenticated replay/receipt owner.
 type compactTuning struct {
+	smallServiceRanking                                                                                                          bool
 	loadedControlPipeline                                                                                                        bool
 	hedgeAccountIsolation                                                                                                        bool
 	receiptPipeline                                                                                                              bool
@@ -101,21 +102,24 @@ func compactDefaultTuning() compactTuning {
 }
 
 type compactIOLane struct {
-	publicationClass          int // owned by the scheduler while an application APPEND is in flight
-	standby                   bool
-	writer, reader            *compactMailbox
-	trace                     *compactLaneTrace
-	out                       v160.FolderLease
-	in                        compactReadCursor
-	transition                *compactTransition
-	sent, delivered, received uint64
-	ambiguousSent             uint64 // physical copies without independent path evidence
-	deliveredPayload          uint64
-	probeRTT                  time.Duration
-	probeAt                   time.Time
-	flight                    int
-	receiptRTT                time.Duration
-	nextSlotProbe             time.Time
+	publicationClass                        int // owned by the scheduler while an application APPEND is in flight
+	standby                                 bool
+	writer, reader                          *compactMailbox
+	trace                                   *compactLaneTrace
+	out                                     v160.FolderLease
+	in                                      compactReadCursor
+	transition                              *compactTransition
+	sent, delivered, received               uint64
+	ambiguousSent                           uint64 // physical copies without independent path evidence
+	deliveredPayload                        uint64
+	probeRTT                                time.Duration
+	probeAt                                 time.Time
+	flight                                  int
+	receiptRTT                              time.Duration
+	smallServiceMean, smallServiceDeviation time.Duration
+	smallServiceAt                          time.Time
+	smallServicePipe                        uint64
+	nextSlotProbe                           time.Time
 }
 
 // A single session owns the record sequence space across all authorized paths.
@@ -232,7 +236,7 @@ func (s *compactSessionIO) choose(ctx context.Context, class int, recovery bool)
 	return s.chooseExcept(ctx, class, recovery, nil)
 }
 
-func (s *compactSessionIO) chooseExcept(ctx context.Context, class int, recovery bool, busy map[int]bool) (int, error) {
+func (s *compactSessionIO) chooseExcept(ctx context.Context, class int, recovery bool, busy map[int]bool, small ...bool) (int, error) {
 	if s.closed || class < 0 || class > 1 || len(s.lanes) == 0 {
 		return 0, v160.ErrState
 	}
@@ -241,9 +245,16 @@ func (s *compactSessionIO) chooseExcept(ctx context.Context, class int, recovery
 	for i := range order {
 		order[i] = 2*((s.nextPath[class]+i)%n) + class
 	}
+	rankSmall := !recovery && len(small) == 1 && small[0] && s.fastPolicy(s.tuning.smallServiceRanking)
+	now := time.Now()
 	cost := func(i int) time.Duration {
 		l := &s.lanes[i]
 		rtt := l.receiptRTT
+		if rankSmall {
+			if estimate, ok := l.smallServiceCost(now); ok {
+				rtt = estimate
+			}
+		}
 		if rtt == 0 {
 			rtt = 100 * time.Millisecond
 		}
@@ -255,7 +266,16 @@ func (s *compactSessionIO) chooseExcept(ctx context.Context, class int, recovery
 		// Give each newly granted path one useful sample before locking in
 		// a preference; outstanding probes do not receive unlimited priority.
 		x, y := &s.lanes[a], &s.lanes[b]
-		if !recovery && x.independentPublication() != y.independentPublication() {
+		if rankSmall {
+			_, xFresh := x.smallServiceCost(now)
+			_, yFresh := y.smallServiceCost(now)
+			if xFresh != yFresh {
+				if !xFresh {
+					return -1
+				}
+				return 1
+			}
+		} else if !recovery && x.independentPublication() != y.independentPublication() {
 			if !x.independentPublication() {
 				return -1
 			}

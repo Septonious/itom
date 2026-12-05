@@ -78,7 +78,7 @@ func (l *compactApplicationLink) tryInteractiveHedge(ctx context.Context, j *com
 		free++
 	}
 	for copies := 0; copies < maxCopies && free >= 3; copies++ {
-		lane, err := l.io.chooseExcept(ctx, class, false, busy)
+		lane, err := l.io.chooseExcept(ctx, class, false, busy, true)
 		if errors.Is(err, v160.ErrCapacity) {
 			break
 		}

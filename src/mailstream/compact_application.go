@@ -227,6 +227,7 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 			}
 		}
 	}
+	small := j.active[0].class != compactBulkClass && len(wires) == 1 && len(wires[0]) <= compactShortPayload+256
 	var lane int
 	var err error
 	if class == 0 && l.io.fastPolicy(l.io.tuning.responseIsolation) && l.probes != nil {
@@ -247,19 +248,19 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 				}
 			}
 		}
-		lane, err = l.io.chooseExcept(ctx, class, j.recovery, protected)
+		lane, err = l.io.chooseExcept(ctx, class, j.recovery, protected, small)
 		if errors.Is(err, v160.ErrCapacity) {
-			lane, err = l.io.chooseExcept(ctx, class, j.recovery, busy)
+			lane, err = l.io.chooseExcept(ctx, class, j.recovery, busy, small)
 		}
 	} else {
-		lane, err = l.io.chooseExcept(ctx, class, j.recovery, busy)
+		lane, err = l.io.chooseExcept(ctx, class, j.recovery, busy, small)
 	}
 	if setupControl && errors.Is(err, v160.ErrCapacity) {
 		class = 1
-		lane, err = l.io.chooseExcept(ctx, class, j.recovery, nil)
+		lane, err = l.io.chooseExcept(ctx, class, j.recovery, nil, small)
 	}
 	if j.active[0].class == compactEstablishedClass && errors.Is(err, v160.ErrCapacity) {
-		lane, err = l.io.chooseExcept(ctx, class, j.recovery, nil)
+		lane, err = l.io.chooseExcept(ctx, class, j.recovery, nil, small)
 	}
 	// Only when no independent idle writer can accept the record, admit a
 	// second established short publication on a fenced CONTROL writer.
@@ -360,6 +361,9 @@ func (l *compactApplicationLink) completePublication(j *compactPublishJob) error
 		return j.err
 	}
 	path := &l.io.lanes[j.lane]
+	if !j.recovery && j.active[0].class != compactBulkClass && len(j.body) <= 4096 && len(encodeMail(j.body)) <= 4096 {
+		path.observeSmallService(j.timing)
+	}
 	for _, w := range j.active {
 		path.sent += uint64(len(w.wire))
 		if !w.queuedAt.IsZero() {
