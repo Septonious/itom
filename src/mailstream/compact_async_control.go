@@ -160,7 +160,7 @@ func (c *compactAsyncControl) collect() (bool, error) {
 	}
 }
 func (c *compactAsyncControl) stop() { c.cancel(); c.wg.Wait() }
-func (s *compactSessionIO) flushAsync(ctx context.Context) error {
+func (s *compactSessionIO) flushAsync(ctx context.Context, protected ...map[int]bool) error {
 	c := s.asyncControl
 	// Detach a bounded number of receipt inventories on independent CONTROL
 	// writers. Leave at least one lane outside the feedback limit when possible.
@@ -181,23 +181,8 @@ func (s *compactSessionIO) flushAsync(ctx context.Context) error {
 			return nil
 		}
 	}
-	var lane int
-	var err error
-	if s.fastPolicy(s.tuning.priorityReceiptIsolation) && len(s.acks) == 0 && len(s.lanes) >= 12 {
-		// The established DATA response pool has two dedicated CONTROL writers.
-		// Prefer other lanes for receipt inventories, but never block credit
-		// when the rest of the pool is unavailable.
-		busy := make(map[int]bool)
-		for i := 0; i < s.responsePartition(); i += 2 {
-			busy[i] = true
-		}
-		lane, err = s.chooseExcept(ctx, 0, true, busy)
-		if errors.Is(err, v160.ErrCapacity) {
-			lane, err = s.choose(ctx, 0, true)
-		}
-	} else {
-		lane, err = s.choose(ctx, 0, true)
-	}
+	lane, err := s.chooseReceiptWriter(ctx, protected...)
+
 	if err != nil {
 		return err
 	}
@@ -249,4 +234,44 @@ func (s *compactSessionIO) flushAsync(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// Prefer independent accounts for idempotent receipt inventories while pinned
+// exchanges remain outstanding. This is a soft reservation: custody and
+// ordinary feedback always retain the original fallback for forward progress.
+func (s *compactSessionIO) chooseReceiptWriter(ctx context.Context, protected ...map[int]bool) (int, error) {
+	partition := map[int]bool(nil)
+	if s.fastPolicy(s.tuning.priorityReceiptIsolation) && len(s.acks) == 0 && len(s.lanes) >= 12 {
+		partition = make(map[int]bool)
+		for i := 0; i < s.responsePartition(); i += 2 {
+			partition[i] = true
+		}
+	}
+	if s.fastPolicy(s.tuning.reserveReceiptAccounts) && len(s.acks) == 0 && len(protected) == 1 && len(protected[0]) > 0 {
+		avoid := make(map[int]bool, len(partition)+len(protected[0]))
+		for i := range partition {
+			avoid[i] = true
+		}
+		for i, reserved := range protected[0] {
+			if reserved {
+				avoid[i] = true
+			}
+		}
+		lane, err := s.chooseExcept(ctx, 0, true, avoid)
+		if !errors.Is(err, v160.ErrCapacity) {
+			return lane, err
+		}
+		// Use a spare response writer before contending with a pinned exchange.
+		lane, err = s.chooseExcept(ctx, 0, true, protected[0])
+		if !errors.Is(err, v160.ErrCapacity) {
+			return lane, err
+		}
+	}
+	if len(partition) > 0 {
+		lane, err := s.chooseExcept(ctx, 0, true, partition)
+		if !errors.Is(err, v160.ErrCapacity) {
+			return lane, err
+		}
+	}
+	return s.choose(ctx, 0, true)
 }

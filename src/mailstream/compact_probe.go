@@ -242,3 +242,28 @@ drained:
 	}
 	return progress, nil
 }
+
+// The session owner calls this after stepping probes, never from a publisher.
+// A reservation does not alter probe admission, routing, deadline or reporting.
+func (p *compactProbes) reservedControl(io *compactSessionIO) map[int]bool {
+	if p == nil {
+		return nil
+	}
+	reserved := make(map[int]bool)
+	for _, q := range p.waiting {
+		if q.lane >= 0 {
+			reserved[q.lane] = true
+		}
+	}
+	for _, q := range p.replies {
+		reserved[q.lane] = true
+	}
+	for _, q := range p.deferred {
+		for i := 0; i < len(io.lanes); i += 2 {
+			if io.lanes[i].writer.id == q.account {
+				reserved[i] = true
+			}
+		}
+	}
+	return reserved
+}

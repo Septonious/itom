@@ -220,7 +220,11 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 		}
 		// Give a newly received same-account reply the first chance at its
 		// pinned writer. Receipts may choose any remaining control role.
-		if err := l.io.flush(ctx); err != nil && !errors.Is(err, v160.ErrCapacity) {
+		var protected map[int]bool
+		if l.io.fastPolicy(l.io.tuning.reserveReceiptAccounts) {
+			protected = l.probes.reservedControl(l.io)
+		}
+		if err := l.io.flush(ctx, protected); err != nil && !errors.Is(err, v160.ErrCapacity) {
 			return err
 		}
 		for seq, p := range l.io.pending {

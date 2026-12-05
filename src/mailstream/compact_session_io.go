@@ -58,6 +58,7 @@ type compactSessionIO struct {
 // Zero values retain the original checkpoint behavior. All variants preserve
 // provider hard caps and the single authenticated replay/receipt owner.
 type compactTuning struct {
+	reserveReceiptAccounts                                                                                                       bool
 	hedgeAccountIsolation                                                                                                        bool
 	receiptPipeline                                                                                                              bool
 	auditedQuietNotifications                                                                                                    bool
@@ -551,9 +552,9 @@ func (s *compactSessionIO) apply(lane int, frames []v160.Frame, apply func([]v16
 	return apply(frames)
 }
 
-func (s *compactSessionIO) flush(ctx context.Context) error {
+func (s *compactSessionIO) flush(ctx context.Context, protected ...map[int]bool) error {
 	if s.asyncControl != nil {
-		return s.flushAsync(ctx)
+		return s.flushAsync(ctx, protected...)
 	}
 	for len(s.acks) != 0 {
 		lane, err := s.choose(ctx, 0, true)
