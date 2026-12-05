@@ -51,6 +51,28 @@ func (c *compactAsyncControl) submitClass(ctx context.Context, lane int, wire []
 	if len(probes) == 1 && probes[0] != nil {
 		work = compactWriterProbe
 	}
+	// Pack already-ready idempotent receipts onto an existing CONTROL
+	// publication. Never delay the response, duplicate custody, or exceed
+	// the non-synchronizing literal bound. Urgent slot ACKs remain separate.
+	var ids []uint64
+	if c.io.tuning.responseIsolation && work == compactWriterProbe && len(c.io.acks) == 0 && len(c.io.receipts) != 0 {
+		ids = make([]uint64, 0, min(256, len(c.io.receipts)))
+		for seq := range c.io.receipts {
+			ids = append(ids, seq)
+			if len(ids) == cap(ids) {
+				break
+			}
+		}
+		feedback, _, e := c.io.channel.Feedback(ids)
+		if e != nil {
+			return e
+		}
+		if packed, e := v160.Pack([][]byte{wire, feedback}); e == nil && len(encodeMail(packed)) <= 4096 {
+			body = packed
+		} else {
+			ids = nil
+		}
+	}
 	// Only pinned probes may join a busy small application writer. Feedback
 	// and rotation continue to use an exclusive writer.
 	pipeline := (work == compactWriterProbe || work == compactWriterHedge) && c.io.pipelineEligible(lane, body)
@@ -60,6 +82,24 @@ func (c *compactAsyncControl) submitClass(ctx context.Context, lane int, wire []
 	l := &c.io.lanes[lane]
 	writer, lease := l.writer, l.out
 	c.io.claimPublicationWriter(lane, work, pipeline)
+	if len(ids) > 0 {
+		for _, seq := range ids {
+			delete(c.io.receipts, seq)
+		}
+		c.feedbackDue = time.Time{}
+		original := complete
+		complete = func(e error) error {
+			if e != nil {
+				for _, seq := range ids {
+					c.io.receipts[seq] = struct{}{}
+				}
+			}
+			if original != nil {
+				return original(e)
+			}
+			return nil
+		}
+	}
 	var cfg *MailAccount
 	if roster := c.io.roster; roster != nil {
 		if account, ok := roster.configs[writer.id]; ok {
@@ -144,7 +184,11 @@ func (s *compactSessionIO) flushAsync(ctx context.Context) error {
 		// The established DATA response pool has two dedicated CONTROL writers.
 		// Prefer other lanes for receipt inventories, but never block credit
 		// when the rest of the pool is unavailable.
-		lane, err = s.chooseExcept(ctx, 0, true, map[int]bool{0: true, 2: true})
+		busy := make(map[int]bool)
+		for i := 0; i < s.responsePartition(); i += 2 {
+			busy[i] = true
+		}
+		lane, err = s.chooseExcept(ctx, 0, true, busy)
 		if errors.Is(err, v160.ErrCapacity) {
 			lane, err = s.choose(ctx, 0, true)
 		}

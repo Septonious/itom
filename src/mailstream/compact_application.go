@@ -222,12 +222,38 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 	if class == 0 && len(l.io.lanes) >= 12 && l.io.tuning.reference == nil && busy == nil {
 		busy = make(map[int]bool)
 		for i := 0; i < len(l.io.lanes); i += 2 {
-			if (i < 4) != (j.active[0].class == 3) {
+			if (i < l.io.responsePartition()) != (j.active[0].class == compactEstablishedClass) {
 				busy[i] = true
 			}
 		}
 	}
-	lane, err := l.io.chooseExcept(ctx, class, j.recovery, busy)
+	var lane int
+	var err error
+	if class == 0 && l.io.tuning.responseIsolation && l.probes != nil {
+		protected := make(map[int]bool, len(busy)+len(l.probes.waiting)+len(l.probes.replies))
+		for i, v := range busy {
+			protected[i] = v
+		}
+		for _, q := range l.probes.waiting {
+			protected[q.lane] = true
+		}
+		for _, q := range l.probes.replies {
+			protected[q.lane] = true
+		}
+		for _, q := range l.probes.deferred {
+			for i := 0; i < len(l.io.lanes); i += 2 {
+				if l.io.lanes[i].writer.id == q.account {
+					protected[i] = true
+				}
+			}
+		}
+		lane, err = l.io.chooseExcept(ctx, class, j.recovery, protected)
+		if errors.Is(err, v160.ErrCapacity) {
+			lane, err = l.io.chooseExcept(ctx, class, j.recovery, busy)
+		}
+	} else {
+		lane, err = l.io.chooseExcept(ctx, class, j.recovery, busy)
+	}
 	if setupControl && errors.Is(err, v160.ErrCapacity) {
 		class = 1
 		lane, err = l.io.chooseExcept(ctx, class, j.recovery, nil)

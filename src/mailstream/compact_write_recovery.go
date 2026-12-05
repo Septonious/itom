@@ -131,3 +131,121 @@ func (m *compactMailbox) recoverCarrierAppend(ctx context.Context, fl v160.Folde
 	fault.Outcome = "confirmed_by_inventory"
 	return res, nil
 }
+
+// All unconfirmed tags must be recoverable from the same complete, unchanged
+// UID inventory. A partial observation is not permission to resend either.
+func (m *compactMailbox) confirmObservedGroup(ctx context.Context, jobs []*compactPipelineRequest) (err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(jobs) == 0 || len(jobs) > 2 {
+		return v160.ErrState
+	}
+	fl := jobs[0].fl
+	if err = m.check(fl); err != nil {
+		return err
+	}
+	proof, err := m.registry.Proof(fl)
+	if err != nil {
+		return err
+	}
+	if proof.Stage != v160.Writing || proof.Uncertain != len(jobs) || proof.Reserved != 0 {
+		return v160.ErrConflict
+	}
+	res := make([]v160.Reservation, len(jobs))
+	maxBody := 0
+	for i, q := range jobs {
+		if q.fl != fl || len(q.res) != 1 || i > 0 && q.res[0].ID <= res[i-1].ID {
+			return v160.ErrConflict
+		}
+		res[i] = q.res[0]
+		maxBody = max(maxBody, len(q.body))
+	}
+	stop, err := m.limit(ctx)
+	if err != nil {
+		return err
+	}
+	defer stop()
+	name, err := fl.Folder.Name()
+	if err != nil {
+		return err
+	}
+	st, err := m.status(name)
+	if err != nil {
+		return err
+	}
+	if st.UIDValidity != proof.UIDValidity || int(*st.NumMessages) > proof.Messages || int(*st.NumMessages) < proof.Confirmed {
+		return v160.ErrConflict
+	}
+	if int(*st.NumMessages) < proof.Messages {
+		return errCompactAppendUnobserved
+	}
+	uids, err := m.auditUIDs(name, proof.UIDValidity, uint32(proof.Messages))
+	if err != nil {
+		return err
+	}
+	box, err := m.pipe.client.Select(name, &imap.SelectOptions{ReadOnly: true}).Wait()
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, m.pipe.client.Unselect().Wait()) }()
+	if box == nil || box.UIDValidity != proof.UIDValidity || int(box.NumMessages) != proof.Messages || m.pipe.invalid.Load() {
+		return v160.ErrConflict
+	}
+	msgs, err := m.fetchCompactSelected(uint32(proof.Confirmed+1), box.NumMessages, box.UIDValidity, maxBody)
+	if err != nil {
+		return err
+	}
+	for i, msg := range msgs {
+		if uint32(msg.uid) != uids[proof.Confirmed+i] || !bytes.Equal(msg.body, jobs[i].body) {
+			return v160.ErrConflict
+		}
+	}
+	return m.registry.ConfirmObservedTail(res, box.UIDValidity, uids)
+}
+
+func (m *compactMailbox) recoverAppendGroup(pipe *mailPipe, jobs []*compactPipelineRequest) bool {
+	var pending []*compactPipelineRequest
+	for _, q := range jobs {
+		if q.err == nil || errors.Is(q.err, v160.ErrCapacity) && len(q.res) == 0 {
+			continue
+		}
+		if q.cfg == nil || q.ctx.Err() != nil || !recoverableSocketError(q.err) || len(q.res) != 1 || q.timing.tagOK {
+			return false
+		}
+		pending = append(pending, q)
+	}
+	if len(pending) == 0 {
+		return false
+	}
+	first := pending[0]
+	pipe.close()
+	if e := m.rebind(first.ctx, first.ctx, *first.cfg, pipe); e != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(first.ctx, 2*time.Second)
+	defer cancel()
+	for attempt := 0; attempt < 3; attempt++ {
+		e := m.confirmObservedGroup(ctx, pending)
+		if e == nil {
+			for _, q := range pending {
+				f := newCompactWriteFailure(q.fl, q.class, q.first, q.last, len(q.body), *q.timing, pipe, len(q.res), q.err)
+				f.Outcome = "confirmed_group_by_inventory"
+				f.Replacement = m.currentPipe().traceID
+				m.trace.recordWriteFailure(f)
+				q.err = nil
+			}
+			return true
+		}
+		if e != errCompactAppendUnobserved || attempt == 2 {
+			return false
+		}
+		timer := time.NewTimer(time.Duration(attempt+1) * 75 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false
+		case <-timer.C:
+		}
+	}
+	return false
+}

@@ -199,11 +199,12 @@ func (m *compactMailbox) runAppendGroup(g *compactAppendGroup) {
 	}
 	m.mu.Unlock()
 	// Preserve the established single-lost-tag recovery path. Multiple uncertain
-	// tags are never resent: retain reservations and fail closed (experimental).
+	// tags are never resent. Only an exact complete inventory can settle
+	// the entire uncertain suffix; otherwise retain charges and fail closed.
 	if len(jobs) == 1 {
 		q := jobs[0]
 		q.res, q.err = m.recoverCarrierAppend(q.ctx, q.fl, q.body, q.recovery, q.cfg, q.class, q.first, q.last, q.timing, pipe, q.res, q.err)
-	} else if failed {
+	} else if failed && !m.recoverAppendGroup(pipe, jobs) {
 		for _, q := range jobs {
 			if q.err != nil && !errors.Is(q.err, v160.ErrCapacity) {
 				f := newCompactWriteFailure(q.fl, q.class, q.first, q.last, len(q.body), *q.timing, pipe, len(q.res), q.err)

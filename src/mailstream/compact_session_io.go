@@ -56,7 +56,7 @@ type compactSessionIO struct {
 // Zero values retain the original checkpoint behavior. All variants preserve
 // provider hard caps and the single authenticated replay/receipt owner.
 type compactTuning struct {
-	dataHedge, setupOnControl, priorityReceiptIsolation                                                                          bool
+	responseIsolation, dataHedge, setupOnControl, priorityReceiptIsolation                                                       bool
 	controlPipeline, interactiveHedge                                                                                            bool
 	useCurrentRuntime                                                                                                            bool
 	reference                                                                                                                    func(*compactApplicationLink, *Session, func([]v160.Frame) error)
@@ -208,6 +208,15 @@ func (s *compactSessionIO) addAccount(controlWriter, controlReader, dataWriter, 
 // path, not APPEND completion or traffic from the opposite direction. A
 // rotating tie break explores unsampled paths; in-flight bytes avoid piling
 // the whole burst onto the currently fastest path.
+// Reserve three response writers only with a sufficiently wide grant.
+// A smaller grant retains its existing scheduling and resource limits.
+func (s *compactSessionIO) responsePartition() int {
+	if s.tuning.responseIsolation && len(s.lanes) >= 16 {
+		return 6
+	}
+	return 4
+}
+
 func (s *compactSessionIO) choose(ctx context.Context, class int, recovery bool) (int, error) {
 	return s.chooseExcept(ctx, class, recovery, nil)
 }

@@ -545,6 +545,66 @@ func (r *Registry) resolve(res Reservation, state AppendState, validity, uid uin
 func (r *Registry) ConfirmAppend(res Reservation, validity, uid uint32) error {
 	return r.resolve(res, Confirmed, validity, uid)
 }
+
+// ConfirmObservedTail atomically settles a bounded uncertain APPEND suffix.
+// The socket owner must first audit every UID and compare each tail body to
+// the immutable ciphertext it attempted to publish. Never refund a missing
+// message, or settle one reservation when the other cannot be proved.
+func (r *Registry) ConfirmObservedTail(res []Reservation, validity uint32, uids []uint32) error {
+	if len(res) == 0 || len(res) > 2 {
+		return ErrProtocol
+	}
+	if _, err := DigestUIDs(uids); err != nil {
+		return err
+	}
+	return r.db.Update(func(tx *bolt.Tx) error {
+		st, e := slot(tx, res[0].Folder)
+		if e != nil {
+			return e
+		}
+		owner, e := session(tx, res[0].Folder.Lease)
+		if e != nil {
+			return e
+		}
+		if st.Stage != Writing || owner.Stage == Fenced || validity == 0 || validity != st.Validity || len(st.Items) != len(uids) || len(uids) < len(res) {
+			return ErrConflict
+		}
+		prefix := len(uids) - len(res)
+		known := make(map[uint32]bool, prefix)
+		uncertain := make(map[uint64]bool, len(res))
+		for i, q := range res {
+			if q.Folder != res[0].Folder || i > 0 && q.ID <= res[i-1].ID || st.Items[q.ID].State != Uncertain {
+				return ErrConflict
+			}
+			uncertain[q.ID] = true
+		}
+		for id, p := range st.Items {
+			if uncertain[id] {
+				continue
+			}
+			if p.State != Confirmed || id >= res[0].ID || p.UID == 0 || known[p.UID] {
+				return ErrConflict
+			}
+			known[p.UID] = true
+		}
+		if len(known) != prefix {
+			return ErrConflict
+		}
+		for _, uid := range uids[:prefix] {
+			if !known[uid] {
+				return ErrConflict
+			}
+		}
+		for i, q := range res {
+			p := st.Items[q.ID]
+			p.State = Confirmed
+			p.UID = uids[prefix+i]
+			st.Items[q.ID] = p
+		}
+		return putSlot(tx, st)
+	})
+}
+
 func (r *Registry) UnknownAppend(res Reservation) error { return r.resolve(res, Uncertain, 0, 0) }
 
 // CancelUnsent is legal only when the local queue owner proves no APPEND was
