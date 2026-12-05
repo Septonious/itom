@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
+
+	bolt "go.etcd.io/bbolt"
 )
 
 func ledger(t *testing.T) (*Registry, Lease, string) {
@@ -287,5 +290,80 @@ func TestV160DurablePublicationBatchRollback(t *testing.T) {
 	u, e = reopened.Usage(fl)
 	if e != nil || u.Confirmed != 256 || u.Bytes != 25600 {
 		t.Fatal("durable confirmation", u, e)
+	}
+}
+
+// A stalled durable writer must not release provisional IDs. Work queued
+// behind it is admitted as a group when the transaction can complete.
+func TestV160PublicationQueueWaitsForDurableCommit(t *testing.T) {
+	r, l, path := ledger(t)
+	r.SetPublicationBatching(true)
+	fl := makeSlot(t, r, l, DataUp, "acct")
+	entered, release, locked := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	go func() {
+		locked <- r.db.Update(func(tx *bolt.Tx) error {
+			close(entered)
+			<-release
+			return nil
+		})
+	}()
+	<-entered
+	const count = 24
+	type result struct {
+		rs  []Reservation
+		err error
+	}
+	results := make(chan result, count)
+	for range count {
+		go func() { rs, err := r.Reserve(fl, []int{100}, false); results <- result{rs, err} }()
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		r.publicationMu.Lock()
+		pending := len(r.publicationPending)
+		r.publicationMu.Unlock()
+		if pending >= count-1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("queued publication backlog did not form", pending)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case <-results:
+		t.Fatal("reservation returned before durable commit")
+	default:
+	}
+	unblock()
+	if err := <-locked; err != nil {
+		t.Fatal(err)
+	}
+	ids := map[uint64]bool{}
+	for range count {
+		select {
+		case got := <-results:
+			if got.err != nil || len(got.rs) != 1 || ids[got.rs[0].ID] {
+				t.Fatal("invalid durable reservation", got)
+			}
+			ids[got.rs[0].ID] = true
+		case <-time.After(5 * time.Second):
+			t.Fatal("publication group failed to drain")
+		}
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	u, err := reopened.Usage(fl)
+	if err != nil || u.Uncertain != count || u.Reserved != 0 || u.Bytes != count*100 {
+		t.Fatal("reopened ledger lost physical charges", u, err)
 	}
 }
