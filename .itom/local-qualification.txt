@@ -1,0 +1,21 @@
+schema=itom-local-qualification-v1
+source_commit=483a77c39d7f31825fdb04540ab7faa1deb2f684
+source_tree=949c7f160dbd356acbd25b133c912fa99ab59c62
+go_version=go1.27.1
+started_utc=2026-12-05T16:00:22Z
+gomaxprocs=2
+gomemlimit=768MiB
+gogc=50
+suite=go test -mod=readonly -race -count=1 -timeout 35m ./...
+mailstream=pass
+core=pass
+native=pass
+qualification=pass
+python=pass
+log_sha256_mailstream=be1e0ab3597221783dbc9e658c9688b328441750a6d21c354777e7461a451620
+log_sha256_core=186dfa306265d34d3df40012b9bfa59e17ac26f063af7ff98b5f41160cc294c1
+log_sha256_native=8b10d20d981134c4613289c90bdf55a35df340d0b5710e9d651d95fbd8e80d22
+log_sha256_qualification=e7d56fd61c43600e5e35ba3214b24725a38b954187205523e2cfa39dcef10547
+log_sha256_python=6d017057bbf85ce3b0f7ae04fc9623990de1237bdfd3fb97a8394526217b6553
+completed_utc=2026-12-05T16:22:26Z
+result=pass
