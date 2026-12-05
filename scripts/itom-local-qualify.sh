@@ -30,6 +30,9 @@ fi
 commit=$(git rev-parse HEAD)
 export GOTOOLCHAIN=local CGO_ENABLED=1 GOFLAGS=
 export GOMAXPROCS="${ITOM_TEST_PROCS:-2}"
+# The race runtime adds memory overhead outside the Go heap. Keep the
+# heap bounded on local 4 GiB runners without changing any test or timeout.
+export GOMEMLIMIT="${ITOM_TEST_GOMEMLIMIT:-768MiB}" GOGC="${ITOM_TEST_GOGC:-50}"
 version=$(go env GOVERSION)
 [[ "$version" == go1.27.1 ]] || { echo "Expected go1.27.1; got $version" >&2; exit 1; }
 # Retain logs even on failure. Never test mutable checkout files.
@@ -42,7 +45,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 git archive "$commit" src | tar -xf - -C "$scratch"
 started=$(date -u +%FT%TZ)
-printf '%s\n' "source_commit=$commit" "source_tree=$tree" "go_version=$version" "started_utc=$started" "gomaxprocs=$GOMAXPROCS" > "$logdir/identity.txt"
+printf '%s\n' "source_commit=$commit" "source_tree=$tree" "go_version=$version" "started_utc=$started" "gomaxprocs=$GOMAXPROCS" "gomemlimit=$GOMEMLIMIT" "gogc=$GOGC" > "$logdir/identity.txt"
 failed=0
 for module in "${modules[@]}"; do
     echo "Full local Go suite: $module"
