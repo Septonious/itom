@@ -92,6 +92,9 @@ func compactRC10Tuning() compactTuning {
 func compactDefaultTuning() compactTuning {
 	t := compactRC10Tuning()
 	t.bulkBody = v160.MaxContainer
+	// Experimental durable publication group commit; all APPENDs still wait
+	// for their reservation transaction to commit before sending.
+	t.batchLedger = true
 	t.feedbackPiggyback = true
 	t.feedbackCoalesce, t.bulkCoalesce = time.Millisecond, 2*time.Millisecond
 	t.pollControlBackoff, t.pollDataBackoff = 4*time.Millisecond, 8*time.Millisecond
@@ -163,6 +166,8 @@ func newCompactSessionIO(c *compactCandidate, controlReader, dataWriter, dataRea
 	if err := s.addAccount(c.owner, controlReader, dataWriter, dataReader, true); err != nil {
 		return nil, err
 	}
+	// All sessions share the endpoint ledger and the same default policy.
+	c.owner.registry.SetPublicationBatching(s.tuning.batchLedger)
 	c.ioBound = true
 	return s, nil
 }
