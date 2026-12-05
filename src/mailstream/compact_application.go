@@ -227,6 +227,34 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 			}
 		}
 	}
+	// A single small established DATA record can use a spare ready DATA
+	// writer directly, without redundant APPENDs. Keep CONTROL as the
+	// fallback and never bypass the bulk or physical-account fences.
+	if l.io.fastPolicy(l.io.tuning.quietDataPrimary) && !l.capacity.cellular && !j.recovery && j.active[0].class == compactEstablishedClass && len(wires) == 1 && len(l.io.lanes) >= 12 && l.bufferedBulk.Load() == 0 && time.Since(l.lastBulkActivity) >= time.Second {
+		if packed, e := v160.Pack(wires); e == nil && len(encodeMail(packed)) <= 4096 {
+			reserved := l.probes.reservedControl(l.io)
+			avoid := make(map[int]bool)
+			free := 0
+			for i := 1; i < len(l.io.lanes); i += 2 {
+				p, control := &l.io.lanes[i], i-1
+				if reserved[control] || busy[i] || l.io.writerBusy[control] != compactWriterIdle || l.io.lanes[control].transition != nil || l.io.writerBusy[i] != compactWriterIdle || p.standby || p.transition != nil || p.out.Generation == 0 || p.flight != 0 {
+					avoid[i] = true
+				} else {
+					free++
+				}
+			}
+			if free >= 3 {
+				lane, err := l.io.chooseExcept(ctx, 1, false, avoid)
+				if err == nil {
+					j.body, j.lane, j.path = packed, lane, &l.io.lanes[lane]
+					return j, nil
+				}
+				if !errors.Is(err, v160.ErrCapacity) {
+					return nil, err
+				}
+			}
+		}
+	}
 	var lane int
 	var err error
 	if class == 0 && l.io.fastPolicy(l.io.tuning.responseIsolation) && l.probes != nil {
