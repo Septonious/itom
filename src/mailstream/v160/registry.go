@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -101,9 +102,12 @@ type Usage struct{ Messages, Reserved, Confirmed, Uncertain, Bytes int }
 // Bolt's exclusive file lock prevents concurrent local owners. On reopening,
 // all previously live leases are fenced, and pending appends remain uncertain.
 type Registry struct {
-	db                *bolt.DB
-	batchPublications atomic.Bool
-	recoveredBytes    atomic.Int64
+	db                  *bolt.DB
+	batchPublications   atomic.Bool
+	recoveredBytes      atomic.Int64
+	publicationMu       sync.Mutex
+	publicationPending  []*publicationJob
+	publicationDraining bool
 }
 
 func OpenRegistry(path string) (*Registry, error) {
@@ -119,10 +123,6 @@ func OpenRegistry(path string) (*Registry, error) {
 	if e != nil {
 		return nil, e
 	}
-	// A short group-commit window is optional; all callers still wait for
-	// the durable commit before APPEND or before releasing a publication.
-	db.MaxBatchDelay = 250 * time.Microsecond
-	db.MaxBatchSize = 32
 	r := &Registry{db: db}
 	e = db.Update(func(tx *bolt.Tx) error {
 		for _, b := range [][]byte{usersBucket, sessionsBucket, foldersBucket, accountsBucket} {
@@ -190,11 +190,78 @@ func (r *Registry) RecordRecovery(n int) {
 // reservations and outcome updates. No sync or ownership checks are skipped.
 func (r *Registry) SetPublicationBatching(enabled bool) { r.batchPublications.Store(enabled) }
 
+const publicationGroupLimit = 32
+
+type publicationJob struct {
+	fn   func(*bolt.Tx) error
+	done chan error
+}
+
+// A single drain owns the next publication transaction. New work arriving
+// while a commit is blocked joins the next group rather than opening another
+// timed batch that queues behind the same disk writer. No timer is required
+// for a solitary interactive publication. A caller never observes success
+// before its transaction has committed.
 func (r *Registry) publicationUpdate(fn func(*bolt.Tx) error) error {
-	if r.batchPublications.Load() {
-		return r.db.Batch(fn)
+	if !r.batchPublications.Load() {
+		return r.db.Update(fn)
 	}
-	return r.db.Update(fn)
+	job := &publicationJob{fn: fn, done: make(chan error, 1)}
+	r.publicationMu.Lock()
+	r.publicationPending = append(r.publicationPending, job)
+	if !r.publicationDraining {
+		r.publicationDraining = true
+		go r.drainPublications()
+	}
+	r.publicationMu.Unlock()
+	return <-job.done
+}
+
+func (r *Registry) drainPublications() {
+	for {
+		r.publicationMu.Lock()
+		n := min(publicationGroupLimit, len(r.publicationPending))
+		if n == 0 {
+			r.publicationPending = nil
+			r.publicationDraining = false
+			r.publicationMu.Unlock()
+			return
+		}
+		var jobs [publicationGroupLimit]*publicationJob
+		copy(jobs[:n], r.publicationPending[:n])
+		clear(r.publicationPending[:n])
+		r.publicationPending = r.publicationPending[n:]
+		r.publicationMu.Unlock()
+		r.commitPublicationGroup(jobs[:n])
+	}
+}
+
+func (r *Registry) commitPublicationGroup(jobs []*publicationJob) {
+	if len(jobs) == 0 {
+		return
+	}
+	failed := -1
+	err := r.db.Update(func(tx *bolt.Tx) error {
+		for i, job := range jobs {
+			if err := job.fn(tx); err != nil {
+				failed = i
+				return err
+			}
+		}
+		return nil
+	})
+	if failed >= 0 && len(jobs) > 1 {
+		// Update rolled the whole transaction back. Isolate a failing
+		// callback without reordering successful requests or exposing any
+		// provisional reservation IDs. Never retry a commit-level error.
+		r.commitPublicationGroup(jobs[:failed])
+		r.commitPublicationGroup(jobs[failed : failed+1])
+		r.commitPublicationGroup(jobs[failed+1:])
+		return
+	}
+	for _, job := range jobs {
+		job.done <- err
+	}
 }
 func load(b *bolt.Bucket, k []byte, v any) error {
 	raw := b.Get(k)
@@ -454,7 +521,7 @@ func (r *Registry) Reserve(fl FolderLease, sizes []int, recovery bool) ([]Reserv
 	}
 	var out []Reservation
 	e := r.publicationUpdate(func(tx *bolt.Tx) error {
-		// Bolt may replay a batch after another callback fails. Never return
+		// A rolled-back group may replay a callback. Never return
 		// reservation IDs accumulated in an aborted transaction.
 		out = out[:0]
 		st, e := slot(tx, fl)
