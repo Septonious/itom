@@ -2314,7 +2314,7 @@ func decodeMailBodyBounded(raw []byte, maxBody, maxMIME int) ([]byte, error) {
 		// Decode consumes trailing CRLF even for a maximum-size container.
 		size := min(maxBody+4, 4*(len(payload)/5+2+bytes.Count(payload, []byte{'z'})))
 		buf := make([]byte, size)
-		n, consumed, decodeErr := ascii85.Decode(buf, payload, true)
+		n, consumed, decodeErr := decodeASCII85Fast(buf, payload)
 		if decodeErr != nil || consumed != len(payload) || n > maxBody {
 			return nil, ErrProtocol
 		}
