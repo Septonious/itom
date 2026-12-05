@@ -75,7 +75,10 @@ func (c *compactAsyncControl) submitClass(ctx context.Context, lane int, wire []
 	}
 	// Only pinned probes may join a busy small application writer. Feedback
 	// and rotation continue to use an exclusive writer.
-	pipeline := (work == compactWriterProbe || work == compactWriterHedge) && c.io.pipelineEligible(lane, body)
+	// Ordinary idempotent receipt inventories may also own the first
+	// non-synchronizing tag. A pending probe can join them, but urgent slot
+	// acknowledgements and maintenance remain exclusive.
+	pipeline := (work == compactWriterProbe || work == compactWriterHedge || work == compactWriterReceipt && c.io.fastPolicy(c.io.tuning.receiptPipeline)) && c.io.pipelineEligible(lane, body)
 	if err := c.io.writable(ctx, lane, recovery, pipeline && work == compactWriterProbe); err != nil {
 		return err
 	}
@@ -225,7 +228,11 @@ func (s *compactSessionIO) flushAsync(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	err = c.submit(ctx, lane, wire, true, func(e error) error {
+	work := compactWriterFeedback
+	if s.fastPolicy(s.tuning.receiptPipeline) {
+		work = compactWriterReceipt
+	}
+	err = c.submitClass(ctx, lane, wire, true, work, func(e error) error {
 		c.feedbackInFlight--
 		if e != nil {
 			for _, seq := range ids {

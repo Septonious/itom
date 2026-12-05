@@ -21,7 +21,7 @@ func (s *compactSessionIO) pipelineEligible(lane int, body []byte) bool {
 	return l.transition == nil && l.writer.currentPipe().client.Caps().Has(imap.CapLiteralMinus) && len(encodeMail(body)) <= 4096
 }
 func (s *compactSessionIO) canShareControl(lane int) bool {
-	return s.fastPolicy(s.tuning.controlPipeline) && lane >= 0 && lane < len(s.lanes) && lane%2 == 0 && s.pipelineDepth[lane] == 1 && (s.writerBusy[lane] == compactWriterApplication || s.writerBusy[lane] == compactWriterHedge) && s.lanes[lane].transition == nil
+	return s.fastPolicy(s.tuning.controlPipeline) && lane >= 0 && lane < len(s.lanes) && lane%2 == 0 && s.pipelineDepth[lane] == 1 && (s.writerBusy[lane] == compactWriterApplication || s.writerBusy[lane] == compactWriterHedge || s.fastPolicy(s.tuning.receiptPipeline) && s.writerBusy[lane] == compactWriterReceipt) && s.lanes[lane].transition == nil
 }
 func (s *compactSessionIO) claimPublicationWriter(lane int, work compactWriterWork, pipeline bool) {
 	if pipeline {
@@ -223,7 +223,7 @@ func (m *compactMailbox) runAppendGroup(g *compactAppendGroup) {
 func (l *compactApplicationLink) chooseSharedResponse(ctx context.Context, body []byte) (int, error) {
 	for i := 0; i < l.io.responsePartition(); i += 2 {
 		lane := &l.io.lanes[i]
-		if lane.standby || lane.publicationClass != compactEstablishedClass || !l.io.canShareControl(i) || !l.io.pipelineEligible(i, body) {
+		if lane.standby || l.io.writerBusy[i] != compactWriterApplication || lane.publicationClass != compactEstablishedClass || !l.io.canShareControl(i) || !l.io.pipelineEligible(i, body) {
 			continue
 		}
 		protected := false

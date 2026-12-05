@@ -19,6 +19,7 @@ const (
 	compactWriterIdle        compactWriterWork = ""
 	compactWriterApplication compactWriterWork = "application_append"
 	compactWriterFeedback    compactWriterWork = "feedback_append"
+	compactWriterReceipt     compactWriterWork = "receipt_append"
 	compactWriterHedge       compactWriterWork = "interactive_hedge"
 	compactWriterProbe       compactWriterWork = "probe_append"
 	compactWriterMaintenance compactWriterWork = "mailbox_maintenance"
@@ -57,6 +58,7 @@ type compactSessionIO struct {
 // Zero values retain the original checkpoint behavior. All variants preserve
 // provider hard caps and the single authenticated replay/receipt owner.
 type compactTuning struct {
+	receiptPipeline                                                                                                              bool
 	auditedQuietNotifications                                                                                                    bool
 	interruptibleQuietNotifications                                                                                              bool
 	quietOnlyCombined                                                                                                            bool
