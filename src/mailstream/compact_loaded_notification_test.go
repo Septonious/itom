@@ -42,3 +42,44 @@ func TestRC3LoadedControlNotificationCarrier(t *testing.T) {
 	tune.rotateBytes = 512 << 10
 	runCompactCarrierWithSkew(t, tune, 4<<20, 3*time.Millisecond, 15*time.Millisecond, true, 4, "duplex", rc11CarrierConfig{idle: true})
 }
+
+func TestRC3AuditedQuietWatchdogEndsOnBulk(t *testing.T) {
+	io := &compactSessionIO{tuning: compactTuning{auditedQuietNotifications: true, interruptibleQuietNotifications: true, longAuditedQuietNotifications: true}, quietFastPath: true}
+	r := &compactAsyncReaders{io: io}
+	first, long := r.notificationEpoch(true)
+	if first == nil || !long {
+		t.Fatal("quiet epoch missing")
+	}
+	second, long := r.notificationEpoch(true)
+	if first != second || !long {
+		t.Fatal("quiet epoch churn")
+	}
+	io.quietFastPath = false
+	next, long := r.notificationEpoch(true)
+	if next == nil || next == first || long {
+		t.Fatal("loaded watchdog retained quiet epoch")
+	}
+	select {
+	case <-first:
+	default:
+		t.Fatal("quiet reader not interrupted")
+	}
+	r.notificationEpoch(false)
+	select {
+	case <-next:
+	default:
+		t.Fatal("cellular/disabled reader not interrupted")
+	}
+}
+
+func TestRC3LongAuditedQuietCarrier(t *testing.T) {
+	tune := compactDefaultTuning()
+	tune.useCurrentRuntime = true
+	tune.quietControlNotifications, tune.auditedQuietNotifications, tune.interruptibleQuietNotifications, tune.loadedControlNotifications, tune.longAuditedQuietNotifications = true, true, true, true, true
+	tune.quietOnlyCombined = true
+	tune.controlPipeline, tune.receiptPipeline, tune.loadedControlPipeline = true, true, true
+	tune.hedgeAccountIsolation, tune.responseIsolation, tune.interactiveHedge, tune.dataHedge, tune.tripleDataHedge = true, true, true, true, true
+	tune.smallServiceRanking = true
+	tune.rotateBytes = 512 << 10
+	runCompactCarrierWithSkew(t, tune, 4<<20, 3*time.Millisecond, 15*time.Millisecond, true, 4, "duplex", rc11CarrierConfig{idle: true})
+}

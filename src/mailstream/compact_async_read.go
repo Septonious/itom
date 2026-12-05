@@ -16,6 +16,7 @@ import (
 type compactAsyncReaders struct {
 	recoveries chan struct{}
 	quietStop  chan struct{} // owner-only; readers capture a receive-only signal
+	longQuiet  bool          // owner-only; a long quiet watchdog must end on bulk transition
 	ctx        context.Context
 	cancel     context.CancelFunc
 	io         *compactSessionIO
@@ -54,9 +55,21 @@ func (r *compactAsyncReaders) setQuietRead(quiet bool) <-chan struct{} {
 	return r.quietStop
 }
 
+// A long quiet wait still audits inventory before IDLE. Close the quiet
+// epoch on any bulk transition even when loaded CONTROL notifications stay
+// enabled; new readers then use the short watchdog.
+func (r *compactAsyncReaders) notificationEpoch(active bool) (<-chan struct{}, bool) {
+	longQuiet := active && r.io.tuning.longAuditedQuietNotifications && r.io.tuning.auditedQuietNotifications && r.io.tuning.interruptibleQuietNotifications && r.io.quietFastPath
+	if r.longQuiet != longQuiet {
+		r.setQuietRead(false)
+		r.longQuiet = longQuiet
+	}
+	return r.setQuietRead(active), longQuiet
+}
+
 func (r *compactAsyncReaders) start(quiet ...bool) {
 	quietActive := len(quiet) > 0 && quiet[0] && r.io.tuning.quietControlNotifications
-	stopIdle := r.setQuietRead(quietActive)
+	stopIdle, longQuiet := r.notificationEpoch(quietActive)
 	if len(r.io.receipts) > v160.ReplaySpan-v160.MaxRecords {
 		return
 	}
@@ -93,6 +106,9 @@ func (r *compactAsyncReaders) start(quiet ...bool) {
 			// notifications, without changing ordinary cursor validation.
 			if r.io.tuning.auditedQuietNotifications {
 				hold = 25 * time.Millisecond
+				if longQuiet {
+					hold = 100 * time.Millisecond
+				}
 			}
 			notifications = []compactIdleRead{{hold: hold, stop: stopIdle, audit: r.io.tuning.auditedQuietNotifications}}
 		}
