@@ -21,7 +21,7 @@ func (s *compactSessionIO) pipelineEligible(lane int, body []byte) bool {
 	return l.transition == nil && l.writer.currentPipe().client.Caps().Has(imap.CapLiteralMinus) && len(encodeMail(body)) <= 4096
 }
 func (s *compactSessionIO) canShareControl(lane int) bool {
-	return s.tuning.controlPipeline && lane >= 0 && lane < len(s.lanes) && lane%2 == 0 && s.pipelineDepth[lane] == 1 && s.writerBusy[lane] == compactWriterApplication && s.lanes[lane].transition == nil
+	return s.tuning.controlPipeline && lane >= 0 && lane < len(s.lanes) && lane%2 == 0 && s.pipelineDepth[lane] == 1 && (s.writerBusy[lane] == compactWriterApplication || s.writerBusy[lane] == compactWriterHedge) && s.lanes[lane].transition == nil
 }
 func (s *compactSessionIO) claimPublicationWriter(lane int, work compactWriterWork, pipeline bool) {
 	if pipeline {

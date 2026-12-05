@@ -19,6 +19,7 @@ const (
 	compactWriterIdle        compactWriterWork = ""
 	compactWriterApplication compactWriterWork = "application_append"
 	compactWriterFeedback    compactWriterWork = "feedback_append"
+	compactWriterHedge       compactWriterWork = "interactive_hedge"
 	compactWriterProbe       compactWriterWork = "probe_append"
 	compactWriterMaintenance compactWriterWork = "mailbox_maintenance"
 )
@@ -55,7 +56,8 @@ type compactSessionIO struct {
 // Zero values retain the original checkpoint behavior. All variants preserve
 // provider hard caps and the single authenticated replay/receipt owner.
 type compactTuning struct {
-	controlPipeline                                                                                                              bool
+	dataHedge, setupOnControl, priorityReceiptIsolation                                                                          bool
+	controlPipeline, interactiveHedge                                                                                            bool
 	useCurrentRuntime                                                                                                            bool
 	reference                                                                                                                    func(*compactApplicationLink, *Session, func([]v160.Frame) error)
 	readPage, bulkBody, bulkPaths, controlBatch, rotateBytes, bulkRecords, initialFlight, feedbackPaths                          int
@@ -109,12 +111,12 @@ type compactIOLane struct {
 // Owner-only evidence for a record whose physical APPEND is still in flight.
 // A receipt for a retransmission cannot prove which copy reached the peer.
 type compactActiveAppend struct {
-	repair   bool
-	received time.Time
+	repair, hedged bool
+	received       time.Time
 }
 
 type compactPublication struct {
-	small                 bool
+	small, hedged         bool
 	queuedAt              time.Time
 	lane, bytes, attempts int
 	payloadBytes          int
@@ -452,6 +454,13 @@ func (s *compactSessionIO) acknowledge(ids []uint64) error {
 		l := &s.lanes[p.lane]
 		l.flight -= p.bytes
 		if !inAppend {
+			if p.hedged {
+				if p.attempts == 1 && p.small && !p.queuedAt.IsZero() && s.onSmallDelay != nil {
+					s.onSmallDelay(now.Sub(p.queuedAt))
+				}
+				s.traceRecord(p.lane, seq, "receipt_hedged", now, now.Sub(p.sent))
+				continue
+			}
 			l.delivered += uint64(p.bytes)
 			l.deliveredPayload += uint64(p.payloadBytes)
 			if p.attempts == 1 {

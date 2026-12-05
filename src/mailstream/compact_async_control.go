@@ -38,21 +38,23 @@ func newCompactAsyncControl(ctx context.Context, io *compactSessionIO, wake chan
 	return &compactAsyncControl{ctx: ctx, cancel: cancel, io: io, wake: wake, ready: make(chan compactControlResult, cap(io.lanes))}
 }
 func (c *compactAsyncControl) submit(ctx context.Context, lane int, wire []byte, recovery bool, complete func(error) error, probes ...*compactProbePublication) error {
-	if lane < 0 || lane >= len(c.io.lanes) || lane%2 != 0 {
+	return c.submitClass(ctx, lane, wire, recovery, compactWriterFeedback, complete, probes...)
+}
+func (c *compactAsyncControl) submitClass(ctx context.Context, lane int, wire []byte, recovery bool, work compactWriterWork, complete func(error) error, probes ...*compactProbePublication) error {
+	if lane < 0 || lane >= len(c.io.lanes) || (lane%2 != 0 && work != compactWriterHedge) {
 		return v160.ErrProtocol
 	}
 	body, err := v160.Pack([][]byte{wire})
 	if err != nil {
 		return err
 	}
-	work := compactWriterFeedback
 	if len(probes) == 1 && probes[0] != nil {
 		work = compactWriterProbe
 	}
 	// Only pinned probes may join a busy small application writer. Feedback
 	// and rotation continue to use an exclusive writer.
-	pipeline := work == compactWriterProbe && c.io.pipelineEligible(lane, body)
-	if err := c.io.writable(ctx, lane, recovery, pipeline); err != nil {
+	pipeline := (work == compactWriterProbe || work == compactWriterHedge) && c.io.pipelineEligible(lane, body)
+	if err := c.io.writable(ctx, lane, recovery, pipeline && work == compactWriterProbe); err != nil {
 		return err
 	}
 	l := &c.io.lanes[lane]
@@ -136,7 +138,19 @@ func (s *compactSessionIO) flushAsync(ctx context.Context) error {
 			return nil
 		}
 	}
-	lane, err := s.choose(ctx, 0, true)
+	var lane int
+	var err error
+	if s.tuning.priorityReceiptIsolation && len(s.acks) == 0 && len(s.lanes) >= 12 {
+		// The established DATA response pool has two dedicated CONTROL writers.
+		// Prefer other lanes for receipt inventories, but never block credit
+		// when the rest of the pool is unavailable.
+		lane, err = s.chooseExcept(ctx, 0, true, map[int]bool{0: true, 2: true})
+		if errors.Is(err, v160.ErrCapacity) {
+			lane, err = s.choose(ctx, 0, true)
+		}
+	} else {
+		lane, err = s.choose(ctx, 0, true)
+	}
 	if err != nil {
 		return err
 	}

@@ -206,6 +206,14 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 			return err
 		}
 		progress = progress || did
+		if l.io.tuning.priorityReceiptIsolation && len(l.io.acks) == 0 {
+			writers[compactEstablishedClass].limit = min(2, n)
+			did, err = writers[compactEstablishedClass].submit(ctx, &next[compactEstablishedClass])
+			if err != nil {
+				return err
+			}
+			progress = progress || did
+		}
 		// Give a newly received same-account reply the first chance at its
 		// pinned writer. Receipts may choose any remaining control role.
 		if err := l.io.flush(ctx); err != nil && !errors.Is(err, v160.ErrCapacity) {
@@ -237,6 +245,9 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 		// A TLS fragment waiting behind a tagged APPEND is common in light
 		// traffic. Require a container of queued work before resizing for load.
 		waiting := bulk.waitingBytes(next[2])
+		if waiting > 0 || len(bulk.batches) > 0 {
+			l.lastBulkActivity = time.Now()
+		}
 		demand := waiting >= int64(l.bulkBodyLimit())
 		if cellular := s.mobileBearer.Load(); cellular != l.capacity.cellular {
 			// A bearer change invalidates both the bandwidth trial and its delay
@@ -255,6 +266,9 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 		// Isolated small DATA uses ordinary CONTROL slots, leaving the recovery
 		// reserve intact. Keep other CONTROL writers available for credit and ACKs.
 		writers[1].limit = max(1, n/2)
+		if l.io.tuning.setupOnControl && !l.capacity.cellular {
+			writers[1].limit = min(2, writers[1].limit)
+		}
 		writers[3].limit = min(2, n)
 		writers[compactFeedbackClass].limit = min(2, n)
 		for _, class := range [...]int{compactEstablishedClass, compactFeedbackClass, compactControlClass, compactSetupClass, compactBulkClass} {

@@ -109,12 +109,15 @@ func (w *compactAsyncWriters) submit(ctx context.Context, lookahead **compactApp
 			continue
 		}
 		for _, record := range j.active {
-			w.link.io.publishing[record.seq] = compactActiveAppend{repair: w.link.io.pending[record.seq].attempts > 0}
+			w.link.io.publishing[record.seq] = compactActiveAppend{repair: w.link.io.pending[record.seq].attempts > 0, hedged: w.link.io.pending[record.seq].hedged}
 		}
 		j.pipeline = w.link.io.pipelineEligible(j.lane, j.body)
 		w.link.io.claimPublicationWriter(j.lane, compactWriterApplication, j.pipeline)
 		j.path.publicationClass = w.class
 		w.batches[j.lane] = batch
+		if err := w.link.tryInteractiveHedge(ctx, j); err != nil {
+			return progress, err
+		}
 		w.wg.Add(1)
 		go func() {
 			defer w.wg.Done()

@@ -19,19 +19,22 @@ import (
 // sent over this path. The single carrier owner dispatches authenticated frames
 // and receipts directly to the multiplexor, not through the old replay cache.
 type compactApplicationLink struct {
-	io            *compactSessionIO
-	mu            sync.Mutex
-	queued        map[uint64]bool
-	work          [compactClassCount]chan compactApplicationWork
-	wake          chan struct{}
-	closed        chan struct{}
-	finishedRun   chan struct{}
-	once          sync.Once
-	probes        *compactProbes
-	snapshot      atomic.Pointer[MailSnapshot]
-	snapshotAt    time.Time
-	traceRejected [compactClassCount]atomic.Uint64
-	bufferedBulk  atomic.Int64 // wire bytes waiting in the bulk channel
+	io               *compactSessionIO
+	mu               sync.Mutex
+	queued           map[uint64]bool
+	work             [compactClassCount]chan compactApplicationWork
+	wake             chan struct{}
+	closed           chan struct{}
+	finishedRun      chan struct{}
+	once             sync.Once
+	probes           *compactProbes
+	snapshot         atomic.Pointer[MailSnapshot]
+	snapshotAt       time.Time
+	traceRejected    [compactClassCount]atomic.Uint64
+	bufferedBulk     atomic.Int64 // wire bytes waiting in the bulk channel
+	lastHedge        time.Time    // owner only
+	lastBulkActivity time.Time    // owner only, incoming or outgoing bulk
+	hedgeInFlight    int
 
 	capacity         directionCapacity
 	directionWindows compactDirectionWindowRing
@@ -52,6 +55,7 @@ var errCompactWorkPending = errors.New("record already queued for publication")
 
 type compactApplicationWork struct {
 	seq          uint64
+	kind         byte
 	wire         []byte
 	class        int
 	queuedAt     time.Time
@@ -140,7 +144,7 @@ func (l *compactApplicationLink) sendRecord(ctx context.Context, p *pendingPacke
 		l.bufferedBulk.Add(int64(len(wire)))
 	}
 	l.queued[seq] = true
-	l.work[class] <- compactApplicationWork{seq: seq, wire: wire, class: class, payloadBytes: payloadBytes, queuedAt: time.Now(), probeKind: probeKind, probeToken: p.offset}
+	l.work[class] <- compactApplicationWork{seq: seq, kind: p.kind, wire: wire, class: class, payloadBytes: payloadBytes, queuedAt: time.Now(), probeKind: probeKind, probeToken: p.offset}
 	select {
 	case l.wake <- struct{}{}:
 	default:
@@ -203,6 +207,16 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 	if j.active[0].class == 2 || j.active[0].class == 1 {
 		class = 1
 	}
+	// Young, isolated small stream writes use spare ordinary CONTROL roles.
+	// Never put a synchronizing literal on this fast path; leave established
+	// slots reserved and fall back to DATA when ordinary CONTROL is busy.
+	setupControl := false
+	if l.io.tuning.setupOnControl && !l.capacity.cellular && j.active[0].class == compactSetupClass && len(l.io.lanes) >= 12 && len(wires) == 1 {
+		if packed, e := v160.Pack(wires); e == nil && len(encodeMail(packed)) <= 4096 {
+			class = 0
+			setupControl = true
+		}
+	}
 	// Keep established interactive requests independent of bursts of new
 	// OPENs. Pinned account probes and custody traffic still own their routes.
 	if class == 0 && len(l.io.lanes) >= 12 && l.io.tuning.reference == nil && busy == nil {
@@ -214,6 +228,10 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 		}
 	}
 	lane, err := l.io.chooseExcept(ctx, class, j.recovery, busy)
+	if setupControl && errors.Is(err, v160.ErrCapacity) {
+		class = 1
+		lane, err = l.io.chooseExcept(ctx, class, j.recovery, nil)
+	}
 	if j.active[0].class == 3 && errors.Is(err, v160.ErrCapacity) {
 		lane, err = l.io.chooseExcept(ctx, class, j.recovery, nil)
 	}
@@ -223,7 +241,7 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 	// A ready CONTROL record may carry a separate authenticated receipt
 	// record in the same physical container. The session owner detaches IDs
 	// only after the lane and complete packed body have been validated.
-	if (j.active[0].class == compactControlClass || j.active[0].class == compactFeedbackClass) && l.io.tuning.feedbackPiggyback && l.io.asyncControl != nil && len(l.io.receipts) > 0 {
+	if (j.active[0].class == compactControlClass || j.active[0].class == compactFeedbackClass || l.io.tuning.priorityReceiptIsolation && j.active[0].class == compactEstablishedClass && len(l.io.acks) == 0) && l.io.tuning.feedbackPiggyback && l.io.asyncControl != nil && len(l.io.receipts) > 0 {
 		ids := make([]uint64, 0, min(256, len(l.io.receipts)))
 		for seq := range l.io.receipts {
 			ids = append(ids, seq)
@@ -235,7 +253,7 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 		if e != nil {
 			return nil, e
 		}
-		if packed, e := v160.Pack(append(wires, wire)); e == nil {
+		if packed, e := v160.Pack(append(wires, wire)); e == nil && (!l.io.tuning.priorityReceiptIsolation || j.active[0].class != compactEstablishedClass || len(encodeMail(packed)) <= 4096) {
 			j.feedback = ids
 			j.body = packed
 			for _, seq := range ids {
@@ -322,6 +340,13 @@ func (l *compactApplicationLink) completePublication(j *compactPublishJob) error
 		// A repair is ambiguous and must not train either path.
 		if !l.io.channel.HasPending(w.seq) {
 			if !active.repair && !active.received.IsZero() {
+				if active.hedged {
+					if !w.queuedAt.IsZero() {
+						l.capacity.observeDelay(active.received.Sub(w.queuedAt))
+					}
+					l.io.traceRecord(j.lane, w.seq, "receipt_hedged_early", active.received, active.received.Sub(j.started))
+					continue
+				}
 				path.delivered += uint64(len(w.wire))
 				path.deliveredPayload += uint64(w.payloadBytes)
 				path.observeReceipt(active.received.Sub(j.started))
@@ -342,6 +367,7 @@ func (l *compactApplicationLink) completePublication(j *compactPublishJob) error
 			p.bytes = len(w.wire)
 			p.payloadBytes = w.payloadBytes
 		}
+		p.hedged = p.hedged || active.hedged
 		p.small = w.class != 2
 		p.queuedAt = w.queuedAt
 		p.lane, p.sent, p.attempts = j.lane, j.started, p.attempts+1
@@ -495,6 +521,9 @@ func (l *compactApplicationLink) run(s *Session) {
 		f, err := fromCompactFrame(fs[0])
 		if err != nil {
 			return err
+		}
+		if f.kind == frameData && len(f.data) > compactShortPayload {
+			l.lastBulkActivity = time.Now()
 		}
 		err = s.apply(f)
 		if errors.Is(err, ErrCapacity) {
