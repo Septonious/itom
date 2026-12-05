@@ -55,6 +55,25 @@ func TestRC3InteractiveHedgeExactlyOnce(t *testing.T) {
 		t.Fatal("cellular hedge")
 	}
 	l.capacity.cellular = false
+	l.lastBulkActivity = time.Now()
+	compactMust(t, l.tryInteractiveHedge(ctx, j))
+	if l.hedgeInFlight != 0 {
+		t.Fatal("hedge during bulk activity")
+	}
+	l.lastBulkActivity = time.Now().Add(-2 * time.Second)
+	l.bufferedBulk.Store(4096)
+	compactMust(t, l.tryInteractiveHedge(ctx, j))
+	if l.hedgeInFlight != 0 {
+		t.Fatal("hedge with buffered bulk")
+	}
+	l.bufferedBulk.Store(0)
+	protected := (j.lane + 2) % len(c.lanes)
+	l.probes.replies = append(l.probes.replies, compactProbeReply{lane: protected})
+	compactMust(t, l.tryInteractiveHedge(ctx, j))
+	if l.hedgeInFlight != 0 {
+		t.Fatal("hedge consumed pinned reserve")
+	}
+	l.probes.replies = nil
 	compactMust(t, l.tryInteractiveHedge(ctx, j))
 	if l.hedgeInFlight != 1 || !c.publishing[seq].hedged {
 		t.Fatal("hedge not admitted")

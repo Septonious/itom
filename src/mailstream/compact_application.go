@@ -19,21 +19,22 @@ import (
 // sent over this path. The single carrier owner dispatches authenticated frames
 // and receipts directly to the multiplexor, not through the old replay cache.
 type compactApplicationLink struct {
-	io            *compactSessionIO
-	mu            sync.Mutex
-	queued        map[uint64]bool
-	work          [compactClassCount]chan compactApplicationWork
-	wake          chan struct{}
-	closed        chan struct{}
-	finishedRun   chan struct{}
-	once          sync.Once
-	probes        *compactProbes
-	snapshot      atomic.Pointer[MailSnapshot]
-	snapshotAt    time.Time
-	traceRejected [compactClassCount]atomic.Uint64
-	bufferedBulk  atomic.Int64 // wire bytes waiting in the bulk channel
-	lastHedge     time.Time    // owner only
-	hedgeInFlight int
+	io               *compactSessionIO
+	mu               sync.Mutex
+	queued           map[uint64]bool
+	work             [compactClassCount]chan compactApplicationWork
+	wake             chan struct{}
+	closed           chan struct{}
+	finishedRun      chan struct{}
+	once             sync.Once
+	probes           *compactProbes
+	snapshot         atomic.Pointer[MailSnapshot]
+	snapshotAt       time.Time
+	traceRejected    [compactClassCount]atomic.Uint64
+	bufferedBulk     atomic.Int64 // wire bytes waiting in the bulk channel
+	lastHedge        time.Time    // owner only
+	lastBulkActivity time.Time    // owner only, incoming or outgoing bulk
+	hedgeInFlight    int
 
 	capacity         directionCapacity
 	directionWindows compactDirectionWindowRing
@@ -501,6 +502,9 @@ func (l *compactApplicationLink) run(s *Session) {
 		f, err := fromCompactFrame(fs[0])
 		if err != nil {
 			return err
+		}
+		if f.kind == frameData && len(f.data) > compactShortPayload {
+			l.lastBulkActivity = time.Now()
 		}
 		err = s.apply(f)
 		if errors.Is(err, ErrCapacity) {

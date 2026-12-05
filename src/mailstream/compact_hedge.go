@@ -22,16 +22,33 @@ func (l *compactApplicationLink) tryInteractiveHedge(ctx context.Context, j *com
 		return nil
 	}
 	now := time.Now()
-	if now.Sub(l.lastHedge) < 20*time.Millisecond {
+	// Match the historical quiet-only policy. No duplicate control writes
+	// during an active bulk burst in either direction, including recovery.
+	if now.Sub(l.lastHedge) < 20*time.Millisecond || now.Sub(l.lastBulkActivity) < time.Second || l.bufferedBulk.Load() > 0 {
 		return nil
 	}
 	// Always leave two spare ready CONTROL roles for ordinary credit and
 	// pinned probes. Do not warm a new folder or wait for a busy writer.
 	busy := make(map[int]bool)
+	// A queued pinned probe or reply has priority over speculation.
+	protected := make(map[int]bool)
+	for _, q := range l.probes.waiting {
+		protected[q.lane] = true
+	}
+	for _, q := range l.probes.deferred {
+		for i := 0; i < len(l.io.lanes); i += 2 {
+			if l.io.lanes[i].writer.id == q.account {
+				protected[i] = true
+			}
+		}
+	}
+	for _, q := range l.probes.replies {
+		protected[q.lane] = true
+	}
 	free := 0
 	for i := 0; i < len(l.io.lanes); i += 2 {
 		lane := &l.io.lanes[i]
-		if i/2 == j.lane/2 || lane.standby || l.io.writerBusy[i] != compactWriterIdle || lane.out.Generation == 0 || lane.transition != nil {
+		if protected[i] || i/2 == j.lane/2 || lane.standby || l.io.writerBusy[i] != compactWriterIdle || lane.out.Generation == 0 || lane.transition != nil {
 			busy[i] = true
 			continue
 		}
