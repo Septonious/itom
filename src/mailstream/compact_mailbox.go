@@ -520,11 +520,11 @@ func (m *compactMailbox) readCompactAt(ctx context.Context, f v160.Folder, seque
 }
 
 type compactMessage struct {
-	fetchStarted, fetchFinished time.Time
+	fetchStarted, fetchFinished            time.Time
 	inventoryVisible, uidObserved, decoded time.Time
-	body                        []byte
-	validity                    uint32
-	uid                         imap.UID
+	body                                   []byte
+	validity                               uint32
+	uid                                    imap.UID
 }
 
 func (m *compactMailbox) readCompactMessage(ctx context.Context, f v160.Folder, sequence, expectedValidity uint32, maxBody int) (compactMessage, error) {
@@ -562,7 +562,7 @@ func (m *compactMailbox) compactReadReady(f v160.Folder, sequence uint32) bool {
 	return box != nil && box.Name == name && box.NumMessages >= sequence
 }
 
-func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, sequence, expectedValidity uint32, maxBody int, reuse bool, page int) (messages []compactMessage, readErr error) {
+func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, sequence, expectedValidity uint32, maxBody int, reuse bool, page int, idleControl ...bool) (messages []compactMessage, readErr error) {
 	started := time.Now()
 	defer func() {
 		if len(messages) == 0 {
@@ -587,6 +587,68 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 	box := m.pipe.client.Mailbox()
 	if reuse && box != nil && box.Name == name && m.selectedName == name && m.selectedValidity != 0 {
 		validity, count = m.selectedValidity, box.NumMessages
+		if count < sequence && len(idleControl) > 0 && idleControl[0] && expectedValidity != 0 && expectedValidity == validity && m.pipe.client.Caps().Has(imap.CapIdle) {
+			// The selected CONTROL reader owns its socket. Observe EXISTS
+			// while idle, then pipeline a bounded sequence FETCH after DONE.
+			// Never commit a message until the IDLE and FETCH tags both pass.
+			idle, e := m.pipe.client.Idle()
+			if e != nil {
+				return nil, e
+			}
+			timer := time.NewTimer(120 * time.Millisecond)
+		waiting:
+			for {
+				box = m.pipe.client.Mailbox()
+				if box == nil || box.Name != name || m.pipe.invalid.Load() || box.NumMessages > uint32(f.Type.Capacity()) || box.NumMessages >= sequence {
+					break
+				}
+				select {
+				case <-m.pipe.wake:
+				case <-timer.C:
+					break waiting
+				case <-ctx.Done():
+					break waiting
+				case <-m.pipe.client.Closed():
+					break waiting
+				}
+			}
+			timer.Stop()
+			visible := time.Now()
+			if e := idle.Close(); e != nil {
+				return nil, e
+			}
+			box = m.pipe.client.Mailbox()
+			if box == nil || box.Name != name || m.pipe.invalid.Load() || box.NumMessages > uint32(f.Type.Capacity()) {
+				_ = idle.Wait()
+				return nil, v160.ErrConflict
+			}
+			count = box.NumMessages
+			if count >= sequence {
+				last := min(count, sequence+uint32(page)-1)
+				found, e := m.fetchCompactSelected(sequence, last, validity, maxBody)
+				if doneErr := idle.Wait(); doneErr != nil || e != nil {
+					return nil, errors.Join(doneErr, e)
+				}
+				if m.pipe.invalid.Load() {
+					return nil, v160.ErrConflict
+				}
+				for i := range found {
+					found[i].inventoryVisible = visible
+				}
+				m.anchorSeq, m.anchorUID = last, found[len(found)-1].uid
+				return found, nil
+			}
+			if e := idle.Wait(); e != nil {
+				return nil, e
+			}
+			box = m.pipe.client.Mailbox()
+			if box == nil || box.Name != name || m.pipe.invalid.Load() {
+				return nil, v160.ErrConflict
+			}
+			count = box.NumMessages
+			// The ordinary NOOP below audits a lost/coalesced notification
+			// or retired mailbox after the bounded repair timeout.
+		}
 		if count < sequence {
 			pollStart := time.Now()
 			e := m.pipe.client.Noop().Wait()

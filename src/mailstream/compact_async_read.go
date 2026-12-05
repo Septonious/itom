@@ -72,7 +72,7 @@ func (r *compactAsyncReaders) start() {
 			if sequence > uint32(folder.Type.Capacity()) {
 				f.err = errCompactNotYetPublished
 			} else {
-				f.messages, f.err = reader.readCompactRange(r.ctx, folder, sequence, validity, v160.MaxContainer, true, page)
+				f.messages, f.err = reader.readCompactRange(r.ctx, folder, sequence, validity, v160.MaxContainer, true, page, i%2 == 0 && r.io.tuning.idleControl)
 			}
 			if probe && errors.Is(f.err, errCompactNotYetPublished) {
 				next := folder
