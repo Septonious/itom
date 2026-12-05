@@ -208,8 +208,10 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 		progress = progress || did
 		// Give a newly received same-account reply the first chance at its
 		// pinned writer. Receipts may choose any remaining control role.
-		if err := l.io.flush(ctx); err != nil && !errors.Is(err, v160.ErrCapacity) {
-			return err
+		if !l.io.tuning.interactivePiggyback || len(l.io.acks) > 0 {
+			if err := l.io.flush(ctx); err != nil && !errors.Is(err, v160.ErrCapacity) {
+				return err
+			}
 		}
 		for seq, p := range l.io.pending {
 			if !l.io.channel.HasPending(seq) {
@@ -258,6 +260,13 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 		writers[3].limit = min(2, n)
 		writers[compactFeedbackClass].limit = min(2, n)
 		for _, class := range [...]int{compactEstablishedClass, compactFeedbackClass, compactControlClass, compactSetupClass, compactBulkClass} {
+			// Nonurgent receipts can ride a ready small application publication.
+			// Always flush before DATA; no additional coalescing timer.
+			if class == compactBulkClass && l.io.tuning.interactivePiggyback {
+				if err := l.io.flush(ctx); err != nil && !errors.Is(err, v160.ErrCapacity) {
+					return err
+				}
+			}
 			did, err = writers[class].submit(ctx, &next[class])
 			if err != nil {
 				return err

@@ -35,8 +35,8 @@ type compactApplicationLink struct {
 
 	capacity         directionCapacity
 	directionWindows compactDirectionWindowRing
-	traceAt   time.Time
-	lastTrace atomic.Pointer[CompactTraceSnapshot]
+	traceAt          time.Time
+	lastTrace        atomic.Pointer[CompactTraceSnapshot]
 }
 
 const (
@@ -222,8 +222,14 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 	// A ready CONTROL record may carry a separate authenticated receipt
 	// record in the same physical container. The session owner detaches IDs
 	// only after the lane and complete packed body have been validated.
-	if (j.active[0].class == compactControlClass || j.active[0].class == compactFeedbackClass) && l.io.tuning.feedbackPiggyback && l.io.asyncControl != nil && len(l.io.receipts) > 0 {
-		ids := make([]uint64, 0, min(256, len(l.io.receipts)))
+	ordinary := j.active[0].class == compactControlClass || j.active[0].class == compactFeedbackClass
+	interactive := l.io.tuning.interactivePiggyback && !j.recovery && (j.active[0].class == compactEstablishedClass || j.active[0].class == compactSetupClass)
+	if (ordinary || interactive) && l.io.tuning.feedbackPiggyback && l.io.asyncControl != nil && len(l.io.receipts) > 0 {
+		maxIDs := 256
+		if interactive {
+			maxIDs = 32
+		}
+		ids := make([]uint64, 0, min(maxIDs, len(l.io.receipts)))
 		for seq := range l.io.receipts {
 			ids = append(ids, seq)
 			if len(ids) == cap(ids) {
@@ -234,7 +240,7 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 		if e != nil {
 			return nil, e
 		}
-		if packed, e := v160.Pack(append(wires, wire)); e == nil {
+		if packed, e := v160.Pack(append(wires, wire)); e == nil && (!interactive || compactSmallLiteral(packed)) {
 			j.feedback = ids
 			j.body = packed
 			for _, seq := range ids {
@@ -254,6 +260,13 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 	}
 	j.lane, j.path = lane, &l.io.lanes[lane]
 	return j, nil
+}
+
+// Preserve LITERAL- eligibility without allocating a second MIME body.
+// This upper bound accounts for ASCII85, header and every CRLF.
+func compactSmallLiteral(body []byte) bool {
+	n := (len(body) + 3) / 4 * 5
+	return len(ascii85MIMEHeader)+n+2*((n+ascii85LineWidth-1)/ascii85LineWidth) <= 4096
 }
 
 func (l *compactApplicationLink) executePublication(ctx context.Context, j *compactPublishJob) {
