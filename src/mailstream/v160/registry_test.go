@@ -317,10 +317,27 @@ func TestV160PublicationQueueWaitsForDurableCommit(t *testing.T) {
 		err error
 	}
 	results := make(chan result, count)
-	for range count {
-		go func() { rs, err := r.Reserve(fl, []int{100}, false); results <- result{rs, err} }()
-	}
+	reserve := func() { rs, err := r.Reserve(fl, []int{100}, false); results <- result{rs, err} }
+	go reserve()
 	deadline := time.Now().Add(5 * time.Second)
+	// Let the drain take exactly one job before flooding the blocked writer.
+	// This makes the backlog assertion independent of goroutine scheduling.
+	for {
+		r.publicationMu.Lock()
+		started := r.publicationDraining && len(r.publicationPending) == 0
+		r.publicationMu.Unlock()
+		if started {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("first publication did not enter the blocked transaction")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	for range count - 1 {
+		go reserve()
+	}
+	deadline = time.Now().Add(5 * time.Second)
 	for {
 		r.publicationMu.Lock()
 		pending := len(r.publicationPending)
