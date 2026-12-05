@@ -63,7 +63,15 @@ func (l *compactApplicationLink) tryInteractiveHedge(ctx context.Context, j *com
 	free := 0
 	for i := class; i < len(l.io.lanes); i += 2 {
 		lane := &l.io.lanes[i]
-		if protected[i] || i/2 == j.lane/2 || lane.standby || l.io.writerBusy[i] != compactWriterIdle || lane.out.Generation == 0 || lane.transition != nil {
+		blockedAccount := protected[i]
+		if l.io.fastPolicy(l.io.tuning.hedgeAccountIsolation) && i%2 == 1 {
+			// Role sockets share a physical provider account. A DATA copy
+			// must not borrow the account of a pending CONTROL publication,
+			// even though its independent DATA socket is currently idle.
+			control := i - 1
+			blockedAccount = protected[control] || l.io.writerBusy[control] != compactWriterIdle || l.io.lanes[control].transition != nil
+		}
+		if blockedAccount || i/2 == j.lane/2 || lane.standby || l.io.writerBusy[i] != compactWriterIdle || lane.out.Generation == 0 || lane.transition != nil {
 			busy[i] = true
 			continue
 		}

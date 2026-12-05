@@ -15,7 +15,10 @@ import (
 func TestRC3InteractiveHedgeExactlyOnce(t *testing.T) { testRC3HedgeExactlyOnce(t, false, false) }
 func TestRC3CrossRoleHedgeExactlyOnce(t *testing.T)   { testRC3HedgeExactlyOnce(t, true, false) }
 func TestRC3TripleDataHedgeExactlyOnce(t *testing.T)  { testRC3HedgeExactlyOnce(t, true, true) }
-func testRC3HedgeExactlyOnce(t *testing.T, dataHedge, triple bool) {
+func TestRC3CrossRoleHedgeProtectsPhysicalAccount(t *testing.T) {
+	testRC3HedgeExactlyOnce(t, true, false, true)
+}
+func testRC3HedgeExactlyOnce(t *testing.T, dataHedge, triple bool, isolation ...bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	n, copies := 4, 1
@@ -46,6 +49,7 @@ func testRC3HedgeExactlyOnce(t *testing.T, dataHedge, triple bool) {
 	}
 	c.tuning.interactiveHedge = true
 	c.tuning.dataHedge = dataHedge
+	c.tuning.hedgeAccountIsolation = len(isolation) > 0 && isolation[0]
 	c.tuning.tripleDataHedge = triple
 	c.publishing = make(map[uint64]compactActiveAppend)
 	l := &compactApplicationLink{io: c, wake: make(chan struct{}, 1), probes: newCompactProbes()}
@@ -81,15 +85,23 @@ func testRC3HedgeExactlyOnce(t *testing.T, dataHedge, triple bool) {
 		t.Fatal("hedge with buffered bulk")
 	}
 	l.bufferedBulk.Store(0)
-	protected := (j.lane + 2) % len(c.lanes)
+	protected := ((j.lane &^ 1) + 2) % len(c.lanes)
 	l.probes.replies = append(l.probes.replies, compactProbeReply{lane: protected})
-	if !dataHedge {
+	if !dataHedge || c.tuning.hedgeAccountIsolation {
 		compactMust(t, l.tryInteractiveHedge(ctx, j))
 		if l.hedgeInFlight != 0 {
 			t.Fatal("hedge consumed pinned reserve")
 		}
 	}
 	l.probes.replies = nil
+	if c.tuning.hedgeAccountIsolation {
+		c.writerBusy[protected] = compactWriterReceipt
+		compactMust(t, l.tryInteractiveHedge(ctx, j))
+		if l.hedgeInFlight != 0 {
+			t.Fatal("DATA hedge borrowed a physically busy account")
+		}
+		delete(c.writerBusy, protected)
+	}
 	compactMust(t, l.tryInteractiveHedge(ctx, j))
 	if l.hedgeInFlight != copies || !c.publishing[seq].hedged {
 		t.Fatal("hedge not admitted")
