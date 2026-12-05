@@ -133,7 +133,18 @@ func (p *compactProbes) publish(ctx context.Context, io *compactSessionIO, lane 
 			if kind == v160.AccountPing {
 				if q := p.waiting[token]; q != nil {
 					delete(p.waiting, token)
-					q.done <- e
+					// collect invokes this callback for a failed publication only
+					// when ErrCapacity carried zero durable reservations. No
+					// APPEND was sent; the logical record can be abandoned and
+					// the same token offered after rotation/physical reclamation.
+					// Keep the original deadline and bounded deferred inventory.
+					if errors.Is(e, v160.ErrCapacity) && q.ctx.Err() == nil && time.Now().Before(expiry) && len(p.deferred) < 32 {
+						q.waitReason = "reservation"
+						io.traceProbe(lane, token, seq, compactProbeKind(kind), "wait_reservation", time.Now(), 0)
+						p.deferred = append(p.deferred, q)
+					} else {
+						q.done <- e
+					}
 				}
 			}
 			return io.channel.Abandon(seq)

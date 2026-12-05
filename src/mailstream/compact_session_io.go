@@ -298,7 +298,20 @@ func (s *compactSessionIO) writable(ctx context.Context, lane int, recovery bool
 	}
 	if s.writerBusy[lane] != compactWriterIdle {
 		if len(share) == 1 && share[0] && s.canShareControl(lane) {
-			return nil
+			// The first tag may not have reserved its physical message yet.
+			// Require room for both ordinary publications even if the first
+			// is already counted. Never borrow the recovery-only allowance.
+			l := &s.lanes[lane]
+			if l.out.Generation == 0 {
+				return v160.ErrCapacity
+			}
+			proof, err := l.writer.registry.Proof(l.out)
+			if err != nil {
+				return s.fail(err)
+			}
+			if proof.Messages+1 < l.out.Folder.Type.OrdinaryLimit() {
+				return nil
+			}
 		}
 		return v160.ErrCapacity
 	}
