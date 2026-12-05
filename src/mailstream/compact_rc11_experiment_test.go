@@ -11,9 +11,10 @@ import (
 )
 
 type rc11CarrierConfig struct {
-	wrap        func(imapserver.Session) imapserver.Session
-	idle        bool
-	verifyTrace bool
+	wrap             func(imapserver.Session) imapserver.Session
+	idle             bool
+	verifyTrace      bool
+	verifiedRecovery bool // exercise production fresh-socket retirement fallback
 }
 
 func rc11LogSamples(t *testing.T, name string, samples []time.Duration) {
@@ -169,10 +170,14 @@ func verifyRC11ProbeTrace(t *testing.T, client, server *compactApplicationLink) 
 						received = received || e.ProbeKind == prefix+in && e.Stage == "authenticated_receive"
 						if e.ProbeKind == prefix+in {
 							switch e.Stage {
-							case "reader_inventory_visible": visible = e.MonoUS
-							case "reader_uid_observed": uid = e.MonoUS
-							case "reader_mime_decoded": decoded = e.MonoUS
-							case "reader_fetch_done": fetchDone = e.MonoUS
+							case "reader_inventory_visible":
+								visible = e.MonoUS
+							case "reader_uid_observed":
+								uid = e.MonoUS
+							case "reader_mime_decoded":
+								decoded = e.MonoUS
+							case "reader_fetch_done":
+								fetchDone = e.MonoUS
 							}
 						}
 					}

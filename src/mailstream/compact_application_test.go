@@ -303,8 +303,45 @@ func runCompactCarrierWithSkew(t *testing.T, tune compactTuning, payloadSize int
 	cl.Close()
 	sl.Close()
 	// Retire on a still-live provider context after all session workers joined.
-	compactMust(t, cIO.retire(ctx))
-	compactMust(t, sIO.retire(ctx))
+	if len(extra) > 0 && extra[0].verifiedRecovery {
+		// Production closes all roles after the first audited retirement
+		// attempt, then recovers the durable lease using fresh sockets.
+		// Force one dead writer so this path cannot pass without recovery.
+		cIO.lanes[1].writer.close()
+		for _, carrier := range []*compactSessionIO{cIO, sIO} {
+			err := carrier.retire(ctx)
+			if carrier == cIO && err == nil {
+				t.Fatal("forced closed writer did not exercise retirement fallback")
+			}
+			if err != nil {
+				t.Logf("first audited retirement failed: %v; exercising production recovery", err)
+			}
+			for _, lane := range carrier.lanes {
+				lane.writer.close()
+				lane.reader.close()
+			}
+			reg, lease := carrier.candidate.owner.registry, carrier.candidate.lease
+			if err != nil {
+				byPhysical := make(map[string]MailAccount, len(accounts))
+				for _, a := range accounts {
+					byPhysical[string(retentionKey(a))] = a
+				}
+				compactMust(t, recoverCompactLease(ctx, reg, lease, byPhysical, carrier.candidate.owner.client))
+			}
+			fenced, e := reg.FencedSessions()
+			compactMust(t, e)
+			if len(fenced) != 0 {
+				t.Fatal("retirement left durable debt", fenced)
+			}
+			fresh, e := reg.Begin(lease.Key)
+			compactMust(t, e)
+			compactMust(t, reg.Fence(fresh))
+			compactMust(t, reg.Release(fresh))
+		}
+	} else {
+		compactMust(t, cIO.retire(ctx))
+		compactMust(t, sIO.retire(ctx))
+	}
 }
 
 func TestRC5CompactAsyncReadMatrix(t *testing.T) {

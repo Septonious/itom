@@ -16,6 +16,7 @@ import (
 type compactAsyncReaders struct {
 	recoveries chan struct{}
 	quietStop  chan struct{} // owner-only; readers capture a receive-only signal
+	dataQuiet  bool          // owner-only, track DATA notification epoch
 	ctx        context.Context
 	cancel     context.CancelFunc
 	io         *compactSessionIO
@@ -56,6 +57,11 @@ func (r *compactAsyncReaders) setQuietRead(quiet bool) <-chan struct{} {
 
 func (r *compactAsyncReaders) start(quiet ...bool) {
 	quietActive := len(quiet) > 0 && quiet[0] && r.io.tuning.quietControlNotifications
+	dataQuiet := quietActive && r.io.quietFastPath && r.io.tuning.auditedQuietDataNotifications
+	if r.dataQuiet != dataQuiet {
+		r.setQuietRead(false)
+		r.dataQuiet = dataQuiet
+	}
 	stopIdle := r.setQuietRead(quietActive)
 	if len(r.io.receipts) > v160.ReplaySpan-v160.MaxRecords {
 		return
@@ -81,7 +87,10 @@ func (r *compactAsyncReaders) start(quiet ...bool) {
 		}
 		reader, folder, sequence, validity := l.reader, l.in.folder, uint32(len(l.in.uids)+1), l.in.validity
 		probe := validity != 0 && sequence > 1 && !now.Before(r.slotDue[i]) && (sequence > uint32(folder.Type.OrdinaryLimit()) || i%2 == 1 && r.io.tuning.rotateBytes > 0)
-		useNotifications := quietActive && i%2 == 0
+		// DATA may wait only during actual quiet epochs, never simply because
+		// CONTROL notifications are enabled under load. Keep successor probes
+		// on their original path and require an authenticated generation.
+		useNotifications := quietActive && (i%2 == 0 || r.io.quietFastPath && r.io.tuning.auditedQuietDataNotifications && r.io.tuning.auditedQuietNotifications && r.io.tuning.interruptibleQuietNotifications && !probe && validity != 0 && sequence <= uint32(folder.Type.OrdinaryLimit()))
 		var notifications []compactIdleRead
 		if useNotifications && (stopIdle == nil || !probe) {
 			hold := 120 * time.Millisecond

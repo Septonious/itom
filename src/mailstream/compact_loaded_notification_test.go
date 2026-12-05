@@ -42,3 +42,15 @@ func TestRC3LoadedControlNotificationCarrier(t *testing.T) {
 	tune.rotateBytes = 512 << 10
 	runCompactCarrierWithSkew(t, tune, 4<<20, 3*time.Millisecond, 15*time.Millisecond, true, 4, "duplex", rc11CarrierConfig{idle: true})
 }
+
+func TestRC3AuditedQuietDataVerifiedRecovery(t *testing.T) {
+	tune := compactDefaultTuning()
+	tune.useCurrentRuntime = true
+	tune.quietControlNotifications, tune.auditedQuietNotifications, tune.interruptibleQuietNotifications, tune.loadedControlNotifications, tune.auditedQuietDataNotifications = true, true, true, true, true
+	tune.quietOnlyCombined = true
+	tune.controlPipeline, tune.receiptPipeline, tune.loadedControlPipeline = true, true, true
+	tune.hedgeAccountIsolation, tune.responseIsolation, tune.interactiveHedge, tune.dataHedge, tune.tripleDataHedge = true, true, true, true, true
+	tune.smallServiceRanking = true
+	tune.rotateBytes = 256 << 10
+	runCompactCarrierWithSkew(t, tune, 2<<20, 3*time.Millisecond, 15*time.Millisecond, true, 4, "duplex", rc11CarrierConfig{idle: true, verifiedRecovery: true})
+}
