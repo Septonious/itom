@@ -1,0 +1,177 @@
+name: ITOM 1.7.0 RC4 diagnostic field packages
+on:
+  push:
+    branches: [field/itom-v170-rc4]
+    paths: ['.itom/local-qualification.txt']
+permissions:
+  contents: read
+jobs:
+  local-qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .itom
+            scripts
+          persist-credentials: false
+      - name: Require passing local full suites for this exact source tree
+        run: bash scripts/itom-local-qualify.sh --verify
+  direction-diagnostics:
+    needs: local-qualification
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GOMAXPROCS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Reproduce all previously failing full-suite cases
+        working-directory: src/mailstream
+        run: |
+          set -o pipefail
+          go test -race -v . -run '^(TestInitialMessageCountUsesConservativeAuditedUIDSpan|TestInteractiveReceiptsBoundSharedWeakLinkQueue|TestMeasuredBulkBurstLeavesInteractivePublicationImmediate|TestGuardedFlightEnvelopePersistsUntilIdle|TestPacingOnlyFollowsObservedCongestionUntilBulkIdle)$' -count=10 | tee "$RUNNER_TEMP/itom-rc4-full-suite-repair.log"
+      - name: Targeted controller and trace race tests
+        working-directory: src/mailstream
+        run: |
+          set -o pipefail
+          go test -race -v . -run '^(TestDirectionAdmission|TestDirectionWindowGrantPressure|TestDirectionWindowBlockReasons|TestDirectionWindowRingBounded|TestDirectionMeasuresWaitingBytesAcrossBurstAndIdle|TestRC5CompactTraceConcurrentHistogram|TestRC5CompactTraceBoundedRing)$' -count=5 | tee "$RUNNER_TEMP/itom-rc4-targeted.log"
+      - name: Targeted negotiated ceiling and roster tests
+        working-directory: src/mailstream
+        run: |
+          set -o pipefail
+          go test -race -v . -run '^(TestCompactAuthenticatedAccountCeiling|TestCompactClientRejectsGrantAboveNegotiatedCeiling|TestLiveRosterAckFollowsGrantPublication|TestRC5CompactBootstrapSameUserDevices)$' -count=3 | tee "$RUNNER_TEMP/itom-rc4-ceiling-mailstream.log"
+          go test -race ./v160/... -count=1
+      - name: Targeted physical admission tests
+        working-directory: src/core
+        run: |
+          set -o pipefail
+          go test -race -v ./tunnel -run '^(TestCompactSessionNegotiatedAccountCeiling|TestCompactAdmissionPrefersUnusedAccounts|TestCompactGrantDecisionTrace)$' -count=5 | tee "$RUNNER_TEMP/itom-rc4-ceiling-core.log"
+          go test -race ./accountpolicy ./servercfg
+      - name: Targeted paired provider visibility probe tests
+        working-directory: src/mailstream
+        run: |
+          set -o pipefail
+          go test -race -v . -run '^TestRC11FieldProbeTrace$' -count=2 | tee "$RUNNER_TEMP/itom-rc4-visibility.log"
+      - name: Targeted RC4 durable publication and audited retirement
+        working-directory: src/mailstream
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v . -run '^(TestRC3FastASCII85DecoderMatchesStandard|TestRC3CompactClosedWriterRetirementRecovery|TestRC5CompactAsyncRotationOwner|TestRC3CombinedQuietFallback|TestRC3ReceiptPipelineProtectsPinnedProbe|TestRC3ApplicationPipelineAdmission|TestRC3CrossRoleHedgeProtectsPhysicalAccount|TestRC3AuditedIdleDiscoversQueuedInventory)$' -count=3 | tee "$RUNNER_TEMP/itom-rc4-publication.log"
+          go test -mod=readonly -race -v ./v160 -run '^TestV160PublicationQueueWaitsForDurableCommit$' -count=3
+      - name: RC4 quiet polling correctness and provider hypothesis
+        working-directory: src/mailstream
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v . -run '^(TestRC4QuietPollingPreservesFastPath|TestRC4PollingDiscoversQueuedInventory|TestRC3AuditedIdleDiscoversQueuedInventory|TestRC3InterruptibleQuietRead)$' -count=5 | tee "$RUNNER_TEMP/itom-rc4-quiet-polling.log"
+      - name: RC4 deterministic provider tail model
+        working-directory: src/qualification
+        run: go test -mod=readonly -race ./provider -run '^TestRC4ControlPollTailDeterministic$' -count=1
+      - name: Targeted RC4 transport identity
+        working-directory: src/native
+        run: go test -race -v . -run '^TestCandidateTransportVersion$' -count=1
+      - name: Archive exact source for local continuation
+        if: always()
+        run: git archive --format=zip --output="$RUNNER_TEMP/itom-rc4-source.zip" HEAD src
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: itom-rc4-stage-evidence
+          path: |
+            ${{ runner.temp }}/itom-rc4-source.zip
+            ${{ runner.temp }}/itom-rc4-*.log
+          if-no-files-found: warn
+
+  packages:
+    needs: [local-qualification, direction-diagnostics]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            src
+            docs
+            .itom
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v1.5.0-rc20
+          path: rc20-reference
+          sparse-checkout: testing/rc20/downloads
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify and bundle actual RC20 routing data
+        run: python3 src/qualification/rc20_routing_data.py rc20-reference/testing/rc20/downloads/itom-1.5.0-rc20.apk rc20-reference/testing/rc20/downloads/SHA256SUMS src/android/app/src/main/assets/routing-data
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Verify mailbox rotation, Wi-Fi pacing, and socket recovery
+        working-directory: src/mailstream
+        run: go test -race -run '^(TestFieldRamblerRotation|TestFieldDeleteRequiresConsistentCompleteInventory|TestRC9CompactNamedMissingInitialAndSuccessor|TestFieldControlWriterLosesAppendTag|TestFieldControlWriterSurvivesStreamOpenBurst|TestCompactWriterReopensBeforeUnsentAppend|TestRC5CompactDiscoveredEndpointSameUserDevices|TestCompactReaderRetriesTransientReconnects|TestBearerDelayGuardRequiresSustainedEvidence)$' -count=1 .
+      - name: Build Linux ingress and exit manager
+        working-directory: src/core
+        run: |
+          mkdir -p ../../dist
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -o ../../dist/itom-1.7.0-rc4-linux-amd64.bin ./cmd/itom
+          ../../dist/itom-1.7.0-rc4-linux-amd64.bin version | grep -F 'itom-1-7-0-rc4'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Ensure pinned Android SDK and NDK
+        run: |
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          "$manager" --sdk_root="$sdk" --channel=3 'platforms;android-29' 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Compile matching ARM64 native AAR
+        working-directory: src/native
+        run: |
+          go test . -run '^TestCandidateTransportVersion$' -count=1
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          mkdir -p "$(go env GOPATH)/pkg/gomobile" ../android/app/libs
+          gomobile bind -trimpath -target=android/arm64 -androidapi=29 -javapkg=org.itom.nativecore -o ../android/app/libs/itom.aar .
+      - name: Build testing APK
+        working-directory: src/android
+        run: gradle --no-daemon :domain:test :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify and package the matched pair
+        run: |
+          set -euo pipefail
+          cp src/android/app/build/outputs/apk/debug/app-debug.apk dist/itom-1.7.0-rc4-arm64-testing.apk
+          apk=dist/itom-1.7.0-rc4-arm64-testing.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | sed -n '1p' > dist/package-info.txt
+          grep -F "name='org.itom.client.testing'" dist/package-info.txt
+          grep -F "versionName='1.7.0-rc4-testing'" dist/package-info.txt
+          grep -F "versionCode='10712'" dist/package-info.txt
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libgojni.so'
+          cp docs/field-1.7.0-rc4.md dist/CONFIGURATION.md
+          cp .itom/local-qualification.txt dist/LOCAL-QUALIFICATION.txt
+          cd dist
+          echo "$GITHUB_SHA" > SOURCE.txt
+          sha256sum *.apk *.bin > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: itom-1.7.0-rc4
+          path: dist/
+          if-no-files-found: error
