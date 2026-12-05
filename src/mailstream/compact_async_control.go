@@ -37,6 +37,9 @@ func newCompactAsyncControl(ctx context.Context, io *compactSessionIO, wake chan
 	return &compactAsyncControl{ctx: ctx, cancel: cancel, io: io, wake: wake, ready: make(chan compactControlResult, cap(io.lanes)/2)}
 }
 func (c *compactAsyncControl) submit(ctx context.Context, lane int, wire []byte, recovery bool, complete func(error) error, probes ...*compactProbePublication) error {
+	return c.submitClass(ctx, lane, wire, recovery, compactWriterFeedback, complete, probes...)
+}
+func (c *compactAsyncControl) submitClass(ctx context.Context, lane int, wire []byte, recovery bool, work compactWriterWork, complete func(error) error, probes ...*compactProbePublication) error {
 	if lane < 0 || lane >= len(c.io.lanes) || lane%2 != 0 {
 		return v160.ErrProtocol
 	}
@@ -52,7 +55,7 @@ func (c *compactAsyncControl) submit(ctx context.Context, lane int, wire []byte,
 	}
 	l := &c.io.lanes[lane]
 	writer, lease := l.writer, l.out
-	c.io.writerBusy[lane] = compactWriterFeedback
+	c.io.writerBusy[lane] = work
 	if len(probes) == 1 && probes[0] != nil {
 		c.io.writerBusy[lane] = compactWriterProbe
 	}

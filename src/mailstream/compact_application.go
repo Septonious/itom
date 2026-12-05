@@ -32,11 +32,13 @@ type compactApplicationLink struct {
 	snapshotAt    time.Time
 	traceRejected [compactClassCount]atomic.Uint64
 	bufferedBulk  atomic.Int64 // wire bytes waiting in the bulk channel
+	lastHedge     time.Time    // owner only
+	hedgeInFlight int
 
 	capacity         directionCapacity
 	directionWindows compactDirectionWindowRing
-	traceAt   time.Time
-	lastTrace atomic.Pointer[CompactTraceSnapshot]
+	traceAt          time.Time
+	lastTrace        atomic.Pointer[CompactTraceSnapshot]
 }
 
 const (
@@ -52,6 +54,7 @@ var errCompactWorkPending = errors.New("record already queued for publication")
 
 type compactApplicationWork struct {
 	seq          uint64
+	kind         byte
 	wire         []byte
 	class        int
 	queuedAt     time.Time
@@ -140,7 +143,7 @@ func (l *compactApplicationLink) sendRecord(ctx context.Context, p *pendingPacke
 		l.bufferedBulk.Add(int64(len(wire)))
 	}
 	l.queued[seq] = true
-	l.work[class] <- compactApplicationWork{seq: seq, wire: wire, class: class, payloadBytes: payloadBytes, queuedAt: time.Now(), probeKind: probeKind, probeToken: p.offset}
+	l.work[class] <- compactApplicationWork{seq: seq, kind: p.kind, wire: wire, class: class, payloadBytes: payloadBytes, queuedAt: time.Now(), probeKind: probeKind, probeToken: p.offset}
 	select {
 	case l.wake <- struct{}{}:
 	default:
@@ -317,6 +320,13 @@ func (l *compactApplicationLink) completePublication(j *compactPublishJob) error
 		// A repair is ambiguous and must not train either path.
 		if !l.io.channel.HasPending(w.seq) {
 			if !active.repair && !active.received.IsZero() {
+				if active.hedged {
+					if !w.queuedAt.IsZero() {
+						l.capacity.observeDelay(active.received.Sub(w.queuedAt))
+					}
+					l.io.traceRecord(j.lane, w.seq, "receipt_hedged_early", active.received, active.received.Sub(j.started))
+					continue
+				}
 				path.delivered += uint64(len(w.wire))
 				path.deliveredPayload += uint64(w.payloadBytes)
 				path.observeReceipt(active.received.Sub(j.started))
@@ -337,6 +347,7 @@ func (l *compactApplicationLink) completePublication(j *compactPublishJob) error
 			p.bytes = len(w.wire)
 			p.payloadBytes = w.payloadBytes
 		}
+		p.hedged = p.hedged || active.hedged
 		p.small = w.class != 2
 		p.queuedAt = w.queuedAt
 		p.lane, p.sent, p.attempts = j.lane, j.started, p.attempts+1
