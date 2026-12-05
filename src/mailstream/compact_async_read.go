@@ -38,7 +38,7 @@ func newCompactAsyncReaders(ctx context.Context, io *compactSessionIO, wake chan
 	return &compactAsyncReaders{recoveries: make(chan struct{}, 2), ctx: ctx, cancel: cancel, io: io, wake: wake, busy: make([]bool, n), due: make([]time.Time, n), slotDue: make([]time.Time, n), emptyDelay: make([]time.Duration, n), ready: make(chan compactAsyncResult, cap(io.lanes))}
 }
 
-func (r *compactAsyncReaders) start() {
+func (r *compactAsyncReaders) start(quiet ...bool) {
 	if len(r.io.receipts) > v160.ReplaySpan-v160.MaxRecords {
 		return
 	}
@@ -63,6 +63,7 @@ func (r *compactAsyncReaders) start() {
 		}
 		reader, folder, sequence, validity := l.reader, l.in.folder, uint32(len(l.in.uids)+1), l.in.validity
 		probe := validity != 0 && sequence > 1 && !now.Before(r.slotDue[i]) && (sequence > uint32(folder.Type.OrdinaryLimit()) || i%2 == 1 && r.io.tuning.rotateBytes > 0)
+		useNotifications := len(quiet) > 0 && quiet[0] && r.io.tuning.quietControlNotifications && i%2 == 0
 		r.busy[i] = true
 		r.wg.Add(1)
 		go func() {
@@ -72,7 +73,7 @@ func (r *compactAsyncReaders) start() {
 			if sequence > uint32(folder.Type.Capacity()) {
 				f.err = errCompactNotYetPublished
 			} else {
-				f.messages, f.err = reader.readCompactRange(r.ctx, folder, sequence, validity, v160.MaxContainer, true, page)
+				f.messages, f.err = reader.readCompactRange(r.ctx, folder, sequence, validity, v160.MaxContainer, true, page, useNotifications)
 			}
 			if probe && errors.Is(f.err, errCompactNotYetPublished) {
 				next := folder

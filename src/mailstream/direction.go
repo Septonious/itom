@@ -200,7 +200,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 			return err
 		}
 		progress = progress || did
-		readers.start()
+		readers.start(l.quietReadNotifications(s.mobileBearer.Load(), time.Now()))
 		did, err = l.probes.step(ctx, l.io)
 		if err != nil {
 			return err
@@ -298,4 +298,11 @@ func (l *compactApplicationLink) responseWriterLimit(n int) int {
 		limit = min(n, 2*limit)
 	}
 	return limit
+}
+
+// Quiet notification reads do not occupy a writer or delay a bulk reader.
+// A carrier that becomes busy may have at most the bounded existing IDLE
+// command outstanding on each CONTROL reader; new reads poll normally.
+func (l *compactApplicationLink) quietReadNotifications(cellular bool, now time.Time) bool {
+	return l.io.tuning.quietControlNotifications && !cellular && l.io.tuning.reference == nil && l.bufferedBulk.Load() == 0 && now.Sub(l.lastBulkActivity) >= time.Second
 }
