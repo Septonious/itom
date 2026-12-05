@@ -96,6 +96,9 @@ func compactDefaultTuning() compactTuning {
 	// for their reservation transaction to commit before sending.
 	t.batchLedger = true
 	t.feedbackPiggyback = true
+	t.controlPipeline, t.priorityReceiptIsolation, t.setupOnControl = true, true, true
+	t.interactiveHedge, t.dataHedge, t.responseIsolation, t.applicationPipeline, t.tripleDataHedge = true, true, true, true, true
+	t.quietControlNotifications, t.quietOnlyCombined, t.interruptibleQuietNotifications, t.auditedQuietNotifications, t.receiptPipeline, t.hedgeAccountIsolation = true, true, true, true, true, true
 	t.feedbackCoalesce, t.bulkCoalesce = time.Millisecond, 2*time.Millisecond
 	t.pollControlBackoff, t.pollDataBackoff = 4*time.Millisecond, 8*time.Millisecond
 	return t
