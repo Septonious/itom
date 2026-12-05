@@ -55,7 +55,7 @@ func (c *compactAsyncControl) submitClass(ctx context.Context, lane int, wire []
 	// publication. Never delay the response, duplicate custody, or exceed
 	// the non-synchronizing literal bound. Urgent slot ACKs remain separate.
 	var ids []uint64
-	if c.io.tuning.responseIsolation && work == compactWriterProbe && len(c.io.acks) == 0 && len(c.io.receipts) != 0 {
+	if c.io.fastPolicy(c.io.tuning.responseIsolation) && work == compactWriterProbe && len(c.io.acks) == 0 && len(c.io.receipts) != 0 {
 		ids = make([]uint64, 0, min(256, len(c.io.receipts)))
 		for seq := range c.io.receipts {
 			ids = append(ids, seq)
@@ -180,7 +180,7 @@ func (s *compactSessionIO) flushAsync(ctx context.Context) error {
 	}
 	var lane int
 	var err error
-	if s.tuning.priorityReceiptIsolation && len(s.acks) == 0 && len(s.lanes) >= 12 {
+	if s.fastPolicy(s.tuning.priorityReceiptIsolation) && len(s.acks) == 0 && len(s.lanes) >= 12 {
 		// The established DATA response pool has two dedicated CONTROL writers.
 		// Prefer other lanes for receipt inventories, but never block credit
 		// when the rest of the pool is unavailable.

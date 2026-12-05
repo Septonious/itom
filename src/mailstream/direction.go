@@ -200,13 +200,17 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 			return err
 		}
 		progress = progress || did
+		// Inspect queued, held, retry and in-flight work before admitting any
+		// experimental small record or reader command.
+		bulk := writers[compactBulkClass]
+		l.updateQuietPolicy(s.mobileBearer.Load(), bulk.waitingBytes(next[compactBulkClass]) > 0 || len(bulk.batches) > 0, time.Now())
 		readers.start(l.quietReadNotifications(s.mobileBearer.Load(), time.Now()))
 		did, err = l.probes.step(ctx, l.io)
 		if err != nil {
 			return err
 		}
 		progress = progress || did
-		if l.io.tuning.priorityReceiptIsolation && len(l.io.acks) == 0 {
+		if l.io.fastPolicy(l.io.tuning.priorityReceiptIsolation) && len(l.io.acks) == 0 {
 			writers[compactEstablishedClass].limit = l.responseWriterLimit(n)
 			did, err = writers[compactEstablishedClass].submit(ctx, &next[compactEstablishedClass])
 			if err != nil {
@@ -241,7 +245,6 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 				l.capacity.maximum = max(1, n)
 			}
 		}
-		bulk := writers[2]
 		// A TLS fragment waiting behind a tagged APPEND is common in light
 		// traffic. Require a container of queued work before resizing for load.
 		waiting := bulk.waitingBytes(next[2])
@@ -266,7 +269,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 		// Isolated small DATA uses ordinary CONTROL slots, leaving the recovery
 		// reserve intact. Keep other CONTROL writers available for credit and ACKs.
 		writers[1].limit = max(1, n/2)
-		if l.io.tuning.setupOnControl && !l.capacity.cellular {
+		if l.io.fastPolicy(l.io.tuning.setupOnControl) && !l.capacity.cellular {
 			writers[1].limit = min(2, writers[1].limit)
 		}
 		writers[3].limit = l.responseWriterLimit(n)
@@ -294,7 +297,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 
 func (l *compactApplicationLink) responseWriterLimit(n int) int {
 	limit := min(l.io.responsePartition()/2, n)
-	if l.io.tuning.applicationPipeline && !l.capacity.cellular && n >= 6 {
+	if l.io.fastPolicy(l.io.tuning.applicationPipeline) && !l.capacity.cellular && n >= 6 {
 		limit = min(n, 2*limit)
 	}
 	return limit
@@ -305,4 +308,11 @@ func (l *compactApplicationLink) responseWriterLimit(n int) int {
 // command outstanding on each CONTROL reader; new reads poll normally.
 func (l *compactApplicationLink) quietReadNotifications(cellular bool, now time.Time) bool {
 	return l.io.tuning.quietControlNotifications && !cellular && l.io.tuning.reference == nil && l.bufferedBulk.Load() == 0 && now.Sub(l.lastBulkActivity) >= time.Second
+}
+
+func (l *compactApplicationLink) updateQuietPolicy(cellular, bulk bool, now time.Time) {
+	if bulk || l.bufferedBulk.Load() > 0 {
+		l.lastBulkActivity = now
+	}
+	l.io.quietFastPath = !cellular && l.io.tuning.reference == nil && now.Sub(l.lastBulkActivity) >= time.Second && l.bufferedBulk.Load() == 0
 }

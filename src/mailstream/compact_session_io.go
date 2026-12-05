@@ -45,6 +45,7 @@ type compactSessionIO struct {
 	closed        bool
 	writerBusy    map[int]compactWriterWork
 	pipelineDepth map[int]int
+	quietFastPath bool // scheduler owner; jobs retain their admission mode
 	publishing    map[uint64]compactActiveAppend
 	asyncControl  *compactAsyncControl
 	maintenance   *compactAsyncMaintenance
@@ -56,6 +57,7 @@ type compactSessionIO struct {
 // Zero values retain the original checkpoint behavior. All variants preserve
 // provider hard caps and the single authenticated replay/receipt owner.
 type compactTuning struct {
+	quietOnlyCombined                                                                                                            bool
 	quietControlNotifications                                                                                                    bool
 	tripleDataHedge, applicationPipeline, responseIsolation, dataHedge, setupOnControl, priorityReceiptIsolation                 bool
 	controlPipeline, interactiveHedge                                                                                            bool
@@ -212,7 +214,7 @@ func (s *compactSessionIO) addAccount(controlWriter, controlReader, dataWriter, 
 // Reserve three response writers only with a sufficiently wide grant.
 // A smaller grant retains its existing scheduling and resource limits.
 func (s *compactSessionIO) responsePartition() int {
-	if s.tuning.responseIsolation && len(s.lanes) >= 16 {
+	if s.fastPolicy(s.tuning.responseIsolation) && len(s.lanes) >= 16 {
 		return 6
 	}
 	return 4
@@ -857,4 +859,10 @@ func (s *compactSessionIO) prepareInitialSlots(ctx context.Context) error {
 		return s.fail(err)
 	}
 	return nil
+}
+
+// New fast-path admissions revert to the checkpoint policy under sustained
+// or newly queued bulk. Completion uses each job's original pipeline bit.
+func (s *compactSessionIO) fastPolicy(enabled bool) bool {
+	return enabled && (!s.tuning.quietOnlyCombined || s.quietFastPath)
 }

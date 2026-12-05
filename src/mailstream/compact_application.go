@@ -211,7 +211,7 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 	// Never put a synchronizing literal on this fast path; leave established
 	// slots reserved and fall back to DATA when ordinary CONTROL is busy.
 	setupControl := false
-	if l.io.tuning.setupOnControl && !l.capacity.cellular && j.active[0].class == compactSetupClass && len(l.io.lanes) >= 12 && len(wires) == 1 {
+	if l.io.fastPolicy(l.io.tuning.setupOnControl) && !l.capacity.cellular && j.active[0].class == compactSetupClass && len(l.io.lanes) >= 12 && len(wires) == 1 {
 		if packed, e := v160.Pack(wires); e == nil && len(encodeMail(packed)) <= 4096 {
 			class = 0
 			setupControl = true
@@ -229,7 +229,7 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 	}
 	var lane int
 	var err error
-	if class == 0 && l.io.tuning.responseIsolation && l.probes != nil {
+	if class == 0 && l.io.fastPolicy(l.io.tuning.responseIsolation) && l.probes != nil {
 		protected := make(map[int]bool, len(busy)+len(l.probes.waiting)+len(l.probes.replies))
 		for i, v := range busy {
 			protected[i] = v
@@ -264,7 +264,7 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 	// Only when no independent idle writer can accept the record, admit a
 	// second established short publication on a fenced CONTROL writer.
 	// This does not consume a third tag, bulk credit or a rotation slot.
-	if errors.Is(err, v160.ErrCapacity) && l.io.tuning.applicationPipeline && !l.capacity.cellular && !j.recovery && j.active[0].class == compactEstablishedClass && len(wires) == 1 && len(l.io.lanes) >= 12 {
+	if errors.Is(err, v160.ErrCapacity) && l.io.fastPolicy(l.io.tuning.applicationPipeline) && !l.capacity.cellular && !j.recovery && j.active[0].class == compactEstablishedClass && len(wires) == 1 && len(l.io.lanes) >= 12 {
 		if packed, e := v160.Pack(wires); e == nil && len(encodeMail(packed)) <= 4096 {
 			lane, err = l.chooseSharedResponse(ctx, packed)
 		}
@@ -275,7 +275,7 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 	// A ready CONTROL record may carry a separate authenticated receipt
 	// record in the same physical container. The session owner detaches IDs
 	// only after the lane and complete packed body have been validated.
-	if (j.active[0].class == compactControlClass || j.active[0].class == compactFeedbackClass || l.io.tuning.priorityReceiptIsolation && j.active[0].class == compactEstablishedClass && len(l.io.acks) == 0) && l.io.tuning.feedbackPiggyback && l.io.asyncControl != nil && len(l.io.receipts) > 0 {
+	if (j.active[0].class == compactControlClass || j.active[0].class == compactFeedbackClass || l.io.fastPolicy(l.io.tuning.priorityReceiptIsolation) && j.active[0].class == compactEstablishedClass && len(l.io.acks) == 0) && l.io.tuning.feedbackPiggyback && l.io.asyncControl != nil && len(l.io.receipts) > 0 {
 		ids := make([]uint64, 0, min(256, len(l.io.receipts)))
 		for seq := range l.io.receipts {
 			ids = append(ids, seq)
@@ -287,7 +287,7 @@ func (l *compactApplicationLink) preparePublication(ctx context.Context, work []
 		if e != nil {
 			return nil, e
 		}
-		if packed, e := v160.Pack(append(wires, wire)); e == nil && (!l.io.tuning.priorityReceiptIsolation || j.active[0].class != compactEstablishedClass || len(encodeMail(packed)) <= 4096) {
+		if packed, e := v160.Pack(append(wires, wire)); e == nil && (!l.io.fastPolicy(l.io.tuning.priorityReceiptIsolation) || j.active[0].class != compactEstablishedClass || len(encodeMail(packed)) <= 4096) {
 			j.feedback = ids
 			j.body = packed
 			for _, seq := range ids {

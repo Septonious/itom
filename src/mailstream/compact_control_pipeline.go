@@ -14,14 +14,14 @@ import (
 // rotation and migration scheduling) still see a busy writer until both jobs
 // have completed. A probe may share a small CONTROL publication, never DATA.
 func (s *compactSessionIO) pipelineEligible(lane int, body []byte) bool {
-	if !s.tuning.controlPipeline || lane%2 != 0 || s.tuning.reference != nil || lane < 0 || lane >= len(s.lanes) {
+	if !s.fastPolicy(s.tuning.controlPipeline) || lane%2 != 0 || s.tuning.reference != nil || lane < 0 || lane >= len(s.lanes) {
 		return false
 	}
 	l := &s.lanes[lane]
 	return l.transition == nil && l.writer.currentPipe().client.Caps().Has(imap.CapLiteralMinus) && len(encodeMail(body)) <= 4096
 }
 func (s *compactSessionIO) canShareControl(lane int) bool {
-	return s.tuning.controlPipeline && lane >= 0 && lane < len(s.lanes) && lane%2 == 0 && s.pipelineDepth[lane] == 1 && (s.writerBusy[lane] == compactWriterApplication || s.writerBusy[lane] == compactWriterHedge) && s.lanes[lane].transition == nil
+	return s.fastPolicy(s.tuning.controlPipeline) && lane >= 0 && lane < len(s.lanes) && lane%2 == 0 && s.pipelineDepth[lane] == 1 && (s.writerBusy[lane] == compactWriterApplication || s.writerBusy[lane] == compactWriterHedge) && s.lanes[lane].transition == nil
 }
 func (s *compactSessionIO) claimPublicationWriter(lane int, work compactWriterWork, pipeline bool) {
 	if pipeline {

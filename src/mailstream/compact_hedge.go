@@ -14,19 +14,19 @@ import (
 // physical storage is separately reserved by the ordinary APPEND owner.
 // This experiment is off by default and cannot spend cellular capacity.
 func (l *compactApplicationLink) tryInteractiveHedge(ctx context.Context, j *compactPublishJob) error {
-	if !l.io.tuning.interactiveHedge || l.capacity.cellular || l.io.asyncControl == nil || j.recovery || len(j.active) != 1 || len(l.io.lanes) < 8 || l.hedgeInFlight >= 1 {
+	if !l.io.fastPolicy(l.io.tuning.interactiveHedge) || l.capacity.cellular || l.io.asyncControl == nil || j.recovery || len(j.active) != 1 || len(l.io.lanes) < 8 || l.hedgeInFlight >= 1 {
 		return nil
 	}
 	w := j.active[0]
-	if !hedgeEligible(w) || l.io.pending[w.seq].hedged || l.io.tuning.priorityReceiptIsolation && w.kind != frameData && w.kind != frameOpen && w.kind != frameOpenOK {
+	if !hedgeEligible(w) || l.io.pending[w.seq].hedged || l.io.fastPolicy(l.io.tuning.priorityReceiptIsolation) && w.kind != frameData && w.kind != frameOpen && w.kind != frameOpenOK {
 		return nil
 	}
-	if l.io.tuning.dataHedge && (w.kind != frameData || j.lane%2 != 0 || len(encodeMail(j.body)) > 4096) {
+	if l.io.fastPolicy(l.io.tuning.dataHedge) && (w.kind != frameData || j.lane%2 != 0 || len(encodeMail(j.body)) > 4096) {
 		return nil
 	}
 	maxCopies := 1
 	interval := 20 * time.Millisecond
-	if l.io.tuning.dataHedge && l.io.tuning.tripleDataHedge {
+	if l.io.fastPolicy(l.io.tuning.dataHedge) && l.io.fastPolicy(l.io.tuning.tripleDataHedge) {
 		maxCopies = 2
 		interval = 100 * time.Millisecond
 	}
@@ -57,7 +57,7 @@ func (l *compactApplicationLink) tryInteractiveHedge(ctx context.Context, j *com
 	// Cross-role speculation uses an independently warmed DATA mailbox on a
 	// different physical account. It cannot consume a pinned CONTROL writer.
 	class := 0
-	if l.io.tuning.dataHedge {
+	if l.io.fastPolicy(l.io.tuning.dataHedge) {
 		class = 1
 	}
 	free := 0

@@ -32,8 +32,44 @@ func TestRC3QuietNotificationPolicy(t *testing.T) {
 func TestRC3CombinedQuietNotificationCarrier(t *testing.T) {
 	tune := compactDefaultTuning()
 	tune.useCurrentRuntime = true
-	tune.quietControlNotifications = true
+	tune.quietControlNotifications, tune.quietOnlyCombined = true, true
 	tune.controlPipeline, tune.priorityReceiptIsolation, tune.setupOnControl = true, true, true
 	tune.interactiveHedge, tune.dataHedge, tune.responseIsolation, tune.applicationPipeline, tune.tripleDataHedge = true, true, true, true, true
 	runCompactCarrierWithSkew(t, tune, 2<<20, 3*time.Millisecond, 15*time.Millisecond, true, 4, "duplex", rc11CarrierConfig{idle: true})
+}
+
+func TestRC3CombinedQuietFallback(t *testing.T) {
+	now := time.Now()
+	io := &compactSessionIO{tuning: compactTuning{quietOnlyCombined: true, controlPipeline: true, responseIsolation: true}, lanes: make([]compactIOLane, 16), writerBusy: make(map[int]compactWriterWork)}
+	l := &compactApplicationLink{io: io}
+	l.updateQuietPolicy(false, false, now)
+	if !io.fastPolicy(io.tuning.controlPipeline) || io.responsePartition() != 6 {
+		t.Fatal("quiet policy inactive")
+	}
+	io.claimPublicationWriter(0, compactWriterApplication, true)
+	io.claimPublicationWriter(0, compactWriterProbe, true)
+	l.updateQuietPolicy(false, true, now)
+	if io.fastPolicy(io.tuning.controlPipeline) || io.responsePartition() != 4 || io.canShareControl(0) {
+		t.Fatal("bulk did not restore original scheduler")
+	}
+	io.releasePublicationWriter(0, true)
+	if io.writerBusy[0] == compactWriterIdle {
+		t.Fatal("bulk transition prematurely unfenced two-tag writer")
+	}
+	io.releasePublicationWriter(0, true)
+	if io.writerBusy[0] != compactWriterIdle {
+		t.Fatal("existing job failed to drain")
+	}
+	l.updateQuietPolicy(false, false, now.Add(999*time.Millisecond))
+	if io.quietFastPath {
+		t.Fatal("bulk hysteresis missing")
+	}
+	l.updateQuietPolicy(false, false, now.Add(time.Second))
+	if !io.quietFastPath {
+		t.Fatal("quiet recovery missing")
+	}
+	l.updateQuietPolicy(true, false, now.Add(2*time.Second))
+	if io.quietFastPath {
+		t.Fatal("cellular fast path enabled")
+	}
 }
