@@ -59,6 +59,7 @@ type compactSessionIO struct {
 // Zero values retain the original checkpoint behavior. All variants preserve
 // provider hard caps and the single authenticated replay/receipt owner.
 type compactTuning struct {
+	physicalBulkBalance                                                                                                          bool
 	loadedControlNotifications                                                                                                   bool
 	smallServiceRanking                                                                                                          bool
 	loadedControlPipeline                                                                                                        bool
@@ -261,7 +262,7 @@ func (s *compactSessionIO) chooseExcept(ctx context.Context, class int, recovery
 		}
 		// Initial 4 MiB/s service proxy; bounded and deliberately not a claimed
 		// bandwidth estimator. It prevents a long in-flight queue winning on RTT.
-		return rtt + time.Duration(l.flight)*time.Second/(4<<20)
+		return rtt + time.Duration(l.flight)*time.Second/(4<<20) + s.bulkAccountContention(i, recovery, small)
 	}
 	slices.SortStableFunc(order, func(a, b int) int {
 		// Give each newly granted path one useful sample before locking in

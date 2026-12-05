@@ -40,3 +40,21 @@ func (l *compactIOLane) smallServiceCost(now time.Time) (time.Duration, bool) {
 	}
 	return min(500*time.Millisecond, l.smallServiceMean+l.smallServiceDeviation/2), true
 }
+
+// A soft preference only: DATA and CONTROL roles share a physical account.
+// A busy CONTROL publication adds its measured small-command service cost
+// (bounded to 60ms), never a worker exclusion. No diagnostic-specific rule,
+// no change to receipt credit or to the independent DATA sampling rule.
+func (s *compactSessionIO) bulkAccountContention(lane int, recovery bool, small []bool) time.Duration {
+	if !s.tuning.physicalBulkBalance || !s.desktopControlPath || recovery || lane < 1 || lane%2 != 1 || lane >= len(s.lanes) || len(small) != 1 || small[0] {
+		return 0
+	}
+	if s.writerBusy[lane-1] == compactWriterIdle {
+		return 0
+	}
+	cost, ok := s.lanes[lane-1].smallServiceCost(time.Now())
+	if !ok {
+		cost = 40 * time.Millisecond
+	}
+	return min(cost, 60*time.Millisecond)
+}
