@@ -123,20 +123,7 @@ func (p *compactProbes) publish(ctx context.Context, io *compactSessionIO, lane 
 	// Probe receipts are not bulk or per-path delivery estimator samples.
 	if io.asyncControl != nil {
 		err = io.asyncControl.submit(ctx, lane, w, false, func(e error) error {
-			if e == nil {
-				return nil
-			}
-			delete(p.publications, seq)
-			if kind == v160.AccountPong && time.Now().Before(expiry) && len(p.replies) < 32 {
-				p.replies = append(p.replies, compactProbeReply{lane: lane, token: token, expires: expiry})
-			}
-			if kind == v160.AccountPing {
-				if q := p.waiting[token]; q != nil {
-					delete(p.waiting, token)
-					q.done <- e
-				}
-			}
-			return io.channel.Abandon(seq)
+			return p.completePublication(io, lane, kind, token, seq, expiry, e)
 		}, &compactProbePublication{token: token, record: seq, kind: compactProbeKind(kind)})
 	} else {
 		err = io.publish(ctx, lane, w, false)
@@ -157,6 +144,39 @@ func (p *compactProbes) publish(ctx context.Context, io *compactSessionIO, lane 
 	p.publications[seq] = expiry
 	return nil
 }
+
+// collect calls this callback for success or a capacity refusal with NO
+// durable reservation. A charged/ambiguous APPEND fails the session before
+// reaching this callback; never replay such a publication here.
+func (p *compactProbes) completePublication(io *compactSessionIO, lane int, kind v160.Kind, token, seq uint64, expiry time.Time, e error) error {
+	if e == nil {
+		return nil
+	}
+	delete(p.publications, seq)
+	if err := io.channel.Abandon(seq); err != nil {
+		return err
+	}
+	now := time.Now()
+	if kind == v160.AccountPong && now.Before(expiry) && len(p.replies) < 32 {
+		p.replies = append(p.replies, compactProbeReply{lane: lane, token: token, expires: expiry})
+	}
+	if kind == v160.AccountPing {
+		if q := p.waiting[token]; q != nil {
+			delete(p.waiting, token)
+			if errors.Is(e, v160.ErrCapacity) && q.ctx.Err() == nil && now.Before(expiry) && len(p.deferred) < 32 {
+				// Retain the requested account, token, start and original
+				// deadline. Retry only after the owner has released the
+				// failed writer and can perform normal rotation/admission.
+				io.traceProbe(lane, token, seq, compactProbeKind(kind), "retry_pre_reservation_capacity", now, 0)
+				p.deferred = append(p.deferred, q)
+			} else {
+				q.done <- e
+			}
+		}
+	}
+	return nil
+}
+
 func (p *compactProbes) step(ctx context.Context, io *compactSessionIO) (bool, error) {
 	now := time.Now()
 	progress := false
