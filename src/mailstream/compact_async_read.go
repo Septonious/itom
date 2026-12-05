@@ -88,7 +88,13 @@ func (r *compactAsyncReaders) start(quiet ...bool) {
 			if stopIdle != nil {
 				hold = 500 * time.Millisecond
 			}
-			notifications = []compactIdleRead{{hold: hold, stop: stopIdle}}
+			// Do not rely on a queued EXISTS being flushed by entry into IDLE.
+			// An audit and bounded watchdog also cover providers that coalesce
+			// notifications, without changing ordinary cursor validation.
+			if r.io.tuning.auditedQuietNotifications {
+				hold = 25 * time.Millisecond
+			}
+			notifications = []compactIdleRead{{hold: hold, stop: stopIdle, audit: r.io.tuning.auditedQuietNotifications}}
 		}
 		r.busy[i] = true
 		r.wg.Add(1)

@@ -566,8 +566,9 @@ func (m *compactMailbox) compactReadReady(f v160.Folder, sequence uint32) bool {
 }
 
 type compactIdleRead struct {
-	hold time.Duration
-	stop <-chan struct{}
+	audit bool
+	hold  time.Duration
+	stop  <-chan struct{}
 }
 
 func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, sequence, expectedValidity uint32, maxBody int, reuse bool, page int, idleControl ...compactIdleRead) (messages []compactMessage, readErr error) {
@@ -599,9 +600,27 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 			// The selected CONTROL reader owns its socket. Observe EXISTS
 			// while idle, then pipeline a bounded sequence FETCH after DONE.
 			// Never commit a message until the IDLE and FETCH tags both pass.
+			var audit *imapclient.Command
+			var auditStart time.Time
+			if idleControl[0].audit {
+				// Queue NOOP before IDLE. The continuation is received only
+				// after the preceding command, so already queued updates are
+				// audited without an extra serial network round trip.
+				auditStart = time.Now()
+				audit = m.pipe.client.Noop()
+			}
 			idle, e := m.pipe.client.Idle()
 			if e != nil {
 				return nil, e
+			}
+			if audit != nil {
+				e = audit.Wait()
+				m.trace.noop.observe(time.Since(auditStart), 0, 1, e != nil)
+				if e != nil {
+					_ = idle.Close()
+					_ = idle.Wait()
+					return nil, e
+				}
 			}
 			timer := time.NewTimer(idleControl[0].hold)
 		waiting:
