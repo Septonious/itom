@@ -128,8 +128,8 @@ func profileConfigHash(p servercfg.Profile) string {
 		Port               int
 	}
 	value := struct {
-		Identity string
-		Accounts []account
+		Identity                 string
+		Accounts                 []account
 		MaximumAllocatedAccounts int `json:",omitempty"`
 	}{Identity: profileIdentity(p), MaximumAllocatedAccounts: p.MaximumAllocatedAccounts}
 	for _, a := range p.Accounts {
@@ -348,9 +348,22 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 		session.Close()
 		return nil, err
 	}
-	if _, err = client.samplePing(startup); err != nil {
+	// OPEN/OPEN_OK and the authenticated bidirectional random data echo have
+	// already proved the path. Do not spend another blocking carrier round
+	// solely to initialize an RTT metric. A dead or canceled session still
+	// cannot enter READY.
+	if err = startup.Err(); err != nil {
 		session.Close()
 		return nil, err
+	}
+	select {
+	case <-session.Done():
+		err = session.Err()
+		if err == nil {
+			err = mailstream.ErrClosed
+		}
+		return nil, err
+	default:
 	}
 	progressMu.Lock()
 	stage = "READY"
@@ -372,6 +385,16 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 	client.workers.Add(1)
 	go func() {
 		defer client.workers.Done()
+		sample := func() {
+			probe, done := context.WithTimeout(life, 5*time.Second)
+			_, _ = client.samplePing(probe)
+			done()
+		}
+		// Use session lifetime, not the startup context canceled on return.
+		// Failure remains visible in ProbeSnapshot and the next tick retries.
+		if life.Err() == nil {
+			sample()
+		}
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -383,9 +406,7 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 				cancel()
 				return
 			case <-ticker.C:
-				probe, done := context.WithTimeout(life, 5*time.Second)
-				_, _ = client.samplePing(probe)
-				done()
+				sample()
 			}
 		}
 	}()

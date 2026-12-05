@@ -136,22 +136,47 @@ func TestRealNativeClientProcessHelper(t *testing.T) {
 			t.Fatal("running client omitted runtime trace", e)
 		}
 		accounts := make(map[string]bool)
+		var pathAt, readyAt, probeAt int64
 		for _, line := range bytes.Split(trace, []byte{'\n'}) {
 			var event struct {
 				Event, Account, Failure           string
 				RTTUS, ScheduledAtUS, StartedAtUS int64
+				SampledAtMS                       int64
+				Progress                          struct{ Stage string }
 			}
-			if json.Unmarshal(line, &event) == nil && event.Event == "client_account_probe" &&
+			if json.Unmarshal(line, &event) != nil {
+				continue
+			}
+			if event.Event == "startup" {
+				switch event.Progress.Stage {
+				case "PROFILE":
+					pathAt, readyAt, probeAt = 0, 0, 0
+				case "PATH":
+					pathAt = event.SampledAtMS
+				case "READY":
+					readyAt = event.SampledAtMS
+				}
+			}
+			if event.Event == "client_probe" && pathAt > 0 {
+				if readyAt == 0 {
+					t.Fatal("RTT probe still blocks readiness")
+				}
+				if probeAt == 0 && event.Failure == "" {
+					probeAt = event.StartedAtUS / 1000
+				}
+			}
+			if event.Event == "client_account_probe" &&
 				event.Account != "" && event.Failure == "" && event.RTTUS > 0 &&
 				event.ScheduledAtUS > 0 && event.StartedAtUS >= event.ScheduledAtUS {
 				accounts[event.Account] = true
 			}
 		}
-		if len(accounts) >= 2 {
+		if len(accounts) >= 2 && pathAt > 0 && readyAt >= pathAt && probeAt >= readyAt {
+			t.Logf("authenticated path ready in %d ms; first successful RTT sample started %d ms after READY", readyAt-pathAt, probeAt-readyAt)
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("native diagnostics did not record successful probes for two accounts")
+			t.Fatal("native diagnostics did not record post-READY session and two account probes")
 		}
 	}
 	if err = os.WriteFile(os.Getenv("ITOM_NATIVE_TEST_STOP"), []byte("intentional fixture owner shutdown"), 0600); err != nil {
