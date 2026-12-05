@@ -15,6 +15,8 @@ func TestRC3RawResponseReceiptCredit(t *testing.T) {
 	r := compactRegistry(t, filepath.Join(t.TempDir(), "server.db"))
 	c, s := compactIOPair(t, ctx, accounts[0], r, compactOwner(t, ctx, accounts[0], r, false))
 	c.tuning.responseIsolation = true
+	l := &compactApplicationLink{io: c}
+	l.updateQuietPolicy(false, false, time.Now())
 	c.asyncControl = newCompactAsyncControl(ctx, c, make(chan struct{}, 1))
 	defer c.asyncControl.stop()
 	_, receipt, e := s.channel.Send([]v160.Frame{{Kind: v160.Ping, Offset: 55}})

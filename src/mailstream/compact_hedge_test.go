@@ -49,10 +49,14 @@ func testRC3HedgeExactlyOnce(t *testing.T, dataHedge, triple bool, isolation ...
 	}
 	c.tuning.interactiveHedge = true
 	c.tuning.dataHedge = dataHedge
+	// CONTROL-only hedging is a historical isolated policy; the production
+	// combined policy excludes ordinary session pings from speculation.
+	c.tuning.priorityReceiptIsolation = dataHedge
 	c.tuning.hedgeAccountIsolation = len(isolation) > 0 && isolation[0]
 	c.tuning.tripleDataHedge = triple
 	c.publishing = make(map[uint64]compactActiveAppend)
 	l := &compactApplicationLink{io: c, wake: make(chan struct{}, 1), probes: newCompactProbes()}
+	l.updateQuietPolicy(false, false, time.Now())
 	c.asyncControl = newCompactAsyncControl(ctx, c, l.wake)
 	defer c.asyncControl.stop()
 	f, kind, class := v160.Frame{Kind: v160.Ping, Offset: 123}, byte(framePing), compactControlClass
@@ -68,23 +72,27 @@ func testRC3HedgeExactlyOnce(t *testing.T, dataHedge, triple bool, isolation ...
 	c.publishing[seq] = compactActiveAppend{}
 	c.writerBusy[j.lane] = compactWriterApplication
 	l.capacity.cellular = true
+	l.updateQuietPolicy(true, false, time.Now())
 	compactMust(t, l.tryInteractiveHedge(ctx, j))
 	if l.hedgeInFlight != 0 {
 		t.Fatal("cellular hedge")
 	}
 	l.capacity.cellular = false
-	l.lastBulkActivity = time.Now()
+	l.updateQuietPolicy(false, true, time.Now())
 	compactMust(t, l.tryInteractiveHedge(ctx, j))
 	if l.hedgeInFlight != 0 {
 		t.Fatal("hedge during bulk activity")
 	}
 	l.lastBulkActivity = time.Now().Add(-2 * time.Second)
 	l.bufferedBulk.Store(4096)
+	l.updateQuietPolicy(false, false, time.Now())
 	compactMust(t, l.tryInteractiveHedge(ctx, j))
 	if l.hedgeInFlight != 0 {
 		t.Fatal("hedge with buffered bulk")
 	}
 	l.bufferedBulk.Store(0)
+	l.lastBulkActivity = time.Now().Add(-2 * time.Second)
+	l.updateQuietPolicy(false, false, time.Now())
 	protected := ((j.lane &^ 1) + 2) % len(c.lanes)
 	l.probes.replies = append(l.probes.replies, compactProbeReply{lane: protected})
 	if !dataHedge || c.tuning.hedgeAccountIsolation {

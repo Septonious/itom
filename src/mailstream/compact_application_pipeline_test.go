@@ -33,6 +33,8 @@ func TestRC3ApplicationPipelineAdmission(t *testing.T) {
 	c.tuning.applicationPipeline, c.tuning.controlPipeline = true, true
 	c.writerBusy = make(map[int]compactWriterWork)
 	l := &compactApplicationLink{io: c, probes: newCompactProbes()}
+	// Exercise the real quiet-epoch admission policy.
+	l.updateQuietPolicy(false, false, time.Now())
 	for i := 0; i < len(c.lanes); i += 2 {
 		c.writerBusy[i] = compactWriterFeedback
 	}

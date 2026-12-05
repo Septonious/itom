@@ -36,6 +36,7 @@ func TestRC3SetupControlBounded(t *testing.T) {
 		wantControl    bool
 	}{{128, false, false, true}, {4096, false, false, false}, {128, true, false, false}, {128, false, true, false}} {
 		l.capacity.cellular = tc.cellular
+		l.updateQuietPolicy(tc.cellular, false, time.Now())
 		c.writerBusy = make(map[int]compactWriterWork)
 		if tc.busy {
 			for i := 4; i < len(c.lanes); i += 2 {

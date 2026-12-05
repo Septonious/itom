@@ -21,6 +21,8 @@ func TestRC3PriorityReceiptPiggybackPreservesCredit(t *testing.T) {
 	c.receipts[receipt] = struct{}{}
 	c.tuning.priorityReceiptIsolation, c.tuning.feedbackPiggyback = true, true
 	l := &compactApplicationLink{io: c, wake: make(chan struct{}, 1)}
+	// Exercise the real quiet-epoch admission policy.
+	l.updateQuietPolicy(false, false, time.Now())
 	c.asyncControl = newCompactAsyncControl(ctx, c, l.wake)
 	defer c.asyncControl.stop()
 	c.publishing = make(map[uint64]compactActiveAppend)
