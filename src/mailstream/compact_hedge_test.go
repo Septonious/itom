@@ -158,7 +158,7 @@ func testRC3HedgeExactlyOnce(t *testing.T, dataHedge, triple bool) {
 	}
 	for _, lane := range physical {
 		p := c.lanes[lane]
-		if p.flight != 0 || p.receiptRTT != 0 || p.delivered != 0 {
+		if p.flight != 0 || p.receiptRTT != 0 || p.delivered != 0 || p.independentPublication() || p.ambiguousSent == 0 {
 			t.Fatalf("ambiguous receipt trained path %d", lane)
 		}
 	}
@@ -179,5 +179,16 @@ func TestRC3InteractiveHedgeExclusions(t *testing.T) {
 	}
 	if !hedgeEligible(compactApplicationWork{kind: frameData, class: compactEstablishedClass, wire: make([]byte, 128)}) {
 		t.Fatal("short interactive excluded")
+	}
+}
+
+func TestRC3IndependentPublicationAfterHedge(t *testing.T) {
+	l := compactIOLane{sent: 1024, ambiguousSent: 1024}
+	if l.independentPublication() {
+		t.Fatal("hedge marked path explored")
+	}
+	l.sent += 128
+	if !l.independentPublication() {
+		t.Fatal("real independent publication not counted")
 	}
 }

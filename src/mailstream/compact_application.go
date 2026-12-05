@@ -368,6 +368,9 @@ func (l *compactApplicationLink) completePublication(j *compactPublishJob) error
 		l.io.traceRecord(j.lane, w.seq, "append_start", j.started, 0)
 		l.io.traceRecord(j.lane, w.seq, "append_confirmed", time.Now(), time.Since(j.started))
 		active := l.io.publishing[w.seq]
+		if active.hedged || l.io.pending[w.seq].hedged {
+			path.ambiguousSent += uint64(len(w.wire))
+		}
 		delete(l.io.publishing, w.seq)
 		// A first-copy authenticated receipt can precede APPENDUID. Count it
 		// after the physical confirmation, without resurrecting flight debt.

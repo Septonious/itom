@@ -102,6 +102,7 @@ type compactIOLane struct {
 	in                        compactReadCursor
 	transition                *compactTransition
 	sent, delivered, received uint64
+	ambiguousSent             uint64 // physical copies without independent path evidence
 	deliveredPayload          uint64
 	probeRTT                  time.Duration
 	probeAt                   time.Time
@@ -247,8 +248,8 @@ func (s *compactSessionIO) chooseExcept(ctx context.Context, class int, recovery
 		// Give each newly granted path one useful sample before locking in
 		// a preference; outstanding probes do not receive unlimited priority.
 		x, y := &s.lanes[a], &s.lanes[b]
-		if !recovery && (x.sent == 0) != (y.sent == 0) {
-			if x.sent == 0 {
+		if !recovery && x.independentPublication() != y.independentPublication() {
+			if !x.independentPublication() {
 				return -1
 			}
 			return 1
@@ -426,6 +427,9 @@ func (s *compactSessionIO) publishApplication(ctx context.Context, lane int, seq
 	s.pending[seq] = p
 	s.lanes[lane].flight += p.bytes
 	s.lanes[lane].sent += uint64(p.bytes)
+	if p.hedged {
+		s.lanes[lane].ambiguousSent += uint64(p.bytes)
+	}
 	return nil
 }
 
@@ -866,3 +870,7 @@ func (s *compactSessionIO) prepareInitialSlots(ctx context.Context) error {
 func (s *compactSessionIO) fastPolicy(enabled bool) bool {
 	return enabled && (!s.tuning.quietOnlyCombined || s.quietFastPath)
 }
+
+// A redundant physical copy may consume storage, but cannot satisfy the
+// independent path exploration rule. This applies to the primary as well.
+func (l *compactIOLane) independentPublication() bool { return l.sent > l.ambiguousSent }

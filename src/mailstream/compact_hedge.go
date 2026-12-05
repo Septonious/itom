@@ -81,6 +81,7 @@ func (l *compactApplicationLink) tryInteractiveHedge(ctx context.Context, j *com
 			l.hedgeInFlight--
 			if e == nil {
 				l.io.lanes[lane].sent += uint64(len(w.wire))
+				l.io.lanes[lane].ambiguousSent += uint64(len(w.wire))
 				l.io.traceRecord(lane, w.seq, "hedge_confirmed", time.Now(), 0)
 			}
 			return nil
