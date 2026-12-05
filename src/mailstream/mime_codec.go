@@ -68,3 +68,51 @@ func encodeASCII85Block(dst, src []byte) int {
 	}
 	return written + ascii85.Encode(dst[written:], src)
 }
+
+// decodeASCII85Fast handles complete canonical words without the byte-at-a-time
+// decoder state machine. Fall back to the standard decoder for a partial word,
+// refolded whitespace, or malformed input; that preserves the exact existing
+// acceptance and capacity semantics, including zero-word shorthand.
+func decodeASCII85Fast(dst, src []byte) (int, int, error) {
+	out, in := 0, 0
+	for in < len(src) {
+		if len(dst)-out < 4 {
+			return ascii85.Decode(dst, src, true)
+		}
+		switch src[in] {
+		case '\r':
+			if in+1 < len(src) && src[in+1] == '\n' {
+				in += 2
+				continue
+			}
+		case 'z':
+			binary.BigEndian.PutUint32(dst[out:out+4], 0)
+			out += 4
+			in++
+			continue
+		}
+		if len(src)-in >= 5 {
+			word := src[in : in+5]
+			a, b, c, d, e := word[0]-'!', word[1]-'!', word[2]-'!', word[3]-'!', word[4]-'!'
+			if a <= 84 && b <= 84 && c <= 84 && d <= 84 && e <= 84 {
+				v := uint32(a)*52200625 + uint32(b)*614125 + uint32(c)*7225 + uint32(d)*85 + uint32(e)
+				binary.BigEndian.PutUint32(dst[out:out+4], v)
+				out += 4
+				in += 5
+				continue
+			}
+		}
+		// The prefix ended on a complete word. The standard decoder can
+		// finish the suffix without rereading the ciphertext already decoded.
+		// On error preserve the standard decoder's zero-count convention.
+		n, consumed, err := ascii85.Decode(dst[out:], src[in:], true)
+		if err != nil {
+			return 0, 0, ascii85.CorruptInputError(in + int(err.(ascii85.CorruptInputError)))
+		}
+		if consumed != len(src)-in {
+			return ascii85.Decode(dst, src, true)
+		}
+		return out + n, in + consumed, nil
+	}
+	return out, in, nil
+}
