@@ -98,7 +98,11 @@ func compactDefaultTuning() compactTuning {
 	t.feedbackPiggyback = true
 	t.controlPipeline, t.priorityReceiptIsolation, t.setupOnControl = true, true, true
 	t.interactiveHedge, t.dataHedge, t.responseIsolation, t.applicationPipeline, t.tripleDataHedge = true, true, true, true, true
-	t.quietControlNotifications, t.quietOnlyCombined, t.interruptibleQuietNotifications, t.auditedQuietNotifications, t.receiptPipeline, t.hedgeAccountIsolation = true, true, true, true, true, true
+	// RC4 isolates quiet CONTROL discovery from the remaining RC3 fast path.
+	// Real-provider traces showed longer quiet inventory discovery with IDLE.
+	// Polling keeps the existing cursor/UIDVALIDITY checks and backoff intact.
+	t.quietControlNotifications = false
+	t.quietOnlyCombined, t.interruptibleQuietNotifications, t.auditedQuietNotifications, t.receiptPipeline, t.hedgeAccountIsolation = true, true, true, true, true
 	t.feedbackCoalesce, t.bulkCoalesce = time.Millisecond, 2*time.Millisecond
 	t.pollControlBackoff, t.pollDataBackoff = 4*time.Millisecond, 8*time.Millisecond
 	return t

@@ -64,3 +64,20 @@ func (l *delayedLiteral) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
+
+// Independent selected-CONTROL command-tail stress, not a reconstruction of
+// the real provider. Rare stalls are staggered by account and operation.
+func fieldControlPollTail(account string, ordinal uint64) time.Duration {
+	var hash uint64
+	for _, c := range account {
+		hash = hash*131 + uint64(c)
+	}
+	phase := (ordinal + hash%97) % 100
+	if phase == 0 {
+		return 200 * time.Millisecond
+	}
+	if phase%20 == 0 {
+		return 60 * time.Millisecond
+	}
+	return 0
+}

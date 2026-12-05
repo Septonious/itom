@@ -71,3 +71,23 @@ func TestFieldAppendVisibilityWaitsForCompleteLiteral(t *testing.T) {
 		t.Fatal("missing or repeated commit service")
 	}
 }
+
+func TestRC4ControlPollTailDeterministic(t *testing.T) {
+	for _, account := range []string{"a01", "a02", "a08"} {
+		var long, short int
+		for i := uint64(1); i <= 100; i++ {
+			switch d := fieldControlPollTail(account, i); d {
+			case 200 * time.Millisecond:
+				long++
+			case 60 * time.Millisecond:
+				short++
+			case 0:
+			default:
+				t.Fatal("unexpected delay", d)
+			}
+		}
+		if long != 1 || short != 4 {
+			t.Fatalf("%s: %d long and %d short", account, long, short)
+		}
+	}
+}

@@ -609,41 +609,61 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 				auditStart = time.Now()
 				audit = m.pipe.client.Noop()
 			}
+			enterStart := time.Now()
 			idle, e := m.pipe.client.Idle()
+			// Entry includes the preceding pipelined audit's service time.
+			m.trace.idleEnter.observe(time.Since(enterStart), 0, 1, e != nil)
 			if e != nil {
 				return nil, e
 			}
 			if audit != nil {
 				e = audit.Wait()
-				m.trace.noop.observe(time.Since(auditStart), 0, 1, e != nil)
+				auditElapsed := time.Since(auditStart)
+				m.trace.noop.observe(auditElapsed, 0, 1, e != nil)
+				// This overlaps IDLE entry; it is not isolated NOOP service time.
+				m.trace.idleAudit.observe(auditElapsed, 0, 1, e != nil)
 				if e != nil {
 					_ = idle.Close()
 					_ = idle.Wait()
 					return nil, e
 				}
 			}
+			waitStart := time.Now()
+			var waitStat *compactTraceStat
 			timer := time.NewTimer(idleControl[0].hold)
 		waiting:
 			for {
 				box = m.pipe.client.Mailbox()
-				if box == nil || box.Name != name || m.pipe.invalid.Load() || box.NumMessages > uint32(f.Type.Capacity()) || box.NumMessages >= sequence {
+				if box == nil || box.Name != name || m.pipe.invalid.Load() || box.NumMessages > uint32(f.Type.Capacity()) {
+					waitStat = &m.trace.idleInterrupt
+					break
+				}
+				if box.NumMessages >= sequence {
+					waitStat = &m.trace.idleNotify
 					break
 				}
 				select {
 				case <-m.pipe.wake:
 				case <-timer.C:
+					waitStat = &m.trace.idleWatchdog
 					break waiting
 				case <-idleControl[0].stop:
+					waitStat = &m.trace.idleInterrupt
 					break waiting
 				case <-ctx.Done():
+					waitStat = &m.trace.idleInterrupt
 					break waiting
 				case <-m.pipe.client.Closed():
+					waitStat = &m.trace.idleInterrupt
 					break waiting
 				}
 			}
 			timer.Stop()
 			visible := time.Now()
-			if e := idle.Close(); e != nil {
+			waitStat.observe(visible.Sub(waitStart), 0, 1, false)
+			e = idle.Close()
+			m.trace.idleDoneSend.observe(time.Since(visible), 0, 1, e != nil)
+			if e != nil {
 				return nil, e
 			}
 			box = m.pipe.client.Mailbox()
@@ -655,7 +675,12 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 			if count >= sequence {
 				last := min(count, sequence+uint32(page)-1)
 				found, e := m.fetchCompactSelected(sequence, last, validity, maxBody)
-				if doneErr := idle.Wait(); doneErr != nil || e != nil {
+				// FETCH is pipelined after DONE; this is only the remaining wait
+				// for the IDLE tag after FETCH, not total DONE-to-tag latency.
+				waitDone := time.Now()
+				doneErr := idle.Wait()
+				m.trace.idleDoneWaitAfterFetch.observe(time.Since(waitDone), 0, 1, doneErr != nil)
+				if doneErr != nil || e != nil {
 					return nil, errors.Join(doneErr, e)
 				}
 				if m.pipe.invalid.Load() {
@@ -667,7 +692,10 @@ func (m *compactMailbox) readCompactRange(ctx context.Context, f v160.Folder, se
 				m.anchorSeq, m.anchorUID = last, found[len(found)-1].uid
 				return found, nil
 			}
-			if e := idle.Wait(); e != nil {
+			waitDone := time.Now()
+			e = idle.Wait()
+			m.trace.idleDoneWaitEmpty.observe(time.Since(waitDone), 0, 1, e != nil)
+			if e != nil {
 				return nil, e
 			}
 			box = m.pipe.client.Mailbox()

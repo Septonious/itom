@@ -51,11 +51,12 @@ func (s *compactTraceStat) snapshot() CompactTraceStat {
 type compactMailboxTrace struct {
 	writes                                                                                                                                compactWriteTrace
 	connect, list, lock, encode, reserve, literal, appendTag, confirm, selectBox, noop, fetch, fetchEmpty, decode, create, delete, status compactTraceStat
+	idleEnter, idleAudit, idleNotify, idleWatchdog, idleInterrupt, idleDoneSend, idleDoneWaitEmpty, idleDoneWaitAfterFetch                compactTraceStat
 }
 
 func (m *compactMailboxTrace) snapshot() map[string]CompactTraceStat {
 	r := map[string]CompactTraceStat{}
-	for k, s := range map[string]*compactTraceStat{"connect": &m.connect, "bootstrap_list": &m.list, "lock": &m.lock, "encode": &m.encode, "reserve": &m.reserve, "append_literal": &m.literal, "append_tag": &m.appendTag, "confirm": &m.confirm, "select": &m.selectBox, "noop": &m.noop, "fetch": &m.fetch, "empty_read": &m.fetchEmpty, "decode": &m.decode, "create": &m.create, "delete": &m.delete, "status": &m.status} {
+	for k, s := range map[string]*compactTraceStat{"connect": &m.connect, "bootstrap_list": &m.list, "lock": &m.lock, "encode": &m.encode, "reserve": &m.reserve, "append_literal": &m.literal, "append_tag": &m.appendTag, "confirm": &m.confirm, "select": &m.selectBox, "noop": &m.noop, "fetch": &m.fetch, "empty_read": &m.fetchEmpty, "decode": &m.decode, "create": &m.create, "delete": &m.delete, "status": &m.status, "idle_enter": &m.idleEnter, "idle_audit_overlap": &m.idleAudit, "idle_notify": &m.idleNotify, "idle_watchdog": &m.idleWatchdog, "idle_interrupt": &m.idleInterrupt, "idle_done_send": &m.idleDoneSend, "idle_done_wait_empty": &m.idleDoneWaitEmpty, "idle_done_wait_after_fetch": &m.idleDoneWaitAfterFetch} {
 		if v := s.snapshot(); v.Count > 0 {
 			r[k] = v
 		}
@@ -86,29 +87,29 @@ type CompactLaneTrace struct {
 	Busy              bool                        `json:"busy"`
 }
 type CompactTraceSnapshot struct {
-	Roster *CompactRosterTrace `json:"roster,omitempty"`
-	DirectionWindows     []CompactDirectionWindow `json:"direction_windows,omitempty"`
-	DirectionWindowCount uint64                   `json:"direction_window_count,omitempty"`
-	BufferedBulkBytes int64                     `json:"bulk_channel_bytes"`
-	BulkWorkers       int                       `json:"bulk_worker_limit"`
-	PeerConsumedBytes uint64                    `json:"peer_consumed_bytes"`
-	Schema            int                       `json:"schema"`
-	ProbeEvents       []CompactTraceEvent       `json:"probe_events"`
-	ProbeEventCount   uint64                    `json:"probe_event_count"`
-	Tuning            map[string]any            `json:"tuning"`
-	Session           string                    `json:"session"`
-	Side              string                    `json:"side"`
-	SampledAtUS       int64                     `json:"sampled_at_us"`
-	Bounds            [11]uint64                `json:"hist_upper_us"`
-	Queue             [compactClassCount]int    `json:"queue_depth"`
-	Rejected          [compactClassCount]uint64 `json:"queue_rejected"`
-	Pending           int                       `json:"pending"`
-	Publishing        int                       `json:"publishing"`
-	Receipts          int                       `json:"receipts"`
-	SlotAcks          int                       `json:"slot_acks"`
-	Lanes             []CompactLaneTrace        `json:"lanes"`
-	Events            []CompactTraceEvent       `json:"events"`
-	EventCount        uint64                    `json:"event_count"`
+	Roster               *CompactRosterTrace       `json:"roster,omitempty"`
+	DirectionWindows     []CompactDirectionWindow  `json:"direction_windows,omitempty"`
+	DirectionWindowCount uint64                    `json:"direction_window_count,omitempty"`
+	BufferedBulkBytes    int64                     `json:"bulk_channel_bytes"`
+	BulkWorkers          int                       `json:"bulk_worker_limit"`
+	PeerConsumedBytes    uint64                    `json:"peer_consumed_bytes"`
+	Schema               int                       `json:"schema"`
+	ProbeEvents          []CompactTraceEvent       `json:"probe_events"`
+	ProbeEventCount      uint64                    `json:"probe_event_count"`
+	Tuning               map[string]any            `json:"tuning"`
+	Session              string                    `json:"session"`
+	Side                 string                    `json:"side"`
+	SampledAtUS          int64                     `json:"sampled_at_us"`
+	Bounds               [11]uint64                `json:"hist_upper_us"`
+	Queue                [compactClassCount]int    `json:"queue_depth"`
+	Rejected             [compactClassCount]uint64 `json:"queue_rejected"`
+	Pending              int                       `json:"pending"`
+	Publishing           int                       `json:"publishing"`
+	Receipts             int                       `json:"receipts"`
+	SlotAcks             int                       `json:"slot_acks"`
+	Lanes                []CompactLaneTrace        `json:"lanes"`
+	Events               []CompactTraceEvent       `json:"events"`
+	EventCount           uint64                    `json:"event_count"`
 }
 
 func (l *compactApplicationLink) traceSnapshot() *CompactTraceSnapshot {
@@ -149,7 +150,7 @@ func (l *compactApplicationLink) traceSnapshot() *CompactTraceSnapshot {
 	r.Events = s.traceEvents.snapshot()
 	r.EventCount = s.traceEvents.count
 	r.ProbeEvents, r.ProbeEventCount = s.probeEvents.snapshot(), s.probeEvents.count
-	r.Tuning = map[string]any{"feedback_piggyback": s.tuning.feedbackPiggyback, "feedback_coalesce_us": s.tuning.feedbackCoalesce.Microseconds(), "bulk_coalesce_us": s.tuning.bulkCoalesce.Microseconds(), "feedback_paths": max(1, s.tuning.feedbackPaths), "batch_ledger": s.tuning.batchLedger, "control_poll_backoff_us": s.tuning.pollControlBackoff.Microseconds(), "data_poll_backoff_us": s.tuning.pollDataBackoff.Microseconds()}
+	r.Tuning = map[string]any{"feedback_piggyback": s.tuning.feedbackPiggyback, "feedback_coalesce_us": s.tuning.feedbackCoalesce.Microseconds(), "bulk_coalesce_us": s.tuning.bulkCoalesce.Microseconds(), "feedback_paths": max(1, s.tuning.feedbackPaths), "batch_ledger": s.tuning.batchLedger, "control_poll_backoff_us": s.tuning.pollControlBackoff.Microseconds(), "data_poll_backoff_us": s.tuning.pollDataBackoff.Microseconds(), "quiet_control_notifications": s.tuning.quietControlNotifications, "audited_quiet_notifications": s.tuning.auditedQuietNotifications, "quiet_only_combined": s.tuning.quietOnlyCombined, "interruptible_quiet_notifications": s.tuning.interruptibleQuietNotifications, "control_pipeline": s.tuning.controlPipeline, "receipt_pipeline": s.tuning.receiptPipeline, "hedge_account_isolation": s.tuning.hedgeAccountIsolation}
 	return r
 }
 func compactTraceReadFailure(err error) bool {
