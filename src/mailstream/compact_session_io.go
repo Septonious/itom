@@ -59,6 +59,7 @@ type compactSessionIO struct {
 // Zero values retain the original checkpoint behavior. All variants preserve
 // provider hard caps and the single authenticated replay/receipt owner.
 type compactTuning struct {
+	reversibleDesktopBackoff                                                                                                     bool
 	loadedControlNotifications                                                                                                   bool
 	smallServiceRanking                                                                                                          bool
 	loadedControlPipeline                                                                                                        bool

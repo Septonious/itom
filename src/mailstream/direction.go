@@ -10,22 +10,27 @@ import (
 // One owner per sending endpoint. The receiver's authenticated stream WINDOW
 // updates supply the only bytes used to compare service rates across trials.
 type directionCapacity struct {
-	pressured          int
-	grantDemandUntil   time.Time
-	slowSamples        int
-	stalled            int
-	cellular           bool
-	limit, maximum     int
-	consumed, previous uint64
-	start, holdUntil   time.Time
-	backlogged         time.Duration
-	sampled            time.Time
-	worst              time.Duration
-	observations       int
-	delayBuckets       [4]int
-	referenceRate      float64
-	referenceTail      time.Duration
-	trial              bool
+	pressured                             int
+	grantDemandUntil                      time.Time
+	slowSamples                           int
+	stalled                               int
+	cellular                              bool
+	limit, maximum                        int
+	consumed, previous                    uint64
+	start, holdUntil                      time.Time
+	backlogged                            time.Duration
+	sampled                               time.Time
+	worst                                 time.Duration
+	observations                          int
+	delayBuckets                          [4]int
+	referenceRate                         float64
+	referenceTail                         time.Duration
+	trial                                 bool
+	reversibleBackoff                     bool
+	reductionTrial                        bool
+	reductionWindows                      int
+	reductionRate, reductionReferenceRate float64
+	reductionTail, reductionReferenceTail time.Duration
 }
 
 // Bulk demand is measured in bytes that have not obtained a writer. Some
@@ -40,6 +45,10 @@ func (w *compactAsyncWriters) waitingBytes(next *compactApplicationWork) int64 {
 	}
 	return total
 }
+
+// Only trial reductions on an already productive desktop link. Lower rates
+// keep the established conservative backoff rather than probing recovery.
+const minDesktopReductionRate = 15_000_000
 
 func (d *directionCapacity) observeDelay(delay time.Duration) {
 	if delay > 0 {
@@ -115,6 +124,40 @@ func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) 
 		d.stalled = 0
 	}
 	switch {
+	case d.reductionTrial:
+		// Evaluate a one-worker reduction using two independent productive
+		// windows. Never treat a reduction as successful just because the
+		// number of published commands decreased. Preserve the hard stall
+		// backoff and the original cellular policy.
+		switch {
+		case !busy:
+			d.limit = min(d.maximum, d.limit+1)
+			d.reductionTrial = false
+			d.holdUntil = now.Add(3 * time.Second)
+			window.WorkerAction = "backoff_trial_idle"
+		case rate < minDesktopReductionRate || d.observations == 0 || d.worst >= 750*time.Millisecond:
+			// Insufficient evidence to restore a previously reduced worker.
+			// Fail conservatively on a weak or severely delayed path.
+			d.reductionTrial = false
+			d.holdUntil = now.Add(time.Second)
+			window.WorkerAction = "backoff_trial_aborted"
+		default:
+			d.reductionWindows++
+			d.reductionRate += rate
+			d.reductionTail = max(d.reductionTail, d.worst)
+			window.WorkerAction = "backoff_trial_observed"
+			if d.reductionWindows >= 2 {
+				mean := d.reductionRate / float64(d.reductionWindows)
+				if mean < d.reductionReferenceRate*.95 || d.reductionTail > max(200*time.Millisecond, d.reductionReferenceTail-15*time.Millisecond) {
+					d.limit = min(d.maximum, d.limit+1)
+					window.WorkerAction = "backoff_trial_rejected"
+				} else {
+					window.WorkerAction = "backoff_trial_accepted"
+				}
+				d.reductionTrial = false
+				d.holdUntil = now.Add(3 * time.Second)
+			}
+		}
 	case d.trial:
 		if !busy || d.observations == 0 || rate <= d.referenceRate*1.05 || d.worst > min(200*time.Millisecond, d.referenceTail+15*time.Millisecond) {
 			d.limit = max(1, d.limit-1)
@@ -125,9 +168,19 @@ func (d *directionCapacity) update(now time.Time, consumed uint64, demand bool) 
 		}
 		d.trial = false
 	case busy && (d.stalled >= 2 || (d.slowSamples >= 3 && 2*d.slowSamples >= d.observations)):
-		d.limit = max(1, d.limit-1)
-		d.holdUntil = now.Add(time.Second)
-		window.WorkerAction = "backoff"
+		if d.reversibleBackoff && !d.cellular && d.limit > 1 && d.stalled == 0 && rate >= minDesktopReductionRate && d.worst < 750*time.Millisecond {
+			if !now.Before(d.holdUntil) {
+				d.limit--
+				d.reductionTrial = true
+				d.reductionWindows, d.reductionRate, d.reductionTail = 0, 0, 0
+				d.reductionReferenceRate, d.reductionReferenceTail = rate, d.worst
+				window.WorkerAction = "backoff_trial_started"
+			}
+		} else {
+			d.limit = max(1, d.limit-1)
+			d.holdUntil = now.Add(time.Second)
+			window.WorkerAction = "backoff"
+		}
 	case busy && d.observations > 0 && d.worst <= 200*time.Millisecond && rate > 0 && !now.Before(d.holdUntil) && d.limit < d.maximum:
 		d.referenceRate, d.referenceTail, d.trial = rate, d.worst, true
 		d.limit++
@@ -167,6 +220,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 	n := len(l.io.lanes) / 2
 	l.capacity.maximum = max(1, n)
 	l.capacity.limit = l.capacity.maximum
+	l.capacity.reversibleBackoff = l.io.tuning.reversibleDesktopBackoff
 	// result channels are bounded by max lanes, even if admission later expands.
 	tick := time.NewTicker(4 * time.Millisecond)
 	defer tick.Stop()
@@ -259,7 +313,7 @@ func (l *compactApplicationLink) serveDirection(s *Session, apply func([]v160.Fr
 			if cellular {
 				limit = min(4, limit)
 			}
-			l.capacity = directionCapacity{cellular: cellular, maximum: l.capacity.maximum, limit: limit}
+			l.capacity = directionCapacity{cellular: cellular, maximum: l.capacity.maximum, limit: limit, reversibleBackoff: l.io.tuning.reversibleDesktopBackoff}
 		}
 		if window, sampled := l.capacity.update(time.Now(), s.peerConsumedBytes.Load(), demand); sampled {
 			window.WaitingBytes = waiting
