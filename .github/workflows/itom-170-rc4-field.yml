@@ -17,7 +17,21 @@ jobs:
             scripts
           persist-credentials: false
       - name: Require passing local full suites for this exact source tree
-        run: bash scripts/itom-local-qualify.sh --verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -Fxq 'schema=itom-local-qualification-resource-resume-v1' .itom/local-qualification.txt; then
+            # Explicitly diagnostic RC4 only. Never label the killed invocation as passed.
+            proof=.itom/qualification-resource-resume.json
+            tree=$(git rev-parse HEAD:src)
+            grep -Fxq "source_tree=$tree" .itom/local-qualification.txt
+            grep -Fxq 'result=complete_resource_resumed_coverage' .itom/local-qualification.txt
+            grep -Fxq 'original_mailstream_result=resource_kill' .itom/local-qualification.txt
+            grep -Fxq "proof_sha256=$(sha256sum "$proof" | cut -d' ' -f1)" .itom/local-qualification.txt
+            python3 scripts/itom-qualify-resource-resume.py --verify "$proof" --tree "$tree"
+          else
+            bash scripts/itom-local-qualify.sh --verify
+          fi
   direction-diagnostics:
     needs: local-qualification
     runs-on: ubuntu-latest
@@ -170,6 +184,7 @@ jobs:
           unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libgojni.so'
           cp docs/field-1.7.0-rc4.md dist/CONFIGURATION.md
           cp .itom/local-qualification.txt dist/LOCAL-QUALIFICATION.txt
+          if test -f .itom/qualification-resource-resume.json; then cp .itom/qualification-resource-resume.json dist/QUALIFICATION-COVERAGE.json; fi
           cd dist
           echo "$GITHUB_SHA" > SOURCE.txt
           sha256sum *.apk *.bin > SHA256SUMS
