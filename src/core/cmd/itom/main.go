@@ -55,7 +55,10 @@ func run(args []string) error {
 	}
 	state := flags.String("state", defaultState, "private state directory")
 	profile := flags.String("profile", "", "CLI profile JSON")
-	account := flags.String("account", "", "account email (required for imap-check)")
+	account := flags.String("account", "", "account ID or email (required for imap-check)")
+	probeIP := flags.String("dial-ip", "", "temporary TCP endpoint override for imap-check; TLS hostname unchanged")
+	probeSamples := flags.Int("samples", 1, "NOOP samples on one authenticated imap-check connection (1-10)")
+	probeInterval := flags.Int("interval-ms", 250, "time between NOOPs (0-2000 ms)")
 	to := flags.String("to", "", "offline DATA journal profile: data8, data12 or data16")
 	mode := flags.String("mode", "", "server diagnostics: on or off; restart service to apply")
 	uid := flags.String("uid", "", "client UID for traffic or message (default: all clients)")
@@ -184,7 +187,10 @@ func run(args []string) error {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, terminationSignal())
 		defer stop()
-		return probe.CheckIMAP(ctx, cfg, *account, os.Stdout)
+		if *probeInterval < 0 || *probeInterval > 2000 {
+			return errors.New("IMAP_CHECK_INTERVAL_RANGE_0_2000_MS")
+		}
+		return probe.CheckIMAPPath(ctx, cfg, *account, os.Stdout, *probeIP, *probeSamples, time.Duration(*probeInterval)*time.Millisecond)
 	case "journal-profile":
 		_ = to
 		return errors.New("LEGACY_JOURNALS_PRESERVED: mailbox-stream does not migrate or refund v2 journal state")

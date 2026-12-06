@@ -14,6 +14,7 @@ import (
 	imap "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 	"io"
+	"itom.local/mailstream/pathdiag"
 	"net"
 	"net/mail"
 	"net/netip"
@@ -97,6 +98,8 @@ type cappedConn struct {
 	closeErr              error
 	left                  atomic.Int64
 	lastRead              atomic.Int64
+	lastWrite             atomic.Int64
+	pathCapture           atomic.Pointer[wireCapture]
 	id                    uint64
 	lastIO                atomic.Int64
 	readBytes, writeBytes atomic.Int64
@@ -145,12 +148,19 @@ func (c *cappedConn) Read(b []byte) (int, error) {
 	if int64(len(b)) > left {
 		b = b[:left]
 	}
+	capture := c.pathCapture.Load()
+	var began time.Time
+	if capture != nil {
+		began = time.Now()
+	}
 	n, e := c.Conn.Read(b)
 	c.left.Add(-int64(n))
 	if n > 0 {
-		c.lastRead.Store(time.Now().UnixNano())
-		c.lastIO.Store(time.Now().UnixNano())
+		now := time.Now().UnixNano()
+		c.lastRead.Store(now)
+		c.lastIO.Store(now)
 		c.readBytes.Add(int64(n))
+		c.recordWire(capture, began, now, "read", n)
 	}
 	if e != nil {
 		c.noteClose("read", FailureReason(e))
@@ -159,10 +169,18 @@ func (c *cappedConn) Read(b []byte) (int, error) {
 }
 
 func (c *cappedConn) Write(b []byte) (int, error) {
+	capture := c.pathCapture.Load()
+	var began time.Time
+	if capture != nil {
+		began = time.Now()
+	}
 	n, err := c.Conn.Write(b)
 	if n > 0 {
-		c.lastIO.Store(time.Now().UnixNano())
+		now := time.Now().UnixNano()
+		c.lastWrite.Store(now)
+		c.lastIO.Store(now)
 		c.writeBytes.Add(int64(n))
+		c.recordWire(capture, began, now, "write", n)
 	}
 	if err != nil {
 		c.noteClose("write", FailureReason(err))
@@ -195,6 +213,7 @@ type pendingIdleCompletion struct {
 }
 
 type Client struct {
+	path                                     pathdiag.Connection
 	mu                                       sync.Mutex
 	c                                        *imapclient.Client
 	conn                                     *cappedConn
@@ -289,10 +308,12 @@ func dialNetwork(ctx context.Context, cfg Config, folders []string, testTLS *tls
 	if cfg.DialIP != "" {
 		dialHost = cfg.DialIP
 	}
+	dialStarted := time.Now()
 	n, e := network.DialContext(ctx, "tcp", net.JoinHostPort(dialHost, fmt.Sprint(cfg.Port)))
 	if e != nil {
 		return nil, connectionFailed("IMAP_CONNECT_FAILED", "tcp", e)
 	}
+	path := pathdiag.New(n, dialStarted, cfg.DialIP)
 	conn := &cappedConn{Conn: n, id: socketGeneration.Add(1)}
 	conn.left.Store(256 << 10)
 	stop := context.AfterFunc(ctx, func() { n.Close() })
@@ -319,6 +340,7 @@ func dialNetwork(ctx context.Context, cfg Config, folders []string, testTLS *tls
 	}}
 	options := &imapclient.Options{UnilateralDataHandler: handler}
 	var cli *imapclient.Client
+	tlsStarted := time.Now()
 	if cfg.TLS == "tls" {
 		secured := tls.Client(conn, tc)
 		if e = secured.HandshakeContext(ctx); e == nil {
@@ -328,29 +350,36 @@ func dialNetwork(ctx context.Context, cfg Config, folders []string, testTLS *tls
 		options.TLSConfig = tc
 		cli, e = imapclient.NewStartTLS(conn, options)
 	}
+	path.TLSUS = time.Since(tlsStarted).Microseconds()
 	if e != nil {
 		n.Close()
-		return nil, connectionFailed("IMAP_TLS_FAILED", "tls", e)
+		return nil, withConnectionPath(connectionFailed("IMAP_TLS_FAILED", "tls", e), path)
 	}
+	greetingStarted := time.Now()
 	stage := "greeting"
 	if e = cli.WaitGreeting(); e == nil {
+		path.GreetingUS = time.Since(greetingStarted).Microseconds()
 		stage = "login"
+		loginStarted := time.Now()
 		e = cli.Login(cfg.Username, cfg.Password).Wait()
+		path.LoginUS = time.Since(loginStarted).Microseconds()
 	}
 	if e != nil {
 		cli.Close()
-		return nil, connectionFailed("IMAP_AUTH_OR_GREETING_FAILED", stage, e)
+		return nil, withConnectionPath(connectionFailed("IMAP_AUTH_OR_GREETING_FAILED", stage, e), path)
 	}
 	if ctx.Err() != nil {
 		cli.Close()
-		return nil, connectionFailed("IMAP_AUTH_OR_GREETING_FAILED", stage, ctx.Err())
+		return nil, withConnectionPath(connectionFailed("IMAP_AUTH_OR_GREETING_FAILED", stage, ctx.Err()), path)
 	}
+	capsStarted := time.Now()
 	caps := cli.Caps()
+	path.CapabilityUS = time.Since(capsStarted).Microseconds()
 	if ctx.Err() != nil {
 		cli.Close()
-		return nil, connectionFailed("IMAP_CAPABILITY_FAILED", "capability", ctx.Err())
+		return nil, withConnectionPath(connectionFailed("IMAP_CAPABILITY_FAILED", "capability", ctx.Err()), path)
 	}
-	out := &Client{c: cli, conn: conn, folders: allowed, updates: updates, tailNotified: tailNotified}
+	out := &Client{path: path, c: cli, conn: conn, folders: allowed, updates: updates, tailNotified: tailNotified}
 	out.literalMode = "synchronizing"
 	if caps.Has(imap.CapLiteralPlus) {
 		out.literalMode = "literal-plus"

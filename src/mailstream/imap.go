@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"itom.local/mailstream/pathdiag"
 	"net"
 	"net/mail"
 	"strconv"
@@ -1050,6 +1051,7 @@ func (a *mailAccountState) run() {
 					continue
 				}
 				stopNoop := target.p.limit(5 * time.Second)
+				noopStarted := time.Now()
 				cmd := target.p.client.Noop()
 				*target.last = time.Now()
 				inFlight++
@@ -1061,6 +1063,7 @@ func (a *mailAccountState) run() {
 					if !stopNoop() && err == nil {
 						err = context.DeadlineExceeded
 					}
+					target.p.recordNoop(noopStarted, err)
 					select {
 					case completed <- err:
 					case <-a.ctx.Done():
@@ -1496,68 +1499,69 @@ type MailSnapshot struct {
 	Lines             []MailAccountSnapshot `json:"lines"`
 }
 type MailAccountSnapshot struct {
-	ControlMessageReservations uint64 `json:"control_message_reservations"`
-	ControlMessageLimit        int    `json:"control_message_limit"`
-	ControlRecoveryReserve     int    `json:"control_recovery_reserve"`
-	ControlBackpressure        bool   `json:"control_backpressure"`
-	ControlOutgoingBytes       int    `json:"control_outgoing_retained_bytes"`
-	ControlIncomingBytes       int    `json:"control_incoming_retained_bytes"`
-	ControlOutstanding         int    `json:"control_outstanding"`
-	ControlCollected           uint64 `json:"control_messages_collected"`
-	AbandonedEmptied           uint64 `json:"abandoned_folders_emptied"`
-	StorageRecoveryDeferred    bool   `json:"storage_recovery_deferred"`
-	StoragePressure            bool   `json:"storage_pressure"`
-	PeerStoragePressure        bool   `json:"peer_storage_pressure"`
-	StorageRecoveryReady       bool   `json:"storage_recovery_ready"`
-	MaintenanceFailure         string `json:"maintenance_failure,omitempty"`
-	Housekeeping               bool   `json:"housekeeping"`
-	RecoveryFailure            string `json:"recovery_failure,omitempty"`
-	ControlPhase               int32  `json:"control_phase"`
-	ControlCursor              uint32 `json:"control_cursor"`
-	ControlCount               uint32 `json:"control_count"`
-	DataAppended               uint64 `json:"data_appended_messages"`
-	ControlAppended            uint64 `json:"control_appended_messages"`
-	DataMIMEBytes              uint64 `json:"data_mime_bytes"`
-	ControlMIMEBytes           uint64 `json:"control_mime_bytes"`
-	AppendCompletionMS         int64  `json:"append_completion_ms"`
-	InteractiveQueueUS         int64  `json:"interactive_queue_last_us"`
-	InteractiveTagUS           int64  `json:"interactive_tag_wait_last_us"`
-	InteractiveAppendUS        int64  `json:"interactive_append_last_us"`
-	ControlReconnects          uint64 `json:"control_reconnects"`
-	ControlPublicationMeanUS   int64  `json:"control_publication_mean_us"`
-	ControlPublicationJitterUS int64  `json:"control_publication_jitter_us"`
-	ControlPollMS              int64  `json:"control_poll_ms"`
-	EmptyControlFetches        uint64 `json:"empty_control_fetches"`
-	QueuedMIMEBytes            int    `json:"queued_mime_bytes"`
-	StartupAttempts            uint32 `json:"startup_attempts"`
-	StartupRetryAtMS           int64  `json:"startup_retry_at_ms,omitempty"`
-	PeerVerified               bool   `json:"peer_verified"`
-	PeerUnavailable            bool   `json:"peer_unavailable"`
-	Account                    string `json:"account"`
-	Allocated                  bool   `json:"allocated"`
-	Stage                      string `json:"stage"`
-	Failure                    string `json:"failure,omitempty"`
-	Ready                      bool   `json:"ready"`
-	Writer                     bool   `json:"writer"`
-	ControlWriter              bool   `json:"control_writer"`
-	WriterRecovering           bool   `json:"writer_recovering"`
-	WriterReconnects           uint64 `json:"writer_reconnects"`
-	WriterRecoveryReason       string `json:"writer_recovery_reason,omitempty"`
-	Data                       bool   `json:"data"`
-	RetainedBytes              int    `json:"retained_bytes"`
-	BulkHeadroomBytes          int    `json:"bulk_headroom_bytes"`
-	BulkBlocked                bool   `json:"bulk_blocked"`
-	CollectionPageLimit        uint64 `json:"collection_page_limit"`
-	ReservedBytes              int    `json:"reserved_retention_bytes"`
-	RecoveredBytes             int    `json:"recovered_retention_bytes"`
-	DataPhase                  int32  `json:"data_phase"`
-	DataCursor                 uint32 `json:"data_cursor"`
-	DataCount                  uint32 `json:"data_count"`
-	DataGeneration             uint32 `json:"data_generation"`
-	RTTMillis                  int64  `json:"rtt_ms"`
-	RTTFresh                   bool   `json:"rtt_fresh"`
-	IMAPLatencyFresh           bool   `json:"imap_latency_fresh"`
-	IMAPLatencyMillis          int64  `json:"imap_latency_ms"`
+	Paths                      []RolePath `json:"paths,omitempty"`
+	ControlMessageReservations uint64     `json:"control_message_reservations"`
+	ControlMessageLimit        int        `json:"control_message_limit"`
+	ControlRecoveryReserve     int        `json:"control_recovery_reserve"`
+	ControlBackpressure        bool       `json:"control_backpressure"`
+	ControlOutgoingBytes       int        `json:"control_outgoing_retained_bytes"`
+	ControlIncomingBytes       int        `json:"control_incoming_retained_bytes"`
+	ControlOutstanding         int        `json:"control_outstanding"`
+	ControlCollected           uint64     `json:"control_messages_collected"`
+	AbandonedEmptied           uint64     `json:"abandoned_folders_emptied"`
+	StorageRecoveryDeferred    bool       `json:"storage_recovery_deferred"`
+	StoragePressure            bool       `json:"storage_pressure"`
+	PeerStoragePressure        bool       `json:"peer_storage_pressure"`
+	StorageRecoveryReady       bool       `json:"storage_recovery_ready"`
+	MaintenanceFailure         string     `json:"maintenance_failure,omitempty"`
+	Housekeeping               bool       `json:"housekeeping"`
+	RecoveryFailure            string     `json:"recovery_failure,omitempty"`
+	ControlPhase               int32      `json:"control_phase"`
+	ControlCursor              uint32     `json:"control_cursor"`
+	ControlCount               uint32     `json:"control_count"`
+	DataAppended               uint64     `json:"data_appended_messages"`
+	ControlAppended            uint64     `json:"control_appended_messages"`
+	DataMIMEBytes              uint64     `json:"data_mime_bytes"`
+	ControlMIMEBytes           uint64     `json:"control_mime_bytes"`
+	AppendCompletionMS         int64      `json:"append_completion_ms"`
+	InteractiveQueueUS         int64      `json:"interactive_queue_last_us"`
+	InteractiveTagUS           int64      `json:"interactive_tag_wait_last_us"`
+	InteractiveAppendUS        int64      `json:"interactive_append_last_us"`
+	ControlReconnects          uint64     `json:"control_reconnects"`
+	ControlPublicationMeanUS   int64      `json:"control_publication_mean_us"`
+	ControlPublicationJitterUS int64      `json:"control_publication_jitter_us"`
+	ControlPollMS              int64      `json:"control_poll_ms"`
+	EmptyControlFetches        uint64     `json:"empty_control_fetches"`
+	QueuedMIMEBytes            int        `json:"queued_mime_bytes"`
+	StartupAttempts            uint32     `json:"startup_attempts"`
+	StartupRetryAtMS           int64      `json:"startup_retry_at_ms,omitempty"`
+	PeerVerified               bool       `json:"peer_verified"`
+	PeerUnavailable            bool       `json:"peer_unavailable"`
+	Account                    string     `json:"account"`
+	Allocated                  bool       `json:"allocated"`
+	Stage                      string     `json:"stage"`
+	Failure                    string     `json:"failure,omitempty"`
+	Ready                      bool       `json:"ready"`
+	Writer                     bool       `json:"writer"`
+	ControlWriter              bool       `json:"control_writer"`
+	WriterRecovering           bool       `json:"writer_recovering"`
+	WriterReconnects           uint64     `json:"writer_reconnects"`
+	WriterRecoveryReason       string     `json:"writer_recovery_reason,omitempty"`
+	Data                       bool       `json:"data"`
+	RetainedBytes              int        `json:"retained_bytes"`
+	BulkHeadroomBytes          int        `json:"bulk_headroom_bytes"`
+	BulkBlocked                bool       `json:"bulk_blocked"`
+	CollectionPageLimit        uint64     `json:"collection_page_limit"`
+	ReservedBytes              int        `json:"reserved_retention_bytes"`
+	RecoveredBytes             int        `json:"recovered_retention_bytes"`
+	DataPhase                  int32      `json:"data_phase"`
+	DataCursor                 uint32     `json:"data_cursor"`
+	DataCount                  uint32     `json:"data_count"`
+	DataGeneration             uint32     `json:"data_generation"`
+	RTTMillis                  int64      `json:"rtt_ms"`
+	RTTFresh                   bool       `json:"rtt_fresh"`
+	IMAPLatencyFresh           bool       `json:"imap_latency_fresh"`
+	IMAPLatencyMillis          int64      `json:"imap_latency_ms"`
 	UploadBytes, DownloadBytes uint64
 }
 
@@ -1607,6 +1611,14 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 		s.ReservedBytes += a.reserved
 		s.RecoveredBytes += a.recovered
 		line := MailAccountSnapshot{Allocated: allocated[i], Housekeeping: borrowed[a], Account: a.config.ID, Stage: a.stage, Failure: a.failure, Ready: a.ready, Writer: writer, ControlWriter: controlWriter, Data: !a.failed && a.ready && a.id != (SessionID{}), RetainedBytes: a.spent}
+		for _, role := range []struct {
+			name string
+			pipe *mailPipe
+		}{{"control_read", a.control}, {"control_write", a.controlWriter}, {"data_read", a.data}, {"data_write", a.writer}} {
+			if role.pipe != nil && role.pipe.path.ID != 0 {
+				line.Paths = append(line.Paths, role.pipe.pathSnapshot(role.name))
+			}
+		}
 		line.WriterRecovering, line.WriterReconnects, line.WriterRecoveryReason = a.writerRecovering, a.writerReconnects, a.writerRecoveryReason
 		line.DataAppended, line.ControlAppended = a.dataAppendCount.Load(), a.controlAppendCount.Load()
 		line.DataMIMEBytes, line.ControlMIMEBytes = a.dataMIMEBytes.Load(), a.controlMIMEBytes.Load()
@@ -1677,6 +1689,9 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 }
 
 type mailPipe struct {
+	path                pathdiag.Connection
+	initialTCP          *pathdiag.TCP
+	lastNoop            atomic.Pointer[pathdiag.Noop]
 	waitingRoute        bool
 	resumeRoute         func(context.Context) error
 	pauseRead           chan struct{}
@@ -1731,10 +1746,13 @@ func openMailPipeAttempt(attempt, ctx context.Context, a MailAccount) (*mailPipe
 	if a.DialIP != "" {
 		address = a.DialIP
 	}
+	dialStarted := time.Now()
 	raw, err := d.DialContext(dial, "tcp", net.JoinHostPort(address, strconv.Itoa(a.Port)))
 	if err != nil {
 		return nil, ErrClosed
 	}
+	path := pathdiag.New(raw, dialStarted, a.DialIP)
+	tlsStarted := time.Now()
 	conn := tls.Client(raw, &tls.Config{ServerName: a.Host, RootCAs: a.Roots, MinVersion: tls.VersionTLS12})
 	stopDialIO := context.AfterFunc(dial, func() { raw.Close() })
 	defer stopDialIO()
@@ -1746,7 +1764,8 @@ func openMailPipeAttempt(attempt, ctx context.Context, a MailAccount) (*mailPipe
 		}
 		return nil, ErrClosed
 	}
-	p := &mailPipe{pauseRead: make(chan struct{}), conn: conn, interactiveTags: make(chan struct{}, 2), wake: make(chan struct{}, 1), done: make(chan struct{})}
+	path.TLSUS = time.Since(tlsStarted).Microseconds()
+	p := &mailPipe{path: path, pauseRead: make(chan struct{}), conn: conn, interactiveTags: make(chan struct{}, 2), wake: make(chan struct{}, 1), done: make(chan struct{})}
 	p.commands = make(chan mailCommand, 1)
 
 	changed := func() {
@@ -1762,6 +1781,7 @@ func openMailPipeAttempt(attempt, ctx context.Context, a MailAccount) (*mailPipe
 		changed()
 	}}})
 	p.cancel = context.AfterFunc(ctx, func() { raw.Close(); p.client.Close() })
+	loginStarted := time.Now()
 	if err = p.client.Login(a.Username, a.Password).Wait(); err != nil {
 		p.close()
 		var status *imap.Error
@@ -1770,6 +1790,9 @@ func openMailPipeAttempt(attempt, ctx context.Context, a MailAccount) (*mailPipe
 		}
 		return nil, ErrClosed
 	}
+	p.path.LoginUS = time.Since(loginStarted).Microseconds()
+	p.path.LoginIncludesGreeting = true
+	p.initialTCP = pathdiag.ReadTCP(raw)
 	if !stopDialIO() {
 		p.close()
 		return nil, ErrClosed
@@ -2103,8 +2126,10 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 		} else {
 			begin := time.Now()
 			if err := p.client.Noop().Wait(); err != nil {
+				p.recordNoop(begin, err)
 				return ErrClosed
 			}
+			p.recordNoop(begin, nil)
 			p.latency.Store(int64(time.Since(begin)))
 			delay := min(5*time.Millisecond, max(time.Millisecond, time.Since(begin)/16))
 			select {

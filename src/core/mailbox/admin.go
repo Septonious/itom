@@ -15,6 +15,7 @@ import (
 type Admin struct {
 	client *Client
 	pace   time.Duration
+	redial func(context.Context) (*Client, error)
 }
 type Folder struct {
 	Name      string
@@ -32,7 +33,7 @@ func DialAdmin(ctx context.Context, cfg Config) (*Admin, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Admin{client: c, pace: 350 * time.Millisecond}, nil
+	return &Admin{client: c, pace: 350 * time.Millisecond, redial: func(ctx context.Context) (*Client, error) { return dialMode(ctx, cfg, nil, nil, true) }}, nil
 }
 func (a *Admin) Close() error { return a.client.Close() }
 func (a *Admin) wait(ctx context.Context) error {
@@ -144,9 +145,96 @@ func (a *Admin) empty(ctx context.Context, name string) error {
 	return nil
 }
 
-// PurgeAll is explicitly destructive to ALL folders and mail in this account,
-// not only ITOM messages. It never resets transport journals or quota debt.
-// Errors return the partial report; a network interruption is never success.
+// Keep ordinary provider system folders rather than deleting and recreating
+// them. The operator's explicit purge still empties their contents; this rule
+// does not protect legacy ITOM folders or affect installation/startup.
+func systemFolder(name string) bool {
+	switch strings.ToLower(name) {
+	case "inbox", "sentbox", "trash", "spam", "draftbox":
+		return true
+	}
+	return false
+}
+
+// purgeFolder returns whether the mailbox was kept and verified empty. An
+// ambiguous outcome must end this connection's use before any further command.
+func (a *Admin) purgeFolder(ctx context.Context, name string, report *PurgeReport) (bool, error) {
+	deleted := false
+	if !systemFolder(name) {
+		err := a.command(ctx, func() error { return a.client.c.Delete(name).Wait() })
+		if err == nil {
+			deleted = true
+		} else if !commandRefused(err) {
+			report.Items = append(report.Items, PurgeItem{name, "UNKNOWN"})
+			return false, err
+		}
+	}
+	if !deleted {
+		if err := a.empty(ctx, name); err != nil {
+			report.Items = append(report.Items, PurgeItem{name, "NOT_EMPTIED"})
+			return false, err
+		}
+		if !systemFolder(name) {
+			err := a.command(ctx, func() error { return a.client.c.Delete(name).Wait() })
+			if err == nil {
+				deleted = true
+			} else if !commandRefused(err) {
+				report.Items = append(report.Items, PurgeItem{name, "UNKNOWN"})
+				return false, err
+			}
+		}
+	}
+	if deleted {
+		report.Items = append(report.Items, PurgeItem{name, "DELETED"})
+		err := a.command(ctx, func() error { return a.client.c.Unsubscribe(name).Wait() })
+		if err != nil && !commandRefused(err) {
+			report.Items = append(report.Items, PurgeItem{name, "UNSUBSCRIBE_UNKNOWN"})
+			return false, err
+		}
+		if err != nil {
+			report.Items = append(report.Items, PurgeItem{name, "UNSUBSCRIBE_REFUSED"})
+		}
+		return false, nil
+	}
+	report.Items = append(report.Items, PurgeItem{name, "KEPT_EMPTY"})
+	return true, nil
+}
+
+// reopenInventory never overlaps admin sockets and never replays an ambiguous
+// DELETE. It establishes a fresh read-only inventory before subsequent work.
+func (a *Admin) reopenInventory(ctx context.Context) (map[string]bool, error) {
+	_ = a.client.conn.Close()
+	_ = a.client.Close()
+	if a.redial == nil {
+		return nil, errors.New("IMAP_PURGE_RECONNECT_UNAVAILABLE")
+	}
+	if err := a.wait(ctx); err != nil {
+		return nil, err
+	}
+	c, err := a.redial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a.client = c
+	folders, err := a.Folders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return inventorySet(folders), nil
+}
+func inventorySet(folders []Folder) map[string]bool {
+	m := make(map[string]bool, len(folders))
+	for _, f := range folders {
+		m[f.Name] = true
+	}
+	return m
+}
+
+// PurgeAll is explicitly destructive to ALL accessible mail in this account.
+// A single ambiguous legacy folder cannot block the independent remainder.
+// Recovery is bounded to four fresh connections per pass and does not change
+// any transport quota ledger. Final inventory is required even after a tagged
+// DELETE; an unresolved or newly appeared folder prevents a success result.
 func (a *Admin) PurgeAll(ctx context.Context) (PurgeReport, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -162,74 +250,64 @@ func (a *Admin) PurgeAll(ctx context.Context) (PurgeReport, error) {
 		}
 		return folders[i].Name > folders[j].Name
 	})
+	present := inventorySet(folders)
 	keptEmpty := map[string]bool{}
-	failed := false
+	unknown := map[string]bool{}
+	reconnects := 0
 	for i, f := range folders {
+		if !present[f.Name] {
+			continue
+		}
 		if i > 0 {
 			if err = a.wait(ctx); err != nil {
 				return report, err
 			}
 		}
-		deleted := false
-		if !strings.EqualFold(f.Name, "INBOX") {
-			err = a.command(ctx, func() error { return a.client.c.Delete(f.Name).Wait() })
-			if err == nil {
-				deleted = true
-			} else if !commandRefused(err) {
-				report.Items = append(report.Items, PurgeItem{f.Name, "UNKNOWN"})
-				return report, err
-			}
-		}
-		if deleted {
-			report.Items = append(report.Items, PurgeItem{f.Name, "DELETED"})
-			err = a.command(ctx, func() error { return a.client.c.Unsubscribe(f.Name).Wait() })
-			if err != nil && !commandRefused(err) {
-				return report, err
-			}
-			if err != nil {
-				report.Items = append(report.Items, PurgeItem{f.Name, "UNSUBSCRIBE_REFUSED"})
+		kept, err := a.purgeFolder(ctx, f.Name, &report)
+		if err == nil {
+			if kept {
+				keptEmpty[f.Name] = true
+			} else {
+				delete(present, f.Name)
 			}
 			continue
 		}
-		err = a.empty(ctx, f.Name)
-		if err != nil {
-			report.Items = append(report.Items, PurgeItem{f.Name, "NOT_EMPTIED"})
-			failed = true
-			if !commandRefused(err) {
-				return report, err
-			}
-		} else {
-			// Some providers refuse DELETE until the mailbox is empty. Retry only
-			// after the first DELETE returned a definite NO and emptying succeeded.
-			if !strings.EqualFold(f.Name, "INBOX") {
-				err = a.command(ctx, func() error { return a.client.c.Delete(f.Name).Wait() })
-				if err == nil {
-					report.Items = append(report.Items, PurgeItem{f.Name, "DELETED"})
-					err = a.command(ctx, func() error { return a.client.c.Unsubscribe(f.Name).Wait() })
-					if err != nil && !commandRefused(err) {
-						return report, err
-					}
-					if err != nil {
-						report.Items = append(report.Items, PurgeItem{f.Name, "UNSUBSCRIBE_REFUSED"})
-					}
-					continue
-				}
-				if !commandRefused(err) {
-					report.Items = append(report.Items, PurgeItem{f.Name, "UNKNOWN"})
-					return report, err
-				}
-			}
-			keptEmpty[f.Name] = true
-			report.Items = append(report.Items, PurgeItem{f.Name, "KEPT_EMPTY"})
+		unknown[f.Name] = true
+		if commandRefused(err) {
+			continue
 		}
+		if reconnects >= 4 {
+			return report, errors.New("IMAP_PURGE_RECONNECT_LIMIT")
+		}
+		reconnects++
+		present, err = a.reopenInventory(ctx)
+		if err != nil {
+			return report, err
+		}
+		// Skip the failed folder for this pass even when still present. Only a
+		// fresh subsequent operator/manager pass may attempt it again.
 	}
 	after, err := a.Folders(ctx)
 	if err != nil {
 		return report, err
 	}
+	final := inventorySet(after)
+	failed := false
+	for _, f := range folders {
+		if systemFolder(f.Name) && !final[f.Name] {
+			failed = true
+		}
+	}
 	for _, f := range after {
 		report.Remaining = append(report.Remaining, f.Name)
 		if !keptEmpty[f.Name] {
+			failed = true
+		}
+	}
+	for name := range unknown {
+		if !final[name] && !systemFolder(name) {
+			report.Items = append(report.Items, PurgeItem{name, "ABSENT_VERIFIED"})
+		} else {
 			failed = true
 		}
 	}

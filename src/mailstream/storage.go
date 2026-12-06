@@ -270,8 +270,10 @@ func (a *mailAccountState) waitRoute(ctx context.Context, p *mailPipe, id Sessio
 			return 0, errReaderPaused
 		case <-tick.C:
 			stop := p.limit(10 * time.Second)
+			started := time.Now()
 			err := p.client.Noop().Wait()
 			stop()
+			p.recordNoop(started, err)
 			if err != nil {
 				return 0, err
 			}

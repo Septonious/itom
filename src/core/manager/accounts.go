@@ -91,7 +91,7 @@ func (u *UI) accountMaintenance(cfg servercfg.Config, choice string) error {
 	}
 	fmt.Fprintln(u.Out, "Purging…")
 	report, err := admin.PurgeAll(ctx)
-	labels := map[string]string{"DELETED": "folder deleted", "KEPT_EMPTY": "folder retained and emptied", "NOT_EMPTIED": "purge not confirmed", "UNKNOWN": "outcome not confirmed", "UNSUBSCRIBE_REFUSED": "could not remove subscription"}
+	labels := map[string]string{"DELETED": "folder deleted", "KEPT_EMPTY": "folder retained and emptied", "NOT_EMPTIED": "purge not confirmed", "UNKNOWN": "outcome not confirmed", "UNSUBSCRIBE_REFUSED": "could not remove subscription", "UNSUBSCRIBE_UNKNOWN": "subscription outcome unconfirmed", "ABSENT_VERIFIED": "absent in final inventory after an ambiguous command"}
 	for _, item := range report.Items {
 		fmt.Fprintf(u.Out, "%q — %s\n", item.Name, labels[item.Outcome])
 	}

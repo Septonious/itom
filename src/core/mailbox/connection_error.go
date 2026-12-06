@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"itom.local/core/netroute"
+	"itom.local/mailstream/pathdiag"
 	"net"
 	"os"
 	"runtime"
@@ -26,6 +27,7 @@ type ConnectionFailure struct {
 type connectionError struct {
 	code   string
 	detail ConnectionFailure
+	path   *pathdiag.Connection
 }
 
 // Preserve Unknown's accounting semantics while retaining only a safe cause.
@@ -174,4 +176,22 @@ func windowsSocketReason(err error) string {
 		return "refused"
 	}
 	return ""
+}
+
+// ConnectionPath is available only to an explicit path diagnostic. Ordinary
+// error strings and ConnectionDetail continue to exclude socket addresses.
+func ConnectionPath(err error) *pathdiag.Connection {
+	var e *connectionError
+	if errors.As(err, &e) && e.path != nil {
+		p := *e.path
+		return &p
+	}
+	return nil
+}
+func withConnectionPath(err error, p pathdiag.Connection) error {
+	var e *connectionError
+	if errors.As(err, &e) {
+		e.path = &p
+	}
+	return err
 }
