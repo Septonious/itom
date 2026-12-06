@@ -551,3 +551,11 @@ func serveConn(ctx context.Context, c *tls.Conn, dial targetDial, m *Metrics) {
 func (d *Dialer) NegotiationCounts() map[string]uint64 {
 	return map[string]uint64{"credit": d.creditConnections.Load(), "legacy": 0, "direct_fallback_attempts": d.fallbackAttempts.Load(), "direct_fallback_established": d.fallbackEstablished.Load(), "exit_unavailable_transitions": d.exitUnavailable.Load()}
 }
+
+// RouteMode reports policy rather than live reachability.
+func (d *Dialer) RouteMode() string {
+	if d.allowDirectFallback() {
+		return "encrypted_optional"
+	}
+	return "encrypted_required"
+}

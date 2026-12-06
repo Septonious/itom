@@ -32,6 +32,13 @@ func ServeManaged(ctx context.Context, c servercfg.Config, dir string, log func(
 // ServeManagedWithExit routes ordinary tunneled TCP via the optional authenticated
 // exit. Admin and readiness endpoints stay local; IMAP never uses this dialer.
 func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream *relay.Dialer) error {
+	if upstream == nil {
+		return ServeManagedWithRoute(ctx, c, dir, log, managed, nil)
+	}
+	return ServeManagedWithRoute(ctx, c, dir, log, managed, upstream)
+}
+
+func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream ExitRoute) error {
 	trace, err := newTrace(dir)
 	if err != nil {
 		return err
@@ -96,7 +103,7 @@ func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, l
 	}
 	return result
 }
-func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *sessionAdmission, reclaimer *mailstream.ReclamationCoordinator, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream *relay.Dialer) error {
+func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *sessionAdmission, reclaimer *mailstream.ReclamationCoordinator, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream ExitRoute) error {
 	accounts, key, err := profileAccounts(p, &net.Dialer{Timeout: 15 * time.Second}, nil)
 	if err != nil {
 		return err
@@ -170,7 +177,13 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 						log("event=storage_grant_replacement user=" + p.User.ID)
 					}
 				}
-				snapshot := map[string]any{"Event": "runtime", "Revision": TransportRevision, "User": p.User.ID, "Mail": mail, "Session": session, "EncryptedExit": upstream != nil, "ExitUploadBytes": traffic.upload.Load(), "ExitDownloadBytes": traffic.download.Load(), "SampledAtMS": time.Now().UnixMilli()}
+				mode := "direct"
+				var exitCounts map[string]uint64
+				if upstream != nil {
+					mode = upstream.RouteMode()
+					exitCounts = upstream.NegotiationCounts()
+				}
+				snapshot := map[string]any{"Event": "runtime", "Revision": TransportRevision, "User": p.User.ID, "Mail": mail, "Session": session, "EncryptedExit": mode != "direct", "ExitRouteMode": mode, "ExitNegotiation": exitCounts, "ExitUploadBytes": traffic.upload.Load(), "ExitDownloadBytes": traffic.download.Load(), "SampledAtMS": time.Now().UnixMilli()}
 				_ = trace.record(snapshot)
 				if !trace.disabled {
 					_ = writePrivate(filepath.Join(filepath.Dir(trace.path), "mailstream-"+p.User.ID+".json"), snapshot)
