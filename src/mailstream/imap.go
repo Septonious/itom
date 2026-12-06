@@ -459,9 +459,15 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	// scan for an idle independent publisher before falling back to ordinary
 	// admission. Command RTT alone cannot predict a writer's queued delay.
 	preferIdle := matched && priority && !feedback && !recovery
+	// Experiment: only while sending bulk, let feedback bypass the DATA
+	// actor through an idle independent CONTROL publisher. Keep at least
+	// one tag slot available for application/control progress. Under pressure
+	// the original coalesced feedback path remains available.
+	lastBulk := l.lastBulk.Load()
+	preferFeedback := matched && priority && feedback && !recovery && lastBulk != 0 && time.Since(time.Unix(0, lastBulk)) < 300*time.Millisecond
 	count := len(l.accounts)
 	scans := count
-	if preferIdle {
+	if preferIdle || preferFeedback {
 		scans += count
 	}
 	for n := 0; n < scans; n++ {
@@ -469,7 +475,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if order != nil {
 			index = order[n%count]
 		}
-		idlePass := preferIdle && n < count
+		idlePass := (preferIdle || preferFeedback) && n < count
 		a := l.accounts[index]
 		if !peerAllowed[index] {
 			continue
@@ -491,7 +497,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if !priority {
 			budget -= reservationQuantum
 		} // preserve control and retirement capacity
-		independent := matched && priority && !feedback && !recovery && a.controlWriter != nil && !a.parking.Load() && a.interactive != nil
+		independent := matched && priority && !recovery && a.controlWriter != nil && !a.parking.Load() && a.interactive != nil && (!feedback || preferFeedback && idlePass && feedbackSlotAvailable(a))
 		available := a.ready && !a.failed && !a.writerRecovering && (!a.reclaiming.Load() || independent) && (priority || a.id != (SessionID{}) && a.writer != nil && !a.parking.Load() && !a.bulkBlocked) && a.spent+a.queuedBytes+work.charge <= budget
 		messageBudget := uint64(controlMessageLimit)
 		if recovery {
@@ -510,6 +516,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		}
 		q := a.bulk
 		if priority {
+			work.target = nil
 			q = a.fast
 			if independent {
 				work.target = a.controlWriter
