@@ -11,6 +11,7 @@ func (a *mailAccountState) publishInteractive() {
 	// one tag slot unused and batches only already accepted records.
 	var pending []mailWork
 	var carry *mailWork
+	var urgentCarry *mailWork
 	publish := func(works []mailWork) {
 		if err := a.writeInteractiveBatch(works); err != nil && a.ctx.Err() == nil {
 			a.failedStage("interactive_append", err)
@@ -18,12 +19,24 @@ func (a *mailAccountState) publishInteractive() {
 			works[0].target.conn.NetConn().Close()
 		}
 	}
+	publishUrgent := func(work mailWork) {
+		batch, next := collectReadyInteractive(work, a.interactive)
+		urgentCarry = next
+		publish(batch)
+	}
 	for {
+		// A dequeued incompatible item must precede all later urgent work.
+		if urgentCarry != nil {
+			work := *urgentCarry
+			urgentCarry = nil
+			publishUrgent(work)
+			continue
+		}
 		select {
 		case <-a.ctx.Done():
 			return
 		case work := <-a.interactive:
-			publish([]mailWork{work})
+			publishUrgent(work)
 			continue
 		default:
 		}
@@ -35,7 +48,7 @@ func (a *mailAccountState) publishInteractive() {
 				case <-a.ctx.Done():
 					return
 				case work := <-a.interactive:
-					publish([]mailWork{work})
+					publishUrgent(work)
 					continue
 				case work := <-a.feedbackQueue:
 					pending = append(pending, work)
@@ -61,7 +74,7 @@ func (a *mailAccountState) publishInteractive() {
 				return
 			case work := <-a.interactive:
 				timer.Stop()
-				publish([]mailWork{work})
+				publishUrgent(work)
 			case <-timer.C:
 			}
 			continue
@@ -82,7 +95,7 @@ func (a *mailAccountState) publishInteractive() {
 				return
 			case urgent := <-a.interactive:
 				timer.Stop()
-				publish([]mailWork{urgent})
+				publishUrgent(urgent)
 				break collect
 			case w := <-a.feedbackQueue:
 				_, nextID, _, err := parseHeader(w.body)
@@ -99,12 +112,38 @@ func (a *mailAccountState) publishInteractive() {
 		timer.Stop()
 		// Urgent publication may have used the last spare tag. Preserve
 		// the immutable accepted batch until one independent slot is free.
-		if len(p.interactiveTags) >= cap(p.interactiveTags)-1 {
+		if urgentCarry != nil || len(a.interactive) != 0 || len(p.interactiveTags) >= cap(p.interactiveTags)-1 {
 			continue
 		}
 		publish(pending)
 		pending = pending[:0]
 	}
+}
+
+// Coalesce only already queued compatible urgent records; never start a timer
+// on the interactive path. The first incompatible work is held by the sole
+// publisher so later records cannot overtake it across a writer/session change.
+func collectReadyInteractive(first mailWork, queue <-chan mailWork) ([]mailWork, *mailWork) {
+	batch := []mailWork{first}
+	_, id, _, err := parseHeader(first.body)
+	if err != nil {
+		return batch, nil
+	}
+	bytes := 6 + 4 + len(first.body)
+	for len(batch) < 16 {
+		select {
+		case next := <-queue:
+			_, nextID, _, parseErr := parseHeader(next.body)
+			if parseErr != nil || nextID != id || next.target != first.target || bytes+4+len(next.body) > maxMailPlain {
+				return batch, &next
+			}
+			batch = append(batch, next)
+			bytes += 4 + len(next.body)
+		default:
+			return batch, nil
+		}
+	}
+	return batch, nil
 }
 
 func (a *mailAccountState) writeInteractive(work mailWork) error {
