@@ -1,0 +1,30 @@
+# RC5 eight-account feedback/flight checkpoint — 2026-12-06
+
+## Acceptance contract
+User changed the eight-account performance threshold to **100 Mbps with P95 RTT strictly below 250 ms**. This implementation interprets it as at least 100 Mbps in each direction, both sequential and duplex, full-phase verified sink goodput and every rolling 10-second window after ramp; P95 separately for application and pinned-account probes in idle, load and recovery. No reduction of independent integrity, ramp/stall, durability, security, production admission or full qualification requirements. No policy change for other grants or slow/mobile workloads is implied. The new scorer uses nearest-rank P95 and verifies the 250 ms staggered account-probe schedule, actual sink bytes, stream completion, and phase coverage. Six regression tests passed. It separates measured performance, coverage, integrity, ramp/stall, and model-validation status.
+
+## Provenance and scope
+Recovery branch `dev/itom-v170-rc5-rc7-recovery` at `925caa6b4418c444a36d16a9041b647e1e3fa2c9` before this report; runtime src restored to M03b `4c482e9cba11903028f17dbef3d7c2ed35c3634a`. Main remains frozen. Historical RC16 donor verified against `33acc8ba1a08b388a39be8a6886603d66120e92f`. Go 1.27.1 offline bundle verified. All screens use identical fixed eight granted accounts (a01–a08), fifteen-account TLS IMAP provider, native TUN, encrypted 20 ms exit, late visibility, 500/500 Mbps link model, 60s idle, 60s offered duplex (eight streams each direction), 250 ms staggered pinned probes, six post probes. Common worker/fieldgate fixture overlay only, binary hashes and arguments retained. Each variant is a single nonrandomized run; provider model is not validated against real field measurements. Post-load coverage is insufficient for full diagnostic qualification. No sequential repeat set, slow/mobile matrix, production allocator verification, full local correctness suite or field build in this checkpoint.
+
+## Measurements
+
+| Variant | DL / UL Mbps | App idle P95 | Pinned idle P95 | App duplex P95 | Pinned duplex P95 | Client retransmissions | Combined measured gate |
+|---|---:|---:|---:|---:|---:|---:|---|
+| M03b | 168.21 / 44.24 | 192.58 | 235.81 | 304.26 | 403.25 | 744 | FAIL |
+| M10a batch acknowledgement | 177.00 / 34.65 | 185.16 | 258.14 | 300.74 | 404.39 | 803 | FAIL |
+| Independent slot | 170.20 / 32.40 | 189.81 | 241.83 | 338.73 | 492.30 | 989 | FAIL |
+| Batched feedback owner | 208.51 / 169.78 | 181.81 | 236.12 | 295.29 | 373.15 | 0 | FAIL |
+| Batched feedback + bounded home flight | 114.00 / 107.71 | 182.65 | 270.45 | 237.90 | 335.88 | 1 | FAIL |
+
+All five completed with no scorer integrity failures. Only batched-feedback and home-budget pass the directional throughput and ramp/stall screen. The bounded arm passes measured application P95 in all phases but fails pinned idle and loaded P95. It preserves 110.78/109.37 Mbps minimum post-ramp rolling 10s and 102.66/127.31 ms maximum receiver gaps. Pinned per-account breakdown in CSV is diagnostic; no account or probe is omitted from the aggregate gate. Idle pinned failures demonstrate that bulk pacing alone cannot resolve the remaining tail.
+
+## Implementation and dispositions
+- M10a: batched authenticated acknowledgement retirement, one account lock per batch, no physical storage refund. Targeted race tests passed three repetitions. Batch-only upload worsened versus this control. Not retained on recovery runtime; preserved in history `cbc3576`.
+- Opportunistic independent slot: independent feedback when CONTROL publisher idle, legacy fallback. Targeted race tests passed five repetitions, increased CONTROL publications and worsened throughput/tails. Rejected; branch `experiment/itom-v170-rc5-feedback-slot`, `e780c96`.
+- Separate batched feedback: bounded queue per account on existing CONTROL publisher, up to 16 compatible feedback records in a physical container within a 2ms collection window, interactive priority and spare-tag check; original idle/bootstrap path, existing semaphore and physical accounting retained. No added sockets. Targeted race tests passed three repetitions, including four-record physical-container accounting and queue isolation/backpressure. Upload 44.24 -> 169.78 Mbps, client retransmissions 744 -> 0; a promising single screen, not proof of causal gain or stability. Loaded P95 fails. Branch `experiment/itom-v170-rc5-batched-feedback`, `22ba97b`.
+- Home-budget: separate bounded fast-path experiment from batched feedback, measured adaptive pacing cap 16 MB/s carrier bytes, flight allowance ceiling based on measured rate and base RTT + 100ms. Does not enlarge legacy allowance or force slower/unmeasured links to the cap. Targeted race tests passed three repetitions (including slow/mobile/queue-growth/pacing regressions). Potential threshold oscillation and slow-link transitions require further testing. 114.00/107.71 Mbps, application duplex P95 237.90 ms, pinned duplex P95 335.88 ms, pinned idle P95 270.45 ms. Branch `experiment/itom-v170-rc5-home-budget`, `598bba0`. Not promoted.
+
+## Continuation
+Keep M03b on recovery branch, leading performance arms isolated. Investigate pinned-account queue/tag wait, mailbox service and account-specific tails including idle; make a genuinely reserved interactive service opportunity without changing wire integrity or adding sockets blindly. Separate mailbox-service delay, admission/dispatch and provider visibility using traces, then rerun the same fixed-eight comparator with independent repeated sequential and duplex trials, full 60s post-load coverage, and calibrated/holdout profiles. Maintain architecture migration work (M04/M05 admission, M06 durable ownership, M07 recovery and modern native/UI integration) rather than merging experimental scheduling defaults prematurely. No release binary/APK or qualified candidate is issued. No claim of meeting the new joint gate.
+
+Raw results, per-run arguments/hashes, traces, scorer output, source snapshots and patch manifests are archived with this report. Source commits/trees in the CSV; main unchanged.
