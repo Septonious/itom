@@ -73,6 +73,7 @@ type mailAccountState struct {
 	startupStop                                                context.CancelFunc
 	startupWake                                                chan struct{}
 	interactive                                                chan mailWork
+	feedbackQueue                                              chan mailWork
 	growing                                                    chan struct{}
 	link                                                       *IMAPLink
 	config                                                     MailAccount
@@ -225,7 +226,7 @@ func newIMAPLink(ctx context.Context, identity string, accounts []MailAccount, c
 	l.retirements = make(chan Retirement, 64)
 	for _, config := range accounts {
 		life, stop := context.WithCancel(lifetime)
-		a := &mailAccountState{link: l, config: config, ctx: life, cancel: stop, stopped: make(chan struct{}), startupWake: make(chan struct{}, 1), interactive: make(chan mailWork, 16), fast: make(chan mailWork, 32), bulk: make(chan mailWork, 16)}
+		a := &mailAccountState{link: l, config: config, ctx: life, cancel: stop, stopped: make(chan struct{}), startupWake: make(chan struct{}, 1), interactive: make(chan mailWork, 16), feedbackQueue: make(chan mailWork, 16), fast: make(chan mailWork, 32), bulk: make(chan mailWork, 16)}
 		a.segments = map[segmentKey]*segmentRecord{}
 		a.remoteSegments = map[segmentKey]*segmentRecord{}
 		a.routes = map[uint32]uint32{}
@@ -491,7 +492,11 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if !priority {
 			budget -= reservationQuantum
 		} // preserve control and retirement capacity
-		independent := matched && priority && !feedback && !recovery && a.controlWriter != nil && !a.parking.Load() && a.interactive != nil
+		// Only established duplex feedback uses the independent bounded queue.
+		// Quiet/bootstrapping traffic keeps its original publication path.
+		lastBulk := l.lastBulk.Load()
+		separateFeedback := feedback && a.feedbackQueue != nil && lastBulk != 0 && time.Since(time.Unix(0, lastBulk)) < 300*time.Millisecond
+		independent := matched && priority && (!feedback || separateFeedback) && !recovery && a.controlWriter != nil && !a.parking.Load() && a.interactive != nil
 		available := a.ready && !a.failed && !a.writerRecovering && (!a.reclaiming.Load() || independent) && (priority || a.id != (SessionID{}) && a.writer != nil && !a.parking.Load() && !a.bulkBlocked) && a.spent+a.queuedBytes+work.charge <= budget
 		messageBudget := uint64(controlMessageLimit)
 		if recovery {
@@ -510,11 +515,15 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		}
 		q := a.bulk
 		if priority {
+			work.target = nil
 			q = a.fast
 			if independent {
 				work.target = a.controlWriter
 				work.queuedAt = time.Now()
 				q = a.interactive
+				if separateFeedback {
+					q = a.feedbackQueue
+				}
 			}
 		}
 		select {

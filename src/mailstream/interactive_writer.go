@@ -6,22 +6,116 @@ import "time"
 // independent publisher lets interactive traffic progress during DATA literal
 // continuation, rollover and cleanup. Each writer has two bounded tag slots.
 func (a *mailAccountState) publishInteractive() {
+	// The CONTROL publisher owns both queues. Interactive work always gets
+	// the next available dispatch opportunity; feedback waits with at least
+	// one tag slot unused and batches only already accepted records.
+	var pending []mailWork
+	var carry *mailWork
+	publish := func(works []mailWork) {
+		if err := a.writeInteractiveBatch(works); err != nil && a.ctx.Err() == nil {
+			a.failedStage("interactive_append", err)
+			// Uncertain attempts retain their durable charge.
+			works[0].target.conn.NetConn().Close()
+		}
+	}
 	for {
 		select {
 		case <-a.ctx.Done():
 			return
 		case work := <-a.interactive:
-			if err := a.writeInteractive(work); err != nil && a.ctx.Err() == nil {
-				a.failedStage("interactive_append", err)
-				// Leave the charge for an uncertain publication intact. Closing
-				// this socket wakes the ordinary writer's recovery owner.
-				work.target.conn.NetConn().Close()
+			publish([]mailWork{work})
+			continue
+		default:
+		}
+		if len(pending) == 0 {
+			if carry != nil {
+				pending, carry = append(pending, *carry), nil
+			} else {
+				select {
+				case <-a.ctx.Done():
+					return
+				case work := <-a.interactive:
+					publish([]mailWork{work})
+					continue
+				case work := <-a.feedbackQueue:
+					pending = append(pending, work)
+				}
 			}
 		}
+		// Never wait for a feedback tag while urgent work could use it.
+		p := pending[0].target
+		select {
+		case <-p.done:
+			for _, w := range pending {
+				a.dropInteractive(w)
+			}
+			pending = pending[:0]
+			continue
+		default:
+		}
+		if len(p.interactiveTags) >= cap(p.interactiveTags)-1 {
+			timer := time.NewTimer(time.Millisecond)
+			select {
+			case <-a.ctx.Done():
+				timer.Stop()
+				return
+			case work := <-a.interactive:
+				timer.Stop()
+				publish([]mailWork{work})
+			case <-timer.C:
+			}
+			continue
+		}
+		// Coalesce a short bounded feedback interval on the independent
+		// owner, never on the DATA actor; urgent work preempts this wait.
+		timer := time.NewTimer(2 * time.Millisecond)
+		bytes := 6
+		for _, w := range pending {
+			bytes += 4 + len(w.body)
+		}
+		_, id, _, _ := parseHeader(pending[0].body)
+	collect:
+		for len(pending) < 16 && carry == nil {
+			select {
+			case <-a.ctx.Done():
+				timer.Stop()
+				return
+			case urgent := <-a.interactive:
+				timer.Stop()
+				publish([]mailWork{urgent})
+				break collect
+			case w := <-a.feedbackQueue:
+				_, nextID, _, err := parseHeader(w.body)
+				if err != nil || nextID != id || w.target != p || bytes+4+len(w.body) > maxMailPlain {
+					carry = &w
+					break collect
+				}
+				pending = append(pending, w)
+				bytes += 4 + len(w.body)
+			case <-timer.C:
+				break collect
+			}
+		}
+		timer.Stop()
+		// Urgent publication may have used the last spare tag. Preserve
+		// the immutable accepted batch until one independent slot is free.
+		if len(p.interactiveTags) >= cap(p.interactiveTags)-1 {
+			continue
+		}
+		publish(pending)
+		pending = pending[:0]
 	}
 }
 
 func (a *mailAccountState) writeInteractive(work mailWork) error {
+	return a.writeInteractiveBatch([]mailWork{work})
+}
+
+func (a *mailAccountState) writeInteractiveBatch(works []mailWork) error {
+	if len(works) == 0 || len(works) > 16 {
+		return ErrProtocol
+	}
+	work := works[0]
 	p := work.target
 	dequeued := time.Now()
 	if !work.queuedAt.IsZero() {
@@ -32,10 +126,14 @@ func (a *mailAccountState) writeInteractive(work mailWork) error {
 	select {
 	case p.interactiveTags <- struct{}{}:
 	case <-p.done:
-		a.dropInteractive(work)
+		for _, w := range works {
+			a.dropInteractive(w)
+		}
 		return nil
 	case <-a.ctx.Done():
-		a.dropInteractive(work)
+		for _, w := range works {
+			a.dropInteractive(w)
+		}
 		return nil
 	}
 	a.interactiveTagUS.Store(time.Since(dequeued).Microseconds())
@@ -47,30 +145,52 @@ func (a *mailAccountState) writeInteractive(work mailWork) error {
 	}()
 	_, id, _, err := parseHeader(work.body)
 	if err != nil {
+		for _, w := range works {
+			a.dropInteractive(w)
+		}
 		return err
 	}
-	encoded := encodeMail(work.body)
+	packets := make([][]byte, 0, len(works))
+	charge := 0
+	for _, w := range works {
+		_, packetID, _, parseErr := parseHeader(w.body)
+		if parseErr != nil || packetID != id || w.target != p {
+			for _, unsent := range works {
+				a.dropInteractive(unsent)
+			}
+			return ErrProtocol
+		}
+		packets = append(packets, w.body)
+		charge += w.charge
+	}
+	body := work.body
+	if len(packets) > 1 {
+		body = packMail(packets)
+	}
+	encoded := encodeMail(body)
 	a.mu.Lock()
-	a.queuedBytes -= work.charge
+	a.queuedBytes -= charge
 	if a.id != id || a.controlWriter != p || a.parking.Load() || a.ctx.Err() != nil {
-		a.controlQueued--
+		a.controlQueued -= len(works)
 		a.mu.Unlock()
 		return nil
 	}
 	select {
 	case <-p.done:
-		a.controlQueued--
+		a.controlQueued -= len(works)
 		a.mu.Unlock()
 		return nil
 	default:
 	}
-	a.reserveControlPublicationLocked(1)
+	a.reserveControlPublicationLocked(len(works))
 	err = a.chargeLocked(len(encoded))
 	a.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	a.link.note("append", a.config.ID, work.body, 0, true)
+	for _, packet := range packets {
+		a.link.note("append", a.config.ID, packet, 0, true)
+	}
 	started := time.Now()
 	cmd, err := p.startAppend(a.link.controlFolder(true), encoded)
 	if err != nil {
@@ -100,7 +220,9 @@ func (a *mailAccountState) writeInteractive(work mailWork) error {
 		a.observeControlPublication(time.Since(started))
 		a.controlAppended(result, len(encoded))
 		a.appendCompleted(true, len(encoded), started)
-		a.upBytes.Add(uint64(len(work.body)))
+		for _, packet := range packets {
+			a.upBytes.Add(uint64(len(packet)))
+		}
 	}()
 	return nil
 }
