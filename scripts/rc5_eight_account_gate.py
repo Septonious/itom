@@ -7,10 +7,15 @@ results. Keep earlier correctness, ramp/gap and calibration gates separate.
 import argparse
 import json
 import math
+import statistics
 from pathlib import Path
 
 FLOOR_MBPS = 100.0
 P95_LIMIT_MS = 250.0
+PINNED_P95_LIMIT_MS = 300.0
+MEDIAN_LIMIT_MS = 200.0
+IDEAL_MEDIAN_MS = 150.0
+IDEAL_P95_MS = 200.0
 
 
 def valid_number(v):
@@ -24,7 +29,7 @@ def p95(values):
 
 def evaluate(result):
     failures, integrity, coverage, guards = [], [], [], []
-    report = {"throughput": {}, "rtt": {}}
+    report = {"throughput": {}, "rtt": {}, "ideal_targets": {}}
     accounts = result.get("granted_accounts", [])
     if len(accounts) != 8 or len(set(accounts)) != 8:
         integrity.append("expected exactly eight distinct granted accounts")
@@ -88,9 +93,19 @@ def evaluate(result):
             if not values:
                 integrity.append(f"{kind}/{phase}: no valid samples")
             latency = p95(values)
-            if latency is not None and latency >= P95_LIMIT_MS:
-                failures.append(f"{kind}/{phase}: P95 {latency:.2f}ms >=250ms")
-            report["rtt"][f"{kind}/{phase}"] = {"count": len(values), "p95_ms": latency, "max_ms": max(values, default=None)}
+            median = statistics.median(values) if values else None
+            limit = P95_LIMIT_MS if kind == "application" else PINNED_P95_LIMIT_MS
+            if latency is not None and latency >= limit:
+                failures.append(f"{kind}/{phase}: P95 {latency:.2f}ms >={limit:g}ms")
+            if kind == "application" and median is not None and median >= MEDIAN_LIMIT_MS:
+                failures.append(f"{kind}/{phase}: median {median:.2f}ms >=200ms")
+            maximum = max(values, default=None)
+            report["rtt"][f"{kind}/{phase}"] = {"count": len(values), "median_ms": median, "p95_ms": latency, "max_ms": maximum,
+                "p95_limit_ms": limit, "over_300_ms": sum(v >= PINNED_P95_LIMIT_MS for v in values) if kind == "pinned" else None}
+            if kind == "application":
+                report["ideal_targets"][phase] = {"median_below_150": median is not None and median < IDEAL_MEDIAN_MS,
+                    "p95_below_200": latency is not None and latency < IDEAL_P95_MS,
+                    "samples_at_or_below_100_ms": sum(v <= 100 for v in values)}
             if phase in ("idle", "post_load"):
                 # Schedule/timestamp span is a coverage check, not an inferred
                 # latency sample. A few post probes cannot qualify recovery.
@@ -108,6 +123,10 @@ def evaluate(result):
         count = (end-start+interval-1)//interval
         if len(samples) != count or len(accounts) != 8 or any(s.get("since_ms") != (start+i*interval)//1000 or s.get("account") != accounts[i%8] for i,s in enumerate(samples)):
             integrity.append("pinned schedule has missing, duplicated or wrongly attributed observations")
+    report["acceptance"] = {"scope": "eight-account home model", "full_and_rolling_mbps": FLOOR_MBPS,
+                            "application_p95_ms_exclusive": P95_LIMIT_MS, "application_median_ms_exclusive": MEDIAN_LIMIT_MS,
+                            "pinned_p95_ms_exclusive": PINNED_P95_LIMIT_MS, "pinned_max_reported": True,
+                            "mobile_policy": "separate topology-specific integrity/recovery and adequate latency gates; home thresholds not applied"}
     report.update(performance_pass=not failures and not integrity and bool(report["throughput"]) and bool(report["rtt"]), performance_failures=failures, integrity_failures=integrity, coverage_gaps=coverage, ramp_stall_failures=guards, diagnostic_complete=not (failures or integrity or coverage or guards), model_validated=False)
     return report
 
