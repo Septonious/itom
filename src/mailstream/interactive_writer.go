@@ -68,7 +68,10 @@ func (a *mailAccountState) publishInteractive() {
 		}
 		// Coalesce a short bounded feedback interval on the independent
 		// owner, never on the DATA actor; urgent work preempts this wait.
-		timer := time.NewTimer(2 * time.Millisecond)
+		// Account-local service determines feedback-only coalescing. Keep
+		// an absolute deadline from admission, including waits for spare tags.
+		// The urgent queue can still preempt at any point.
+		timer := time.NewTimer(feedbackCollectionRemaining(pending[0].queuedAt, time.Now(), a.controlServiceMean.Load()))
 		bytes := 6
 		for _, w := range pending {
 			bytes += 4 + len(w.body)
@@ -105,6 +108,17 @@ func (a *mailAccountState) publishInteractive() {
 		publish(pending)
 		pending = pending[:0]
 	}
+}
+
+// A slow tagged APPEND consumes an expensive publication opportunity.
+// A short measured delay can fill more receipt records in that opportunity.
+// Never wait more than 8ms from initial admission; no delay for aged work.
+func feedbackCollectionRemaining(queued, now time.Time, serviceNS int64) time.Duration {
+	delay := max(2*time.Millisecond, min(8*time.Millisecond, time.Duration(serviceNS)/10))
+	if queued.IsZero() || queued.After(now) {
+		return delay
+	}
+	return max(0, delay-now.Sub(queued))
 }
 
 func (a *mailAccountState) writeInteractive(work mailWork) error {
