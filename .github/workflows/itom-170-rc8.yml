@@ -1,0 +1,163 @@
+name: ITOM 1.7.0 RC8 regular diagnostic packages
+on:
+  push:
+    branches: [field/itom-v170-rc8]
+    paths: ['.github/workflows/itom-170-rc8.yml']
+permissions:
+  contents: read
+jobs:
+  diagnostic-safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: '768MiB'
+      GOGC: '50'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Regular CLI, manager and relay safety
+        working-directory: src/core
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v ./cmd/itom ./tunnel ./relay ./accountpolicy -count=1 -timeout=8m | tee "$RUNNER_TEMP/rc8-core.log"
+      - name: Standard manager installer and lifecycle regressions
+        working-directory: src/core
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v ./manager -run '^(TestUploadedInstallPreservesStateAndRollsBack|TestLatestUploadUsesActualServerBinary|TestFailedPurgePreservesLocalCapacity|TestPurgeRetryFreshConnection|TestRC2FieldProtectedPurgeReportsPartialScope|TestRC8ExportIncludesEveryTraceGeneration)$' -count=1 -timeout=5m | tee "$RUNNER_TEMP/rc8-manager.log"
+      - name: Actual endpoint attribution and ambiguous offline purge
+        working-directory: src/core
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v ./mailbox ./probe -run '^(TestRC7|TestProtectedLegacyNames|TestPurgeProtectedAndRecover|TestPurgeRC10)' -count=3 -timeout=3m | tee "$RUNNER_TEMP/rc8-path-purge.log"
+      - name: Mailstream targeted ownership, feedback, and recovery
+        working-directory: src/mailstream
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v . -run '^(TestRC8IdleSweepDoesNotRestartOnEveryPage|TestRC8PacingAdmissionCountersDoNotChangeRate|TestRC7AuthenticatedAccountCeiling|TestRC7RolePathTracksReplacementAndNoop|TestRC6AttachTimeoutReleasesAdmission|TestRC6DurableTwentyReconnectsPreserveForeignMail|TestRC5UrgentCoalescingPreservesGenerationOrder|TestRC5UrgentCoalescingBound|TestRC5HomeBudgetOnlyCapsMeasuredFastFlight|TestRC5SeparateFeedbackQueueAdmission|TestRC5FeedbackBatchPublishesOneChargedContainer|TestRC5BatchAcknowledgementPreservesOwnershipAndDebt|TestAccountProbeRequiresReturnOnOriginalMailbox|TestAccountProbeCancellationReleasesSlot|TestTwoPublishersShareDurableReservation|TestControlMessageReservationsBoundQueuesRecoveryAndUnknownAppend|TestControlRefundsKeepCrashReservationWithoutPerPacketDiskWrites|TestDataCollectionRejectsUnprovedUIDInPartialFolder|TestDataCollectionResumesAfterPartialUnknownOutcome|TestByteBoundedDataCollectionRetainsDebtUntilFinalAudit|TestReclamationAuditsSelectedMailboxWithoutStatus|TestAuthenticatedInitialGrant|TestRecoveryReserveCannotCarryOrdinaryTraffic|TestSlowAppendDrainDoesNotOwnSharedCleanupLease|TestSessionReplacementAfterHalfCloseAndSilentOrigin|TestCleanupRetriesUnknownOutcomeWithoutManualPurge)$' -count=1 -timeout=10m | tee "$RUNNER_TEMP/rc8-mailstream.log"
+      - name: Native identity, routing and rebind tests
+        working-directory: src/native
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race ./... -count=1 -timeout=8m | tee "$RUNNER_TEMP/rc8-native.log"
+      - name: Preserve exact source tree
+        if: always()
+        run: |
+          git rev-parse HEAD:src > "$RUNNER_TEMP/rc8-source-tree.txt"
+          git archive --format=zip --output="$RUNNER_TEMP/rc8-source.zip" HEAD src
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc8-safety-evidence
+          path: |
+            ${{ runner.temp }}/rc8-*.log
+            ${{ runner.temp }}/rc8-source-tree.txt
+            ${{ runner.temp }}/rc8-source.zip
+          if-no-files-found: warn
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            src
+            docs
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v1.5.0-rc20
+          path: rc20-reference
+          sparse-checkout: testing/rc20/downloads
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify and bundle actual RC20 routing data
+        run: python3 src/qualification/rc20_routing_data.py rc20-reference/testing/rc20/downloads/itom-1.5.0-rc20.apk rc20-reference/testing/rc20/downloads/SHA256SUMS src/android/app/src/main/assets/routing-data
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Build Linux ingress
+        working-directory: src/core
+        run: |
+          mkdir -p ../../dist
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -o ../../dist/itom-1.7.0-rc8-linux-amd64.bin ./cmd/itom
+          ../../dist/itom-1.7.0-rc8-linux-amd64.bin version | grep -F 'itom-1-7-0-rc8'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Ensure pinned Android SDK and NDK
+        run: |
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          "$manager" --sdk_root="$sdk" --channel=3 'platforms;android-29' 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Compile matching ARM64 native AAR
+        working-directory: src/native
+        run: |
+          go test . -run '^TestCandidateTransportVersion$' -count=1
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          mkdir -p "$(go env GOPATH)/pkg/gomobile" ../android/app/libs
+          gomobile bind -trimpath -target=android/arm64 -androidapi=29 -javapkg=org.itom.nativecore -o ../android/app/libs/itom.aar .
+      - name: Build standard testing APK
+        working-directory: src/android
+        run: gradle --no-daemon :domain:test :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify and package diagnostic pair
+        run: |
+          set -euo pipefail
+          cp src/android/app/build/outputs/apk/debug/app-debug.apk dist/itom-1.7.0-rc8-arm64-testing.apk
+          apk=dist/itom-1.7.0-rc8-arm64-testing.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | sed -n '1p' > dist/package-info.txt
+          grep -F "name='org.itom.client.testing'" dist/package-info.txt
+          grep -F "versionName='1.7.0-rc8-testing'" dist/package-info.txt
+          grep -F "versionCode='10716'" dist/package-info.txt
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libgojni.so'
+          unzip -p "$apk" lib/arm64-v8a/libgojni.so > "$RUNNER_TEMP/rc5-native.so"
+          grep -aFq 'itom-1-7-0-rc8' "$RUNNER_TEMP/rc5-native.so"
+          cp docs/field-1.7.0-rc8.md dist/CONFIGURATION.md
+          git rev-parse HEAD:src > dist/SOURCE-TREE.txt
+          echo "$GITHUB_SHA" > dist/SOURCE.txt
+          printf '%s\n' 'INTERMEDIARY RC8; modern Android parity and protected purge; extended trace retention and idle-sweep repair; full lifecycle and performance qualification incomplete.' > dist/STATUS.txt
+          cd dist
+          sha256sum *.apk *.bin > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc8-unpromoted-build
+          path: dist/
+          if-no-files-found: error
+  diagnostic-field-artifact:
+    needs: [diagnostic-safety, packages]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rc8-unpromoted-build
+          path: dist
+      - run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          echo 'Targeted diagnostic safety CI passed; no production qualification or performance pass claimed.' >> STATUS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: itom-1.7.0-rc8
+          path: dist/
+          if-no-files-found: error
