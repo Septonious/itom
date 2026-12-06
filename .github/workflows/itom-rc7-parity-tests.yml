@@ -1,0 +1,63 @@
+name: RC7 parity source tests only
+on:
+  push:
+    branches: [dev/itom-v170-rc7-parity]
+    paths: ['.github/workflows/itom-rc7-parity-tests.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android-unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Pinned SDK and NDK for unit-test compilation
+        run: |
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager"
+          "$manager" --sdk_root="$sdk" --channel=3 'platforms;android-29' 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Domain tests
+        working-directory: src/android
+        run: gradle --no-daemon :domain:test
+      - name: Temporary native binding for unit tests (not an APK or release)
+        working-directory: src/native
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          mkdir -p "$(go env GOPATH)/pkg/gomobile" ../android/app/libs
+          gomobile bind -trimpath -target=android/arm64 -androidapi=29 -javapkg=org.itom.nativecore -o ../android/app/libs/itom.aar .
+      - name: App unit tests only
+        working-directory: src/android
+        run: gradle --no-daemon :app:testDebugUnitTest
+      - name: Assert no APK was assembled
+        if: always()
+        run: |
+          if find src/android -name '*.apk' -print | grep -q .; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc7-parity-unit-test-results
+          path: |
+            src/android/domain/build/test-results/test/
+            src/android/app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
