@@ -59,6 +59,6 @@ func (c *Client) recordAccountProbe(ctx context.Context, account string, schedul
 	_ = c.trace.record(map[string]any{
 		"Event": "client_account_probe", "Revision": TransportRevision, "ProbeScope": "ingress_same_account_echo",
 		"Account": account, "ScheduledAtUS": scheduled.UnixMicro(), "StartedAtUS": started.UnixMicro(),
-		"ElapsedUS": time.Since(started).Microseconds(), "RTTUS": rtt.Microseconds(), "Failure": failureCode(err),
+		"SampledAtMS": time.Now().UnixMilli(), "ElapsedUS": time.Since(started).Microseconds(), "RTTUS": rtt.Microseconds(), "Failure": failureCode(err),
 	})
 }

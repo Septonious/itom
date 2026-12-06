@@ -202,13 +202,13 @@ func run() (err error) {
 	// Preserve bounded local fixture traces on functional failure as well.
 	defer func() {
 		for _, side := range []string{"server", "client"} {
-			for _, suffix := range []string{"", ".1", ".2"} {
+			for _, suffix := range []string{"", ".1", ".2", ".3", ".4", ".5", ".6"} {
 				traceDir := filepath.Join(*state, side)
 				if side == "client" && *frontend != "direct" {
 					traceDir = filepath.Join(traceDir, "transport")
 				}
 				body, e := os.ReadFile(filepath.Join(traceDir, "transport-trace.jsonl"+suffix))
-				if e == nil && len(body) <= 2<<20 {
+				if e == nil && len(body) <= 16<<20 {
 					_ = os.WriteFile(filepath.Join(filepath.Dir(*out), *label+"-"+side+"-trace.jsonl"+suffix), body, 0600)
 				}
 			}

@@ -62,7 +62,7 @@ func writeTraceBundle(dir, path string) (err error) {
 		}
 	}()
 	// Keep descriptors open through rotation and copy only the snapshotted length.
-	names := []string{"transport-trace.jsonl.2", "transport-trace.jsonl.1", "transport-trace.jsonl"}
+	names := tunnel.TraceNames()
 	current, err := filepath.Glob(filepath.Join(dir, "mailstream-????????.json"))
 	if err != nil {
 		return err
@@ -84,7 +84,7 @@ func writeTraceBundle(dir, path string) (err error) {
 			f.Close()
 			return e
 		}
-		sources = append(sources, source{name, f, min(st.Size(), 16<<20)})
+		sources = append(sources, source{name, f, min(st.Size(), tunnel.TraceFileBytes)})
 	}
 	if len(sources) == 0 {
 		return fmt.Errorf("no trace available; start the service")
@@ -106,7 +106,7 @@ func writeTraceBundle(dir, path string) (err error) {
 	if e != nil {
 		return e
 	}
-	if e = json.NewEncoder(meta).Encode(map[string]any{"schema": 1, "revision": tunnel.TransportRevision, "created_utc": time.Now().UTC(), "live_snapshot_best_effort": true, "trace_files": len(sources), "go": runtime.Version(), "plaintext_payload": false}); e != nil {
+	if e = json.NewEncoder(meta).Encode(map[string]any{"schema": 1, "revision": tunnel.TransportRevision, "created_utc": time.Now().UTC(), "live_snapshot_best_effort": true, "trace_files": len(sources), "retention_target_seconds": tunnel.TraceRetentionSeconds, "trace_file_byte_cap": tunnel.TraceFileBytes, "trace_rotations": tunnel.TraceRotations, "go": runtime.Version(), "plaintext_payload": false}); e != nil {
 		return e
 	}
 	for _, s := range sources {

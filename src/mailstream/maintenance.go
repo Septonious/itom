@@ -505,6 +505,18 @@ func (l *IMAPLink) maintainRetention() {
 		a.mu.Unlock()
 	}
 }
+
+// Clear the completed sweep marker once, not on every leased page. The old
+// marker remained expired while the scan ran, resetting its cursor to zero
+// at every turn and starving all subsequent historical folders.
+func (m *retentionMaintenance) beginIdleSweep(now time.Time) {
+	if !m.lastIdle.IsZero() && now.Sub(m.lastIdle) >= 30*time.Second {
+		m.inventoried = false
+		m.folderIndex = 0
+		m.lastIdle = time.Time{}
+	}
+}
+
 func (l *IMAPLink) idleMaintenance(a *mailAccountState) {
 	ctx, cancel := context.WithTimeout(l.ctx, collectionTimeout)
 	defer cancel()
@@ -515,10 +527,7 @@ func (l *IMAPLink) idleMaintenance(a *mailAccountState) {
 	defer c.endIdle()
 	a.mu.Lock()
 	a.maintenance.cancel = cancel
-	if !a.maintenance.lastIdle.IsZero() && time.Since(a.maintenance.lastIdle) >= 30*time.Second {
-		a.maintenance.inventoried = false
-		a.maintenance.folderIndex = 0
-	}
+	a.maintenance.beginIdleSweep(time.Now())
 	a.mu.Unlock()
 	defer func() { a.mu.Lock(); a.maintenance.cancel = nil; a.mu.Unlock() }()
 	p, e := openMailPipe(ctx, a.config)

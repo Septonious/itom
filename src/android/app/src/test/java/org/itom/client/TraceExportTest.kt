@@ -50,4 +50,25 @@ class TraceExportTest {
             assertTrue(names.indexOf("transport-trace.jsonl.3") < names.indexOf("transport-trace.jsonl"))
         } finally { root.deleteRecursively() }
     }
+    @Test fun allSevenTransportGenerationsAreExportedInOrder() {
+        val root = Files.createTempDirectory("itom-ten-minute-export").toFile()
+        try {
+            val directory = root.resolve("transport/profile1/transport").apply { mkdirs() }
+            val names = (6 downTo 1).map { "transport-trace.jsonl.$it" } + "transport-trace.jsonl"
+            for (name in names) directory.resolve(name).writeText("$name\n")
+            val output = ByteArrayOutputStream()
+            exportTransportTrace(root, "profile1", "{}", output)
+            val entries = linkedMapOf<String, String>()
+            ZipInputStream(output.toByteArray().inputStream()).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    entries[entry.name] = zip.readBytes().toString(Charsets.UTF_8)
+                }
+            }
+            assertEquals(names, entries.keys.filter { it.startsWith("transport-trace") })
+            for (name in names) assertEquals("$name\n", entries[name])
+            assertTrue(entries.getValue("capture.json").contains("\"retention_target_seconds\":600"))
+        } finally { root.deleteRecursively() }
+    }
+
 }

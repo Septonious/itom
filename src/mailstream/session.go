@@ -469,9 +469,12 @@ func (s *Session) dispatchLoop() {
 				s.mu.Unlock()
 				continue
 			}
+			var admissionRate float64
+			var homeCapped bool
 			if selected.kind == frameData && !selected.priority {
 				at := time.Now()
-				if !s.delivery.pacer.ready(len(selected.wire), s.delivery.pacingRate(at), at) {
+				admissionRate, homeCapped = s.delivery.pacingDecision(at)
+				if !s.delivery.pacer.ready(len(selected.wire), admissionRate, at) {
 					// Priority traffic was sorted first and remains immediate.
 					s.mu.Unlock()
 					break
@@ -523,6 +526,7 @@ func (s *Session) dispatchLoop() {
 			s.mu.Lock()
 			if selected.kind == frameData && !selected.priority {
 				s.delivery.pacer.admitted(len(wire))
+				s.delivery.pacer.observeAdmission(len(wire), admissionRate, homeCapped)
 			}
 			if p := s.pending[next.sequence]; p == selected {
 				if p.attempts == 0 && p.kind == frameData {
@@ -895,6 +899,13 @@ func (s *Session) Ping(ctx context.Context) (time.Duration, error) {
 }
 
 type Snapshot struct {
+	BulkHomeBudgetEligible     bool   `json:"bulk_home_budget_eligible"`
+	BulkHomePacingCapped       bool   `json:"bulk_home_pacing_capped"`
+	BulkAdaptive               bool   `json:"bulk_adaptive"`
+	BulkHomeFlightCeiling      int    `json:"bulk_home_flight_ceiling_bytes"`
+	BulkAdmittedWireBytes      uint64 `json:"bulk_admitted_wire_bytes"`
+	BulkPacedWireBytes         uint64 `json:"bulk_paced_wire_bytes"`
+	BulkHomeCappedWireBytes    uint64 `json:"bulk_home_capped_wire_bytes"`
 	BulkPacingRateBPS          int64  `json:"bulk_pacing_bytes_per_second"`
 	BulkPacingDeferrals        uint64 `json:"bulk_pacing_deferrals"`
 	InteractiveReceiptRTTMS    int64  `json:"interactive_receipt_rtt_ms"`
@@ -925,7 +936,8 @@ type Snapshot struct {
 func (s *Session) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snapshot := Snapshot{BulkPacingRateBPS: int64(s.delivery.pacingRate(time.Now())), BulkPacingDeferrals: s.delivery.pacer.deferrals, InteractiveReceiptRTTMS: s.delivery.controlRTT.Milliseconds(), InteractiveReceiptMinRTTMS: s.delivery.controlBase.Milliseconds(), InteractiveQueueLimited: time.Now().Before(s.delivery.controlSlowUntil), BulkSaturatedMinRTTMS: s.delivery.saturatedBase.Milliseconds(), BulkDeliveryHorizonMS: s.delivery.horizon.Milliseconds(), BulkSmoothedRTTMS: s.delivery.bulkRTT.Milliseconds(), BulkReceiptRTTMS: s.delivery.base.Milliseconds(), BulkDeliveryRateBPS: int64(s.delivery.rate), BulkWindowLimited: s.delivery.limited && s.delivery.flight+maxPayload > s.delivery.allowance(), OpenRefusals: s.openRefusals.Load(), OpenWaits: s.openWaits.Load(), Streams: len(s.streams), PendingPackets: len(s.pending), PendingBytes: s.pendingBytes,
+	rate, capped := s.delivery.pacingDecision(time.Now())
+	snapshot := Snapshot{BulkHomeBudgetEligible: s.delivery.homeBudgetActive(), BulkHomePacingCapped: capped, BulkAdaptive: s.delivery.adaptive, BulkHomeFlightCeiling: s.delivery.homeFlightCeiling(), BulkAdmittedWireBytes: s.delivery.pacer.admittedWireBytes, BulkPacedWireBytes: s.delivery.pacer.pacedWireBytes, BulkHomeCappedWireBytes: s.delivery.pacer.homeCappedWireBytes, BulkPacingRateBPS: int64(rate), BulkPacingDeferrals: s.delivery.pacer.deferrals, InteractiveReceiptRTTMS: s.delivery.controlRTT.Milliseconds(), InteractiveReceiptMinRTTMS: s.delivery.controlBase.Milliseconds(), InteractiveQueueLimited: time.Now().Before(s.delivery.controlSlowUntil), BulkSaturatedMinRTTMS: s.delivery.saturatedBase.Milliseconds(), BulkDeliveryHorizonMS: s.delivery.horizon.Milliseconds(), BulkSmoothedRTTMS: s.delivery.bulkRTT.Milliseconds(), BulkReceiptRTTMS: s.delivery.base.Milliseconds(), BulkDeliveryRateBPS: int64(s.delivery.rate), BulkWindowLimited: s.delivery.limited && s.delivery.flight+maxPayload > s.delivery.allowance(), OpenRefusals: s.openRefusals.Load(), OpenWaits: s.openWaits.Load(), Streams: len(s.streams), PendingPackets: len(s.pending), PendingBytes: s.pendingBytes,
 		DeliveryRTTMS: s.rtt.Milliseconds(), Closed: s.err != nil, BulkOutstanding: s.bulkOutstanding,
 		ReceiveBuffered: s.receiveBuffered.Load(), ReceiptBackpressure: s.receiptRetries.Load(), Retransmissions: s.retransmissions,
 		DeliveryFlight: s.delivery.flight, DeliveryWindow: s.delivery.allowance()}
