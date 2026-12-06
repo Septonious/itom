@@ -27,13 +27,13 @@ func (w *deliveryWindow) pacingRate(now time.Time) float64 {
 		if w.controlBase == 0 || w.rate*w.saturatedBase.Seconds() < 4*maxMailPlain {
 			return 0
 		}
-		return w.rate * 1.30
+		return w.homePacingCeiling(w.rate * 1.30)
 	}
 	gain := 1.25
 	if now.Before(w.controlSlowUntil) {
 		gain = 1
 	}
-	return w.rate * gain
+	return w.homePacingCeiling(w.rate * gain)
 }
 
 func (p *bulkPacer) ready(n int, rate float64, now time.Time) bool {

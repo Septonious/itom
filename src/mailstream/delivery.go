@@ -47,6 +47,12 @@ func (w *deliveryWindow) allowance() int {
 	if w.limit == 0 {
 		return initialDeliveryWindow
 	}
+	// RC5 home-only research arm: use measured saturated DATA receipt
+	// baseline plus a bounded queue budget. This is a ceiling, not a
+	// larger grant, and never applies to an unmeasured/slow bearer.
+	if ceiling := w.homeFlightCeiling(); ceiling > 0 {
+		return min(w.limit, ceiling)
+	}
 	return w.limit
 }
 
