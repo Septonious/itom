@@ -32,12 +32,19 @@ data class ServerProfile(
     val accounts: List<MailAccount>, @SerialName("transport_profile") val transportProfile: String = "balanced-lab-v1",
     @SerialName("transport_resources") val transportResources: TransportResources = TransportResources(),
     @SerialName("imap_dial_ip") val imapDialIP: String = "",
+    @SerialName("maximum_allocated_accounts") val maximumAllocatedAccounts: Int = 0,
 ) {
     // Legacy invitations stored the pin per account. A conflicting set of
     // legacy pins must fall back to DNS rather than splitting the profile.
     fun effectiveIMAPDialIP(): String = if (imapDialIP.isNotEmpty()) imapDialIP
         else accounts.map { it.dialIP }.distinct().singleOrNull().orEmpty()
-    val totalLines: Int get() = accounts.count { it.enabled } * 4 }
+    val profileAccountMaximum: Int get() = accounts.count { it.enabled }
+    // Preserve legacy stored profiles with fewer than three accounts; the
+    // native startup readiness floor remains three.
+    val profileAccountMinimum: Int get() = minOf(3, profileAccountMaximum)
+    val effectiveMaximumAllocatedAccounts: Int get() = if (maximumAllocatedAccounts == 0) profileAccountMaximum else maximumAllocatedAccounts
+    val totalLines: Int get() = profileAccountMaximum * 4
+}
 @Serializable
 enum class RouteAction { VPN, @SerialName("Block") BLOCK, @SerialName("Direct") DIRECT }
 @Serializable
@@ -83,7 +90,7 @@ data class AppSettings(
     @SerialName("schema_version") val schemaVersion: Int = 5, val traffic: TrafficPolicy = TrafficPolicy(),
     val routing: RoutingPolicy = RoutingPolicy(), @SerialName("app_routing") val appRouting: AppPolicy = AppPolicy(),
     @SerialName("rtt_color_thresholds_ms") val rttThresholds: RttThresholds = RttThresholds(),
-    @SerialName("diagnostics_enabled") val diagnosticsEnabled: Boolean = false,
+    @SerialName("diagnostics_enabled") val diagnosticsEnabled: Boolean = true,
     val socks: SocksSettings = SocksSettings(),
     @SerialName("allowed_networks") val networks: NetworkPolicy = NetworkPolicy(),
     @SerialName("dns_resolver") val dnsResolver: DNSSettings = DNSSettings(),

@@ -6,9 +6,9 @@ class AdminTest {
     @Test fun roleNeedsVerifiedServerStatusAndIdentity() {
         assertFalse(AdminCodec.view("""{"profile_name":"admin"}""").authorized)
         assertFalse(AdminCodec.view("""{"authorized":true}""").authorized)
-        assertFalse(AdminCodec.view("""{"authorized":true,"status":{"admin":false,"current_uid":"12345678"}}""").authorized)
+        assertFalse(AdminCodec.view("""{"authorized":true,"status":{"admin":false,"current_uid":"a7K9"}}""").authorized)
         assertFalse(AdminCodec.view("""{"authorized":true,"status":{"admin":true,"current_uid":"01234567"}}""").authorized)
-        assertTrue(AdminCodec.view("""{"authorized":true,"status":{"admin":true,"current_uid":"12345678"}}""").authorized)
+        assertTrue(AdminCodec.view("""{"authorized":true,"status":{"admin":true,"current_uid":"a7K9"}}""").authorized)
     }
     @Test fun malformedOrDuplicateRoleCannotEnableControls() {
         assertFalse(AdminCodec.view("""{"authorized":false,"authorized":true}""").authorized)

@@ -92,6 +92,7 @@ class VaultStore(private val context: Context) {
         val server = org.json.JSONArray(); p.serverId.chunked(2).forEach { server.put(it.toInt(16)) }
         val profile = org.json.JSONObject().put("schema", 1).put("kind", "itom-android")
             .put("server", server).put("provider", p.providerId).put("imap_dial_ip", pinnedIMAPIP).put("user", user).put("accounts", accounts)
+            .put("maximum_allocated_accounts", p.maximumAllocatedAccounts)
         val resources = p.transportResources
         profile.put("transport", org.json.JSONObject().put("layout", resources.layout)
             .put("data_shards", resources.dataShards).put("account_sessions", resources.accountSessions)
@@ -101,7 +102,8 @@ class VaultStore(private val context: Context) {
             .put("Username", v.socksCredential?.username ?: "").put("Password", v.socksCredential?.password ?: "")
         RuntimeConfig(p, v.settings, org.json.JSONObject().put("Profile", profile).put("DNS", org.json.JSONArray(dns)).put("Socks", socks)
             .put("DNSResolver", org.json.JSONObject(Codec.json.encodeToString(DNSSettings.serializer(), v.settings.dnsResolver)))
-            .put("Diagnostics", v.settings.diagnosticsEnabled).toString())
+            .put("Diagnostics", v.settings.diagnosticsEnabled)
+            .put("SampleAccountRTT", v.settings.diagnosticsEnabled).toString())
     } }
     private fun publish(v: VaultDocument) {
         mutable.value = PublicConfig(profiles = v.profiles, selectedProfileId = v.selectedProfileId, settings = v.settings,

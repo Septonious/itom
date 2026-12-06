@@ -13,6 +13,23 @@ import (
 // DATA namespace, and requires an authenticated bidirectional readiness exchange.
 // Selected IMAP sockets alone never become a connected VPN state.
 func Connect(ctx context.Context, link Link, identity string, psk []byte) (*Session, error) {
+	return ConnectWithAccountCeiling(ctx, link, identity, psk, 0)
+}
+
+// ConnectWithAccountCeiling negotiates a maximum committed account grant inside authenticated READY.
+func ConnectWithAccountCeiling(ctx context.Context, link Link, identity string, psk []byte, ceiling int) (*Session, error) {
+	if ceiling < 0 || ceiling > 20 {
+		return nil, ErrProtocol
+	}
+	var readyData []byte
+	if ceiling != 0 {
+		carrier, ok := link.(*IMAPLink)
+		if !ok || ceiling > len(carrier.accounts) || ceiling < min(3, len(carrier.accounts)) {
+			return nil, ErrProtocol
+		}
+		carrier.accountCeiling.Store(int32(ceiling))
+		readyData = []byte{1, byte(ceiling)}
+	}
 	h, request, err := initiate(psk, identity)
 	if err != nil {
 		return nil, err
@@ -47,7 +64,7 @@ func Connect(ctx context.Context, link Link, identity string, psk []byte) (*Sess
 				if err != nil {
 					return nil, err
 				}
-				body, _ := (frame{kind: frameReady}).encode()
+				body, _ := (frame{kind: frameReady, data: readyData}).encode()
 				ready, _, err = cipher.seal(body)
 				if err != nil {
 					return nil, err
@@ -70,6 +87,9 @@ func Connect(ctx context.Context, link Link, identity string, psk []byte) (*Sess
 				}
 				if f.kind != frameReadyAck {
 					continue
+				}
+				if ceiling != 0 && len(f.data) == 0 {
+					return nil, ErrProtocol
 				}
 				if len(f.data) != 0 {
 					carrier, ok := link.(*IMAPLink)
@@ -125,6 +145,7 @@ func routeSession(s *Session, incoming <-chan []byte) {
 type candidateSession struct {
 	cipher       *cipherPair
 	hello, reply []byte
+	readyData    []byte
 	denied       []byte
 	created      time.Time
 }
@@ -148,8 +169,10 @@ type ServerOptions struct {
 	AttachTimeout time.Duration
 	// Admit reserves a physical DATA socket pair only after peer authentication.
 	// Its release must not run until the previous DATA readers have joined.
-	Admit       func() (release func(), err error)
-	IdleTimeout time.Duration
+	Admit func() (release func(), err error)
+	// AccountCeiling applies a new authenticated session limit after the old generation has joined.
+	AccountCeiling func(int)
+	IdleTimeout    time.Duration
 	// InitialAccountGrant runs after authenticated admission. Nil preserves legacy behavior.
 	InitialAccountGrant func() []string
 	// LiveAccountGrant supplies a current balanced grant; nil disables live redistribution.
@@ -271,7 +294,7 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 						continue
 					}
 					f, err := decodeFrame(body)
-					if err == nil && f.kind == frameReady && f.stream == 0 && f.offset == 0 && len(f.data) == 0 {
+					if err == nil && f.kind == frameReady && f.stream == 0 && f.offset == 0 && current != nil && bytes.Equal(f.data, current.readyData) {
 						// READY_ACK must repeat the original ciphertext/nonce. A
 						// retransmitted handshake does not create a new session.
 						if current != nil {
@@ -297,8 +320,17 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 				continue
 			}
 			f, err := decodeFrame(body)
-			if err != nil || seq != 0 || f.kind != frameReady || f.stream != 0 || f.offset != 0 || len(f.data) != 0 {
+			if err != nil || seq != 0 || f.kind != frameReady || f.stream != 0 || f.offset != 0 {
 				continue
+			}
+			ceiling := 0
+			if len(f.data) != 0 {
+				carrier, ok := link.(*IMAPLink)
+				if len(f.data) != 2 || f.data[0] != 1 || !ok || options.AccountCeiling == nil || options.InitialAccountGrant == nil || int(f.data[1]) < min(3, len(carrier.accounts)) || int(f.data[1]) > len(carrier.accounts) {
+					reportFailure("ACCOUNT_CEILING", ErrProtocol)
+					continue
+				}
+				ceiling = int(f.data[1])
 			}
 			if candidate.denied != nil {
 				_ = link.Send(ctx, candidate.denied, true)
@@ -322,9 +354,26 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 				}
 			}
 			closeActive()
+			if carrier, ok := link.(*IMAPLink); ok {
+				carrier.accountCeiling.Store(int32(ceiling))
+			}
+			if options.AccountCeiling != nil {
+				options.AccountCeiling(ceiling)
+			}
 			var grant []string
 			if options.InitialAccountGrant != nil {
 				grant = options.InitialAccountGrant()
+			}
+			if ceiling != 0 && (len(grant) == 0 || len(grant) > ceiling) {
+				reportFailure("ACCOUNT_CEILING", ErrProtocol)
+				if nextRelease != nil {
+					nextRelease()
+				}
+				delete(pending, id)
+				if tracker, ok := link.(interface{ trackHandshake(SessionID, bool) }); ok {
+					tracker.trackHandshake(id, false)
+				}
+				continue
 			}
 			if len(grant) != 0 {
 				carrier, ok := link.(*IMAPLink)
@@ -368,10 +417,16 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 			// Reserve nonce zero for READY_ACK before any session worker can seal.
 			active = newSession(ctx, link, candidate.cipher, true, dial)
 			if options.LiveAccountGrant != nil && len(grant) > 0 {
-				active.startGrantUpdates(options.LiveAccountGrant)
+				active.startGrantUpdates(func() []string {
+					ids := options.LiveAccountGrant()
+					if ceiling > 0 && len(ids) > ceiling {
+						return ids[:ceiling]
+					}
+					return ids
+				})
 			}
 			activeDone = active.Done()
-			current = &candidateSession{cipher: candidate.cipher, hello: candidate.hello, reply: reply, created: candidate.created}
+			current = &candidateSession{cipher: candidate.cipher, hello: candidate.hello, reply: reply, readyData: bytes.Clone(f.data), created: candidate.created}
 			delete(pending, id)
 			if tracker, ok := link.(interface{ trackHandshake(SessionID, bool) }); ok {
 				tracker.trackHandshake(id, false)

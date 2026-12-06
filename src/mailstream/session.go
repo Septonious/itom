@@ -941,3 +941,12 @@ func minTime(a, b time.Time) time.Time {
 	}
 	return b
 }
+
+// TargetActiveAccounts reports the requested mobile active count within the committed grant.
+func (s *Session) TargetActiveAccounts(granted int) int {
+	n := int(s.activeLimit.Load())
+	if n <= 0 {
+		return granted
+	}
+	return min(n, granted)
+}

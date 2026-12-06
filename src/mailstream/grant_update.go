@@ -13,7 +13,7 @@ type grantRequest struct {
 }
 
 func (l *IMAPLink) knownGrant(ids []string) (map[string]bool, error) {
-	if len(ids) == 0 || len(ids) > len(l.accounts) {
+	if len(ids) == 0 || len(ids) > len(l.accounts) || (l.accountCeiling.Load() > 0 && len(ids) > int(l.accountCeiling.Load())) {
 		return nil, ErrProtocol
 	}
 	set := make(map[string]bool, len(ids))

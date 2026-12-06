@@ -32,10 +32,10 @@ internal object VaultMigration {
     }
 
     // Exact historical built-in fingerprint, never a name/domain heuristic for user profiles.
-    private fun pristine(p: ServerProfile): Boolean = p == ServerProfile(
+    private fun pristine(p: ServerProfile): Boolean = listOf("dEm0", "88888888").any { uid -> p == ServerProfile(
         profileId = "demo", name = "Демонстрационный сервер", serverId = "00000000000000000000000000000001",
-        userId = "88888888", providerId = "demo", encryptionKeyRef = "keystore:demo_pair",
-        mailboxNamespace = "ITOM/88888888/demo",
+        userId = uid, providerId = "demo", encryptionKeyRef = "keystore:demo_pair",
+        mailboxNamespace = "ITOM/$uid/demo",
         accounts = (1..10).map { MailAccount("demo_$it", "Линии $it", "imap.example.invalid",
-            credentialRef = "keystore:demo_$it", providerId = "demo") })
+            credentialRef = "keystore:demo_$it", providerId = "demo") }) }
 }

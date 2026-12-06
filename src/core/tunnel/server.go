@@ -198,7 +198,7 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 	defer func() { stop(); <-joined }()
 	return mailstream.ServeWithOptions(ctx, link, identity, key, dial, mailstream.ServerOptions{Admit: func() (func(), error) {
 		return admission.acquirePreferred(p.User.ID, preferredGrantAccounts(link.Snapshot().Lines))
-	}, Disconnected: func(s *mailstream.Session) {
+	}, AccountCeiling: func(ceiling int) { admission.setCeiling(p.User.ID, ceiling) }, Disconnected: func(s *mailstream.Session) {
 		current.CompareAndSwap(s, nil)
 		_ = trace.record(map[string]any{"Event": "session_retired", "Revision": TransportRevision, "User": p.User.ID, "Mail": link.Snapshot(), "Failure": failureCode(s.Err()), "StorageCleanup": "UNVERIFIED_RETENTION_PRESERVED", "SampledAtMS": time.Now().UnixMilli()})
 	}, HandshakeFailure: func(stage string, err error) {
@@ -222,6 +222,7 @@ type sessionAdmission struct {
 	owners   map[string]int
 	accounts []string
 	grants   map[string][]string
+	ceilings map[string]int
 	order    []string
 	storage  map[string]*storageGrantWatch
 }
@@ -280,7 +281,7 @@ func (a *sessionAdmission) acquirePreferred(identity string, preferred []string)
 		// Rebalance treats previous entries as ordered preferences and validates
 		// each against the configured pool. Existing users are processed first.
 		a.grants[identity] = append([]string(nil), preferred...)
-		a.grants = accountpolicy.Rebalance(a.accounts, a.order, a.grants)
+		a.grants = accountpolicy.RebalanceWithCeilings(a.accounts, a.order, a.grants, a.ceilings)
 	}
 	a.owners[identity]++
 	var once sync.Once
@@ -292,16 +293,35 @@ func (a *sessionAdmission) acquirePreferred(identity string, preferred []string)
 			if a.owners[identity] == 0 {
 				delete(a.owners, identity)
 				delete(a.storage, identity)
+				delete(a.ceilings, identity)
 				for i, u := range a.order {
 					if u == identity {
 						a.order = append(a.order[:i], a.order[i+1:]...)
 						break
 					}
 				}
-				a.grants = accountpolicy.Rebalance(a.accounts, a.order, a.grants)
+				a.grants = accountpolicy.RebalanceWithCeilings(a.accounts, a.order, a.grants, a.ceilings)
 			}
 		})
 	}, nil
+}
+
+// setCeiling runs only after the previous session detached, while the new admission is owned.
+func (a *sessionAdmission) setCeiling(identity string, ceiling int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.owners[identity] == 0 {
+		return
+	}
+	if a.ceilings == nil {
+		a.ceilings = map[string]int{}
+	}
+	if ceiling == 0 {
+		delete(a.ceilings, identity)
+	} else {
+		a.ceilings[identity] = ceiling
+	}
+	a.grants = accountpolicy.RebalanceWithCeilings(a.accounts, a.order, a.grants, a.ceilings)
 }
 
 func (a *sessionAdmission) grant(identity string) []string {

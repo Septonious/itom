@@ -87,6 +87,11 @@ func InitialGrant(accounts []string, existing map[string][]string) []string {
 // allocating the remainder in stable admission order. Shared mailboxes are
 // used only when the five-account minimum requires them.
 func Rebalance(accounts, online []string, previous map[string][]string) map[string][]string {
+	return RebalanceWithCeilings(accounts, online, previous, nil)
+}
+
+// RebalanceWithCeilings applies explicit session ceilings even below ten accounts.
+func RebalanceWithCeilings(accounts, online []string, previous map[string][]string, ceilings map[string]int) map[string][]string {
 	accounts = unique(accounts)
 	n := len(accounts)
 	seen := map[string]bool{}
@@ -103,7 +108,11 @@ func Rebalance(accounts, online []string, previous map[string][]string) map[stri
 	}
 	if n < 10 {
 		for _, u := range users {
-			out[u] = slices.Clone(accounts)
+			k := n
+			if cap := ceilings[u]; cap > 0 {
+				k = min(k, cap)
+			}
+			out[u] = slices.Clone(accounts[:k])
 		}
 		return out
 	}
@@ -122,6 +131,9 @@ func Rebalance(accounts, online []string, previous map[string][]string) map[stri
 			k = (n + 1) / 2
 		}
 		counts[u] = max(5, k)
+		if cap := ceilings[u]; cap > 0 {
+			counts[u] = min(counts[u], cap)
+		}
 		out[u] = []string{}
 		for _, a := range previous[u] {
 			if valid[a] && !used[a] && len(out[u]) < counts[u] {

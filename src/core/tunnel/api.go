@@ -42,6 +42,7 @@ type ClientOptions struct {
 	// FrontendDiagnostics supplies only cumulative, credential-free native counters.
 	FrontendDiagnostics func() any
 	Diagnostics         bool
+	SampleAccountRTT    bool
 	TLSConfig           *tls.Config
 	Progress            func(StartupProgress)
 }
@@ -52,16 +53,19 @@ type StartupProgress struct {
 }
 type ClientSnapshot struct {
 	Stats
-	ServerMessage          string
-	ServerMessageRevision  uint64
-	SampledAtMS            int64
-	Lines                  []LineDiagnostic
-	Events                 []string
-	TransportStreams       int
-	ConfiguredAccounts     int
-	AllocatedAccounts      int
-	AssignedSocketCapacity int
-	GrantNegotiated        bool
+	ServerMessage           string
+	ServerMessageRevision   uint64
+	SampledAtMS             int64
+	Lines                   []LineDiagnostic
+	Events                  []string
+	TransportStreams        int
+	ConfiguredAccounts      int
+	AllocatedAccounts       int
+	AssignedSocketCapacity  int
+	TargetSocketCapacity    int
+	UsableAccounts          int
+	MinimumAccountsDegraded bool
+	GrantNegotiated         bool
 }
 type LineDiagnostic struct {
 	Account, Stage, ReadinessReason string
@@ -69,7 +73,7 @@ type LineDiagnostic struct {
 	Ready                           bool
 	ActiveLines, TotalLines         int
 	RTTMillis, IMAPLatencyMillis    int64
-	RTTFresh                        bool
+	RTTFresh, IMAPLatencyFresh      bool
 	UploadBytes, DownloadBytes      uint64
 	TCPStreams                      int
 	UpBps, DownBps                  uint64
@@ -114,9 +118,10 @@ func profileConfigHash(p servercfg.Profile) string {
 		Port               int
 	}
 	value := struct {
-		Identity string
-		Accounts []account
-	}{Identity: profileIdentity(p)}
+		Identity                 string
+		Accounts                 []account
+		MaximumAllocatedAccounts int `json:",omitempty"`
+	}{Identity: profileIdentity(p), MaximumAllocatedAccounts: p.MaximumAllocatedAccounts}
 	for _, a := range p.Accounts {
 		value.Accounts = append(value.Accounts, account{a.ID, a.Mail.Host, a.Mail.Username, a.Mail.Port})
 	}
@@ -130,6 +135,9 @@ func profileAccounts(p servercfg.Profile, d Dial, roots *tls.Config) ([]mailstre
 	}
 	if err := (servercfg.Config{Schema: 1, Server: p.Server, Provider: p.Provider, Users: []servercfg.User{p.User}, Accounts: p.Accounts, Transport: p.Transport}).Validate(); err != nil {
 		return nil, nil, err
+	}
+	if p.MaximumAllocatedAccounts < 0 || p.MaximumAllocatedAccounts > len(p.Accounts) || p.MaximumAllocatedAccounts != 0 && p.MaximumAllocatedAccounts < min(3, len(p.Accounts)) {
+		return nil, nil, servercfg.ErrConfig
 	}
 	limits := p.Transport.Effective()
 	// Each peer bootstraps on one control socket. An admitted pair adds
@@ -243,7 +251,7 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 		}
 	}()
 	defer func() { stopStatus(); <-statusDone }()
-	session, err := mailstream.Connect(startup, link, identity, key)
+	session, err := mailstream.ConnectWithAccountCeiling(startup, link, identity, key, p.MaximumAllocatedAccounts)
 	if err != nil {
 		if link.Snapshot().Ready == 0 {
 			progressMu.Lock()
@@ -286,6 +294,10 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 	owned = true
 	client.workers.Add(1)
 	go client.accountController(life)
+	if o.Diagnostics && o.SampleAccountRTT {
+		client.workers.Add(1)
+		go client.sampleAccountRTT(life)
+	}
 	client.workers.Add(1)
 	go func() {
 		defer client.workers.Done()
@@ -422,14 +434,19 @@ func (c *Client) Snapshot() ClientSnapshot {
 			active++
 		}
 		s.ActiveLines += active
+		if line.Allocated && active == mailstream.ConnectionsPerAccount {
+			s.UsableAccounts++
+		}
 		lineCapacity := 0
 		if line.Allocated {
 			lineCapacity = mailstream.ConnectionsPerAccount
 		}
 		s.Lines = append(s.Lines, LineDiagnostic{Account: account, AccountID: line.Account, Stage: line.Stage, ReadinessReason: line.Failure, Ready: active == mailstream.ConnectionsPerAccount, ActiveLines: active, TotalLines: lineCapacity,
-			RTTMillis: line.RTTMillis, RTTFresh: line.RTTFresh, IMAPLatencyMillis: line.IMAPLatencyMillis,
+			RTTMillis: line.RTTMillis, RTTFresh: line.RTTFresh, IMAPLatencyMillis: line.IMAPLatencyMillis, IMAPLatencyFresh: line.IMAPLatencyFresh,
 			UploadBytes: line.UploadBytes, DownloadBytes: line.DownloadBytes, TCPStreams: c.link.AccountStreams(line.Account, streams), ControlMessageReservations: line.ControlMessageReservations, ControlMessageLimit: line.ControlMessageLimit, ControlBackpressure: line.ControlBackpressure})
 	}
+	s.MinimumAccountsDegraded = s.GrantNegotiated && s.UsableAccounts < min(3, s.AllocatedAccounts)
+	s.TargetSocketCapacity = c.session.TargetActiveAccounts(s.AllocatedAccounts) * mailstream.ConnectionsPerAccount
 	c.mu.Lock()
 	c.sampleAccountRates(s.Lines, time.Now())
 	s.RTTMillis = c.probe.RTTMillis

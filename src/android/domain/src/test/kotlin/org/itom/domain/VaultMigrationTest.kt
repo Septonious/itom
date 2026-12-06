@@ -9,8 +9,8 @@ class VaultMigrationTest {
     private val psk = Base64.getEncoder().encodeToString(ByteArray(32) { 7 })
     // Frozen old fixture, independent from the migration's private fingerprint.
     private fun oldProfile() = ServerProfile(profileId = "demo", name = "Демонстрационный сервер",
-        serverId = "00000000000000000000000000000001", userId = "88888888", providerId = "demo",
-        encryptionKeyRef = "keystore:demo_pair", mailboxNamespace = "ITOM/88888888/demo",
+        serverId = "00000000000000000000000000000001", userId = "dEm0", providerId = "demo",
+        encryptionKeyRef = "keystore:demo_pair", mailboxNamespace = "ITOM/dEm0/demo",
         accounts = (1..10).map { MailAccount("demo_$it", "Линии $it", "imap.example.invalid",
             credentialRef = "keystore:demo_$it", providerId = "demo") })
     private fun oldVault(p: ServerProfile = oldProfile()) = VaultDocument(profiles = listOf(p), selectedProfileId = p.profileId,
@@ -33,10 +33,14 @@ class VaultMigrationTest {
         val reloaded = Codec.decodeVault(encoded)
         assertFalse(reloaded.migrated); assertEquals(encoded, Codec.encode(reloaded.document))
     }
+    @Test fun recoveredCarrierDemoIsAlsoRecognized() {
+        val p = oldProfile().copy(userId = "88888888", mailboxNamespace = "ITOM/88888888/demo")
+        assertTrue(Codec.vault(legacy(oldVault(p))).profiles.isEmpty())
+    }
     @Test fun editedMetadataIsPreservedAsIncomplete() {
         val p = oldProfile()
-        val variants = listOf(p.copy(name = "My server"), p.copy(userId = "87654321"),
-            p.copy(mailboxNamespace = "ITOM/88888888/mine"), p.copy(providerId = "mine", accounts = p.accounts.map { it.copy(providerId = "mine") }))
+        val variants = listOf(p.copy(name = "My server"), p.copy(userId = "b8L0"),
+            p.copy(mailboxNamespace = "ITOM/dEm0/mine"), p.copy(providerId = "mine", accounts = p.accounts.map { it.copy(providerId = "mine") }))
         variants.forEach { edited ->
             val v = Codec.vault(legacy(oldVault(edited)))
             assertEquals(listOf(edited), v.profiles); assertEquals(setOf(edited.profileId), v.incompleteProfileIds)

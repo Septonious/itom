@@ -3,17 +3,13 @@ package org.itom.client
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -99,7 +95,6 @@ class ProfileEditorViewModel : ViewModel() {
     val state by editor.state.collectAsStateWithLifecycle()
     var discard by remember { mutableStateOf(false) }
     var reload by remember { mutableStateOf(false) }
-    var expanded by rememberSaveable(profileId) { mutableStateOf<String?>(null) }
     val activity = LocalActivity.current
     DisposableEffect(activity) {
         val window = activity?.window
@@ -125,7 +120,7 @@ class ProfileEditorViewModel : ViewModel() {
             GlyphButton(Glyph.BACK, "Back to profiles", ::requestExit, Blue, !state.saving)
             Column(Modifier.weight(1f)) {
                 Text("Profile editor", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                SmallNote("Server and mail accounts")
+                SmallNote("Server profile settings")
             }
         }
         if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -142,68 +137,32 @@ class ProfileEditorViewModel : ViewModel() {
                     InfoCard(Modifier.fillMaxWidth()) {
                         Text("Profile", style = MaterialTheme.typography.titleMedium)
                         ProfileField("Name", draft.name, 80, !state.saving) { value -> editor.change { it.copy(name = value) } }
-                        ProfileField("User ID · 8 digits", draft.userId, 8, !state.saving, KeyboardType.Number) { value -> editor.change { it.copy(userId = value) } }
-                        ProfileField("Mail provider", draft.providerId, 64, !state.saving, help = "Use one provider for all accounts, for example rambler or mailru.") { value -> editor.change { it.copy(providerId = value) } }
-                        ProfileField("Pinned IMAP IP · entire server profile", draft.imapDialIP, 45, !state.saving, KeyboardType.Uri) { value ->
-                            editor.change { it.copy(imapDialIP = value) }
+                        ProfileField("User ID", draft.userId, 8, !state.saving, KeyboardType.Ascii) { value -> editor.change { it.copy(userId = value) } }
+                        val maximum = draft.accounts.count { it.enabled }
+                        val minimum = minOf(3, maximum)
+                        val selected = if (draft.maximumAllocatedAccounts == 0) maximum else draft.maximumAllocatedAccounts
+                        Text("Maximum allocated accounts", style = MaterialTheme.typography.bodyMedium)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OutlinedButton(onClick = { editor.change { it.copy(maximumAllocatedAccounts = selected - 1) } },
+                                enabled = !state.saving && selected > minimum) { Text("−") }
+                            Text(selected.toString(), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                            OutlinedButton(onClick = { editor.change { it.copy(maximumAllocatedAccounts = selected + 1) } },
+                                enabled = !state.saving && selected < maximum) { Text("+") }
                         }
-                        SmallNote("Optional literal IPv4/IPv6. Blank = DNS. Applies to ALL mail accounts for this server; the IMAP hostname remains the TLS identity. Match the server manager setting.")
+                        SmallNote("Negotiated with the server on each new session. Allowed: ${minimum}–${maximum}.")
+                        TextButton(onClick = { editor.change { it.copy(maximumAllocatedAccounts = 0) } },
+                            enabled = !state.saving && draft.maximumAllocatedAccounts != 0) { Text("Use profile maximum") }
                     }
                 }
                 item(key = "server") {
                     InfoCard(Modifier.fillMaxWidth()) {
                         Text("Server settings", style = MaterialTheme.typography.titleMedium)
                         ProfileField("Server ID", draft.serverId, 32, !state.saving, help = "32 hexadecimal characters") { value -> editor.change { it.copy(serverId = value) } }
-                        ProfileField("Mailbox namespace", draft.mailboxNamespace, 128, !state.saving) { value -> editor.change { it.copy(mailboxNamespace = value) } }
                         ProfileField("Pair ID", draft.pairId, 32, !state.saving, help = "32 hexadecimal characters") { value -> editor.change { it.copy(pairId = value) } }
                         SecretProfileField("Encryption key · Base64", draft.pskBase64, 128, !state.saving) { value -> editor.change { it.copy(pskBase64 = value) } }
                         SmallNote("Key: 32 bytes in Base64. Passwords and keys are encrypted at rest.")
                     }
                 }
-                item(key = "account-header") {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("IMAP accounts · ${draft.accounts.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        GlyphButton(Glyph.PLUS, "Add IMAP account", {
-                            val account = ProfileEditing.newAccount(draft.accounts)
-                            editor.change { it.copy(accounts = it.accounts + account) }; expanded = account.localRef
-                        }, Blue, !state.saving)
-                    }
-                    SmallNote("IMAPS with certificate verification. Keep at least one account enabled.")
-                }
-                items(draft.accounts, key = { it.localRef }) { account ->
-                    val open = expanded == account.localRef
-                    InfoCard(Modifier.fillMaxWidth(), accent = if (open) Blue else null) {
-                        Row(Modifier.fillMaxWidth().clickable(enabled = !state.saving, role = Role.Button,
-                            onClickLabel = if (open) "Collapse account" else "Edit account",
-                            onClick = { expanded = if (open) null else account.localRef }),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            AppIcon(Glyph.MAIL, color = if (account.enabled) Blue else Muted)
-                            Column(Modifier.weight(1f)) {
-                                Text(account.name.ifBlank { "New account" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                SmallNote(if (account.enabled) "${account.host}:${account.port}" else "Disabled")
-                            }
-                            AppIcon(if (open) Glyph.DOWN else Glyph.NEXT, color = Blue)
-                        }
-                        if (open) {
-                            fun change(transform: (MailAccountDraft) -> MailAccountDraft) {
-                                editor.change { p -> p.copy(accounts = p.accounts.map { if (it.localRef == account.localRef) transform(it) else it }) }
-                            }
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Enable account", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                ItomSwitch(account.enabled, { enabled -> change { it.copy(enabled = enabled) } }, enabled = !state.saving)
-                            }
-                            ProfileField("Account name", account.name, 320, !state.saving) { value -> change { it.copy(name = value) } }
-                            ProfileField("IMAP server", account.host, 253, !state.saving, KeyboardType.Uri) { value -> change { it.copy(host = value) } }
-                            ProfileField("Port", account.port, 5, !state.saving, KeyboardType.Number) { value -> change { it.copy(port = value) } }
-                            ProfileField("Email", account.username, 512, !state.saving, KeyboardType.Email) { value -> change { it.copy(username = value) } }
-                            SecretProfileField("Password", account.password, 4096, !state.saving) { value -> change { it.copy(password = value) } }
-                            TextButton(enabled = !state.saving, onClick = {
-                                editor.change { it.copy(accounts = it.accounts.filterNot { a -> a.localRef == account.localRef }) }; expanded = null
-                            }) { Text("Remove account", color = Red) }
-                        }
-                    }
-                }
-                if (draft.accounts.isEmpty()) item(key = "empty") { SmallNote("Add at least one IMAP account.", color = Yellow) }
             }
             state.error?.let { code ->
                 SmallNote(errorText(code), color = Red)

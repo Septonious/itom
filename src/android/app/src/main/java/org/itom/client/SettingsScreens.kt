@@ -111,7 +111,6 @@ import org.itom.domain.*
                         exportTransportTrace(context.noBackupFilesDir, profile, text, output)
                     } ?: throw DomainError("EXPORT_FAILED")
                 }
-                onMessage("Diagnostics archive saved.")
             } catch (e: CancellationException) { throw e } catch (_: Exception) { onMessage("Could not save the archive.") }
         }
     }

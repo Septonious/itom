@@ -11,17 +11,23 @@ import kotlinx.serialization.json.JsonObject
 import org.itom.domain.*
 
 @Composable fun TransportLine(config: PublicConfig, session: SessionSnapshot, line: JsonObject) {
-    val id = line.field("AccountID") ?: line.field("Account") ?: "—"
-    val profile = config.profiles.find { it.profileId == session.profileId }
-    val name = profile?.accounts?.find { it.id == id }?.name ?: line.field("Account") ?: id
+    val id = line.field("AccountID") ?: "—"
+    val name = "Account $id"
+    val activeSockets = line.field("ActiveLines")?.toIntOrNull()
+    val assignedSockets = line.field("TotalLines")?.toIntOrNull()
     val color = when {
-        session.phase == Phase.OFF -> Muted
+        session.phase == Phase.OFF || assignedSockets == 0 -> Muted
         line.field("Ready") == "true" -> Green
-        diagnosticLevel(line.field("LastError").orEmpty()) == DiagnosticLevel.ERROR -> Red
+        line.field("ReadinessReason") == "CARRIER_CLOSED" -> Yellow
+        diagnosticLevel(line.field("ReadinessReason").orEmpty()) == DiagnosticLevel.ERROR -> Red
         else -> Yellow
     }
     fun rate(key: String): String = if (line.field("RateReady") == "false") "Measuring…" else line.field(key)?.toLongOrNull()?.let(Presentation::rate) ?: "—"
-    fun latency(key: String): String = line.field(key)?.toLongOrNull()?.takeIf { it > 0 }?.let { "$it ms" } ?: "—"
+    fun latency(key: String, freshKey: String): String {
+        val ms = line.field(key)?.toLongOrNull()?.takeIf { it > 0 } ?: return "—"
+        val stale = session.phase == Phase.OFF || line.field(freshKey) == "false"
+        return if (stale) "$ms ms (stale)" else "$ms ms"
+    }
     InfoCard(Modifier.fillMaxWidth(), accent = color, contentPadding = 14.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -30,18 +36,18 @@ import org.itom.domain.*
         if (line.field("ControlBackpressure") == "true") {
             SmallNote("Mailbox cleanup is catching up; ordinary writes are paused.")
         }
+        if (line.field("ReadinessReason") == "CARRIER_CLOSED" && session.phase != Phase.OFF) {
+            SmallNote("One or more IMAP sockets are unavailable.")
+        }
         Row(Modifier.fillMaxWidth()) {
             AccountMetric("Upload", rate("UpBps"), Green, Modifier.weight(1f))
             AccountMetric("Download", rate("DownBps"), Blue, Modifier.weight(1f))
         }
         Row(Modifier.fillMaxWidth()) {
-            AccountMetric("Last RTT", latency("RTTMillis") + if (line.field("RTTFresh") == "false" && (line.field("RTTMillis")?.toLongOrNull() ?: 0L) > 0L) " (stale)" else "", color, Modifier.weight(1f))
-            AccountMetric("IMAP latency", latency("IMAPLatencyMillis"), Ink, Modifier.weight(1f))
+            AccountMetric("Delivery RTT", latency("RTTMillis", "RTTFresh"), color, Modifier.weight(1f))
+            AccountMetric("IMAP command RTT", latency("IMAPLatencyMillis", "IMAPLatencyFresh"), Ink, Modifier.weight(1f))
         }
-        Row(Modifier.fillMaxWidth()) {
-            AccountMetric("Streams using account", line.field("TCPStreams") ?: "—", Ink, Modifier.weight(1f))
-            AccountMetric("IMAP sockets", "${line.field("ActiveLines") ?: "—"}/${line.field("TotalLines") ?: "—"}", color, Modifier.weight(1f))
-        }
+        AccountMetric("IMAP sockets", "${activeSockets ?: "—"}/${assignedSockets ?: "—"}", color, Modifier.fillMaxWidth())
     }
 }
 

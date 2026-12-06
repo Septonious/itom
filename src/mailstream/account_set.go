@@ -52,7 +52,7 @@ func (s *Session) applyAccountSet(f frame) error {
 	return ErrProtocol
 }
 func (l *IMAPLink) validateActiveSet(id SessionID, ids []string) (map[string]bool, error) {
-	if len(ids) == 0 || len(ids) > len(l.accounts) {
+	if len(ids) == 0 || len(ids) > len(l.accounts) || (l.accountCeiling.Load() > 0 && len(ids) > int(l.accountCeiling.Load())) {
 		return nil, ErrProtocol
 	}
 	l.mu.Lock()

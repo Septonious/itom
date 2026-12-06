@@ -61,13 +61,14 @@ type Config struct {
 	RetiredUsers     []UserIdentity    `json:"retired_users,omitempty"`
 }
 type Profile struct {
-	Transport Transport `json:"transport,omitempty"`
-	Schema    int       `json:"schema"`
-	Kind      string    `json:"kind"`
-	Server    wire.ID   `json:"server"`
-	Provider  string    `json:"provider"`
-	User      User      `json:"user"`
-	Accounts  []Account `json:"accounts"`
+	MaximumAllocatedAccounts int       `json:"maximum_allocated_accounts,omitempty"`
+	Transport                Transport `json:"transport,omitempty"`
+	Schema                   int       `json:"schema"`
+	Kind                     string    `json:"kind"`
+	Server                   wire.ID   `json:"server"`
+	Provider                 string    `json:"provider"`
+	User                     User      `json:"user"`
+	Accounts                 []Account `json:"accounts"`
 }
 
 func clean(s string, n int) bool {

@@ -1,9 +1,11 @@
 package manager
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,5 +59,24 @@ func TestPurgeRetryFreshConnection(t *testing.T) {
 				t.Fatal("ambiguous connection reused or leaked")
 			}
 		}
+	}
+}
+
+func TestRC2FieldProtectedPurgeReportsPartialScope(t *testing.T) {
+	const legacy = "itom-1a87c0b9-43332050-6270134fcdf5ee2d-up-session-v2"
+	u := New(t.TempDir())
+	var out bytes.Buffer
+	u.Out = &out
+	u.stoppedCheck = func() error { return nil }
+	a := &purgeRetryAdmin{report: mailbox.PurgeReport{Verified: true, Remaining: []string{legacy, "INBOX"}, Items: []mailbox.PurgeItem{{Name: legacy, Outcome: "SKIPPED_PROTECTED"}, {Name: "INBOX", Outcome: "KEPT_EMPTY"}}}}
+	u.adminDial = func(context.Context, mailbox.Config) (accountAdmin, error) { return a, nil }
+	if err := u.purgeAccountRetry(context.Background(), mailbox.Config{Username: "fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "1 protected legacy folder(s) remain unverified; not a completely empty account") {
+		t.Fatal(out.String())
+	}
+	if a.calls != 1 || !a.closed {
+		t.Fatal("protected folder caused retry or leaked socket")
 	}
 }

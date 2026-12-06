@@ -136,6 +136,7 @@ type mailAccountState struct {
 }
 
 type IMAPLink struct {
+	accountCeiling      atomic.Int32 // authenticated committed grant ceiling for the current generation
 	lastBulk            atomic.Int64
 	lastInteractive     atomic.Int64
 	reclaimer           *ReclamationCoordinator
