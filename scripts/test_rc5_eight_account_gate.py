@@ -13,8 +13,8 @@ def fixture():
     return dict(granted_accounts=accounts, stage="complete", success=True,
                 Phases=[dict(name="duplex", send_seconds=60, elapsed_seconds=60, streams=8, completed_downloads=8, completed_uploads=8, download=copy.deepcopy(data), upload=copy.deepcopy(data))],
                 account_probe_schedule=dict(start_us=0,end_us=180000000,interval_us=250000),
-                account_samples=[dict(phase=phase(i), account=accounts[i%8],since_ms=i*250,rtt_ms=249.9,error="") for i in range(720)],
-                application_probes=[dict(phase=phase(i),since_start_us=i*250000,elapsed_us=249900) for i in range(720)],
+                account_samples=[dict(phase=phase(i), account=accounts[i%8],since_ms=i*250,rtt_ms=299.9,error="") for i in range(720)],
+                application_probes=[dict(phase=phase(i),since_start_us=i*250000,elapsed_us=199900) for i in range(720)],
                 targets={"loaded_rtt":True})
 
 
@@ -23,8 +23,23 @@ class TestGate(unittest.TestCase):
         r=fixture(); self.assertTrue(evaluate(r)["diagnostic_complete"])
         self.assertFalse(evaluate(r)["model_validated"])
         for s in r["account_samples"]:
-            if s["phase"]=="duplex": s["rtt_ms"]=250
+            if s["phase"]=="duplex": s["rtt_ms"]=300
         self.assertFalse(evaluate(r)["performance_pass"])
+
+    def test_median_and_ideal_separate(self):
+        r=fixture()
+        for s in r["application_probes"][240:480]: s["elapsed_us"]=200000
+        out=evaluate(r); self.assertFalse(out["performance_pass"])
+        self.assertTrue(any("median" in x for x in out["performance_failures"]))
+        self.assertFalse(any("P95" in x for x in out["performance_failures"]))
+        r=fixture()
+        for s in r["application_probes"]: s["elapsed_us"]=149999
+        out=evaluate(r); self.assertTrue(out["diagnostic_complete"])
+        self.assertTrue(all(x["median_below_150"] and x["p95_below_200"] for x in out["ideal_targets"].values()))
+        r["account_samples"][0]["rtt_ms"]=450
+        out=evaluate(r); self.assertTrue(out["performance_pass"])
+        self.assertEqual(out["rtt"]["pinned/idle"]["max_ms"],450)
+        self.assertEqual(out["rtt"]["pinned/idle"]["over_300_ms"],1)
 
     def test_nearest_rank_and_no_pooling(self):
         self.assertEqual(p95([1]*95+[999]*5),1)
