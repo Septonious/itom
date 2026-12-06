@@ -5,9 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"itom.local/core/adminserver"
 	"itom.local/core/manager"
-	"itom.local/core/probe"
 	"itom.local/core/relay"
 	"itom.local/core/servercfg"
 	"itom.local/core/tunnel"
@@ -32,38 +30,25 @@ func run(args []string) error {
 		fmt.Println("ITOM", revision, runtime.GOOS, runtime.GOARCH, "manager", manager.BuildRevision)
 		return nil
 	}
-	if command == "install" && filepath.Base(os.Args[0]) != "itom-exit" {
-		return manager.Install()
-	}
-	if command == "update-from-tmp" && filepath.Base(os.Args[0]) != "itom-exit" {
-		if len(args) != 0 {
-			return errors.New("update-from-tmp takes no arguments")
-		}
-		return manager.InstallLatestUpload(os.Stdout)
+	switch command {
+	case "field-init", "serve", "version", "egress-test", "diagnostics", "export-diagnostics", "traffic", "exit":
+	default:
+		return errors.New("RC5_FIELD_ONLY: use field-init, serve, traffic, diagnostics, export-diagnostics, egress-test or exit; production install/menu/purge disabled")
 	}
 	exitOnly := filepath.Base(os.Args[0]) == "itom-exit"
-	if command == "install-exit" || (exitOnly && command == "install") {
-		return manager.InstallExit()
-	}
-	if exitOnly && command != "menu" && command != "exit" {
-		return errors.New("use itom-exit to open the exit manager")
-	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
-	defaultState := "/var/lib/itom"
-	if exitOnly {
+	defaultState := fieldState
+	if exitOnly && command == "exit" {
 		defaultState = "/var/lib/itom-exit"
 	}
 	state := flags.String("state", defaultState, "private state directory")
-	profile := flags.String("profile", "", "CLI profile JSON")
-	account := flags.String("account", "", "account email (required for imap-check)")
-	to := flags.String("to", "", "offline DATA journal profile: data8, data12 or data16")
+	profile := flags.String("profile", "", "private pool JSON or source server.db (read-only)")
 	mode := flags.String("mode", "", "server diagnostics: on or off; restart service to apply")
 	uid := flags.String("uid", "", "client UID for traffic or message (default: all clients)")
-	transaction := flags.String("transaction", "", "private admin rollback transaction")
 	watch := flags.Bool("watch", false, "refresh traffic every second until Ctrl+C")
-	message := flags.String("text", "", "current server message (maximum 2048 UTF-8 bytes)")
-	clearMessage := flags.Bool("clear", false, "clear the current server message")
 	exitConfig := flags.String("config", "", "private exit or egress JSON file")
+	direct := flags.Bool("direct", false, "explicit direct egress for isolated field testing")
+	isolated := flags.Bool("confirm-isolated-pool", false, "confirm exclusive test pool, no live other ITOM clients or server")
 	target := flags.String("target", "example.com:443", "authenticated egress probe destination")
 	if e := flags.Parse(args); e != nil {
 		return e
@@ -71,7 +56,16 @@ func run(args []string) error {
 	if flags.NArg() != 0 {
 		return errors.New("unexpected arguments")
 	}
+	if command != "exit" && command != "field-init" {
+		if _, err := fieldValidateState(*state); err != nil {
+			return err
+		}
+	}
 	switch command {
+	case "field-init":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, terminationSignal())
+		defer stop()
+		return fieldInit(ctx, *state, *profile, *exitConfig, *direct, *isolated)
 	case "exit":
 		path := *exitConfig
 		if path == "" {
@@ -133,28 +127,10 @@ func run(args []string) error {
 		defer conn.Close()
 		fmt.Println("Authenticated encrypted exit TCP connection succeeded (no direct fallback). Protocol: " + relay.Protocol)
 		return nil
-	case "admin-guard":
-		return adminserver.RunGuard(*state, *transaction)
-	case "message":
-		changed := *clearMessage
-		flags.Visit(func(f *flag.Flag) {
-			if f.Name == "text" {
-				changed = true
-			}
-		})
-		if *clearMessage && *message != "" {
-			return errors.New("use either --text or --clear")
-		}
-		if *uid != "" {
-			return manager.ClientMessage(*state, *uid, *message, changed, os.Stdout)
-		}
-		return manager.ServerMessage(*state, *message, changed, os.Stdout)
 	case "traffic":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, terminationSignal())
 		defer stop()
 		return manager.ShowTraffic(ctx, *state, *uid, *watch, os.Stdout)
-	case "uninstall":
-		return manager.Uninstall(os.Stdout)
 	case "diagnostics":
 		cfg, e := servercfg.Load(filepath.Join(*state, "server.db"))
 		if e != nil {
@@ -177,24 +153,15 @@ func run(args []string) error {
 		}
 		fmt.Println("Server diagnostics:", *mode, "; restart itom service to apply")
 		return nil
-	case "imap-check":
-		cfg, e := servercfg.Load(filepath.Join(*state, "server.db"))
-		if e != nil {
+	case "export-diagnostics":
+		path := filepath.Join("/tmp", "ITOM_RC5_Field1_server_"+time.Now().UTC().Format("20060102T150405.000000000Z")+".zip")
+		if e := manager.ExportDiagnostics(*state, path); e != nil {
 			return e
 		}
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, terminationSignal())
-		defer stop()
-		return probe.CheckIMAP(ctx, cfg, *account, os.Stdout)
-	case "journal-profile":
-		_ = to
-		return errors.New("LEGACY_JOURNALS_PRESERVED: mailbox-stream does not migrate or refund v2 journal state")
-	case "menu":
-		if exitOnly {
-			return manager.New(*state).RunExit()
-		}
-		return manager.New(*state).Run()
+		fmt.Println("Diagnostics archive:", path)
+		return nil
 	case "serve":
-		cfg, e := servercfg.Load(filepath.Join(*state, "server.db"))
+		cfg, e := fieldValidateState(*state)
 		if e != nil {
 			return e
 		}
@@ -208,16 +175,11 @@ func run(args []string) error {
 			log.Printf("event=server_start revision=%s protocol=mailbox-stream-v3 accounts=%d users=%d", revision, len(cfg.Accounts), len(cfg.Users))
 			logger = func(s string) { log.Print(s) }
 		}
-		if e = adminserver.RecoverGuard(*state); e != nil {
-			return errors.New("ADMIN_GUARD_RECOVERY_FAILED")
-		}
-		admin := adminserver.New(ctx, *state)
-		defer admin.Close()
 		upstream, e := relay.OpenRoutesWithLog(filepath.Join(*state, "egress.json"), logger)
 		if e != nil {
 			return e
 		}
-		e = tunnel.ServeManagedWithRoute(ctx, cfg, filepath.Join(*state, "tunnel-server"), logger, admin.Dial, upstream)
+		e = tunnel.ServeManagedWithRoute(ctx, cfg, filepath.Join(*state, "tunnel-server"), logger, nil, upstream)
 		if ctx.Err() != nil {
 			if verifyErr := manager.VerifyCapacityState(*state); verifyErr != nil {
 				return errors.Join(e, verifyErr)
@@ -227,32 +189,9 @@ func run(args []string) error {
 			return nil
 		}
 		return e
-	case "probe":
-		if *profile == "" {
-			return errors.New("--profile required")
-		}
-		p, e := servercfg.ReadProfile(*profile)
-		if e != nil {
-			return e
-		}
-		dir := *state
-		if dir == "/var/lib/itom" {
-			cache, e := os.UserCacheDir()
-			if e != nil {
-				return e
-			}
-			dir = filepath.Join(cache, "itom-probe", fmt.Sprintf("%x", p.Server), p.User.ID, *account)
-		}
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		defer stop()
-		rtt, e := probe.RunClient(ctx, p, *account, dir)
-		if e != nil {
-			return e
-		}
-		fmt.Printf("Noise + IMAP roundtrip OK; account=%s RTT=%s\n", *account, rtt.Round(1e6))
-		return nil
+
 	default:
-		return errors.New("commands: menu, serve, exit, egress-test, probe, imap-check, install, update-from-tmp, uninstall, traffic, message, version, journal-profile, diagnostics")
+		return errors.New("RC5_FIELD_ONLY")
 	}
 }
 func main() {

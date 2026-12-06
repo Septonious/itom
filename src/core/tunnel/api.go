@@ -27,7 +27,7 @@ import (
 	mailstream "itom.local/mailstream"
 )
 
-const TransportRevision = "itom-1-5-1-rc7-dev"
+const TransportRevision = "itom-1-7-0-rc5-field1"
 const pathHost = "path.mailstream.itom.invalid"
 
 type Dial = mailstream.NetworkDialer
@@ -96,11 +96,12 @@ type Client struct {
 	rates       map[string]accountRate
 	snapshotMu  sync.Mutex
 	closeOnce   sync.Once
+	closeErr    error
 	networkType string
 }
 
 func profileIdentity(p servercfg.Profile) string {
-	b := append(append([]byte("ITOM-mailstream-profile\x00"), p.Server[:]...), []byte("\x00"+p.User.ID)...)
+	b := append(append([]byte("ITOM-mailstream-profile-rc5-field1\x00"), p.Server[:]...), []byte("\x00"+p.User.ID)...)
 	digest := sha256.Sum256(b)
 	return hex.EncodeToString(digest[:16])
 }
@@ -355,8 +356,18 @@ func (c *Client) Close() error {
 	if c == nil {
 		return nil
 	}
-	c.closeOnce.Do(func() { c.cancel(); c.session.Close(); c.link.Close(); c.workers.Wait() })
-	return nil
+	c.closeOnce.Do(func() {
+		c.cancel()
+		sessionErr := c.session.Close()
+		linkErr := c.link.Close()
+		c.workers.Wait()
+		c.closeErr = errors.Join(sessionErr, linkErr)
+		// Closing the ledger does not prove that provider folders are absent.
+		if c.trace != nil {
+			_ = c.trace.record(map[string]any{"Event": "client_closed", "Revision": TransportRevision, "StorageCleanup": "UNVERIFIED_RETENTION_PRESERVED", "Failure": failureCode(c.closeErr), "SampledAtMS": time.Now().UnixMilli()})
+		}
+	})
+	return c.closeErr
 }
 func (c *Client) samplePing(ctx context.Context) (time.Duration, error) {
 	d, err := c.session.Ping(ctx)

@@ -11,7 +11,7 @@ android {
     defaultConfig {
         applicationId = "org.itom.client"
         minSdk = 29; targetSdk = 37
-        versionCode = 10527; versionName = "1.5.1-rc7-dev"
+        versionCode = 10713; versionName = "1.7.0-rc5-field1"
         ndk { abiFilters.addAll(if (itomAbi == "arm64") listOf("arm64-v8a") else listOf("arm64-v8a", "armeabi-v7a")) }
         buildConfigField("String", "UI_BASELINE", "\"ui-rev15-admin-grid\"")
         buildConfigField("int", "CONFIG_SCHEMA", "5")
@@ -30,7 +30,7 @@ android {
         debug {
             // Independently installable internal build. Only the signed
             // release variant may be published as the standard ITOM app.
-            applicationIdSuffix = ".testing"
+            applicationIdSuffix = ".rc5testing"
             versionNameSuffix = "-testing"
             // Field-testing APK is not debuggable: R8 cannot optimize debuggable builds.
             isDebuggable = false
@@ -38,7 +38,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            resValue("string", "app_name", "ITOM Development")
+            resValue("string", "app_name", "ITOM RC5 Field")
             if (itomSigningStore != null) signingConfig = signingConfigs.getByName("itomField")
         }
         release { isDebuggable = false; isMinifyEnabled = true; isShrinkResources = true;

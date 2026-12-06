@@ -103,7 +103,7 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 	}
 	return result
 }
-func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *sessionAdmission, reclaimer *mailstream.ReclamationCoordinator, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream ExitRoute) error {
+func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *sessionAdmission, reclaimer *mailstream.ReclamationCoordinator, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream ExitRoute) (result error) {
 	accounts, key, err := profileAccounts(p, &net.Dialer{Timeout: 15 * time.Second}, nil)
 	if err != nil {
 		return err
@@ -117,7 +117,11 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 	if err != nil {
 		return err
 	}
-	defer link.Close()
+	defer func() {
+		closeErr := link.Close()
+		result = errors.Join(result, closeErr)
+		_ = trace.record(map[string]any{"Event": "server_link_closed", "Revision": TransportRevision, "User": p.User.ID, "StorageCleanup": "UNVERIFIED_RETENTION_PRESERVED", "Failure": failureCode(closeErr), "SampledAtMS": time.Now().UnixMilli()})
+	}()
 	var current atomic.Pointer[mailstream.Session]
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
