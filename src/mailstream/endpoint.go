@@ -139,6 +139,13 @@ func Serve(ctx context.Context, link Link, identity string, psk []byte, dial fun
 
 type ServerOptions struct {
 	Connected func(*Session)
+	// Disconnected runs after DATA owners join and live admission is released.
+	Disconnected func(*Session)
+	// HandshakeFailure observes bounded, authenticated startup failures.
+	HandshakeFailure func(stage string, err error)
+	// AttachTimeout bounds one candidate without killing standing discovery.
+	// Zero uses the ordinary 15-second attempt budget.
+	AttachTimeout time.Duration
 	// Admit reserves a physical DATA socket pair only after peer authentication.
 	// Its release must not run until the previous DATA readers have joined.
 	Admit       func() (release func(), err error)
@@ -153,6 +160,17 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 	if len(psk) != 32 || len(identity) == 0 || len(identity) > 64 {
 		return ErrProtocol
 	}
+	attachTimeout := options.AttachTimeout
+	if attachTimeout <= 0 {
+		attachTimeout = 15 * time.Second
+	}
+	lastFailure := make(map[string]time.Time)
+	reportFailure := func(stage string, err error) {
+		if err != nil && options.HandshakeFailure != nil && time.Since(lastFailure[stage]) >= time.Second {
+			lastFailure[stage] = time.Now()
+			options.HandshakeFailure(stage, err)
+		}
+	}
 	var active *Session
 	var current *candidateSession
 	var release func()
@@ -161,6 +179,7 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 		if active == nil {
 			return
 		}
+		ended := active
 		active.Close()
 		if carrier, ok := link.(interface{ Detach(SessionID) }); ok {
 			carrier.Detach(active.cipher.id)
@@ -169,6 +188,9 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 		if release != nil {
 			release()
 			release = nil
+		}
+		if options.Disconnected != nil {
+			options.Disconnected(ended)
 		}
 	}
 	pending := map[SessionID]*candidateSession{}
@@ -231,8 +253,11 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 					tracker.trackHandshake(id, true)
 				}
 				pending[id] = &candidateSession{cipher: cipher, hello: bytes.Clone(packet), reply: reply, created: time.Now()}
-				if err = link.Send(ctx, reply, true); err != nil && !errors.Is(err, ErrCapacity) {
-					return err
+				if err = link.Send(ctx, reply, true); err != nil {
+					reportFailure("HELLO_REPLY", err)
+					if !errors.Is(err, ErrCapacity) {
+						return err
+					}
 				}
 				continue
 			}
@@ -283,6 +308,7 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 			if options.Admit != nil {
 				nextRelease, err = options.Admit()
 				if err != nil {
+					reportFailure("ADMISSION", err)
 					if !errors.Is(err, ErrBusy) {
 						return err
 					}
@@ -309,13 +335,18 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 					return ErrProtocol
 				}
 				if err = carrier.installInitialGrant(ctx, id, grant); err != nil {
+					reportFailure("INITIAL_GRANT", err)
 					if nextRelease != nil {
 						nextRelease()
 					}
 					return err
 				}
 			}
-			if err = link.Attach(ctx, id); err != nil {
+			attempt, stopAttempt := context.WithTimeout(ctx, attachTimeout)
+			err = link.Attach(attempt, id)
+			stopAttempt()
+			if err != nil {
+				reportFailure("ATTACH", err)
 				if carrier, ok := link.(interface{ Detach(SessionID) }); ok {
 					carrier.Detach(id)
 				}
@@ -345,8 +376,11 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 			if tracker, ok := link.(interface{ trackHandshake(SessionID, bool) }); ok {
 				tracker.trackHandshake(id, false)
 			}
-			if err = link.Send(ctx, reply, true); err != nil && !errors.Is(err, ErrCapacity) {
-				return err
+			if err = link.Send(ctx, reply, true); err != nil {
+				reportFailure("READY_ACK", err)
+				if !errors.Is(err, ErrCapacity) {
+					return err
+				}
 			}
 			if options.Connected != nil {
 				options.Connected(active)

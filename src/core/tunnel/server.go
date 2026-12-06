@@ -103,7 +103,7 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 	}
 	return result
 }
-func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *sessionAdmission, reclaimer *mailstream.ReclamationCoordinator, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream ExitRoute) error {
+func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *sessionAdmission, reclaimer *mailstream.ReclamationCoordinator, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream ExitRoute) (result error) {
 	accounts, key, err := profileAccounts(p, &net.Dialer{Timeout: 15 * time.Second}, nil)
 	if err != nil {
 		return err
@@ -117,7 +117,11 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 	if err != nil {
 		return err
 	}
-	defer link.Close()
+	defer func() {
+		closeErr := link.Close()
+		result = errors.Join(result, closeErr)
+		_ = trace.record(map[string]any{"Event": "server_link_closed", "Revision": TransportRevision, "User": p.User.ID, "StorageCleanup": "UNVERIFIED_RETENTION_PRESERVED", "Failure": failureCode(closeErr), "SampledAtMS": time.Now().UnixMilli()})
+	}()
 	var current atomic.Pointer[mailstream.Session]
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
@@ -194,6 +198,11 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 	defer func() { stop(); <-joined }()
 	return mailstream.ServeWithOptions(ctx, link, identity, key, dial, mailstream.ServerOptions{Admit: func() (func(), error) {
 		return admission.acquirePreferred(p.User.ID, preferredGrantAccounts(link.Snapshot().Lines))
+	}, Disconnected: func(s *mailstream.Session) {
+		current.CompareAndSwap(s, nil)
+		_ = trace.record(map[string]any{"Event": "session_retired", "Revision": TransportRevision, "User": p.User.ID, "Mail": link.Snapshot(), "Failure": failureCode(s.Err()), "StorageCleanup": "UNVERIFIED_RETENTION_PRESERVED", "SampledAtMS": time.Now().UnixMilli()})
+	}, HandshakeFailure: func(stage string, err error) {
+		_ = trace.record(map[string]any{"Event": "session_start_failure", "Revision": TransportRevision, "User": p.User.ID, "Stage": stage, "Failure": failureCode(err), "Mail": link.Snapshot(), "SampledAtMS": time.Now().UnixMilli()})
 	}, InitialAccountGrant: func() []string { return admission.grant(p.User.ID) }, LiveAccountGrant: func() []string { return admission.grant(p.User.ID) }, IdleTimeout: 30 * time.Second, Connected: func(s *mailstream.Session) {
 		current.Store(s)
 		_ = trace.record(map[string]any{"Event": "session_ready", "Revision": TransportRevision, "User": p.User.ID, "Mail": link.Snapshot(), "SampledAtMS": time.Now().UnixMilli()})

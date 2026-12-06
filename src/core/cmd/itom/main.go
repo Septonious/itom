@@ -219,12 +219,10 @@ func run(args []string) error {
 		}
 		e = tunnel.ServeManagedWithRoute(ctx, cfg, filepath.Join(*state, "tunnel-server"), logger, admin.Dial, upstream)
 		if ctx.Err() != nil {
+			e = withoutCancellation(e)
 			if verifyErr := manager.VerifyCapacityState(*state); verifyErr != nil {
 				return errors.Join(e, verifyErr)
 			}
-		}
-		if errors.Is(e, context.Canceled) {
-			return nil
 		}
 		return e
 	case "probe":
@@ -260,4 +258,24 @@ func main() {
 		fmt.Fprintln(os.Stderr, "ITOM:", e)
 		os.Exit(1)
 	}
+}
+
+// A normal stop is not a reason to hide an independent durable close error.
+func withoutCancellation(err error) error {
+	if err == nil {
+		return nil
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var rest []error
+		for _, e := range joined.Unwrap() {
+			if e = withoutCancellation(e); e != nil {
+				rest = append(rest, e)
+			}
+		}
+		return errors.Join(rest...)
+	}
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
 }
