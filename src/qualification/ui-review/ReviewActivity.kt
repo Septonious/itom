@@ -36,7 +36,7 @@ private fun sampleProfile(id: String, name: String) = ServerProfile(profileId = 
         "dns" -> Page.DNS; "chat", "chats" -> Page.MESSAGES; else -> Page.HOME
     }) }
     var config by remember { mutableStateOf(PublicConfig(profiles = if (requested == "empty-profiles") emptyList() else listOf(sampleProfile("one", "Personal server"), sampleProfile("two", "Backup server")), selectedProfileId = if (requested == "empty-profiles") null else "one", loading = false)) }
-    var session by remember { mutableStateOf(SessionSnapshot(phase = if (requested == "off") Phase.OFF else Phase.CONNECTED,
+    var session by remember { mutableStateOf(SessionSnapshot(phase = when (requested) { "off" -> Phase.OFF; "connecting" -> Phase.CONNECTING; else -> Phase.CONNECTED },
         profileId = "one", metrics = if (requested == "off") Metrics() else Metrics(124_800_000L, 36_200_000L, 124, 19, 32, 60, NetworkKind.WIFI),
         history = if (requested == "off") emptyList() else (1..24).map { Sample((72_000_000 + (it % 7) * 6_400_000).toLong(), (20_000_000 + (it % 5) * 3_100_000).toLong()) },
         exitIdentities = mapOf("one" to ExitIdentity("192.0.2.17", "SE")))) }
@@ -48,19 +48,16 @@ private fun sampleProfile(id: String, name: String) = ServerProfile(profileId = 
         override fun start(profile: ServerProfile, revision: Long) {}
         override fun stop() {}
     } }
-    var selected by remember { mutableStateOf<String?>(if (requested == "chat") "admin" else null) }
-    var draft by remember { mutableStateOf("") }
+    var orbit by remember { mutableFloatStateOf(137f) }
     var notice by remember { mutableStateOf<String?>(null) }
-    val peers = listOf(ChatPeer("admin", "Server administrator"), ChatPeer("support", "Support"))
-    val messages = listOf(ChatItem("one", "admin", "Welcome. The server is ready.", 1796659200000L, "", "", 0), ChatItem("two", "client", "Connection is working well, thanks!", 1796659260000L, "", "", 0), ChatItem("three", "admin", "Here is the configuration guide.", 1796659320000L, "setup-guide.pdf", "application/pdf", 248000))
     ItomTheme {
         ItomBackdrop {
             Scaffold(containerColor = Color.Transparent, contentColor = Ink, contentWindowInsets = WindowInsets.safeDrawing,
-                topBar = { if (page != Page.MESSAGES) ItomTopBar(page, { page = if (page.root == "settings") Page.SETTINGS else Page.HOME }, session) { page = Page.MESSAGES } },
-                bottomBar = { if (page in listOf(Page.HOME, Page.RULES, Page.SETTINGS, Page.PROFILES)) ItomBottomBar(page) { page = it } }) { padding ->
+                topBar = { if (page !in listOf(Page.APPS, Page.EDIT_PROFILE)) ItomTopBar(page, { page = if (page.root == "settings") Page.SETTINGS else Page.HOME }, session) { page = Page.MESSAGES } },
+                bottomBar = { if (page !in listOf(Page.APPS, Page.EDIT_PROFILE, Page.MESSAGES)) ItomBottomBar(page) { page = it } }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                     when (page) {
-                        Page.HOME -> HomeScreen(config, session, { session = session.copy(phase = if (session.phase == Phase.CONNECTED) Phase.OFF else Phase.CONNECTED) }, { page = Page.PROFILES })
+                        Page.HOME -> HomeScreen(config, session, { orbit }, { orbit = it }, { session = session.copy(phase = if (session.phase == Phase.CONNECTED) Phase.OFF else Phase.CONNECTED) }, { page = Page.PROFILES })
                         Page.PROFILES -> ProfilesScreen(config, session, false, { config = config.copy(selectedProfileId = it) }, {}, {}, {}, { notice = it })
                         Page.RULES -> RulesScreen(config.settings.routing, config.settings.appRouting, false, {},
                             { config = config.copy(settings = config.settings.copy(routing = it)) },
@@ -68,8 +65,6 @@ private fun sampleProfile(id: String, name: String) = ServerProfile(profileId = 
                         Page.SETTINGS -> SettingsScreen(backend, session, { notice = it }) { page = it }
                         Page.NETWORKS -> NetworkScreen(config, false) { config = config.copy(settings = config.settings.copy(networks = it)) }
                         Page.DNS -> DNSScreen(config, false) { page = Page.SETTINGS }
-                        Page.MESSAGES -> ConversationLayout(peers, selected, if (selected == null) emptyList() else messages, false, true, false, true, draft, null, false, false,
-                            { selected = it }, { selected = null }, { draft = it }, {}, {}, {}, {}, {}, { draft = "" })
                         else -> PageColumn { UiLabel(page.title) }
                     }
                 }

@@ -11,9 +11,9 @@ android {
     defaultConfig {
         applicationId = "org.itom.client"
         minSdk = 29; targetSdk = 37
-        versionCode = 10726; versionName = "1.7.0-rc18"
+        versionCode = 10727; versionName = "1.7.0-rc19"
         ndk { abiFilters.addAll(if (itomAbi == "arm64") listOf("arm64-v8a") else listOf("arm64-v8a", "armeabi-v7a")) }
-        buildConfigField("String", "UI_BASELINE", "\"ui-rev19-aurora-glass\"")
+        buildConfigField("String", "UI_BASELINE", "\"ui-rev20-rc16-midnight\"")
         buildConfigField("int", "CONFIG_SCHEMA", "5")
     }
     signingConfigs {

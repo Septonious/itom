@@ -30,21 +30,20 @@ capture() {
 adb shell wm size 1080x2340
 adb shell wm density 440
 adb shell settings put system font_scale 1.0
-capture home home Disconnect
-capture disconnected off Connect
+capture home home 'Tap to disconnect'
+capture disconnected off 'Tap the circle to connect'
+capture connecting connecting 'Cancel connection'
 capture rules rules 'Russian websites'
-capture profiles profiles 'Personal server'
-capture empty-profiles empty-profiles 'Import from clipboard'
+capture profiles profiles 'Server profiles'
+capture empty-profiles empty-profiles 'No server profiles'
 capture settings settings 'VPN networks'
 capture networks networks 'Mobile data'
 capture dns dns 'Primary resolver'
-capture chats chats 'Server administrator'
-capture conversation chat 'setup-guide.pdf'
 adb shell wm size 720x1280
 adb shell wm density 360
 adb shell settings put system font_scale 1.0
 capture compact-rules rules 'Russian websites'
-capture compact-home home Disconnect
+capture compact-home home 'Tap to disconnect'
 adb shell settings put system font_scale 1.3
 capture large-text-networks networks 'Mobile data'
 capture large-text-rules rules 'Russian websites'
