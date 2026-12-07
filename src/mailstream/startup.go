@@ -42,7 +42,11 @@ func (a *mailAccountState) startControls() (*mailPipe, *mailPipe, error) {
 		a.startupRetryAt = time.Time{}
 		a.failure = ""
 		a.mu.Unlock()
-		control, writer, err := a.openControls(startup)
+		// Bound the first LOGIN, not mailbox recovery or subsequent commands.
+		// A healthy account waiting behind a slow provider authentication
+		// must get its turn; retry progressively longer with existing backoff.
+		loginBudget := min(15*time.Second, 2500*time.Millisecond*time.Duration(1<<min(attempt, 3)))
+		control, writer, err := a.openControlsBudget(startup, loginBudget)
 		cancel()
 		a.mu.Lock()
 		a.startupStop = nil
@@ -79,7 +83,19 @@ func (a *mailAccountState) startControls() (*mailPipe, *mailPipe, error) {
 	}
 }
 
-func (a *mailAccountState) openControls(attempt context.Context) (control, writer *mailPipe, err error) {
+func (a *mailAccountState) openControls(attempt context.Context) (*mailPipe, *mailPipe, error) {
+	return a.openControlsBudget(attempt, 15*time.Second)
+}
+func (a *mailAccountState) openControlsBudget(attempt context.Context, loginBudget time.Duration) (control, writer *mailPipe, err error) {
+	// Reserve two of four login slots for authenticated role preparation.
+	if a.link.bootstrapLogin != nil {
+		select {
+		case a.link.bootstrapLogin <- struct{}{}:
+		case <-attempt.Done():
+			return nil, nil, attempt.Err()
+		}
+		defer func() { <-a.link.bootstrapLogin }()
+	}
 	select {
 	case a.link.login <- struct{}{}:
 	case <-attempt.Done():
@@ -98,7 +114,17 @@ func (a *mailAccountState) openControls(attempt context.Context) (control, write
 		}
 	}()
 	a.phase(stage)
-	control, err = openMailPipeAttempt(attempt, a.ctx, a.config)
+	loginCtx, stopLogin := context.WithTimeout(attempt, loginBudget)
+	control, err = openMailPipeAttempt(loginCtx, a.ctx, a.config)
+	loginErr := loginCtx.Err()
+	stopLogin()
+	if loginErr != nil {
+		if control != nil {
+			control.close()
+			control = nil
+		}
+		err = loginErr
+	}
 	if err != nil {
 		return
 	}
@@ -255,4 +281,85 @@ func listedControlFolder(folders []*imap.ListData, name string) bool {
 		}
 	}
 	return false
+}
+
+// Prepare only within the authenticated grant; cancellation and retry are
+// generation-scoped. Standing CONTROL survives a transient role timeout.
+func (a *mailAccountState) prepareInitial(id SessionID) {
+	for attempts := 0; ; {
+		a.link.mu.Lock()
+		current := a.link.attached == id && a.link.grantSession == id && a.link.grant[a.config.ID]
+		change := a.link.changed
+		a.link.mu.Unlock()
+		if !current || a.ctx.Err() != nil {
+			return
+		}
+		a.mu.Lock()
+		ready, failed := a.ready, a.failed
+		a.mu.Unlock()
+		if failed {
+			return
+		}
+		if !ready {
+			select {
+			case <-a.ctx.Done():
+				return
+			case <-change:
+			case <-time.After(100 * time.Millisecond):
+			}
+			continue
+		}
+		err := a.attach(id)
+		if err == nil || errors.Is(err, ErrAuth) || a.ctx.Err() != nil {
+			return
+		}
+		delay := time.Second * time.Duration(1<<min(attempts, 3))
+		attempts++
+		a.mu.Lock()
+		a.roleRetryAt = time.Now().Add(delay)
+		a.mu.Unlock()
+		a.link.notify()
+		timer := time.NewTimer(delay)
+		select {
+		case <-a.ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (l *IMAPLink) waitLocalReady(ctx context.Context, id SessionID, minimum int) error {
+	for {
+		l.mu.Lock()
+		current := l.attached == id
+		change := l.changed
+		l.mu.Unlock()
+		if !current {
+			return ErrClosed
+		}
+		n := 0
+		for _, a := range l.accounts {
+			if !l.peerAllows(a.config.ID, id) {
+				continue
+			}
+			a.mu.Lock()
+			ready := a.ready && !a.failed && a.id == id && a.data != nil && a.writer != nil && a.controlWriter != nil && !a.scaleBlocked.Load() && !a.parking.Load()
+			a.mu.Unlock()
+			if ready {
+				n++
+			}
+		}
+		if n >= minimum {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-l.ctx.Done():
+			return ErrClosed
+		case <-change:
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
 }

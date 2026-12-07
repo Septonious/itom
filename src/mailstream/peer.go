@@ -46,6 +46,9 @@ func (l *IMAPLink) ConfirmPeer(packet []byte) {
 func (l *IMAPLink) peerAllows(account string, id SessionID) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.adaptiveAccounts.Load() {
+		return l.grantSession == id && l.grant[account]
+	}
 	return (l.grantSession != id || l.grant[account]) && (!l.client || l.peerSession != id || len(l.peers) == 0 || l.peers[account])
 }
 
@@ -65,6 +68,9 @@ func (l *IMAPLink) readyRoutes(id SessionID) []accountRoute {
 	confirmed := make(map[string]bool, len(l.peers))
 	for k, v := range l.peers {
 		confirmed[k] = v
+		if l.adaptiveAccounts.Load() {
+			confirmed[k] = v && l.routeAcks[k]
+		}
 	}
 	current := l.attached
 	l.mu.Unlock()
@@ -74,7 +80,7 @@ func (l *IMAPLink) readyRoutes(id SessionID) []accountRoute {
 	var routes []accountRoute
 	for _, a := range l.accounts {
 		a.mu.Lock()
-		ready := a.ready && !a.failed && a.id == id && a.data != nil && !a.scaleBlocked.Load()
+		ready := a.ready && !a.failed && a.id == id && a.data != nil && a.writer != nil && a.controlWriter != nil && !a.parking.Load() && !a.scaleBlocked.Load()
 		a.mu.Unlock()
 		if ready {
 			routes = append(routes, accountRoute{a.config.ID, confirmed[a.config.ID]})
@@ -152,11 +158,25 @@ func (s *Session) announceRoutes(link accountAnnouncer) {
 				continue
 			}
 			if old == nil {
-				plain, _ := (frame{kind: frameRouteReady}).encode()
-				wire, _, err := s.cipher.seal(plain)
+				f := frame{kind: frameRouteReady}
+				if carrier, ok := s.link.(*IMAPLink); ok && carrier.adaptiveAccounts.Load() {
+					f.data = []byte(route.account)
+				}
+				plain, _ := f.encode()
+				wire, seq, err := s.cipher.seal(plain)
 				if err != nil {
 					s.fail(err)
 					return
+				}
+				if carrier, ok := s.link.(*IMAPLink); ok && carrier.adaptiveAccounts.Load() {
+					carrier.mu.Lock()
+					if carrier.attached == s.cipher.id {
+						if carrier.routeChallenges == nil {
+							carrier.routeChallenges = make(map[string]uint64)
+						}
+						carrier.routeChallenges[route.account] = seq
+					}
+					carrier.mu.Unlock()
 				}
 				old = &announcement{wire: wire}
 				announcements[route.account] = old
@@ -171,4 +191,79 @@ func (s *Session) announceRoutes(link accountAnnouncer) {
 		case <-tick.C:
 		}
 	}
+}
+
+// A grant is permission to prepare, not evidence of remote role readiness.
+func (l *IMAPLink) verifiedReadyCount(id SessionID) int {
+	l.mu.Lock()
+	names := make(map[string]bool)
+	if l.attached == id && l.peerSession == id {
+		for name, ok := range l.peers {
+			if ok && l.routeAcks[name] && l.grant[name] {
+				names[name] = true
+			}
+		}
+	}
+	l.mu.Unlock()
+	n := 0
+	for _, a := range l.accounts {
+		if !names[a.config.ID] {
+			continue
+		}
+		a.mu.Lock()
+		ready := a.ready && !a.failed && a.id == id && a.data != nil && a.writer != nil && a.controlWriter != nil && !a.scaleBlocked.Load() && !a.parking.Load()
+		a.mu.Unlock()
+		if ready {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *Session) handleReadyRoute(l *IMAPLink, f frame, seq uint64) bool {
+	if f.stream != 0 || seq == 0 || !validIdentity(string(f.data)) {
+		return false
+	}
+	name := string(f.data)
+	l.mu.Lock()
+	if l.attached != s.cipher.id || l.grantSession != s.cipher.id || !l.grant[name] || l.receivedRoutes[receivedRoute{s.cipher.id, seq}] != name {
+		l.mu.Unlock()
+		return false
+	}
+	if l.peerSession != s.cipher.id {
+		l.mu.Unlock()
+		return false
+	}
+	if f.offset != 0 && l.routeChallenges[name] != f.offset {
+		l.mu.Unlock()
+		return false
+	}
+	l.peers[name] = true
+	if f.offset != 0 {
+		if l.routeAcks == nil {
+			l.routeAcks = make(map[string]bool)
+		}
+		l.routeAcks[name] = true
+	}
+	l.mu.Unlock()
+	if f.offset != 0 {
+		return true
+	}
+	// Never acknowledge readiness before all four local roles are attached.
+	a := l.account(name)
+	if a == nil {
+		return true
+	}
+	a.mu.Lock()
+	ready := a.ready && !a.failed && a.id == s.cipher.id && a.data != nil && a.writer != nil && a.controlWriter != nil && !a.scaleBlocked.Load() && !a.parking.Load()
+	a.mu.Unlock()
+	if !ready {
+		return true
+	}
+	plain, _ := (frame{kind: frameRouteReady, offset: seq, data: []byte(name)}).encode()
+	wire, _, err := s.cipher.seal(plain)
+	if err == nil {
+		_ = l.sendRoute(s.ctx, s.cipher.id, name, wire)
+	}
+	return true
 }

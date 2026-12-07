@@ -64,6 +64,8 @@ type writerOperation struct {
 	cleanup     *cleanupJob
 	maintenance bool
 	enable      bool
+	roleCtx     context.Context
+	loginHeld   bool
 	done        chan error
 }
 type mailCommand struct {
@@ -72,6 +74,12 @@ type mailCommand struct {
 }
 type mailAccountState struct {
 	startupStop                                                context.CancelFunc
+	roleAttemptID                                              SessionID // attachMu owner
+	roleAttemptCount                                           int       // attachMu owner
+	roleAttemptStarted                                         time.Time // mu owner
+	roleAttemptElapsed                                         time.Duration
+	roleAttempts                                               int
+	roleRetryAt                                                time.Time
 	startupWake                                                chan struct{}
 	interactive                                                chan mailWork
 	feedbackQueue                                              chan mailWork
@@ -170,6 +178,7 @@ type IMAPLink struct {
 	wg                  sync.WaitGroup
 	closeOnce           sync.Once
 	login               chan struct{}
+	bootstrapLogin      chan struct{}
 	retirements         chan Retirement
 	events              []MailEvent
 	eventNext           int
@@ -178,6 +187,8 @@ type IMAPLink struct {
 	routeNext           int
 	peerSession         SessionID
 	peers               map[string]bool
+	routeAcks           map[string]bool
+	routeChallenges     map[string]uint64
 	store               *retentionStore
 	closeErr            error
 	handshakes          map[SessionID]time.Time
@@ -218,7 +229,7 @@ func newIMAPLink(ctx context.Context, identity string, accounts []MailAccount, c
 		physical[key] = true
 	}
 	lifetime, cancel := context.WithCancel(ctx)
-	l := &IMAPLink{ctx: lifetime, cancel: cancel, identity: identity, client: client, changed: make(chan struct{}), incoming: make(chan []byte, 512), login: make(chan struct{}, 4)}
+	l := &IMAPLink{ctx: lifetime, cancel: cancel, identity: identity, client: client, changed: make(chan struct{}), incoming: make(chan []byte, 512), login: make(chan struct{}, 4), bootstrapLogin: make(chan struct{}, 2)}
 	l.store = store
 	l.reclaimer = accounts[0].Reclamation
 	if l.reclaimer == nil {
@@ -405,7 +416,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	if l.ctx.Err() != nil {
 		return nil, ErrClosed
 	}
-	kind, packetID, _, parseErr := parseHeader(body)
+	kind, packetID, sequence, parseErr := parseHeader(body)
 	if parseErr != nil {
 		return nil, parseErr
 	}
@@ -416,6 +427,11 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	for i, a := range l.accounts {
 		preferred[i] = preferTarget && l.healthTarget[a.config.ID]
 		peerAllowed[i] = ((!l.client && priority) || !matched || l.peerSession != packetID || len(l.peers) == 0 || l.peers[a.config.ID]) && (!matched || l.grantSession != packetID || l.grant[a.config.ID]) && (!matched || l.remoteActive == nil || l.remoteActive[a.config.ID]) && (!matched || !l.remoteUnavailable[a.config.ID])
+	}
+	if matched && sequence != 0 && l.adaptiveAccounts.Load() {
+		for i, a := range l.accounts {
+			peerAllowed[i] = peerAllowed[i] && l.peerSession == packetID && l.peers[a.config.ID]
+		}
 	}
 	start := int(l.roundRobin % uint64(len(l.accounts)))
 	if feedback {
@@ -598,15 +614,39 @@ func (l *IMAPLink) Attach(ctx context.Context, id SessionID) error {
 		l.reclaimer.sessionStarted(l)
 	}
 	l.mu.Lock()
+	if l.ctx.Err() != nil {
+		l.mu.Unlock()
+		return ErrClosed
+	}
+	if l.attached != id && (l.adaptiveAccounts.Load() || l.peerSession != id) {
+		l.peerSession = id
+		clear(l.peers)
+		clear(l.routeAcks)
+		clear(l.routeChallenges)
+	}
 	l.attached = id
+	if l.adaptiveAccounts.Load() {
+		// One generation-owned worker per granted account. A slow lane is
+		// retried off the critical path and cannot hold a login slot forever.
+		for _, a := range l.accounts {
+			if l.grantSession != id || !l.grant[a.config.ID] {
+				continue
+			}
+			l.wg.Add(1)
+			go func() { defer l.wg.Done(); a.prepareInitial(id) }()
+		}
+		l.mu.Unlock()
+		return l.waitLocalReady(ctx, id, 2)
+	}
 	l.mu.Unlock()
 	minimum := 1
-	if l.adaptiveAccounts.Load() && !l.client {
+	if l.adaptiveAccounts.Load() {
 		minimum = 2
 	}
+	started := make(map[*mailAccountState]bool)
+	results := make(chan *mailAccountState, len(l.accounts))
 	for {
-		results := make(chan error, len(l.accounts))
-		started, attached := 0, 0
+		attached := 0
 		for _, a := range l.accounts {
 			if !l.peerAllows(a.config.ID, id) {
 				continue
@@ -619,28 +659,13 @@ func (l *IMAPLink) Attach(ctx context.Context, id SessionID) error {
 				attached++
 				continue
 			}
-			if ready {
-				started++
-				go func() { results <- a.attach(id) }()
+			if ready && !started[a] {
+				started[a] = true
+				go func() { _ = a.attach(id); results <- a }()
 			}
 		}
 		if attached >= minimum {
 			return nil
-		}
-		for range started {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-l.ctx.Done():
-				return ErrClosed
-			case err := <-results:
-				if err == nil {
-					attached++
-					if attached >= minimum {
-						return nil
-					}
-				}
-			}
 		}
 		l.mu.Lock()
 		change := l.changed
@@ -650,6 +675,8 @@ func (l *IMAPLink) Attach(ctx context.Context, id SessionID) error {
 			return ctx.Err()
 		case <-l.ctx.Done():
 			return ErrClosed
+		case a := <-results:
+			delete(started, a)
 		case <-change:
 		case <-time.After(25 * time.Millisecond):
 		}
@@ -661,10 +688,19 @@ func (l *IMAPLink) Attach(ctx context.Context, id SessionID) error {
 func (l *IMAPLink) Detach(id SessionID) {
 	l.mu.Lock()
 	if l.attached != id {
+		// An early grant could fail publication before attachment began.
+		if l.attached == (SessionID{}) && l.grantSession == id {
+			l.grantSession = SessionID{}
+			l.grant, l.stableGrant, l.remoteActive = nil, nil, nil
+		}
 		l.mu.Unlock()
 		return
 	}
 	l.attached = SessionID{}
+	l.peerSession = SessionID{}
+	clear(l.peers)
+	clear(l.routeAcks)
+	clear(l.routeChallenges)
 	l.grantSession = SessionID{}
 	l.stableGrant = nil
 	l.healthTarget = nil
@@ -741,6 +777,8 @@ func (a *mailAccountState) failedStage(stage string, err error) {
 				a.failure = "MAIL_CAPACITY"
 			case errors.Is(err, ErrStorage):
 				a.failure = "MAIL_STORAGE_IO"
+			case errors.Is(err, context.DeadlineExceeded):
+				a.failure = "TIMEOUT"
 			case errors.Is(err, context.Canceled):
 				a.failure = "CANCELED"
 				// A reader canceled by its already-stopped owner is normal
@@ -810,32 +848,108 @@ func (a *mailAccountState) attach(id SessionID) error {
 			stop()
 		}
 	}()
-	if err := a.changeWriter(true); err != nil {
+	adaptive := a.link.adaptiveAccounts.Load()
+	attempt := life
+	if adaptive {
+		// Reserve one of the existing four permits for the complete three-role
+		// setup. A first attempt has a short budget *after* admission, not
+		// while waiting in the queue. Later attempts back off and extend it.
+		select {
+		case a.link.login <- struct{}{}:
+		case <-life.Done():
+			return ErrClosed
+		}
+		defer func() { <-a.link.login }()
+		if !a.link.peerAllows(a.config.ID, id) {
+			return ErrCapacity
+		}
+		if a.roleAttemptID != id {
+			a.roleAttemptID = id
+			a.roleAttemptCount = 0
+		}
+		a.roleAttemptCount++
+		budget := min(15*time.Second, 2500*time.Millisecond*time.Duration(1<<min(a.roleAttemptCount-1, 3)))
+		var cancel context.CancelFunc
+		attempt, cancel = context.WithTimeout(life, budget)
+		defer cancel()
+		started := time.Now()
+		a.mu.Lock()
+		a.roleAttempts++
+		a.roleAttemptStarted = started
+		a.roleRetryAt = time.Time{}
+		a.failure = ""
+		a.mu.Unlock()
+		defer func() {
+			a.mu.Lock()
+			a.roleAttemptElapsed = time.Since(started)
+			hasWriters := a.writer != nil || a.controlWriter != nil
+			a.mu.Unlock()
+			if !attached && hasWriters {
+				_ = a.changeWriter(false)
+			}
+		}()
+	}
+	if err := a.changeWriterContext(true, attempt, adaptive); err != nil {
 		return err
 	}
 	a.beginEpoch(id)
-	p, err := openMailPipe(life, a.config)
+	var p *mailPipe
+	var err error
+	a.phase("data_login")
+	if adaptive {
+		p, err = openMailPipeAttempt(attempt, life, a.config)
+	} else {
+		p, err = openMailPipe(life, a.config)
+	}
+	if adaptive && attempt.Err() != nil {
+		if p != nil {
+			p.close()
+			p = nil
+		}
+		err = attempt.Err()
+	}
 	if err != nil {
 		if life.Err() != nil {
 			return ErrClosed
 		}
 		a.failedStage("data_login", err)
-		a.fail()
+		if !adaptive || errors.Is(err, ErrAuth) {
+			a.fail()
+		}
 		return err
 	}
 	stopSelect := p.limit(15 * time.Second)
 	defer stopSelect()
+	stopAttemptIO := func() bool { return true }
+	if adaptive {
+		stopAttemptIO = context.AfterFunc(attempt, p.close)
+	}
+	defer stopAttemptIO()
 	if _, err = p.selectLog(a.link.segmentFolder(id, false, 0), false); err != nil {
 		if life.Err() != nil {
 			p.close()
 			return ErrClosed
 		}
+		if adaptive && attempt.Err() != nil {
+			err = attempt.Err()
+		}
 		a.failedStage("data_select", err)
 		p.close()
-		a.fail()
+		if !adaptive || errors.Is(err, ErrAuth) {
+			a.fail()
+		}
 		return err
 	}
 	stopSelect()
+	if !stopAttemptIO() {
+		p.close()
+		err = attempt.Err()
+		if err == nil {
+			err = ErrClosed
+		}
+		a.failedStage("data_select", err)
+		return err
+	}
 	// Both DATA readers amortize provider FETCH service cost over available
 	// backlog. The client previously retained the eight-container fallback,
 	// imposing a download ceiling when mobile body callbacks were slow.
@@ -846,7 +960,7 @@ func (a *mailAccountState) attach(id SessionID) error {
 	a.link.mu.Lock()
 	current = a.link.attached
 	a.link.mu.Unlock()
-	if current != id {
+	if current != id || (adaptive && !a.link.peerAllows(a.config.ID, id)) {
 		p.close()
 		return ErrClosed
 	}
@@ -854,6 +968,7 @@ func (a *mailAccountState) attach(id SessionID) error {
 	a.mu.Lock()
 	a.data, a.dataDone, a.id = p, done, id
 	a.dataStop = stop
+	a.stage, a.failure = "serving", ""
 	attached = true
 	clear(a.streams)
 	a.mu.Unlock()
@@ -874,6 +989,9 @@ func (a *mailAccountState) attach(id SessionID) error {
 }
 
 func (a *mailAccountState) changeWriter(enable bool) error {
+	return a.changeWriterContext(enable, a.ctx, false)
+}
+func (a *mailAccountState) changeWriterContext(enable bool, attempt context.Context, loginHeld bool) error {
 	a.mu.Lock()
 	interrupt := a.maintenance.cancel
 	a.mu.Unlock()
@@ -895,9 +1013,11 @@ func (a *mailAccountState) changeWriter(enable bool) error {
 			}
 		}
 	}
-	op := writerOperation{enable: enable, done: make(chan error, 1)}
+	op := writerOperation{enable: enable, roleCtx: attempt, loginHeld: loginHeld, done: make(chan error, 1)}
 	select {
 	case a.writerOps <- op:
+	case <-attempt.Done():
+		return attempt.Err()
 	case <-a.ctx.Done():
 		return ErrClosed
 	}
@@ -947,7 +1067,7 @@ func (a *mailAccountState) run() {
 	id := a.link.attached
 	a.link.mu.Unlock()
 	if control != nil && id != (SessionID{}) {
-		if a.link.peerAllows(a.config.ID, id) {
+		if !a.link.adaptiveAccounts.Load() && a.link.peerAllows(a.config.ID, id) {
 			go func() { _ = a.attach(id) }()
 		}
 	}
@@ -1098,7 +1218,8 @@ func (a *mailAccountState) run() {
 		}
 		// Optional collection must also yield to a control packet held
 		// outside the queue at a MIME boundary, not just entries in fast.
-		if operation != nil && !(carry != nil && carry.control && (operation.maintenance || operation.cleanup != nil)) {
+		bootstrapPending := operation != nil && operation.enable && a.link.adaptiveAccounts.Load() && (len(a.fast) > 0 || (carry != nil && carry.control))
+		if operation != nil && !bootstrapPending && !(carry != nil && carry.control && (operation.maintenance || operation.cleanup != nil)) {
 			if operation.scale != 0 {
 				op := operation
 				operation = nil
@@ -1135,44 +1256,68 @@ func (a *mailAccountState) run() {
 					return
 				}
 			}
-			if operation.enable && writer == nil {
-				select {
-				case a.link.login <- struct{}{}:
-				case <-a.ctx.Done():
-					return
-				}
-				writer, err = openMailPipe(a.ctx, a.config)
-				<-a.link.login
-				if err != nil && !a.parking.Load() {
-					operation.done <- err
-					a.failedStage("writer_login", err)
-					return
-				}
-			}
 			a.mu.Lock()
 			controlWriter := a.controlWriter
 			a.mu.Unlock()
-			if operation.enable && controlWriter == nil {
-				select {
-				case a.link.login <- struct{}{}:
-				case <-a.ctx.Done():
-					return
+			if operation.enable {
+				openRole := func(stage string) (*mailPipe, error) {
+					attempt := operation.roleCtx
+					if attempt == nil {
+						attempt = a.ctx
+					}
+					if !operation.loginHeld {
+						select {
+						case a.link.login <- struct{}{}:
+						case <-attempt.Done():
+							return nil, attempt.Err()
+						case <-a.ctx.Done():
+							return nil, ErrClosed
+						}
+						defer func() { <-a.link.login }()
+					}
+					a.phase(stage)
+					p, e := openMailPipeAttempt(attempt, a.ctx, a.config)
+					if attempt.Err() != nil {
+						if p != nil {
+							p.close()
+						}
+						return nil, attempt.Err()
+					}
+					return p, e
 				}
-				controlWriter, err = openMailPipe(a.ctx, a.config)
-				<-a.link.login
+				stage := "writer_login"
+				err = nil
+				if writer == nil {
+					writer, err = openRole(stage)
+				}
+				if err == nil && controlWriter == nil {
+					stage = "control_writer_login"
+					controlWriter, err = openRole(stage)
+				}
 				if err != nil && !a.parking.Load() {
 					if writer != nil {
 						writer.close()
 						writer = nil
 					}
+					if controlWriter != nil {
+						controlWriter.closeInteractiveWriter()
+						controlWriter = nil
+					}
+					a.mu.Lock()
+					a.writer, a.controlWriter = nil, nil
+					a.mu.Unlock()
+					a.failedStage(stage, err)
 					operation.done <- err
-					a.failedStage("control_writer_login", err)
-					return
+					if !operation.loginHeld || errors.Is(err, ErrAuth) {
+						return
+					}
+					operation = nil
+					continue
 				}
-			} else if !operation.enable {
+			} else {
 				if !a.link.client {
 					parkedData = nil
-				} // ending generation, not a live park
+				}
 				if writer != nil {
 					writer.close()
 					writer = nil
@@ -1553,6 +1698,10 @@ type MailAccountSnapshot struct {
 	StartupAttempts            uint32     `json:"startup_attempts"`
 	StartupRetryAtMS           int64      `json:"startup_retry_at_ms,omitempty"`
 	PeerVerified               bool       `json:"peer_verified"`
+	RoleAttempts               int        `json:"role_attempts,omitempty"`
+	RoleAttemptStartedMS       int64      `json:"role_attempt_started_ms,omitempty"`
+	RoleAttemptElapsedMS       int64      `json:"role_attempt_elapsed_ms,omitempty"`
+	RoleRetryAtMS              int64      `json:"role_retry_at_ms,omitempty"`
 	PeerUnavailable            bool       `json:"peer_unavailable"`
 	Account                    string     `json:"account"`
 	Allocated                  bool       `json:"allocated"`
@@ -1599,7 +1748,7 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 	s.GrantNegotiated = l.grantSession != (SessionID{})
 	s.GrantChanging = l.grantChanging
 	for i, a := range l.accounts {
-		verified[i] = l.peers[a.config.ID]
+		verified[i] = l.peers[a.config.ID] && (!l.adaptiveAccounts.Load() || (l.peerSession == l.attached && l.routeAcks[a.config.ID]))
 		unavailable[i] = l.remoteUnavailable[a.config.ID]
 		allocated[i] = !s.GrantNegotiated || l.stableGrant[a.config.ID]
 		if allocated[i] {
@@ -1669,6 +1818,14 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 		line.StorageRecoveryReady = a.maintenance.recoveryReady || a.maintenance.recovered
 		line.MaintenanceFailure = a.maintenance.failure
 		line.PeerVerified = verified[i]
+		line.RoleAttempts = a.roleAttempts
+		if !a.roleAttemptStarted.IsZero() {
+			line.RoleAttemptStartedMS = a.roleAttemptStarted.UnixMilli()
+		}
+		line.RoleAttemptElapsedMS = a.roleAttemptElapsed.Milliseconds()
+		if !a.roleRetryAt.IsZero() {
+			line.RoleRetryAtMS = a.roleRetryAt.UnixMilli()
+		}
 		line.PeerUnavailable = unavailable[i]
 		line.ControlReconnects = a.controlReconnects.Load()
 		line.ControlPublicationAtMS = a.controlServiceAt.Load() / int64(time.Millisecond)

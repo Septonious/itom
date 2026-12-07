@@ -8,6 +8,7 @@ class TransportFailureTest {
         assertEquals("Connecting mail lines: 8/20 · Tap to cancel",
             startupStatus("""{"StartupStage":"IMAP","SelectedLines":8,"TotalLines":20}"""))
         assertEquals("Contacting server · Tap to cancel", startupStatus("""{"StartupStage":"RENDEZVOUS"}"""))
+        assertEquals("Verifying two independent mail paths · Tap to cancel", startupStatus("""{"StartupStage":"PEER_VERIFY"}"""))
     }
 
     @Test fun unknownStartupDataNeverBecomesInterfaceText() {
@@ -16,7 +17,7 @@ class TransportFailureTest {
             startupStatus("""{"StartupStage":"IMAP","SelectedLines":21,"TotalLines":20}"""))
     }
     @Test fun startupPhasesSurviveTheNativeBoundary() {
-        for (stage in listOf("PROFILE", "IMAP", "NOISE", "PATH")) {
+        for (stage in listOf("PROFILE", "IMAP", "NOISE", "PATH", "CONTROL_BOOTSTRAP", "GRANT", "ROLE_ATTACH", "PEER_VERIFY")) {
             val code = "MAILSTREAM_STARTUP_$stage"
             assertEquals(code, nativeFailureCode(code))
         }

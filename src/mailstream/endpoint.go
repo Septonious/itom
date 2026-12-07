@@ -19,16 +19,27 @@ func Connect(ctx context.Context, link Link, identity string, psk []byte) (*Sess
 
 // ConnectWithAccountCeiling negotiates a maximum committed account grant inside authenticated READY.
 func ConnectWithAccountCeiling(ctx context.Context, link Link, identity string, psk []byte, ceiling int) (*Session, error) {
-	return connectWithController(ctx, link, identity, psk, ceiling, false)
+	return connectWithController(ctx, link, identity, psk, ceiling, false, nil)
 }
 
 // ConnectAdaptive requires the matched controller capability. The full
 // profile ceiling is explicit, including when the UI uses its default.
 func ConnectAdaptive(ctx context.Context, link Link, identity string, psk []byte, ceiling int) (*Session, error) {
-	return connectWithController(ctx, link, identity, psk, ceiling, true)
+	return ConnectAdaptiveWithProgress(ctx, link, identity, psk, ceiling, nil)
 }
 
-func connectWithController(ctx context.Context, link Link, identity string, psk []byte, ceiling int, adaptive bool) (*Session, error) {
+// Progress reports only local, allowlisted handshake phases. It is not a readiness signal.
+func ConnectAdaptiveWithProgress(ctx context.Context, link Link, identity string, psk []byte, ceiling int, progress func(string)) (*Session, error) {
+	return connectWithController(ctx, link, identity, psk, ceiling, true, progress)
+}
+
+func connectWithController(ctx context.Context, link Link, identity string, psk []byte, ceiling int, adaptive bool, progress func(string)) (*Session, error) {
+	stage := func(name string) {
+		if progress != nil {
+			progress(name)
+		}
+	}
+	stage("CONTROL_BOOTSTRAP")
 	if ceiling < 0 || ceiling > 20 {
 		return nil, ErrProtocol
 	}
@@ -50,7 +61,7 @@ func connectWithController(ctx context.Context, link Link, identity string, psk 
 		for _, a := range carrier.accounts {
 			ids = append(ids, a.config.ID)
 		}
-		readyData = append([]byte{3, byte(ceiling)}, []byte(strings.Join(ids, ","))...)
+		readyData = append([]byte{4, byte(ceiling)}, []byte(strings.Join(ids, ","))...)
 	} else if ceiling != 0 {
 		carrier, ok := link.(*IMAPLink)
 		if !ok || ceiling > len(carrier.accounts) || ceiling < min(3, len(carrier.accounts)) {
@@ -89,10 +100,12 @@ func connectWithController(ctx context.Context, link Link, identity string, psk 
 				continue
 			}
 			if kind == accept && cipher == nil {
+				stage("NOISE")
 				cipher, err = h.finish(packet)
 				if err != nil {
 					return nil, err
 				}
+				stage("GRANT")
 				body, _ := (frame{kind: frameReady, data: readyData}).encode()
 				ready, _, err = cipher.seal(body)
 				if err != nil {
@@ -119,7 +132,7 @@ func connectWithController(ctx context.Context, link Link, identity string, psk 
 				}
 				if adaptive {
 					// A legacy peer must not silently negotiate a different policy.
-					if len(f.data) < 3 || f.data[0] != 3 || int(f.data[1]) < 2 || int(f.data[1]) > ceiling {
+					if len(f.data) < 3 || f.data[0] != 4 || int(f.data[1]) < 2 || int(f.data[1]) > ceiling {
 						return nil, ErrProtocol
 					}
 					ceiling = int(f.data[1])
@@ -138,9 +151,12 @@ func connectWithController(ctx context.Context, link Link, identity string, psk 
 						return nil, err
 					}
 				}
-				if confirmed, ok := link.(interface{ ConfirmPeer([]byte) }); ok {
-					confirmed.ConfirmPeer(packet)
+				if !adaptive {
+					if confirmed, ok := link.(interface{ ConfirmPeer([]byte) }); ok {
+						confirmed.ConfirmPeer(packet)
+					}
 				}
+				stage("ROLE_ATTACH")
 				// Admission is authenticated before either endpoint's extra
 				// DATA reader can consume the provider's connection allowance.
 				if err = link.Attach(ctx, h.id); err != nil {
@@ -156,14 +172,9 @@ func connectWithController(ctx context.Context, link Link, identity string, psk 
 				// authenticated announcement, otherwise Attach deadlocks.
 				if adaptive {
 					carrier := link.(*IMAPLink)
+					stage("PEER_VERIFY")
 					for {
-						usable := 0
-						for _, line := range carrier.Snapshot().Lines {
-							if line.Allocated && line.Ready && line.Writer && line.ControlWriter && line.Data && line.PeerVerified {
-								usable++
-							}
-						}
-						if usable >= 2 {
+						if carrier.verifiedReadyCount(h.id) >= 2 {
 							break
 						}
 						select {
@@ -223,7 +234,7 @@ func Serve(ctx context.Context, link Link, identity string, psk []byte, dial fun
 }
 
 type ServerOptions struct {
-	AdaptiveAccounts bool                // require encrypted controller-v3 capability
+	AdaptiveAccounts bool                // require encrypted startup capability v4
 	AccountScope     func(int, []string) // called after authenticated replacement
 	Connected        func(*Session)
 	// Disconnected runs after DATA owners join and live admission is released.
@@ -252,6 +263,9 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 	attachTimeout := options.AttachTimeout
 	if attachTimeout <= 0 {
 		attachTimeout = 15 * time.Second
+		if options.AdaptiveAccounts {
+			attachTimeout = 30 * time.Second
+		}
 	}
 	lastFailure := make(map[string]time.Time)
 	reportFailure := func(stage string, err error) {
@@ -393,7 +407,7 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 			var scope []string
 			if options.AdaptiveAccounts {
 				carrier, ok := link.(*IMAPLink)
-				if !ok || len(f.data) < 3 || f.data[0] != 3 || options.AccountCeiling == nil || options.InitialAccountGrant == nil || int(f.data[1]) < 2 || int(f.data[1]) > 20 {
+				if !ok || len(f.data) < 3 || f.data[0] != 4 || options.AccountCeiling == nil || options.InitialAccountGrant == nil || int(f.data[1]) < 2 || int(f.data[1]) > 20 {
 					reportFailure("CONTROLLER_CAPABILITY", ErrProtocol)
 					continue
 				}
@@ -492,11 +506,46 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 					return err
 				}
 			}
+			grantData := []byte(strings.Join(grant, ","))
+			if options.AdaptiveAccounts {
+				grantData = append([]byte{4, byte(ceiling)}, grantData...)
+			}
+			plain, _ := (frame{kind: frameReadyAck, data: grantData}).encode()
+			reply, _, err := candidate.cipher.seal(plain)
+			if err != nil {
+				if nextRelease != nil {
+					nextRelease()
+				}
+				return err
+			}
 			attempt, stopAttempt := context.WithTimeout(ctx, attachTimeout)
-			err = link.Attach(attempt, id)
+			if options.AdaptiveAccounts {
+				// Grant authorizes preparation; it is not a route proof.
+				for {
+					err = link.Send(attempt, reply, true)
+					if !errors.Is(err, ErrCapacity) {
+						break
+					}
+					select {
+					case <-attempt.Done():
+						err = attempt.Err()
+					case <-time.After(25 * time.Millisecond):
+					}
+					if attempt.Err() != nil {
+						break
+					}
+				}
+			}
+			if err == nil {
+				err = link.Attach(attempt, id)
+			}
 			stopAttempt()
 			if err != nil {
-				reportFailure("ATTACH", err)
+				stage := "ATTACH"
+				if options.AdaptiveAccounts {
+					stage = "ROLE_ATTACH"
+				}
+				reportFailure(stage, err)
 				if carrier, ok := link.(interface{ Detach(SessionID) }); ok {
 					carrier.Detach(id)
 				}
@@ -510,15 +559,6 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 				continue
 			}
 			release = nextRelease
-			grantData := []byte(strings.Join(grant, ","))
-			if options.AdaptiveAccounts {
-				grantData = append([]byte{3, byte(ceiling)}, grantData...)
-			}
-			plain, _ := (frame{kind: frameReadyAck, data: grantData}).encode()
-			reply, _, err := candidate.cipher.seal(plain)
-			if err != nil {
-				return err
-			}
 			// Reserve nonce zero for READY_ACK before any session worker can seal.
 			active = newSession(ctx, link, candidate.cipher, true, dial)
 			if options.LiveAccountGrant != nil && len(grant) > 0 {

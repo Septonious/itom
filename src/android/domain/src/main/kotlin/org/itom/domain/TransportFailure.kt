@@ -6,6 +6,7 @@ fun nativeFailureCode(message: String?): String = message?.takeIf {
         "NATIVE_CONFIG", "DNS_ADDRESS", "DNS_BACKUP_REQUIRED", "DNS_DUPLICATE",
         "MAILSTREAM_STARTUP_PROFILE", "MAILSTREAM_STARTUP_IMAP", "MAILSTREAM_STARTUP_NOISE",
         "MAILSTREAM_STARTUP_STORAGE", "MAILSTREAM_STARTUP_ROSTER",
+        "MAILSTREAM_STARTUP_CONTROL_BOOTSTRAP", "MAILSTREAM_STARTUP_GRANT", "MAILSTREAM_STARTUP_ROLE_ATTACH", "MAILSTREAM_STARTUP_PEER_VERIFY",
         "MAILSTREAM_STARTUP_PATH", "MAILSTREAM_SERVER_BUSY", "MAILSTREAM_STOPPED",
         "V2_STARTUP_PROFILE", "V2_STARTUP_WALLET", "V2_STARTUP_IMAP",
         "V2_STARTUP_RENDEZVOUS", "V2_STARTUP_REQUEST", "V2_STARTUP_INVITATION", "V2_STARTUP_NOISE", "V2_STARTUP_ROSTER",
@@ -28,7 +29,10 @@ fun startupStatus(raw: String): String {
         "REQUEST" -> "Requesting server session"
         "INVITATION" -> "Waiting for server session"
         "NOISE" -> "Securing connection"
-        "ROSTER" -> "Preparing mail lines"
+        "ROSTER", "ROLE_ATTACH" -> "Preparing mail lines"
+        "CONTROL_BOOTSTRAP" -> "Connecting control mail lines"
+        "GRANT" -> "Negotiating account allocation"
+        "PEER_VERIFY" -> "Verifying two independent mail paths"
         "PATH" -> "Checking data path"
         "RUNTIME", "PERMISSION" -> "Finishing connection"
         "READY" -> "Starting VPN"

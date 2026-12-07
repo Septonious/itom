@@ -27,7 +27,7 @@ import (
 	mailstream "itom.local/mailstream"
 )
 
-const TransportRevision = "itom-1-7-0-rc13"
+const TransportRevision = "itom-1-7-0-rc14"
 const pathHost = "path.mailstream.itom.invalid"
 
 type Dial = mailstream.NetworkDialer
@@ -254,13 +254,19 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 		}
 	}()
 	defer func() { stopStatus(); <-statusDone }()
-	session, err := mailstream.ConnectAdaptive(startup, link, identity, key, p.MaximumAllocatedAccounts)
+	session, err := mailstream.ConnectAdaptiveWithProgress(startup, link, identity, key, p.MaximumAllocatedAccounts, func(next string) {
+		progressMu.Lock()
+		stage = next
+		progressMu.Unlock()
+		report("", link)
+	})
 	if err != nil {
-		if link.Snapshot().Ready == 0 {
+		if link.Snapshot().Ready == 0 && stage == "CONTROL_BOOTSTRAP" {
 			progressMu.Lock()
 			stage = "IMAP"
 			progressMu.Unlock()
 		}
+		report(failureCode(err), link)
 		return nil, err
 	}
 	client = &Client{session: session, link: link, profile: p, cancel: cancel, trace: trace, traceProbes: o.Diagnostics}
@@ -275,10 +281,6 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 	}()
 	report("", link)
 	if err = verifyDataPath(startup, session); err != nil {
-		session.Close()
-		return nil, err
-	}
-	if _, err = client.samplePing(startup); err != nil {
 		session.Close()
 		return nil, err
 	}
@@ -306,6 +308,10 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 		defer client.workers.Done()
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
+		// Integrity echo is mandatory; the diagnostic RTT is not an extra startup gate.
+		first, done := context.WithTimeout(life, 5*time.Second)
+		_, _ = client.samplePing(first)
+		done()
 		for {
 			select {
 			case <-life.Done():

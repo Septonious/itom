@@ -48,6 +48,7 @@ type pendingPacket struct {
 }
 
 type Session struct {
+	startupVerified     bool // receive-loop owned; latch after first two-path proof
 	capacitySequence    atomic.Uint64
 	peerCapacity        atomic.Pointer[CapacityReport]
 	grantUpdateMu       sync.Mutex
@@ -557,7 +558,15 @@ func (s *Session) receiveLoop() {
 				s.fail(err)
 				return
 			}
-			if confirmed, ok := s.link.(interface{ ConfirmPeer([]byte) }); ok {
+			if carrier, ok := s.link.(*IMAPLink); ok && carrier.adaptiveAccounts.Load() {
+				if f.kind == frameRouteReady {
+					if s.handleReadyRoute(carrier, f, seq) && seq > s.highest {
+						s.highest = seq
+						s.lastInbound.Store(time.Now().UnixNano())
+					}
+					continue
+				}
+			} else if confirmed, ok := s.link.(interface{ ConfirmPeer([]byte) }); ok {
 				confirmed.ConfirmPeer(wire)
 			}
 			// Replayed ciphertext cannot prolong an abandoned server session's
@@ -747,6 +756,12 @@ func (s *Session) apply(f frame) error {
 	}
 	s.mu.Unlock()
 	if f.kind == frameOpen {
+		if !s.startupVerified && s.server {
+			if carrier, ok := s.link.(*IMAPLink); ok && carrier.adaptiveAccounts.Load() && carrier.verifiedReadyCount(s.cipher.id) < 2 {
+				return ErrCapacity
+			}
+			s.startupVerified = true
+		}
 		if !s.server || f.offset != 0 || len(f.data) == 0 || len(f.data) > 256 {
 			return ErrProtocol
 		}
