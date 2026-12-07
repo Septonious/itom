@@ -23,7 +23,7 @@ def build(package, dest):
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
-def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False):
+def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None):
     dest.mkdir()
     with tempfile.TemporaryDirectory() as name, (dest / "log.txt").open("w") as log:
         state = Path(name)
@@ -45,9 +45,11 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
             cfg = json.loads(descriptor.read_text())
             command = [worker, "-provider", descriptor, "-out", dest / "result.json",
                        "-state", state / "state", "-label", "candidate", "-frontend", "native-tun",
-                       "-active-grant", "8", "-production-grant", "-account-probes", "-light-cycles", str(cycles),
+                       "-active-grant", str(fixed_accounts or 8), "-account-probes", "-light-cycles", str(cycles),
                        "-duration", f"{seconds}s", "-streams", "8", "-download-first",
                        "-idle-probes", "24", "-post-probes", "24"]
+            if fixed_accounts is None:
+                command.append("-production-grant")
             if encrypted:
                 command.append("-encrypted-exit")
             result = subprocess.run(command, env=dict(os.environ, SSL_CERT_FILE=cfg["root"]),

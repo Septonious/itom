@@ -15,12 +15,12 @@ func TestPacingOnlyFollowsObservedCongestionUntilBulkIdle(t *testing.T) {
 	if w.pacingRate(now) == 0 || w.pacingRate(now.Add(5*time.Second)) == 0 {
 		t.Fatal("observed congested burst stopped smoothing before bulk idle")
 	}
-	// Preserve the original controller's learned repeat allowance. Only the
-	// pacing decision ends at the existing idle boundary.
+	// A new quiet burst cannot inherit stale flight or pacing permission.
+	// A validated warm hint is tested separately.
 	w.limit = 8 << 20
 	w.bulkFlight = 0
 	w.sent(32<<10, now.Add(5*time.Second), true)
-	if w.pacingRate(now.Add(5*time.Second)) != 0 || w.allowanceAt(now.Add(5*time.Second)) != 8<<20 {
-		t.Fatal("new quiet burst inherited pacing or lost its learned allowance")
+	if w.pacingRate(now.Add(5*time.Second)) != 0 || w.allowanceAt(now.Add(5*time.Second)) != initialDeliveryWindow {
+		t.Fatal("new quiet burst inherited stale pacing or flight")
 	}
 }

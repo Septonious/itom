@@ -1,0 +1,325 @@
+name: ITOM RC22 pre-publication epoch safety and measured feedback
+on:
+  push:
+    branches: [field/itom-v170-rc22]
+    paths: ['.github/workflows/itom-170-rc22.yml']
+concurrency:
+  group: rc22-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  diagnostic-safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: '768MiB'
+      GOGC: '50'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Regular CLI, manager and relay safety
+        working-directory: src/core
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v ./cmd/itom ./tunnel ./relay ./accountpolicy ./servercfg -count=1 -timeout=8m | tee "$RUNNER_TEMP/rc22-core.log"
+      - name: Standard manager installer and lifecycle regressions
+        working-directory: src/core
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v ./manager -run '^(TestUploadedInstallPreservesStateAndRollsBack|TestLatestUploadUsesActualServerBinary|TestFailedPurgePreservesLocalCapacity|TestPurgeRetryFreshConnection|TestRC2FieldProtectedPurgeReportsPartialScope|TestRC8ExportIncludesEveryTraceGeneration)$' -count=1 -timeout=5m | tee "$RUNNER_TEMP/rc22-manager.log"
+      - name: Actual endpoint attribution and ambiguous offline purge
+        working-directory: src/core
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v ./mailbox ./probe -run '^(TestRC7|TestProtectedLegacyNames|TestPurgeProtectedAndRecover|TestPurgeRC10)' -count=3 -timeout=3m | tee "$RUNNER_TEMP/rc22-path-purge.log"
+      - name: Mailstream targeted ownership, feedback, and recovery
+        working-directory: src/mailstream
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v . -run '^(TestRC22.*|TestRC21.*|TestRC19.*|TestRC18.*|TestRC17.*|TestControlProviderTailNeedsIndependentBulkQueueEvidence|TestCompressedBulkReceiptsKeepSlowLinkFlightBounded|TestMobileBulkEscapesSmallTrafficBaseline|TestQueueGrowthDoesNotRaiseBulkProbeBudget|TestBulkBandwidthRestartsAfterFastLightProbes|TestSaturatedUploadWithSlowBulkReceipts|TestInteractiveReceiptsBoundSharedWeakLinkQueue|TestPacingOnlyFollowsObservedCongestionUntilBulkIdle|TestRadioJitterWithPacingRetainsLearnedBulkPath|TestRC3ColdRampEvidence|TestShortRepeatedTransfersReachCapacityBeforeTheyEnd|TestRC16.*|TestRC15.*|TestRC14.*|TestRC13.*|TestRC12.*|TestLiveGrantRebalancesDormantAccounts|TestRC10.*|TestRC8IdleSweepDoesNotRestartOnEveryPage|TestRC8PacingAdmissionCountersDoNotChangeRate|TestRC7AuthenticatedAccountCeiling|TestRC7RolePathTracksReplacementAndNoop|TestRC6AttachTimeoutReleasesAdmission|TestRC6DurableTwentyReconnectsPreserveForeignMail|TestRC5UrgentCoalescingPreservesGenerationOrder|TestRC5UrgentCoalescingBound|TestRC5HomeBudgetOnlyCapsMeasuredFastFlight|TestRC5SeparateFeedbackQueueAdmission|TestRC5FeedbackBatchPublishesOneChargedContainer|TestRC5BatchAcknowledgementPreservesOwnershipAndDebt|TestAccountProbeRequiresReturnOnOriginalMailbox|TestAccountProbeCancellationReleasesSlot|TestTwoPublishersShareDurableReservation|TestControlMessageReservationsBoundQueuesRecoveryAndUnknownAppend|TestControlRefundsKeepCrashReservationWithoutPerPacketDiskWrites|TestDataCollectionRejectsUnprovedUIDInPartialFolder|TestDataCollectionResumesAfterPartialUnknownOutcome|TestByteBoundedDataCollectionRetainsDebtUntilFinalAudit|TestReclamationAuditsSelectedMailboxWithoutStatus|TestAuthenticatedInitialGrant|TestRecoveryReserveCannotCarryOrdinaryTraffic|TestSlowAppendDrainDoesNotOwnSharedCleanupLease|TestSessionReplacementAfterHalfCloseAndSilentOrigin|TestCleanupRetriesUnknownOutcomeWithoutManualPurge)$' -count=1 -timeout=10m | tee "$RUNNER_TEMP/rc22-mailstream.log"
+      - name: Protected encrypted messenger integration
+        working-directory: src/core
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v ./chat ./mailbox -run '^TestRC(15|16)' -count=1 -timeout=5m | tee "$RUNNER_TEMP/rc22-chat.log"
+      - name: Native identity, routing and rebind tests
+        working-directory: src/native
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race ./... -count=1 -timeout=8m | tee "$RUNNER_TEMP/rc22-native.log"
+      - name: Preserve exact source tree
+        if: always()
+        run: |
+          git rev-parse HEAD:src > "$RUNNER_TEMP/rc22-source-tree.txt"
+          git archive --format=zip --output="$RUNNER_TEMP/rc22-source.zip" HEAD src
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc22-safety-evidence
+          path: |
+            ${{ runner.temp }}/rc22-*.log
+            ${{ runner.temp }}/rc22-source-tree.txt
+            ${{ runner.temp }}/rc22-source.zip
+          if-no-files-found: warn
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            src
+            docs
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v1.5.0-rc20
+          path: rc20-reference
+          sparse-checkout: testing/rc20/downloads
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Static UI layout audit
+        run: python3 src/qualification/rc20_stateful_ui_audit.py
+      - name: Verify and bundle actual RC20 routing data
+        run: python3 src/qualification/rc20_routing_data.py rc20-reference/testing/rc20/downloads/itom-1.5.0-rc20.apk rc20-reference/testing/rc20/downloads/SHA256SUMS src/android/app/src/main/assets/routing-data
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Build Linux ingress
+        working-directory: src/core
+        run: |
+          mkdir -p ../../dist
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -o ../../dist/itom-1.7.0-rc22-linux-amd64.bin ./cmd/itom
+          ../../dist/itom-1.7.0-rc22-linux-amd64.bin version | grep -F 'itom-1-7-0-rc22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Ensure pinned Android SDK and NDK
+        run: |
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          "$manager" --sdk_root="$sdk" --channel=3 'platforms;android-29' 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Compile matching ARM64 native AAR
+        working-directory: src/native
+        run: |
+          go test . -run '^TestCandidateTransportVersion$' -count=1
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          mkdir -p "$(go env GOPATH)/pkg/gomobile" ../android/app/libs
+          gomobile bind -trimpath -target=android/arm64 -androidapi=29 -javapkg=org.itom.nativecore -o ../android/app/libs/itom.aar .
+      - name: Build standard testing APK
+        working-directory: src/android
+        run: gradle --no-daemon :domain:test :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify and package diagnostic pair
+        run: |
+          set -euo pipefail
+          cp src/android/app/build/outputs/apk/debug/app-debug.apk dist/itom-1.7.0-rc22-arm64-testing.apk
+          apk=dist/itom-1.7.0-rc22-arm64-testing.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | sed -n '1p' > dist/package-info.txt
+          grep -F "name='org.itom.client.testing'" dist/package-info.txt
+          grep -F "versionName='1.7.0-rc22-testing'" dist/package-info.txt
+          grep -F "versionCode='10730'" dist/package-info.txt
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libgojni.so'
+          unzip -p "$apk" lib/arm64-v8a/libgojni.so > "$RUNNER_TEMP/rc5-native.so"
+          grep -aFq 'itom-1-7-0-rc22' "$RUNNER_TEMP/rc5-native.so"
+          cp docs/field-1.7.0-rc22.md dist/CONFIGURATION.md
+          git rev-parse HEAD:src > dist/SOURCE-TREE.txt
+          echo "$GITHUB_SHA" > dist/SOURCE.txt
+          printf '%s\n' 'RC22 diagnostic field candidate. RC20 interface retained; matched RC22 native transport. No production qualification claimed.' > dist/STATUS.txt
+          cd dist
+          sha256sum *.apk *.bin > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc22-unpromoted-build
+          path: dist/
+          if-no-files-found: error
+      - name: Compile isolated native visual-review APK
+        run: |
+          set -euo pipefail
+          python3 src/qualification/ui-review/prepare_review.py src/android "$RUNNER_TEMP/itom-ui-review"
+          cd "$RUNNER_TEMP/itom-ui-review"
+          gradle --no-daemon :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/rc22-review.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc22-review-apk
+          path: ${{ runner.temp }}/rc22-review.apk
+          if-no-files-found: error
+  visual-review:
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src/qualification/ui-review
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rc22-review-apk
+          path: review
+      - name: Render actual native screens on Android
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          sdkmanager --sdk_root="$sdk" 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64'
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd -n itom-review -k 'system-images;android-35;google_apis;x86_64' --path "$ANDROID_AVD_HOME/itom-review.avd" --force <<< no
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/itom-review.avd" > "$ANDROID_AVD_HOME/itom-review.ini"
+          test -f "$ANDROID_AVD_HOME/itom-review.avd/config.ini"
+          emulator -list-avds | grep -Fx itom-review
+          emulator -avd itom-review -no-window -gpu swiftshader_indirect -no-audio -no-snapshot -no-boot-anim > emulator.log 2>&1 &
+          emupid=$!
+          trap 'kill "$emupid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 90); do
+            kill -0 "$emupid" || { cat emulator.log; exit 1; }
+            if timeout 3 adb get-state 2>/dev/null | grep -Fxq device; then break; fi
+            sleep 2
+          done
+          timeout 10 adb get-state | grep -Fx device
+          timeout 360 bash src/qualification/ui-review/capture.sh review/rc22-review.apk screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc22-rendered-ui
+          path: |
+            screenshots/
+            emulator.log
+          if-no-files-found: warn
+
+# RC20: compact header action, no separate destination-check row.
+
+# RC20: explicit neutral Material 3 container colors and native window background.
+
+  home-screen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Actual native home performance short screen
+        run: python3 src/qualification/run_home.py "$RUNNER_TEMP/rc22-home-screen" --screen
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc22-home-screen
+          path: ${{ runner.temp }}/rc22-home-screen/
+          if-no-files-found: warn
+  transport-comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { profile: mobile, down: 53, up: 34, seconds: 15, repeat: 1 }
+          - { profile: mobile, down: 53, up: 34, seconds: 15, repeat: 2 }
+          - { profile: mobile, down: 53, up: 34, seconds: 60, repeat: 1 }
+          - { profile: mobile, down: 53, up: 34, seconds: 60, repeat: 2 }
+          - { profile: mobile, down: 97, up: 57, seconds: 15, repeat: 1 }
+          - { profile: mobile, down: 97, up: 57, seconds: 15, repeat: 2 }
+          - { profile: mobile, down: 97, up: 57, seconds: 60, repeat: 1 }
+          - { profile: mobile, down: 97, up: 57, seconds: 60, repeat: 2 }
+          - { profile: home, down: 500, up: 500, seconds: 60, repeat: 1 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Native receiver goodput and RTT
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/transport"
+          git rev-parse HEAD > "$RUNNER_TEMP/transport/source.txt"
+          python3 src/qualification/run_rc22_field.py "$RUNNER_TEMP/transport/evidence" --profile ${{ matrix.profile }} --down ${{ matrix.down }} --up ${{ matrix.up }} --seconds ${{ matrix.seconds }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc22-${{ matrix.profile }}-${{ matrix.down }}-${{ matrix.up }}-${{ matrix.seconds }}s-r${{ matrix.repeat }}
+          path: ${{ runner.temp }}/transport/
+          if-no-files-found: warn
+
+  diagnostic-field-artifact:
+    needs: [diagnostic-safety, packages]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rc22-unpromoted-build
+          path: dist
+      - run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          echo 'Targeted safety tests passed; diagnostic candidate only.' >> STATUS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: itom-1.7.0-rc22
+          path: dist/
+
+# RC22: include field-handoff-inspired startup pacing regression tests.
+
+  fixed-account-diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        accounts: [8, 10, 12, 15]
+        access: ['53:34', '97:57']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Fixed configured-account diagnostic
+        run: |
+          set -euo pipefail
+          access='${{ matrix.access }}'
+          mkdir -p "$RUNNER_TEMP/fixed"
+          git rev-parse HEAD > "$RUNNER_TEMP/fixed/source.txt"
+          python3 src/qualification/run_rc22_field.py "$RUNNER_TEMP/fixed/evidence" --profile mobile --down "${access%:*}" --up "${access#*:}" --seconds 15 --fixed-accounts ${{ matrix.accounts }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc22-fixed-${{ matrix.accounts }}-${{ matrix.access == '53:34' && '53-34' || '97-57' }}
+          path: ${{ runner.temp }}/fixed/
+          if-no-files-found: warn
