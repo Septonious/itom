@@ -7,7 +7,7 @@ import (
 
 func TestControlProviderTailNeedsIndependentBulkQueueEvidence(t *testing.T) {
 	now := time.Unix(100, 0)
-	w := deliveryWindow{adaptive: true, limit: 8 << 20, rate: 10 << 20,
+	w := deliveryWindow{adaptive: true, bulkFlight: 2 << 20, limit: 8 << 20, rate: 10 << 20,
 		base: 350 * time.Millisecond, saturatedBase: 500 * time.Millisecond,
 		bulkRTT: 600 * time.Millisecond, controlBase: 100 * time.Millisecond}
 	w.observeInteractive(900*time.Millisecond, now)
