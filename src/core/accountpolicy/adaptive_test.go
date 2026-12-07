@@ -1,0 +1,134 @@
+package accountpolicy
+
+import (
+	"fmt"
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestRC12Baselines(t *testing.T) {
+	for _, c := range []struct{ n, w int }{{0, 0}, {1, 0}, {2, 2}, {3, 2}, {9, 5}, {15, 8}} {
+		if g := Baseline(c.n, 0, 0); g != c.w {
+			t.Fatalf("%d: %d != %d", c.n, g, c.w)
+		}
+	}
+	a := []string{}
+	for i := 1; i <= 15; i++ {
+		a = append(a, fmt.Sprintf("a%02d", i))
+	}
+	users := []string{"first", "second"}
+	p := AdaptiveBaselines(a, users, nil, nil)
+	if !reflect.DeepEqual(p["first"], a[:8]) || !reflect.DeepEqual(p["second"], a[8:]) {
+		t.Fatal(p)
+	}
+	q := AdaptiveBaselines(a, append(users, "third"), p, nil)
+	if !reflect.DeepEqual(p["first"], q["first"]) || !reflect.DeepEqual(p["second"], q["second"]) || len(q["third"]) != 5 {
+		t.Fatal(q)
+	}
+	if q := AdaptiveBaselines(a, users, p, map[string]int{"first": 2, "second": 5}); len(q["first"]) != 2 || len(q["second"]) != 5 {
+		t.Fatal(q)
+	}
+	for n := 0; n <= 20; n++ {
+		for u := 1; u < 20; u++ {
+			accounts, people := ids("a", n), ids("u", u)
+			p := AdaptiveBaselines(accounts, people, nil, nil)
+			for _, v := range p {
+				seen := map[string]bool{}
+				for _, a := range v {
+					if seen[a] {
+						t.Fatal(p)
+					}
+					seen[a] = true
+				}
+				if n >= 2 && (len(v) < 2 || len(v) > n) || n < 2 && len(v) != 0 {
+					t.Fatal(n, u, p)
+				}
+			}
+		}
+	}
+}
+func TestRC12GrowthAndQuietHold(t *testing.T) {
+	now := time.Unix(1000, 0)
+	p := Controller{}
+	o := Observation{Fresh: true, Healthy: true, Ready: 8, Quiet: true}
+	for i := 0; i < 60; i++ {
+		now = now.Add(time.Second)
+		if d := p.Decide(now, 8, 8, 15, o, o, false); d.Target != 8 {
+			t.Fatal(d)
+		}
+	}
+	o.Demand = true
+	o.Quiet = false
+	o.Progress = true
+	o.Rate = 1 << 20
+	o.Queue = 1 << 20
+	d := p.Decide(now.Add(time.Second), 8, 8, 15, o, o, false)
+	if d.Target != 12 {
+		t.Fatal(d)
+	}
+	o.Ready = 12
+	o.Rate = 2 << 20
+	for i := 2; i < 7; i++ {
+		d = p.Decide(now.Add(time.Duration(i)*time.Second), 12, 8, 15, o, o, false)
+		if d.Target == 15 {
+			break
+		}
+	}
+	if d.Target != 15 {
+		t.Fatal(d)
+	}
+}
+func TestRC12StaleAndNoProgress(t *testing.T) {
+	now := time.Unix(1000, 0)
+	p := Controller{}
+	o := Observation{Demand: true, Fresh: true, Healthy: true, Ready: 2}
+	peer := o
+	for i := 0; i < 20; i++ {
+		if d := p.Decide(now.Add(time.Duration(i)*time.Second), 2, 2, 15, o, peer, false); d.Target != 2 {
+			t.Fatal(d)
+		}
+	}
+	o.Progress = true
+	peer.Fresh = false
+	for i := 20; i < 40; i++ {
+		if d := p.Decide(now.Add(time.Duration(i)*time.Second), 2, 2, 15, o, peer, false); d.Target != 2 {
+			t.Fatal(d)
+		}
+	}
+	peer.Fresh = true
+	peer.Congested = true
+	for i := 40; i < 60; i++ {
+		if d := p.Decide(now.Add(time.Duration(i)*time.Second), 2, 2, 15, o, peer, false); d.Target != 2 {
+			t.Fatal(d)
+		}
+	}
+}
+func TestRC12TrialRollback(t *testing.T) {
+	now := time.Unix(1000, 0)
+	p := Controller{}
+	o := Observation{Demand: true, Progress: true, Fresh: true, Healthy: true, Ready: 8, Rate: 1000, Queue: 1000}
+	p.Decide(now, 8, 8, 15, o, o, false)
+	d := p.Decide(now.Add(time.Second), 8, 8, 15, o, o, false)
+	if d.Target != 12 {
+		t.Fatal(d)
+	}
+	o.Ready = 12
+	o.Congested = true
+	o.Healthy = false
+	for i := 2; i <= 5; i++ {
+		d = p.Decide(now.Add(time.Duration(i)*time.Second), 12, 8, 15, o, o, false)
+	}
+	if d.Target != 8 {
+		t.Fatal(d)
+	}
+}
+
+func TestRC12ProfileScope(t *testing.T) {
+	a := ids("a", 15)
+	scope := map[string][]string{"first": a[7:], "second": a[:7]}
+	g := AdaptiveBaselinesForScope(a, []string{"first", "second"}, nil, nil, scope)
+	if !reflect.DeepEqual(g["first"], a[7:11]) || !reflect.DeepEqual(g["second"], a[:3]) {
+		t.Fatal(g)
+	}
+}

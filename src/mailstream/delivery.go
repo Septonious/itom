@@ -33,6 +33,7 @@ type deliveryWindow struct {
 	saturatedBytes          int
 	controlRTT, controlBase time.Duration
 	controlSlowUntil        time.Time
+	controlAt               time.Time
 	horizon                 time.Duration
 	adaptive                bool
 }
@@ -72,6 +73,7 @@ func (w *deliveryWindow) deliveryHorizon(now time.Time) time.Duration {
 
 func (w *deliveryWindow) observeInteractive(sample time.Duration, now time.Time) {
 	if sample > 0 {
+		w.controlAt = now
 		w.controlRTT = sample
 		if w.controlBase == 0 || sample < w.controlBase {
 			w.controlBase = sample

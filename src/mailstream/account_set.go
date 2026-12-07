@@ -52,7 +52,7 @@ func (s *Session) applyAccountSet(f frame) error {
 	return ErrProtocol
 }
 func (l *IMAPLink) validateActiveSet(id SessionID, ids []string) (map[string]bool, error) {
-	if len(ids) == 0 || len(ids) > len(l.accounts) || (l.accountCeiling.Load() > 0 && len(ids) > int(l.accountCeiling.Load())) {
+	if (l.adaptiveAccounts.Load() && len(ids) < 2) || len(ids) == 0 || len(ids) > len(l.accounts) || (l.accountCeiling.Load() > 0 && len(ids) > int(l.accountCeiling.Load())) {
 		return nil, ErrProtocol
 	}
 	l.mu.Lock()
@@ -193,6 +193,7 @@ func (s *Session) setActiveAccountsLocked(ctx context.Context, l *IMAPLink, ids 
 func (a *mailAccountState) ensureActive(ctx context.Context, id SessionID) error {
 	a.mu.Lock()
 	ready, failed, stage, current := a.ready, a.failed, a.stage, a.id
+	hasData := a.data != nil && a.writer != nil && a.controlWriter != nil
 	a.mu.Unlock()
 	if failed {
 		return ErrClosed
@@ -202,20 +203,26 @@ func (a *mailAccountState) ensureActive(ctx context.Context, id SessionID) error
 			return err
 		}
 	}
-	if current == id && ready {
+	if current == id && ready && !hasData && !a.link.client && a.link.adaptiveAccounts.Load() {
+		if err := a.scale(ctx, true); err != nil {
+			return err
+		}
+	}
+	if current == id && ready && hasData {
 		return nil
 	}
 	for {
 		a.mu.Lock()
 		ready, failed, current = a.ready, a.failed, a.id
+		hasData = a.data != nil && a.writer != nil && a.controlWriter != nil
 		a.mu.Unlock()
 		if failed {
 			return ErrClosed
 		}
-		if ready && current == id {
+		if ready && current == id && hasData {
 			return nil
 		}
-		if ready && a.link.peerAllows(a.config.ID, id) {
+		if ready && current != id && a.link.peerAllows(a.config.ID, id) {
 			if err := a.attach(id); err == nil {
 				return nil
 			}
@@ -234,7 +241,7 @@ func (a *mailAccountState) ensureActive(ctx context.Context, id SessionID) error
 // the authenticated allocation. A zero limit means all assigned accounts.
 func (s *Session) SetActiveLimit(ctx context.Context, limit int) error {
 	l, ok := s.link.(*IMAPLink)
-	if !ok || s.server || limit < 0 {
+	if !ok || s.server || limit < 0 || (l.adaptiveAccounts.Load() && limit == 1) {
 		return ErrProtocol
 	}
 	s.accountSetMu.Lock()
@@ -246,7 +253,7 @@ func (s *Session) SetActiveLimit(ctx context.Context, limit int) error {
 	}
 	grant := l.stableGrant
 	l.mu.Unlock()
-	s.activeLimit.Store(int32(limit))
+	requested := limit
 	if limit == 0 || limit > len(grant) {
 		limit = len(grant)
 	}
@@ -265,7 +272,7 @@ func (s *Session) SetActiveLimit(ctx context.Context, limit int) error {
 			}
 		}
 	}
-	if len(ids) == 0 {
+	if len(ids) == 0 || (l.adaptiveAccounts.Load() && len(ids) < 2) {
 		return ErrCapacity
 	}
 	target := map[string]bool{}
@@ -283,7 +290,12 @@ func (s *Session) SetActiveLimit(ctx context.Context, limit int) error {
 		}
 	}
 	if same {
+		s.activeLimit.Store(int32(requested))
 		return nil
 	}
-	return s.setActiveAccountsLocked(ctx, l, ids)
+	if err := s.setActiveAccountsLocked(ctx, l, ids); err != nil {
+		return err
+	}
+	s.activeLimit.Store(int32(requested))
+	return nil
 }

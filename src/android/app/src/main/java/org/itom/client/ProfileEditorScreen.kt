@@ -139,7 +139,7 @@ class ProfileEditorViewModel : ViewModel() {
                         ProfileField("Name", draft.name, 80, !state.saving) { value -> editor.change { it.copy(name = value) } }
                         ProfileField("User ID", draft.userId, 8, !state.saving, KeyboardType.Ascii) { value -> editor.change { it.copy(userId = value) } }
                         val maximum = draft.accounts.count { it.enabled }
-                        val minimum = minOf(3, maximum)
+                        val minimum = minOf(2, maximum)
                         val selected = if (draft.maximumAllocatedAccounts == 0) maximum else draft.maximumAllocatedAccounts
                         Text("Maximum allocated accounts", style = MaterialTheme.typography.bodyMedium)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -149,7 +149,7 @@ class ProfileEditorViewModel : ViewModel() {
                             OutlinedButton(onClick = { editor.change { it.copy(maximumAllocatedAccounts = selected + 1) } },
                                 enabled = !state.saving && selected < maximum) { Text("+") }
                         }
-                        SmallNote("Negotiated with the server on each new session. Allowed: ${minimum}–${maximum}.")
+                        SmallNote(if (maximum < 2) "At least two enabled accounts are required to connect." else "Negotiated with the server on each new session. Allowed: ${minimum}–${maximum}.")
                         TextButton(onClick = { editor.change { it.copy(maximumAllocatedAccounts = 0) } },
                             enabled = !state.saving && draft.maximumAllocatedAccounts != 0) { Text("Use profile maximum") }
                     }

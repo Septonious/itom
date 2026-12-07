@@ -49,7 +49,7 @@ func TestRC7SessionCeilingAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer fresh()
-			if len(a.grant("u")) != 8 {
+			if len(a.grant("u")) != (n+1)/2 {
 				t.Fatal("stale ceiling")
 			}
 		})

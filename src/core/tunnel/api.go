@@ -27,7 +27,7 @@ import (
 	mailstream "itom.local/mailstream"
 )
 
-const TransportRevision = "itom-1-7-0-rc7"
+const TransportRevision = "itom-1-7-0-rc12"
 const pathHost = "path.mailstream.itom.invalid"
 
 type Dial = mailstream.NetworkDialer
@@ -53,19 +53,21 @@ type StartupProgress struct {
 }
 type ClientSnapshot struct {
 	Stats
-	ServerMessage           string
-	ServerMessageRevision   uint64
-	SampledAtMS             int64
-	Lines                   []LineDiagnostic
-	Events                  []string
-	TransportStreams        int
-	ConfiguredAccounts      int
-	AllocatedAccounts       int
-	AssignedSocketCapacity  int
-	TargetSocketCapacity    int
-	UsableAccounts          int
-	MinimumAccountsDegraded bool
-	GrantNegotiated         bool
+	ServerMessage            string
+	ServerMessageRevision    uint64
+	SampledAtMS              int64
+	Lines                    []LineDiagnostic
+	Events                   []string
+	TransportStreams         int
+	ConfiguredAccounts       int
+	MaximumAllocatedAccounts int
+	NetworkType              string
+	AllocatedAccounts        int
+	AssignedSocketCapacity   int
+	TargetSocketCapacity     int
+	UsableAccounts           int
+	MinimumAccountsDegraded  bool
+	GrantNegotiated          bool
 }
 type LineDiagnostic struct {
 	Account, Stage, ReadinessReason string
@@ -130,13 +132,13 @@ func profileConfigHash(p servercfg.Profile) string {
 	return hex.EncodeToString(digest[:])
 }
 func profileAccounts(p servercfg.Profile, d Dial, roots *tls.Config) ([]mailstream.MailAccount, []byte, error) {
-	if p.Schema != 1 || p.Kind != "itom-imap-probe" || !p.User.Enabled || len(p.Accounts) == 0 {
+	if p.Schema != 1 || p.Kind != "itom-imap-probe" || !p.User.Enabled || len(p.Accounts) < 2 {
 		return nil, nil, servercfg.ErrConfig
 	}
 	if err := (servercfg.Config{Schema: 1, Server: p.Server, Provider: p.Provider, Users: []servercfg.User{p.User}, Accounts: p.Accounts, Transport: p.Transport}).Validate(); err != nil {
 		return nil, nil, err
 	}
-	if p.MaximumAllocatedAccounts < 0 || p.MaximumAllocatedAccounts > len(p.Accounts) || p.MaximumAllocatedAccounts != 0 && p.MaximumAllocatedAccounts < min(3, len(p.Accounts)) {
+	if p.MaximumAllocatedAccounts < 0 || p.MaximumAllocatedAccounts > len(p.Accounts) || p.MaximumAllocatedAccounts != 0 && p.MaximumAllocatedAccounts < 2 {
 		return nil, nil, servercfg.ErrConfig
 	}
 	limits := p.Transport.Effective()
@@ -251,7 +253,7 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 		}
 	}()
 	defer func() { stopStatus(); <-statusDone }()
-	session, err := mailstream.ConnectWithAccountCeiling(startup, link, identity, key, p.MaximumAllocatedAccounts)
+	session, err := mailstream.ConnectAdaptive(startup, link, identity, key, p.MaximumAllocatedAccounts)
 	if err != nil {
 		if link.Snapshot().Ready == 0 {
 			progressMu.Lock()
@@ -411,7 +413,7 @@ func (c *Client) Snapshot() ClientSnapshot {
 	mail := c.link.Snapshot()
 	streams := c.session.ActiveStreams()
 	capacity := mailstream.ConnectionsPerAccount * mail.AllocatedAccounts
-	s := ClientSnapshot{Stats: Stats{TotalLines: capacity, TCP: len(streams)}, TransportStreams: len(streams), SampledAtMS: time.Now().UnixMilli(), ConfiguredAccounts: len(c.profile.Accounts), AllocatedAccounts: mail.AllocatedAccounts, AssignedSocketCapacity: capacity, GrantNegotiated: mail.GrantNegotiated}
+	s := ClientSnapshot{Stats: Stats{TotalLines: capacity, TCP: len(streams)}, TransportStreams: len(streams), SampledAtMS: time.Now().UnixMilli(), ConfiguredAccounts: len(c.profile.Accounts), MaximumAllocatedAccounts: c.session.NegotiatedAccountCeiling(), AllocatedAccounts: mail.AllocatedAccounts, AssignedSocketCapacity: capacity, GrantNegotiated: mail.GrantNegotiated}
 	for _, line := range mail.Lines {
 		account := line.Account
 		for _, a := range c.profile.Accounts {
@@ -434,7 +436,7 @@ func (c *Client) Snapshot() ClientSnapshot {
 			active++
 		}
 		s.ActiveLines += active
-		if line.Allocated && active == mailstream.ConnectionsPerAccount {
+		if line.Allocated && line.PeerVerified && !line.PeerUnavailable && active == mailstream.ConnectionsPerAccount {
 			s.UsableAccounts++
 		}
 		lineCapacity := 0
@@ -445,11 +447,16 @@ func (c *Client) Snapshot() ClientSnapshot {
 			RTTMillis: line.RTTMillis, RTTFresh: line.RTTFresh, IMAPLatencyMillis: line.IMAPLatencyMillis, IMAPLatencyFresh: line.IMAPLatencyFresh,
 			UploadBytes: line.UploadBytes, DownloadBytes: line.DownloadBytes, TCPStreams: c.link.AccountStreams(line.Account, streams), ControlMessageReservations: line.ControlMessageReservations, ControlMessageLimit: line.ControlMessageLimit, ControlBackpressure: line.ControlBackpressure})
 	}
-	s.MinimumAccountsDegraded = s.GrantNegotiated && s.UsableAccounts < min(3, s.AllocatedAccounts)
+	s.TotalLines = max(s.TotalLines, s.ActiveLines) // physical prepare union may temporarily exceed committed capacity
+	s.MinimumAccountsDegraded = s.GrantNegotiated && s.UsableAccounts < 2
 	s.TargetSocketCapacity = c.session.TargetActiveAccounts(s.AllocatedAccounts) * mailstream.ConnectionsPerAccount
 	c.mu.Lock()
 	c.sampleAccountRates(s.Lines, time.Now())
 	s.RTTMillis = c.probe.RTTMillis
+	s.NetworkType = c.networkType
+	if s.MaximumAllocatedAccounts == 0 {
+		s.MaximumAllocatedAccounts = s.ConfiguredAccounts
+	}
 	s.Events = append([]string(nil), c.events...)
 	c.mu.Unlock()
 	return s

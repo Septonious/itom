@@ -148,7 +148,7 @@ func TestModernProfileRejectsInvalidAccountCeilingBeforeNetwork(t *testing.T) {
 	if err := json.Unmarshal([]byte(androidRuntimeFixture()), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	cfg["Profile"].(map[string]any)["maximum_allocated_accounts"] = 2
+	cfg["Profile"].(map[string]any)["maximum_allocated_accounts"] = 1
 	raw, _ := json.Marshal(cfg)
 	host := &startupHost{}
 	c, err := New(string(raw), t.TempDir(), host)

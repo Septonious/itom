@@ -41,7 +41,7 @@ data class ServerProfile(
     val profileAccountMaximum: Int get() = accounts.count { it.enabled }
     // Preserve legacy stored profiles with fewer than three accounts; the
     // native startup readiness floor remains three.
-    val profileAccountMinimum: Int get() = minOf(3, profileAccountMaximum)
+    val profileAccountMinimum: Int get() = minOf(2, profileAccountMaximum)
     val effectiveMaximumAllocatedAccounts: Int get() = if (maximumAllocatedAccounts == 0) profileAccountMaximum else maximumAllocatedAccounts
     val totalLines: Int get() = profileAccountMaximum * 4
 }

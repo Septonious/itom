@@ -33,10 +33,10 @@ data class TransportDiagnostics(val root: JsonObject, val lines: List<JsonObject
         if (!live) return SocketCounts(0, null, null)
         if (root.field("GrantNegotiated") != "true") return SocketCounts(active.coerceAtLeast(0), null, null)
         val allocated = root.field("AllocatedAccounts")?.toIntOrNull()?.takeIf { it in 0..configured }
-        val maximum = allocated?.times(4)
+        val maximum = (root.field("MaximumAllocatedAccounts")?.toIntOrNull()?.takeIf { it in (allocated ?: 0)..configured } ?: allocated)?.times(4)
         val target = maximum?.let { max ->
             root.field("TargetSocketCapacity")?.toIntOrNull()?.takeIf { it in 0..max }
-                ?: root.field("CellularDesiredAccounts")?.toIntOrNull()?.takeIf { it > 0 }?.coerceAtMost(allocated!!)?.times(4) ?: max
+                ?: root.field("CellularDesiredAccounts")?.toIntOrNull()?.takeIf { it > 0 }?.coerceAtMost(allocated!!)?.times(4) ?: allocated?.times(4) ?: max
         }
         return SocketCounts(active.coerceAtLeast(0), target, maximum)
     }

@@ -74,7 +74,7 @@ func (l *IMAPLink) readyRoutes(id SessionID) []accountRoute {
 	var routes []accountRoute
 	for _, a := range l.accounts {
 		a.mu.Lock()
-		ready := a.ready && !a.failed && a.id == id
+		ready := a.ready && !a.failed && a.id == id && a.data != nil && !a.scaleBlocked.Load()
 		a.mu.Unlock()
 		if ready {
 			routes = append(routes, accountRoute{a.config.ID, confirmed[a.config.ID]})

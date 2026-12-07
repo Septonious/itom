@@ -11,7 +11,7 @@ import (
 // safely reconstructed by calling attach again. Server control readers remain
 // warm. Client bootstrap-only readers outside the authenticated grant exit.
 func (l *IMAPLink) installInitialGrant(ctx context.Context, id SessionID, ids []string) error {
-	if id == (SessionID{}) || len(ids) == 0 || len(ids) > len(l.accounts) || (l.accountCeiling.Load() > 0 && len(ids) > int(l.accountCeiling.Load())) {
+	if id == (SessionID{}) || (l.adaptiveAccounts.Load() && len(ids) < 2) || len(ids) == 0 || len(ids) > len(l.accounts) || (l.accountCeiling.Load() > 0 && len(ids) > int(l.accountCeiling.Load())) {
 		return ErrProtocol
 	}
 	allowed := make(map[string]bool, len(ids))

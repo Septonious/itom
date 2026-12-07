@@ -22,7 +22,7 @@ import (
 )
 
 // Uses the same verified-TLS fixture as the native-process integration test.
-// Independent users share one physical mailbox and obey its 16-socket limit.
+// Independent users share two physical mailboxes and obey their combined 32-socket limit.
 func testConcurrentUsers(t *testing.T, cfg servercfg.Config, origin string, mailPEM, httpsPEM []byte, peak *atomic.Int64) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -82,8 +82,8 @@ func testConcurrentUsers(t *testing.T, cfg servercfg.Config, origin string, mail
 			t.Fatal("concurrent authenticated startup", j.err)
 		}
 		clients[j.i] = j.c
-		if s := j.c.Snapshot(); s.ActiveLines != 4 || s.TotalLines != 4 {
-			t.Fatalf("four real lines were not ready: %+v", s.Stats)
+		if s := j.c.Snapshot(); s.ActiveLines != 8 || s.TotalLines != 8 {
+			t.Fatalf("eight real lines were not ready: %+v", s.Stats)
 		}
 	}
 	transfer := func(i int) error {
@@ -131,8 +131,8 @@ func testConcurrentUsers(t *testing.T, cfg servercfg.Config, origin string, mail
 	if err := transfer(1); err != nil {
 		t.Fatal("one user's disconnect interrupted the other", err)
 	}
-	if peak.Load() > 16 {
+	if peak.Load() > 32 {
 		t.Fatal("provider connection budget exceeded", peak.Load())
 	}
-	t.Logf("two simultaneous users: 4/4 lines each, HTTPS integrity, exit isolation, independent disconnect; peak %d/16", peak.Load())
+	t.Logf("two simultaneous users: 8/8 lines each, HTTPS integrity, exit isolation, independent disconnect; peak %d/32", peak.Load())
 }

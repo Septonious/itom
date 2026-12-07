@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"slices"
 	"strings"
 	"time"
 )
@@ -18,11 +19,39 @@ func Connect(ctx context.Context, link Link, identity string, psk []byte) (*Sess
 
 // ConnectWithAccountCeiling negotiates a maximum committed account grant inside authenticated READY.
 func ConnectWithAccountCeiling(ctx context.Context, link Link, identity string, psk []byte, ceiling int) (*Session, error) {
+	return connectWithController(ctx, link, identity, psk, ceiling, false)
+}
+
+// ConnectAdaptive requires the matched controller capability. The full
+// profile ceiling is explicit, including when the UI uses its default.
+func ConnectAdaptive(ctx context.Context, link Link, identity string, psk []byte, ceiling int) (*Session, error) {
+	return connectWithController(ctx, link, identity, psk, ceiling, true)
+}
+
+func connectWithController(ctx context.Context, link Link, identity string, psk []byte, ceiling int, adaptive bool) (*Session, error) {
 	if ceiling < 0 || ceiling > 20 {
 		return nil, ErrProtocol
 	}
 	var readyData []byte
-	if ceiling != 0 {
+	if adaptive {
+		carrier, ok := link.(*IMAPLink)
+		if !ok || len(carrier.accounts) < 2 {
+			return nil, ErrCapacity
+		}
+		if ceiling == 0 {
+			ceiling = len(carrier.accounts)
+		}
+		if ceiling < 2 || ceiling > len(carrier.accounts) {
+			return nil, ErrProtocol
+		}
+		carrier.adaptiveAccounts.Store(true)
+		carrier.accountCeiling.Store(int32(ceiling))
+		ids := make([]string, 0, len(carrier.accounts))
+		for _, a := range carrier.accounts {
+			ids = append(ids, a.config.ID)
+		}
+		readyData = append([]byte{2, byte(ceiling)}, []byte(strings.Join(ids, ","))...)
+	} else if ceiling != 0 {
 		carrier, ok := link.(*IMAPLink)
 		if !ok || ceiling > len(carrier.accounts) || ceiling < min(3, len(carrier.accounts)) {
 			return nil, ErrProtocol
@@ -88,6 +117,15 @@ func ConnectWithAccountCeiling(ctx context.Context, link Link, identity string, 
 				if f.kind != frameReadyAck {
 					continue
 				}
+				if adaptive {
+					// A legacy peer must not silently negotiate a different policy.
+					if len(f.data) < 3 || f.data[0] != 2 || int(f.data[1]) < 2 || int(f.data[1]) > ceiling {
+						return nil, ErrProtocol
+					}
+					ceiling = int(f.data[1])
+					link.(*IMAPLink).accountCeiling.Store(int32(ceiling))
+					f.data = f.data[2:]
+				}
 				if ceiling != 0 && len(f.data) == 0 {
 					return nil, ErrProtocol
 				}
@@ -113,6 +151,32 @@ func ConnectWithAccountCeiling(ctx context.Context, link Link, identity string, 
 				s := newSession(context.WithoutCancel(ctx), link, cipher, false, nil)
 				s.wg.Add(1)
 				go func() { defer s.wg.Done(); routeSession(s, link.Receive()) }()
+				// The first authenticated READY_ACK may arrive on only one account.
+				// Start the receive loop before waiting for the second peer's
+				// authenticated announcement, otherwise Attach deadlocks.
+				if adaptive {
+					carrier := link.(*IMAPLink)
+					for {
+						usable := 0
+						for _, line := range carrier.Snapshot().Lines {
+							if line.Allocated && line.Ready && line.Writer && line.ControlWriter && line.Data && line.PeerVerified {
+								usable++
+							}
+						}
+						if usable >= 2 {
+							break
+						}
+						select {
+						case <-ctx.Done():
+							s.Close()
+							return nil, ctx.Err()
+						case <-s.Done():
+							s.Close()
+							return nil, ErrClosed
+						case <-time.After(25 * time.Millisecond):
+						}
+					}
+				}
 				return s, nil
 			}
 		}
@@ -159,7 +223,9 @@ func Serve(ctx context.Context, link Link, identity string, psk []byte, dial fun
 }
 
 type ServerOptions struct {
-	Connected func(*Session)
+	AdaptiveAccounts bool                // require encrypted controller-v2 capability
+	AccountScope     func(int, []string) // called after authenticated replacement
+	Connected        func(*Session)
 	// Disconnected runs after DATA owners join and live admission is released.
 	Disconnected func(*Session)
 	// HandshakeFailure observes bounded, authenticated startup failures.
@@ -324,7 +390,31 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 				continue
 			}
 			ceiling := 0
-			if len(f.data) != 0 {
+			var scope []string
+			if options.AdaptiveAccounts {
+				carrier, ok := link.(*IMAPLink)
+				if !ok || len(f.data) < 3 || f.data[0] != 2 || options.AccountCeiling == nil || options.InitialAccountGrant == nil || int(f.data[1]) < 2 || int(f.data[1]) > 20 {
+					reportFailure("CONTROLLER_CAPABILITY", ErrProtocol)
+					continue
+				}
+				ceiling = int(f.data[1])
+				seen := map[string]bool{}
+				for _, name := range strings.Split(string(f.data[2:]), ",") {
+					if !validIdentity(name) || seen[name] {
+						scope = nil
+						break
+					}
+					seen[name] = true
+					if carrier.account(name) != nil {
+						scope = append(scope, name)
+					}
+				}
+				if len(scope) < 2 {
+					reportFailure("ACCOUNT_SCOPE", ErrProtocol)
+					continue
+				}
+				ceiling = min(ceiling, len(scope))
+			} else if len(f.data) != 0 {
 				carrier, ok := link.(*IMAPLink)
 				if len(f.data) != 2 || f.data[0] != 1 || !ok || options.AccountCeiling == nil || options.InitialAccountGrant == nil || int(f.data[1]) < min(3, len(carrier.accounts)) || int(f.data[1]) > len(carrier.accounts) {
 					reportFailure("ACCOUNT_CEILING", ErrProtocol)
@@ -356,15 +446,26 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 			closeActive()
 			if carrier, ok := link.(*IMAPLink); ok {
 				carrier.accountCeiling.Store(int32(ceiling))
+				carrier.adaptiveAccounts.Store(options.AdaptiveAccounts)
 			}
-			if options.AccountCeiling != nil {
+			if options.AdaptiveAccounts && options.AccountScope != nil {
+				options.AccountScope(ceiling, scope)
+			} else if options.AccountCeiling != nil {
 				options.AccountCeiling(ceiling)
 			}
 			var grant []string
 			if options.InitialAccountGrant != nil {
 				grant = options.InitialAccountGrant()
 			}
-			if ceiling != 0 && (len(grant) == 0 || len(grant) > ceiling) {
+			invalidScope := false
+			if options.AdaptiveAccounts {
+				for _, name := range grant {
+					if !slices.Contains(scope, name) {
+						invalidScope = true
+					}
+				}
+			}
+			if invalidScope || (options.AdaptiveAccounts && len(grant) < 2) || ceiling != 0 && (len(grant) == 0 || len(grant) > ceiling) {
 				reportFailure("ACCOUNT_CEILING", ErrProtocol)
 				if nextRelease != nil {
 					nextRelease()
@@ -409,7 +510,11 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 				continue
 			}
 			release = nextRelease
-			plain, _ := (frame{kind: frameReadyAck, data: []byte(strings.Join(grant, ","))}).encode()
+			grantData := []byte(strings.Join(grant, ","))
+			if options.AdaptiveAccounts {
+				grantData = append([]byte{2, byte(ceiling)}, grantData...)
+			}
+			plain, _ := (frame{kind: frameReadyAck, data: grantData}).encode()
 			reply, _, err := candidate.cipher.seal(plain)
 			if err != nil {
 				return err
@@ -419,6 +524,15 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 			if options.LiveAccountGrant != nil && len(grant) > 0 {
 				active.startGrantUpdates(func() []string {
 					ids := options.LiveAccountGrant()
+					if options.AdaptiveAccounts {
+						filtered := make([]string, 0, len(ids))
+						for _, name := range ids {
+							if slices.Contains(scope, name) {
+								filtered = append(filtered, name)
+							}
+						}
+						ids = filtered
+					}
 					if ceiling > 0 && len(ids) > ceiling {
 						return ids[:ceiling]
 					}

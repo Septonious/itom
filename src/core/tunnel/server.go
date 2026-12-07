@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,7 +16,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"itom.local/core/accountpolicy"
 	"itom.local/core/relay"
 	"itom.local/core/servercfg"
 	"itom.local/core/wire"
@@ -48,7 +48,7 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 	if err = c.Validate(); err != nil {
 		return err
 	}
-	if len(c.Accounts) == 0 {
+	if len(c.Accounts) < 2 {
 		return servercfg.ErrConfig
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -196,9 +196,31 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 		}
 	}()
 	defer func() { stop(); <-joined }()
-	return mailstream.ServeWithOptions(ctx, link, identity, key, dial, mailstream.ServerOptions{Admit: func() (func(), error) {
-		return admission.acquirePreferred(p.User.ID, preferredGrantAccounts(link.Snapshot().Lines))
-	}, AccountCeiling: func(ceiling int) { admission.setCeiling(p.User.ID, ceiling) }, Disconnected: func(s *mailstream.Session) {
+	capacityDone := make(chan struct{})
+	go func() {
+		defer close(capacityDone)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		var state capacityState
+		for {
+			select {
+			case <-monitor.Done():
+				return
+			case now := <-ticker.C:
+				if sess := current.Load(); sess != nil {
+					d, changed := admission.capacityTick(p.User.ID, sess, link.Snapshot(), now, &state)
+					if changed || d.Reason != state.lastReason {
+						state.lastReason = d.Reason
+						_ = trace.record(map[string]any{"Event": "account_controller", "Revision": TransportRevision, "User": p.User.ID, "Reason": d.Reason, "TargetAccounts": d.Target, "Local": state.local, "Peer": state.peer, "SampledAtMS": now.UnixMilli()})
+					}
+				}
+			}
+		}
+	}()
+	defer func() { stop(); <-capacityDone }()
+	return mailstream.ServeWithOptions(ctx, link, identity, key, dial, mailstream.ServerOptions{AdaptiveAccounts: true, Admit: func() (func(), error) {
+		return admission.acquirePreferred(p.User.ID, initialGrantPreference(admission.accounts, link.Snapshot().Lines))
+	}, AccountCeiling: func(ceiling int) { admission.setCeiling(p.User.ID, ceiling) }, AccountScope: func(ceiling int, ids []string) { admission.setScope(p.User.ID, ceiling, ids) }, Disconnected: func(s *mailstream.Session) {
 		current.CompareAndSwap(s, nil)
 		_ = trace.record(map[string]any{"Event": "session_retired", "Revision": TransportRevision, "User": p.User.ID, "Mail": link.Snapshot(), "Failure": failureCode(s.Err()), "StorageCleanup": "UNVERIFIED_RETENTION_PRESERVED", "SampledAtMS": time.Now().UnixMilli()})
 	}, HandshakeFailure: func(stage string, err error) {
@@ -223,6 +245,7 @@ type sessionAdmission struct {
 	accounts []string
 	grants   map[string][]string
 	ceilings map[string]int
+	scopes   map[string][]string
 	order    []string
 	storage  map[string]*storageGrantWatch
 }
@@ -270,7 +293,7 @@ func (a *sessionAdmission) acquire(identity string) (func(), error) {
 func (a *sessionAdmission) acquirePreferred(identity string, preferred []string) (func(), error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.owners[identity] == 0 && len(a.owners) >= a.limit {
+	if len(a.accounts) < 2 || (a.owners[identity] == 0 && len(a.owners) >= a.limit) {
 		return nil, mailstream.ErrBusy
 	}
 	if a.owners[identity] == 0 {
@@ -281,7 +304,7 @@ func (a *sessionAdmission) acquirePreferred(identity string, preferred []string)
 		// Rebalance treats previous entries as ordered preferences and validates
 		// each against the configured pool. Existing users are processed first.
 		a.grants[identity] = append([]string(nil), preferred...)
-		a.grants = accountpolicy.RebalanceWithCeilings(a.accounts, a.order, a.grants, a.ceilings)
+		a.controllerBaselines()
 	}
 	a.owners[identity]++
 	var once sync.Once
@@ -294,13 +317,14 @@ func (a *sessionAdmission) acquirePreferred(identity string, preferred []string)
 				delete(a.owners, identity)
 				delete(a.storage, identity)
 				delete(a.ceilings, identity)
+				delete(a.scopes, identity)
 				for i, u := range a.order {
 					if u == identity {
 						a.order = append(a.order[:i], a.order[i+1:]...)
 						break
 					}
 				}
-				a.grants = accountpolicy.RebalanceWithCeilings(a.accounts, a.order, a.grants, a.ceilings)
+				a.controllerBaselines()
 			}
 		})
 	}, nil
@@ -321,7 +345,28 @@ func (a *sessionAdmission) setCeiling(identity string, ceiling int) {
 	} else {
 		a.ceilings[identity] = ceiling
 	}
-	a.grants = accountpolicy.RebalanceWithCeilings(a.accounts, a.order, a.grants, a.ceilings)
+	a.controllerBaselines()
+}
+
+func (a *sessionAdmission) setScope(identity string, ceiling int, ids []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.owners[identity] == 0 {
+		return
+	}
+	if a.scopes == nil {
+		a.scopes = map[string][]string{}
+	}
+	if a.ceilings == nil {
+		a.ceilings = map[string]int{}
+	}
+	a.scopes[identity] = append([]string(nil), ids...)
+	a.ceilings[identity] = ceiling
+	a.controllerBaselines()
+}
+func (a *sessionAdmission) eligible(identity, account string) bool {
+	ids, restricted := a.scopes[identity]
+	return !restricted || slices.Contains(ids, account)
 }
 
 func (a *sessionAdmission) grant(identity string) []string {

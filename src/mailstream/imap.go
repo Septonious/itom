@@ -136,6 +136,7 @@ type mailAccountState struct {
 }
 
 type IMAPLink struct {
+	adaptiveAccounts    atomic.Bool  // encrypted controller capability for this generation
 	accountCeiling      atomic.Int32 // authenticated committed grant ceiling for the current generation
 	lastBulk            atomic.Int64
 	lastInteractive     atomic.Int64
@@ -599,24 +600,32 @@ func (l *IMAPLink) Attach(ctx context.Context, id SessionID) error {
 	l.mu.Lock()
 	l.attached = id
 	l.mu.Unlock()
+	minimum := 1
+	if l.adaptiveAccounts.Load() && !l.client {
+		minimum = 2
+	}
 	for {
 		results := make(chan error, len(l.accounts))
-		started := 0
+		started, attached := 0, 0
 		for _, a := range l.accounts {
 			if !l.peerAllows(a.config.ID, id) {
 				continue
 			}
 			a.mu.Lock()
 			ready := a.ready && !a.failed
-			done := ready && a.id == id
+			done := ready && a.id == id && a.data != nil && a.writer != nil && a.controlWriter != nil
 			a.mu.Unlock()
 			if done {
-				return nil
+				attached++
+				continue
 			}
 			if ready {
 				started++
 				go func() { results <- a.attach(id) }()
 			}
+		}
+		if attached >= minimum {
+			return nil
 		}
 		for range started {
 			select {
@@ -626,7 +635,10 @@ func (l *IMAPLink) Attach(ctx context.Context, id SessionID) error {
 				return ErrClosed
 			case err := <-results:
 				if err == nil {
-					return nil
+					attached++
+					if attached >= minimum {
+						return nil
+					}
 				}
 			}
 		}
@@ -670,6 +682,7 @@ func (l *IMAPLink) Detach(id SessionID) {
 		}
 	}
 	for _, a := range l.accounts {
+		a.scaleBlocked.Store(false)
 		a.attachMu.Lock()
 		a.mu.Lock()
 		current := a.id == id
@@ -1157,6 +1170,9 @@ func (a *mailAccountState) run() {
 					return
 				}
 			} else if !operation.enable {
+				if !a.link.client {
+					parkedData = nil
+				} // ending generation, not a live park
 				if writer != nil {
 					writer.close()
 					writer = nil
@@ -1563,6 +1579,8 @@ type MailAccountSnapshot struct {
 	RTTFresh                   bool       `json:"rtt_fresh"`
 	IMAPLatencyFresh           bool       `json:"imap_latency_fresh"`
 	IMAPLatencyMillis          int64      `json:"imap_latency_ms"`
+	IMAPLatencyAtMS            int64      `json:"imap_latency_at_ms,omitempty"`
+	ControlPublicationAtMS     int64      `json:"control_publication_at_ms,omitempty"`
 	UploadBytes, DownloadBytes uint64
 }
 
@@ -1602,7 +1620,7 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 		if controlWriter {
 			s.ControlWriters++
 		}
-		if !a.failed && a.ready && a.id != (SessionID{}) {
+		if !a.failed && a.ready && a.data != nil && a.id != (SessionID{}) {
 			s.Data++
 		}
 		if a.failed && !a.unallocated.Load() {
@@ -1611,7 +1629,7 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 		s.RetainedBytes += a.spent
 		s.ReservedBytes += a.reserved
 		s.RecoveredBytes += a.recovered
-		line := MailAccountSnapshot{Allocated: allocated[i], Housekeeping: borrowed[a], Account: a.config.ID, Stage: a.stage, Failure: a.failure, Ready: a.ready, Writer: writer, ControlWriter: controlWriter, Data: !a.failed && a.ready && a.id != (SessionID{}), RetainedBytes: a.spent}
+		line := MailAccountSnapshot{Allocated: allocated[i], Housekeeping: borrowed[a], Account: a.config.ID, Stage: a.stage, Failure: a.failure, Ready: a.ready, Writer: writer, ControlWriter: controlWriter, Data: !a.failed && a.ready && a.data != nil && a.id != (SessionID{}), RetainedBytes: a.spent}
 		for _, role := range []struct {
 			name string
 			pipe *mailPipe
@@ -1653,6 +1671,7 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 		line.PeerVerified = verified[i]
 		line.PeerUnavailable = unavailable[i]
 		line.ControlReconnects = a.controlReconnects.Load()
+		line.ControlPublicationAtMS = a.controlServiceAt.Load() / int64(time.Millisecond)
 		line.ControlPublicationMeanUS = a.controlServiceMean.Load() / 1000
 		line.ControlPublicationJitterUS = a.controlServiceJitter.Load() / 1000
 		line.RecoveryFailure = a.recoveryFailure
@@ -1671,6 +1690,7 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 		if a.control != nil {
 			line.IMAPLatencyMillis = measuredMillis(time.Duration(a.control.latency.Load()))
 			at := a.control.latencyAt.Load()
+			line.IMAPLatencyAtMS = at / int64(time.Millisecond)
 			line.IMAPLatencyFresh = at != 0 && time.Now().UnixNano()-at < int64(5*time.Second)
 		}
 		if p := a.data; p != nil {

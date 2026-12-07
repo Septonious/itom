@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 
 enum class Phase { OFF, CONNECTING, CONNECTED, ERROR }
-data class Metrics(val downBps: Long = 0, val upBps: Long = 0, val rttMs: Int? = null, val tcp: Int = 0, val activeLines: Int = 0, val totalLines: Int = 0)
+data class Metrics(val downBps: Long = 0, val upBps: Long = 0, val rttMs: Int? = null, val tcp: Int = 0, val activeLines: Int = 0, val totalLines: Int = 0, val networkKind: NetworkKind? = null, val minimumAccountsDegraded: Boolean = false)
 data class Sample(val downBps: Long, val upBps: Long)
 data class ExitIdentity(val ip: String, val country: String = "")
 data class SessionSnapshot(
@@ -78,6 +78,12 @@ object Presentation {
         String.format(Locale.ROOT, "%.1f Mbps", bitsPerSecond / 1_000_000.0)
     else String.format(Locale.ROOT, "%.0f kbps", bitsPerSecond.coerceAtLeast(0) / 1000.0)
     fun rtt(ms: Int?): String = ms?.let { "$it ms" } ?: "—"
+    fun networkRttBand(ms: Int?, kind: NetworkKind?): Int = when {
+        ms == null || ms <= 0 -> 0
+        ms < (if (kind == NetworkKind.MOBILE) 300 else 200) -> 1
+        ms <= (if (kind == NetworkKind.MOBILE) 500 else 400) -> 2
+        else -> 3
+    }
     fun rttBand(ms: Int?, thresholds: RttThresholds = RttThresholds()): Int = when { ms == null -> 0; ms <= thresholds.greenMax -> 1; ms <= thresholds.yellowMax -> 2; else -> 3 }
     fun orbit(angle: Float, elapsedNanos: Long, scale: Float = 1f): Float = if (scale <= 0f) angle else ((angle + elapsedNanos.coerceIn(0, 100_000_000) / 1_000_000_000f * 145f / scale) % 360f)
     fun notification(s: SessionSnapshot): String = "↓ ${rate(s.metrics.downBps)}   ↑ ${rate(s.metrics.upBps)}   RTT ${rtt(s.metrics.rttMs)}"

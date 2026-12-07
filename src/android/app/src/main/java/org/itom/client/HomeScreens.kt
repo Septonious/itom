@@ -199,14 +199,14 @@ import kotlin.math.sin
     val configured = diagnostics.root.field("ConfiguredAccounts")?.toIntOrNull()?.takeIf { it > 0 }
         ?: profile?.accounts?.count { it.enabled } ?: 0
     val sockets = diagnostics.socketCounts(session.phase, session.metrics.activeLines, configured)
-    val color = when (sockets.band) { 1 -> Green; 2 -> Yellow; 3 -> Red; else -> Ink }
+    val color = if (session.metrics.minimumAccountsDegraded) Red else when (sockets.band) { 1 -> Green; 2 -> Yellow; 3 -> Red; else -> Ink }
     val text = buildAnnotatedString {
         withStyle(SpanStyle(color = color)) { append(sockets.active.toString()) }
         append(" / ${sockets.target?.toString() ?: "—"} / ${sockets.maximum?.toString() ?: "—"}")
     }
     InfoCard(Modifier.fillMaxWidth(), contentPadding = if (compact) 10.dp else 14.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Vital("RTT", Presentation.rtt(session.metrics.rttMs), rttColor(session.metrics.rttMs, config.settings.rttThresholds), Modifier.weight(1f))
+            Vital("RTT", Presentation.rtt(session.metrics.rttMs), rttColor(session.metrics.rttMs, session.metrics.networkKind), Modifier.weight(1f))
             VerticalDivider(Modifier.height(28.dp), color = Outline)
             Vital("TCP streams", session.metrics.tcp.toString(), Ink, Modifier.weight(1f))
             VerticalDivider(Modifier.height(28.dp), color = Outline)
@@ -217,6 +217,7 @@ import kotlin.math.sin
                     maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 21.sp, stepSize = 1.sp))
             }
         }
+        if (session.metrics.minimumAccountsDegraded) SmallNote("Recovering account capacity (minimum two required)", color = Red)
     }
 }
 

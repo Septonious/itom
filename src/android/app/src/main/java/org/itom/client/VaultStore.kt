@@ -73,6 +73,7 @@ class VaultStore(private val context: Context) {
         demand(v.revision == revision, "CONFIG_CHANGED")
         val p = v.profiles.singleOrNull { it.profileId == profileId } ?: throw DomainError("PROFILE_MISSING")
         demand(profileId !in v.incompleteProfileIds, "PROFILE_INCOMPLETE")
+        demand(p.profileAccountMaximum >= 2 && p.effectiveMaximumAllocatedAccounts >= 2, "ACCOUNT_COUNT")
         Validation.vault(v)
         val key = java.util.Base64.getDecoder().decode(v.keys.getValue(p.encryptionKeyRef).pskBase64)
         val user = org.json.JSONObject().put("uid", p.userId).put("name", p.name).put("enabled", true)

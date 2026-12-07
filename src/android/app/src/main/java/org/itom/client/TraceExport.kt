@@ -32,7 +32,7 @@ internal fun exportTransportTrace(root: File, profile: String?, report: String, 
             zip.write(report.toByteArray(Charsets.UTF_8)); zip.closeEntry()
             zip.putNextEntry(ZipEntry("capture.json"))
             val startupFiles = sources.count { it.first.startsWith("startup-") }
-            zip.write("""{"schema":1,"live_snapshot_best_effort":true,"trace_files":${sources.size},"startup_trace_files":$startupFiles,"transport_trace_files":${sources.size - startupFiles},"plaintext_payload":false}""".toByteArray(Charsets.UTF_8))
+            zip.write("""{"schema":1,"live_snapshot_best_effort":true,"trace_files":${sources.size},"startup_trace_files":$startupFiles,"transport_trace_files":${sources.size - startupFiles},"retention_target_seconds":600,"trace_file_byte_cap":16777216,"trace_rotations":6,"plaintext_payload":false}""".toByteArray(Charsets.UTF_8))
             zip.closeEntry()
             val buffer = ByteArray(64 * 1024)
             for ((name, stream, size) in sources) {

@@ -115,10 +115,10 @@ func (a *mailAccountState) reopenReader(ctx context.Context, c *readerCheckpoint
 // Called by the sole writer actor. Keep DATA append counters and segment
 // ownership in that actor; a pause never re-enters attach or resets a cursor.
 func (a *mailAccountState) parkReaders(ctx context.Context, control **mailPipe, readDone *chan struct{}, writer **mailPipe, completed chan error, inFlight *int, parkedControl, parkedData **readerCheckpoint) error {
-	if !a.link.client || !a.scaleBlocked.Load() {
+	if (!a.link.client && !a.link.adaptiveAccounts.Load()) || !a.scaleBlocked.Load() {
 		return ErrProtocol
 	}
-	if *parkedControl != nil || *control == nil {
+	if *parkedControl != nil || *control == nil || (!a.link.client && *parkedData != nil) {
 		return nil
 	}
 	a.mu.Lock()
@@ -158,6 +158,34 @@ func (a *mailAccountState) parkReaders(ctx context.Context, control **mailPipe, 
 		if err != nil {
 			return err
 		}
+	}
+	if !a.link.client {
+		// The standing discovery reader remains authenticated. DATA cursor and
+		// append generation belong to the same epoch and are never tail-selected.
+		a.mu.Lock()
+		a.parking.Store(true)
+		a.stage = "parked_data"
+		a.data, a.writer, a.controlWriter = nil, nil, nil
+		a.dataDone = nil
+		stopData := a.dataStop
+		a.dataStop = nil
+		a.mu.Unlock()
+		if stopData != nil {
+			stopData()
+		}
+		if data != nil {
+			data.close()
+		}
+		if *writer != nil {
+			(*writer).close()
+		}
+		if companion != nil {
+			companion.closeInteractiveWriter()
+		}
+		*writer = nil
+		*parkedData = d
+		a.link.notify()
+		return nil
 	}
 	c, err := pauseReader(ctx, *control, *readDone)
 	if err != nil {
@@ -199,6 +227,47 @@ func (a *mailAccountState) parkReaders(ctx context.Context, control **mailPipe, 
 	return nil
 }
 func (a *mailAccountState) resumeReaders(ctx context.Context, control **mailPipe, readDone *chan struct{}, writer **mailPipe, parkedControl, parkedData **readerCheckpoint) error {
+	if !a.link.client && *parkedData != nil {
+		select {
+		case a.link.login <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-a.ctx.Done():
+			return ErrClosed
+		}
+		defer func() { <-a.link.login }()
+		a.mu.Lock()
+		id := a.id
+		a.mu.Unlock()
+		if id == (SessionID{}) {
+			return ErrClosed
+		}
+		d, err := a.reopenReader(ctx, *parkedData, true, id)
+		if err != nil {
+			return err
+		}
+		w, err := openMailPipeAttempt(ctx, a.ctx, a.config)
+		if err != nil {
+			d.close()
+			return err
+		}
+		cw, err := openMailPipeAttempt(ctx, a.ctx, a.config)
+		if err != nil {
+			d.close()
+			w.close()
+			return err
+		}
+		a.mu.Lock()
+		a.data, a.writer, a.controlWriter = d, w, cw
+		a.dataDone = a.startReader(d, true)
+		a.stage = "serving"
+		a.parking.Store(false)
+		a.mu.Unlock()
+		*writer = w
+		*parkedData = nil
+		a.link.notify()
+		return nil
+	}
 	if *parkedControl == nil {
 		if *control != nil {
 			return nil

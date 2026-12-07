@@ -14,13 +14,13 @@ class ProfileAccountCeilingTest {
             userId = "12345678", providerId = "test", encryptionKeyRef = "keystore:key",
             mailboxNamespace = "itom-test", accounts = accounts)
         assertEquals(15, p.effectiveMaximumAllocatedAccounts)
-        assertEquals(3, p.profileAccountMinimum)
-        for (limit in listOf(3, 8, 15)) {
+        assertEquals(2, p.profileAccountMinimum)
+        for (limit in listOf(2, 3, 8, 15)) {
             val selected = p.copy(maximumAllocatedAccounts = limit)
             Validation.profile(selected)
             assertEquals(limit, Codec.json.decodeFromString<ServerProfile>(Codec.exportPublic(selected)).effectiveMaximumAllocatedAccounts)
         }
-        for (limit in listOf(-1, 1, 2, 16)) {
+        for (limit in listOf(-1, 1, 16)) {
             assertFailsWith<DomainError> { Validation.profile(p.copy(maximumAllocatedAccounts = limit)) }
         }
         assertEquals(14, p.copy(accounts = accounts.dropLast(1)).effectiveMaximumAllocatedAccounts)

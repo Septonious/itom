@@ -292,7 +292,7 @@ class ItomVpnService : VpnService() {
                     networkEvent("app_routing_tun_replaced", selectedUnderlying.get())
                 }
                 // The physical network, not the VPN network, decides whether
-                // severe-mobile account confinement is eligible.
+                // the controller should refresh its observations.
                 val physical = selectedUnderlying.get()
                 core.setNetworkType(when (kindOf(physical?.let { capabilities[it] })) { NetworkKind.WIFI -> "wifi"; NetworkKind.MOBILE -> "cellular"; else -> "unknown" })
                 val snapshot = core.snapshot()
@@ -306,7 +306,8 @@ class ItomVpnService : VpnService() {
                 val rebinding = stats.optBoolean("NetworkRebinding", false)
                 if (underlyingAvailable && !rebinding) demand(stats.optString("Error").isEmpty(), "TRANSPORT_FAILED")
                 val active = if (underlyingAvailable) stats.getInt("ActiveLines") else 0
-                if (active > 0) {
+                val degraded = stats.optBoolean("MinimumAccountsDegraded", false)
+                if (active >= 8 && !degraded) {
                     lastHealthy = now
                     if (backend.machine.connected(g, now, interfaceUp = true)) backend.recordStartup(g, snapshot, StartupOutcome.CONNECTED)
                 } else if (underlyingAvailable && now - lastHealthy > 90_000 && softRebindAttempts.get() >= 2) {
@@ -336,7 +337,7 @@ class ItomVpnService : VpnService() {
                 val acceptedMetrics = backend.machine.sample(g, Metrics((down - previousDown).coerceAtLeast(0) * 8000 / elapsed,
                     (up - previousUp).coerceAtLeast(0) * 8000 / elapsed,
                     stats.optInt("RTTMillis").takeIf { active > 0 && it > 0 },
-                    stats.getInt("TCP"), active, stats.getInt("TotalLines")), stats.toString(), now)
+                    stats.getInt("TCP"), active, stats.getInt("TotalLines"), kindOf(physical?.let { capabilities[it] }), degraded), stats.toString(), now)
                 if (!acceptedMetrics && backend.snapshot.value.generation == g) networkEvent("invalid_metrics_sample", selectedUnderlying.get())
                 previous = now; previousDown = down; previousUp = up
                 if (!rebinding && now - lastTransportHealthCheck >= 5000 && !restartForNetwork.get()) {

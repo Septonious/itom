@@ -13,7 +13,7 @@ type grantRequest struct {
 }
 
 func (l *IMAPLink) knownGrant(ids []string) (map[string]bool, error) {
-	if len(ids) == 0 || len(ids) > len(l.accounts) || (l.accountCeiling.Load() > 0 && len(ids) > int(l.accountCeiling.Load())) {
+	if (l.adaptiveAccounts.Load() && len(ids) < 2) || len(ids) == 0 || len(ids) > len(l.accounts) || (l.accountCeiling.Load() > 0 && len(ids) > int(l.accountCeiling.Load())) {
 		return nil, ErrProtocol
 	}
 	set := make(map[string]bool, len(ids))
@@ -121,6 +121,9 @@ func (s *Session) updateGrant(ctx context.Context, ids []string) error {
 	results := make(chan error, len(ids))
 	for _, name := range ids {
 		a := l.account(name)
+		if l.adaptiveAccounts.Load() {
+			a.scaleBlocked.Store(false)
+		}
 		go func() { results <- a.ensureActive(ctx, s.cipher.id) }()
 	}
 	for range ids {
@@ -149,6 +152,39 @@ func (s *Session) updateGrant(ctx context.Context, ids []string) error {
 		case <-s.ctx.Done():
 			return ErrClosed
 		case <-tick.C:
+		}
+	}
+	if l.adaptiveAccounts.Load() {
+		// Peer has acknowledged the new active set and released its roles.
+		// Fence removed paths, then join accepted APPENDs and checkpoint DATA
+		// before returning their physical roles. Standing CONTROL stays warm.
+		for _, a := range l.accounts {
+			if desired[a.config.ID] {
+				continue
+			}
+			a.mu.Lock()
+			attached := a.id == s.cipher.id && a.data != nil
+			a.mu.Unlock()
+			if !attached {
+				continue
+			}
+			a.scaleBlocked.Store(true)
+			for {
+				e := a.scale(ctx, false)
+				if e == nil {
+					break
+				}
+				if e != ErrCapacity {
+					return e
+				}
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-s.ctx.Done():
+					return ErrClosed
+				case <-time.After(20 * time.Millisecond):
+				}
+			}
 		}
 	}
 	l.commitGrant(s.cipher.id, desired)
