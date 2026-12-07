@@ -36,9 +36,10 @@ private fun sampleProfile(id: String, name: String) = ServerProfile(profileId = 
         "dns" -> Page.DNS; "chat", "chats" -> Page.MESSAGES; else -> Page.HOME
     }) }
     var config by remember { mutableStateOf(PublicConfig(profiles = if (requested == "empty-profiles") emptyList() else listOf(sampleProfile("one", "Personal server"), sampleProfile("two", "Backup server")), selectedProfileId = if (requested == "empty-profiles") null else "one", loading = false)) }
-    var session by remember { mutableStateOf(SessionSnapshot(phase = when (requested) { "off" -> Phase.OFF; "connecting" -> Phase.CONNECTING; else -> Phase.CONNECTED },
-        profileId = "one", metrics = if (requested == "off") Metrics() else Metrics(124_800_000L, 36_200_000L, 124, 19, 32, 60, NetworkKind.WIFI),
-        history = if (requested == "off") emptyList() else (1..24).map { Sample((72_000_000 + (it % 7) * 6_400_000).toLong(), (20_000_000 + (it % 5) * 3_100_000).toLong()) },
+    var session by remember { mutableStateOf(SessionSnapshot(phase = when (requested) { "off" -> Phase.OFF; "connecting" -> Phase.CONNECTING; "error" -> Phase.ERROR; else -> Phase.CONNECTED },
+        profileId = "one", metrics = if (requested in listOf("off", "connecting", "error")) Metrics() else Metrics(124_800_000L, 36_200_000L, 124, 19, 32, 60, NetworkKind.WIFI),
+        history = if (requested in listOf("off", "connecting", "error")) emptyList() else (1..24).map { Sample((72_000_000 + (it % 7) * 6_400_000).toLong(), (20_000_000 + (it % 5) * 3_100_000).toLong()) },
+        error = if (requested == "error") "CONNECT_FAILED" else null,
         exitIdentities = mapOf("one" to ExitIdentity("192.0.2.17", "SE")))) }
     val backend = remember { object : SessionBackend {
         override val snapshot = MutableStateFlow(session)
@@ -51,10 +52,10 @@ private fun sampleProfile(id: String, name: String) = ServerProfile(profileId = 
     var orbit by remember { mutableFloatStateOf(137f) }
     var notice by remember { mutableStateOf<String?>(null) }
     ItomTheme {
-        ItomBackdrop {
+        ItomBackdrop(homePhase = session.phase.takeIf { page == Page.HOME }) {
             Scaffold(containerColor = Color.Transparent, contentColor = Ink, contentWindowInsets = WindowInsets.safeDrawing,
                 topBar = { if (page !in listOf(Page.APPS, Page.EDIT_PROFILE)) ItomTopBar(page, { page = if (page.root == "settings") Page.SETTINGS else Page.HOME }, session) { page = Page.MESSAGES } },
-                bottomBar = { if (page !in listOf(Page.APPS, Page.EDIT_PROFILE, Page.MESSAGES)) ItomBottomBar(page) { page = it } }) { padding ->
+                bottomBar = { if (page !in listOf(Page.APPS, Page.EDIT_PROFILE, Page.MESSAGES)) ItomBottomBar(page, session.phase) { page = it } }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                     when (page) {
                         Page.HOME -> HomeScreen(config, session, { orbit }, { orbit = it }, { session = session.copy(phase = if (session.phase == Phase.CONNECTED) Phase.OFF else Phase.CONNECTED) }, { page = Page.PROFILES })

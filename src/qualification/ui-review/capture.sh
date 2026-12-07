@@ -33,19 +33,20 @@ adb shell settings put system font_scale 1.0
 capture home home 'Tap to disconnect'
 capture disconnected off 'Tap the circle to connect'
 capture connecting connecting 'Cancel connection'
-capture rules rules 'Russian websites'
+capture error error 'Disconnected due to an error'
+capture rules rules 'Russian sites'
 capture profiles profiles 'Server profiles'
 capture empty-profiles empty-profiles 'No server profiles'
 capture settings settings 'VPN networks'
-capture networks networks 'Mobile data'
+capture networks networks 'Mobile'
 capture dns dns 'Primary resolver'
 adb shell wm size 720x1280
 adb shell wm density 360
 adb shell settings put system font_scale 1.0
-capture compact-rules rules 'Russian websites'
+capture compact-rules rules 'Russian sites'
 capture compact-home home 'Tap to disconnect'
 adb shell settings put system font_scale 1.3
-capture large-text-networks networks 'Mobile data'
-capture large-text-rules rules 'Russian websites'
+capture large-text-networks networks 'Mobile'
+capture large-text-rules rules 'Russian sites'
 adb logcat -d -s AndroidRuntime > "$out/android-runtime.log"
 if grep -Fq 'FATAL EXCEPTION' "$out/android-runtime.log"; then exit 1; fi
