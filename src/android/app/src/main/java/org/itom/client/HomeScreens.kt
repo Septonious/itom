@@ -1,6 +1,9 @@
 package org.itom.client
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
@@ -35,18 +38,23 @@ import org.itom.domain.*
     val profile = config.profiles.find { it.profileId == session.profileId } ?: config.selected
     val active = session.phase == Phase.CONNECTED || session.phase == Phase.CONNECTING
     PageColumn {
-        TonalPanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+        TonalPanel(Modifier.fillMaxWidth(), accent = color, contentPadding = 20.dp) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    UiLabel(phaseName(session.phase), color = color, fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StateMark(color)
+                        UiLabel("CONNECTION", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    FitText(phaseName(session.phase), Modifier.fillMaxWidth(), color, maxSize = 29, minSize = 18)
                     if (session.phase == Phase.CONNECTING) SmallNote(startupStatus(session.transport))
                     else if (session.error != null) TextButton(onClick = { showError = true }, contentPadding = PaddingValues(0.dp)) { UiLabel("View error", color = Red) }
                     else if (active) SmallNote(profile?.name ?: "VPN")
+                    else SmallNote(if (profile == null) "Import a server profile to get started." else "Your server is ready to connect.")
                 }
-                SignalMark(color, session.phase, Modifier.size(68.dp))
+                SignalMark(color, session.phase, Modifier.size(88.dp))
             }
-            Spacer(Modifier.height(8.dp))
-            if (active) OutlinedButton(onClick = toggle, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(10.dp),
+            Spacer(Modifier.height(12.dp))
+            if (active) OutlinedButton(onClick = toggle, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(17.dp),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Ink), border = androidx.compose.foundation.BorderStroke(1.dp, Outline)) {
                 UiLabel(if (session.phase == Phase.CONNECTING) "Cancel" else "Disconnect")
             } else PrimaryButton(if (session.phase == Phase.ERROR) "Reconnect" else "Connect", toggle, Modifier.fillMaxWidth())
@@ -69,14 +77,17 @@ import org.itom.domain.*
 /** An abstract mail link, the only illustrative element on the dashboard.
  * Static except for a native progress indicator while connecting. */
 @Composable private fun SignalMark(color: Color, phase: Phase, modifier: Modifier) {
+    val glow by animateFloatAsState(if (phase == Phase.CONNECTED) .72f else .30f, label = "connectionGlow")
     Box(modifier, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            val r = size.minDimension * .43f
-            drawCircle(color.copy(alpha = .07f), radius = r)
-            drawCircle(color.copy(alpha = .30f), radius = r, style = Stroke(1.dp.toPx()))
-            drawCircle(color.copy(alpha = .13f), radius = r * .79f, style = Stroke(1.dp.toPx()))
+            val r = size.minDimension * .46f
+            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = glow), color.copy(alpha = .11f), Color.Transparent), radius = r), radius = r)
+            drawCircle(Brush.linearGradient(listOf(Color.White.copy(alpha = .7f), color.copy(alpha = .1f), color.copy(alpha = .6f))), radius = r * .86f, style = Stroke(1.5.dp.toPx()))
+            drawCircle(color.copy(alpha = .30f), radius = r * .67f, style = Stroke(1.dp.toPx()))
         }
-        AppIcon(Glyph.MAIL, Modifier.size(28.dp), color)
+        Box(Modifier.size(48.dp).glassSurface(color, 24.dp), contentAlignment = Alignment.Center) {
+            AppIcon(Glyph.MAIL, Modifier.size(26.dp), color)
+        }
         if (phase == Phase.CONNECTING) CircularProgressIndicator(Modifier.fillMaxSize(), color = color, strokeWidth = 2.dp)
     }
 }
@@ -90,16 +101,16 @@ import org.itom.domain.*
 
 @Composable private fun SpeedCard(label: String, bps: Long, glyph: Glyph, color: Color, session: SessionSnapshot, down: Boolean, compact: Boolean, modifier: Modifier) {
     val rate = Presentation.rate(bps)
-    TonalPanel(modifier, contentPadding = 12.dp) {
+    TonalPanel(modifier, accent = color, contentPadding = 14.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             AppIcon(glyph, Modifier.size(17.dp), color)
             UiLabel(label, color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            FitText(rate.substringBefore(' '), Modifier.weight(1f), maxSize = 28)
+            FitText(rate.substringBefore(' '), Modifier.weight(1f), color = color, maxSize = 32)
             UiLabel(rate.substringAfter(' '), color = Muted, fontSize = 11.sp, modifier = Modifier.padding(bottom = 3.dp))
         }
-        Sparkline(session.history.takeLast(24), down, color, Modifier.fillMaxWidth().height(24.dp))
+        Sparkline(session.history.takeLast(24), down, color, Modifier.fillMaxWidth().height(38.dp))
     }
 }
 
