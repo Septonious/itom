@@ -47,14 +47,16 @@ func (s *Session) PingAccount(ctx context.Context, account string) (time.Duratio
 }
 
 func (s *Session) sendAccountProbe(ctx context.Context, link *IMAPLink, account string, kind byte, token uint64) error {
-	body, err := (frame{kind: kind, offset: token, data: []byte(account)}).encode()
+	f := frame{kind: kind, offset: token, data: []byte(account)}
+	body, err := f.encode()
 	if err != nil {
 		return err
 	}
-	packet, _, err := s.cipher.seal(body)
+	packet, seq, err := s.cipher.seal(body)
 	if err != nil {
 		return err
 	}
+	link.trackProbe(s.cipher.id, seq, f)
 	return link.sendOnAccount(ctx, s.cipher.id, account, packet, controlMessageLimit)
 }
 

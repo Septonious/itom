@@ -245,6 +245,9 @@ func (s *Session) enqueue(ctx context.Context, f frame, priority, wait bool) err
 		if room {
 			wire, seq, err := s.cipher.seal(plain)
 			if err == nil {
+				if link, ok := s.link.(*IMAPLink); ok && probeKind(f.kind) != "" {
+					link.trackProbe(s.cipher.id, seq, f)
+				}
 				s.pending[seq] = &pendingPacket{wire: wire, priority: priority, kind: f.kind, stream: f.stream}
 				s.pendingBytes += len(wire)
 				s.notifyLocked()
@@ -559,6 +562,9 @@ func (s *Session) receiveLoop() {
 			if err != nil {
 				s.fail(err)
 				return
+			}
+			if link, ok := s.link.(*IMAPLink); ok && probeKind(f.kind) != "" {
+				link.probeReceived(s.cipher.id, seq, f)
 			}
 			if confirmed, ok := s.link.(interface{ ConfirmPeer([]byte) }); ok {
 				confirmed.ConfirmPeer(wire)

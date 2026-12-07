@@ -12,6 +12,10 @@ type MailEvent struct {
 }
 
 func (l *IMAPLink) note(operation, account string, packet []byte, generation uint32, control bool) {
+	l.noteWithArrival(operation, account, packet, generation, control, controlArrival{})
+}
+
+func (l *IMAPLink) noteWithArrival(operation, account string, packet []byte, generation uint32, control bool, arrival controlArrival) {
 	_, id, sequence, err := parseHeader(packet)
 	if err != nil {
 		return
@@ -20,6 +24,14 @@ func (l *IMAPLink) note(operation, account string, packet []byte, generation uin
 	defer l.mu.Unlock()
 	if operation == "received" && control && packet[4] == sealed {
 		key := receivedRoute{id, sequence}
+		if arrival.observedUS != 0 && len(packet) <= 256 {
+			arrival.key, arrival.account = key, account
+			// Retain the first observed physical copy, not a claim that it
+			// was necessarily the first copy processed by the session.
+			if l.controlArrivals[sequence%replaySlots].key != key {
+				l.controlArrivals[sequence%replaySlots] = arrival
+			}
+		}
 		if _, exists := l.receivedRoutes[key]; !exists {
 			if len(l.receivedRoutes) == len(l.routeKeys) {
 				delete(l.receivedRoutes, l.routeKeys[l.routeNext])

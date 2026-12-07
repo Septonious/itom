@@ -16,6 +16,17 @@ type readerCheckpoint struct {
 	folder string
 }
 
+func (a *mailAccountState) controlCallback(p *mailPipe) {
+	p.onPacket = func(packet []byte) {
+		a.downBytes.Add(uint64(len(packet)))
+		arrival := controlArrival{}
+		if len(packet) <= 256 {
+			arrival = controlArrival{connection: p.path.ID, fetchUS: p.controlFetchStartedUS, observedUS: time.Now().UnixMicro()}
+		}
+		a.link.noteWithArrival("received", a.config.ID, packet, 0, true, arrival)
+	}
+}
+
 func (a *mailAccountState) dataCallback(p *mailPipe) {
 	p.onPacket = func(packet []byte) {
 		if len(packet) > 4096 {
@@ -104,7 +115,7 @@ func (a *mailAccountState) reopenReader(ctx context.Context, c *readerCheckpoint
 		a.dataCallback(p)
 		a.configureSegments(p, id)
 	} else {
-		p.onPacket = old.onPacket
+		a.controlCallback(p)
 		p.onControlConsumed = old.onControlConsumed
 		p.controlPollDelay = old.controlPollDelay
 		p.emptyControlFetches.Store(old.emptyControlFetches.Load())

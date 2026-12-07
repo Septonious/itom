@@ -174,6 +174,8 @@ type IMAPLink struct {
 	events               []MailEvent
 	eventNext            int
 	receivedRoutes       map[receivedRoute]string
+	controlArrivals      [replaySlots]controlArrival
+	probeTrace           probeTraceState
 	routeKeys            [replaySlots]receivedRoute
 	routeNext            int
 	peerSession          SessionID
@@ -307,12 +309,13 @@ func (l *IMAPLink) SendInteractive(ctx context.Context, body []byte) error {
 		return err
 	}
 	now := time.Now().UnixNano()
-	last := l.lastInteractive.Swap(now)
-	// Preserve hedging for an isolated request. A simultaneous TLS/OPEN
-	// burst already uses the whole pool; duplicating every tiny packet
-	// doubles provider command pressure during MULTI startup.
+	last := l.lastInteractive.Load()
+	// Rate-limit hedge attempts rather than all primary publications. A
+	// continuous stream of small writes must not indefinitely postpone
+	// redundancy. Spend the slot even when admission fails; bursts never
+	// generate more than one ordinary extra attempt per 20ms.
 	var second *mailAccountState
-	if len(l.accounts) > 1 && (last == 0 || now-last >= int64(20*time.Millisecond)) {
+	if len(l.accounts) > 1 && (last == 0 || now-last >= int64(20*time.Millisecond)) && l.lastInteractive.CompareAndSwap(last, now) {
 		second, _ = l.send(ctx, body, true, first)
 	}
 	// Bound opportunistic extra copies independently of unrelated streams.
@@ -565,6 +568,15 @@ func (l *IMAPLink) sendClassPolicy(ctx context.Context, body []byte, priority bo
 			}
 			a.mu.Unlock()
 			a.sentPacket(body)
+			if priority && len(body) <= 256 {
+				stage := "admitted_legacy"
+				var conn uint64
+				if work.target != nil {
+					stage = "admitted_control"
+					conn = work.target.path.ID
+				}
+				l.probePublication(body, ProbeStage{Stage: stage, Account: a.config.ID, Connection: conn, AtUS: time.Now().UnixMicro(), Success: true})
+			}
 			if feedback {
 				l.mu.Lock()
 				l.feedbackAccount = uint64(index)
@@ -1719,47 +1731,48 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 }
 
 type mailPipe struct {
-	path                pathdiag.Connection
-	initialTCP          *pathdiag.TCP
-	lastNoop            atomic.Pointer[pathdiag.Noop]
-	waitingRoute        bool
-	resumeRoute         func(context.Context) error
-	pauseRead           chan struct{}
-	slot                uint32
-	interactiveMu       sync.Mutex
-	interactiveTags     chan struct{}
-	interactiveWait     sync.WaitGroup
-	fetchBatch          uint32 // immutable after attachment; zero preserves the eight-container default
-	client              *imapclient.Client
-	conn                *tls.Conn
-	cancel              func() bool
-	wake                chan struct{}
-	invalid             atomic.Bool
-	after               uint32
-	done                chan struct{}
-	closeOnce           sync.Once
-	commands            chan mailCommand
-	rotate              func(context.Context) error
-	onPacket            func([]byte)
-	onControlConsumed   func(imap.UID, uint32, int)
-	controlPollDelay    func() time.Duration
-	controlPollMS       atomic.Int64
-	emptyControlFetches atomic.Uint64
-	controlEOF          atomic.Bool
-	generation          uint32
-	phase               atomic.Int32
-	cursor              atomic.Uint32
-	generationDebug     atomic.Uint32
-	confirmed           uint32
-	consumed            imap.UIDSet
-	consumedMIMEBytes   atomic.Int64
-	allowExpunge        atomic.Bool
-	validity            uint32
-	service             time.Duration
-	knownFolders        map[string]bool // SELECT owner only; never shared with a writer
-	uidControl          atomic.Bool
-	latency             atomic.Int64
-	latencyAt           atomic.Int64
+	path                  pathdiag.Connection
+	initialTCP            *pathdiag.TCP
+	lastNoop              atomic.Pointer[pathdiag.Noop]
+	waitingRoute          bool
+	resumeRoute           func(context.Context) error
+	pauseRead             chan struct{}
+	slot                  uint32
+	interactiveMu         sync.Mutex
+	interactiveTags       chan struct{}
+	interactiveWait       sync.WaitGroup
+	fetchBatch            uint32 // immutable after attachment; zero preserves the eight-container default
+	client                *imapclient.Client
+	conn                  *tls.Conn
+	cancel                func() bool
+	wake                  chan struct{}
+	invalid               atomic.Bool
+	after                 uint32
+	done                  chan struct{}
+	closeOnce             sync.Once
+	commands              chan mailCommand
+	rotate                func(context.Context) error
+	onPacket              func([]byte)
+	controlFetchStartedUS int64 // owned by receiveControl
+	onControlConsumed     func(imap.UID, uint32, int)
+	controlPollDelay      func() time.Duration
+	controlPollMS         atomic.Int64
+	emptyControlFetches   atomic.Uint64
+	controlEOF            atomic.Bool
+	generation            uint32
+	phase                 atomic.Int32
+	cursor                atomic.Uint32
+	generationDebug       atomic.Uint32
+	confirmed             uint32
+	consumed              imap.UIDSet
+	consumedMIMEBytes     atomic.Int64
+	allowExpunge          atomic.Bool
+	validity              uint32
+	service               time.Duration
+	knownFolders          map[string]bool // SELECT owner only; never shared with a writer
+	uidControl            atomic.Bool
+	latency               atomic.Int64
+	latencyAt             atomic.Int64
 }
 
 func openMailPipe(ctx context.Context, a MailAccount) (*mailPipe, error) {

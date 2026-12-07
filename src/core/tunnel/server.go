@@ -188,6 +188,9 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 					exitCounts = upstream.NegotiationCounts()
 				}
 				snapshot := map[string]any{"Event": "runtime", "Revision": TransportRevision, "User": p.User.ID, "Mail": mail, "Session": session, "EncryptedExit": mode != "direct", "ExitRouteMode": mode, "ExitNegotiation": exitCounts, "ExitUploadBytes": traffic.upload.Load(), "ExitDownloadBytes": traffic.download.Load(), "SampledAtMS": time.Now().UnixMilli()}
+				if stages, dropped := link.DrainProbeStages(); len(stages) > 0 || dropped > 0 {
+					snapshot["ProbeStages"], snapshot["ProbeStageDrops"] = stages, dropped
+				}
 				_ = trace.record(snapshot)
 				if !trace.disabled {
 					_ = writePrivate(filepath.Join(filepath.Dir(trace.path), "mailstream-"+p.User.ID+".json"), snapshot)

@@ -125,6 +125,15 @@ func (l *IMAPLink) sendOnAccount(ctx context.Context, id SessionID, account stri
 			a.controlQueued++
 			a.mu.Unlock()
 			a.sentPacket(wire)
+			if len(wire) <= 256 {
+				stage := "admitted_legacy"
+				var conn uint64
+				if work.target != nil {
+					stage = "admitted_control"
+					conn = work.target.path.ID
+				}
+				l.probePublication(wire, ProbeStage{Stage: stage, Account: account, Connection: conn, AtUS: time.Now().UnixMicro(), Success: true})
+			}
 			return nil
 		default:
 			a.mu.Unlock()

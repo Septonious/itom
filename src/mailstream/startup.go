@@ -109,10 +109,7 @@ func (a *mailAccountState) openControls(attempt context.Context) (control, write
 			control.close()
 		}
 	}()
-	control.onPacket = func(packet []byte) {
-		a.downBytes.Add(uint64(len(packet)))
-		a.link.note("received", a.config.ID, packet, 0, true)
-	}
+	a.controlCallback(control)
 	if !a.link.client {
 		control.onControlConsumed = a.controlConsumed
 	}

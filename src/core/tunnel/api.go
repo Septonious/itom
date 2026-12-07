@@ -27,7 +27,7 @@ import (
 	mailstream "itom.local/mailstream"
 )
 
-const TransportRevision = "itom-1-7-0-rc10"
+const TransportRevision = "itom-1-7-0-rc11"
 const pathHost = "path.mailstream.itom.invalid"
 
 type Dial = mailstream.NetworkDialer
@@ -286,6 +286,9 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 	report("", link)
 	recordRuntime := func() {
 		event := map[string]any{"Event": "client_runtime", "Revision": TransportRevision, "Client": client.Snapshot(), "Session": session.Snapshot(), "Mail": link.Snapshot(), "SampledAtMS": time.Now().UnixMilli()}
+		if stages, dropped := link.DrainProbeStages(); len(stages) > 0 || dropped > 0 {
+			event["ProbeStages"], event["ProbeStageDrops"] = stages, dropped
+		}
 		if o.FrontendDiagnostics != nil {
 			event["Native"] = o.FrontendDiagnostics()
 		}

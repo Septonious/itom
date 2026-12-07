@@ -179,7 +179,8 @@ func (a *mailAccountState) writeInteractiveBatch(works []mailWork) error {
 		}
 		return nil
 	}
-	a.interactiveTagUS.Store(time.Since(dequeued).Microseconds())
+	tagAt := time.Now()
+	a.interactiveTagUS.Store(tagAt.Sub(dequeued).Microseconds())
 	inFlight := false
 	defer func() {
 		if !inFlight {
@@ -236,7 +237,19 @@ func (a *mailAccountState) writeInteractiveBatch(works []mailWork) error {
 	}
 	started := time.Now()
 	cmd, err := p.startAppend(a.link.controlFolder(true), encoded)
+	literalAt := time.Now()
+	report := func(stage string, ok bool) {
+		at := time.Now().UnixMicro()
+		for _, w := range works {
+			queued := int64(0)
+			if !w.queuedAt.IsZero() {
+				queued = w.queuedAt.UnixMicro()
+			}
+			a.link.probePublication(w.body, ProbeStage{Stage: stage, Account: a.config.ID, Connection: p.path.ID, AtUS: at, QueuedUS: queued, TagAcquiredUS: tagAt.UnixMicro(), AppendStartedUS: started.UnixMicro(), LiteralDoneUS: literalAt.UnixMicro(), BatchRecords: len(works), Success: ok})
+		}
+	}
 	if err != nil {
+		report("append_start_error", false)
 		return err
 	}
 	// Once the literal is written, the next small request can be submitted
@@ -247,6 +260,7 @@ func (a *mailAccountState) writeInteractiveBatch(works []mailWork) error {
 		defer p.interactiveWait.Done()
 		defer func() { <-p.interactiveTags }()
 		result, err := cmd.Wait()
+		report("append_tagged", err == nil)
 		if err != nil {
 			select {
 			case <-p.done:
