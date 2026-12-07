@@ -35,34 +35,26 @@ import org.itom.domain.*
         }
         if (selected == 1 && admin.authorized) AdminScreen(backend, session, onMessage) { navigate(Page.MESSAGES) }
         else PageColumn {
-            ListSection("Connection") {
-                NavigationRow(Glyph.NETWORK, "VPN networks", "Wi-Fi and mobile") { navigate(Page.NETWORKS) }
-                RowDivider()
-                NavigationRow(Glyph.NETWORK, "DNS", "") { navigate(Page.DNS) }
-                RowDivider()
-                NavigationRow(Glyph.NETWORK, "SOCKS5", "") { navigate(Page.SOCKS) }
-            }
-            ListSection("App") {
-                NavigationRow(Glyph.BELL, "Notifications", "") { navigate(Page.NOTIFICATION) }
-                RowDivider()
-                NavigationRow(Glyph.CHART, "Diagnostics", "Logs and trace export") { navigate(Page.DIAGNOSTICS) }
-            }
-
+            NavigationRow(Glyph.NETWORK, "VPN networks", "Wi-Fi and mobile") { navigate(Page.NETWORKS) }
+            NavigationRow(Glyph.NETWORK, "DNS", "Resolvers and fallback") { navigate(Page.DNS) }
+            NavigationRow(Glyph.NETWORK, "SOCKS5", "Port and authentication") { navigate(Page.SOCKS) }
+            NavigationRow(Glyph.BELL, "Notifications", "Permission and display") { navigate(Page.NOTIFICATION) }
+            NavigationRow(Glyph.CHART, "Diagnostics", "Metrics and trace export") { navigate(Page.DIAGNOSTICS) }
+            if (!admin.authorized) SmallNote("Server administration appears here when the connected server grants this client admin access.")
         }
     }
 }
 
 @Composable fun NetworkScreen(config: PublicConfig, busy: Boolean, onNetworksChanged: (NetworkPolicy) -> Unit) {
     PageColumn {
-
-        ListSection("Use VPN on") {
+        SmallNote("VPN stops when you switch to an unselected network type. Select both to keep VPN active across Wi-Fi and mobile changes.")
+        InfoCard(Modifier.fillMaxWidth()) {
             OptionRow("Wi-Fi", config.settings.networks.wifi, { onNetworksChanged(config.settings.networks.copy(wifi = it)) },
                 enabled = !busy && !config.loading && (config.settings.networks.mobile || !config.settings.networks.wifi))
-            RowDivider()
-            OptionRow("Mobile data", config.settings.networks.mobile, { onNetworksChanged(config.settings.networks.copy(mobile = it)) },
+            OptionRow("Mobile", config.settings.networks.mobile, { onNetworksChanged(config.settings.networks.copy(mobile = it)) },
                 enabled = !busy && !config.loading && (config.settings.networks.wifi || !config.settings.networks.mobile))
         }
-        SmallNote("VPN disconnects on an unselected network. Keep at least one enabled.")
+        SmallNote("At least one network type must remain selected.")
     }
 }
 
@@ -78,10 +70,10 @@ import org.itom.domain.*
         onDispose { lifecycle.removeObserver(observer) }
     }
     PageColumn {
-        TonalPanel(Modifier.fillMaxWidth()) {
+        InfoCard(Modifier.fillMaxWidth()) {
             UiLabel("ITOM notifications", style = MaterialTheme.typography.titleMedium)
             UiLabel(if (enabled) "Notifications are allowed" else "Notifications are disabled in Android")
-
+            SmallNote("The VPN notification shows current speeds and RTT.")
         }
         NavigationRow(Glyph.BELL, "Android settings", "Permission and notification display") { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
     }
@@ -117,7 +109,7 @@ import org.itom.domain.*
         }
     }
     PageColumn {
-        TonalPanel(Modifier.fillMaxWidth()) {
+        InfoCard(Modifier.fillMaxWidth()) {
             OptionRow("Logs and tracing", config.settings.diagnosticsEnabled, onDiagnosticsChanged,
                 subtitle = if (config.settings.diagnosticsEnabled) "Recording transport events" else "Last connection saved")
         }
@@ -125,13 +117,13 @@ import org.itom.domain.*
         val view = remember(observation) { TransportDiagnostics.parse(observation) }
         val assignedLines = remember(observation) { view.assignedLines }
         if (assignedLines.isNotEmpty()) {
-            SmallNote("TCP: ${view.root.field("TCP") ?: "—"}, tunnel streams: ${view.root.field("TransportStreams") ?: "—"}")
+            SmallNote("TCP connections: ${view.root.field("TCP") ?: "—"} · Tunnel streams: ${view.root.field("TransportStreams") ?: "—"}")
             SmallNote("Streams using an account can overlap and include opening or closing streams. Account speeds include transport overhead and duplicate deliveries.")
         }
         if (assignedLines.isEmpty()) SmallNote("Account metrics appear when you connect.")
         assignedLines.forEach { line -> TransportLine(config, session, line) }
         SmallNote("The full archive includes a state snapshot and available trace files. Turn on tracing to record transport events.")
-        PrimaryButton("Export full diagnostics", onClick = {
+        GradientButton("Export full diagnostics", onClick = {
             zipReport = currentReport()
             zipProfile = session.profileId ?: config.selectedProfileId
             exportZip.launch("ITOM_diagnostics_full.zip")

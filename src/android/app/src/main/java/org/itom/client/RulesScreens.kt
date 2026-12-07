@@ -3,7 +3,6 @@ package org.itom.client
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -54,63 +53,61 @@ import org.itom.domain.*
             catch (_: Exception) { onMessage("Could not export rules.") }
         }
     }
-    PageColumn {
-        ListSection("Bypass VPN") {
-            RoutingToggle("Russian websites", "GeoSite and .ru domains", policy.ruSitesDirect, !busy) { updateOptions(policy.copy(ruSitesDirect = it)) }
-            RowDivider()
-            RoutingToggle("Russian IP addresses", "GeoIP", policy.ruIpsDirect, !busy) { updateOptions(policy.copy(ruIpsDirect = it)) }
-            RowDivider()
-            RoutingToggle("Russian apps", "Automatic detection", appPolicy.autoRussian, !busy) { updateApps(it) }
-            RowDivider()
-            NavigationRow(Glyph.APPS, "Applications", "${appPolicy.directPackages.size} direct, ${appPolicy.vpnPackages.size} VPN", apps)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = PageInset, vertical = ControlGap), verticalArrangement = Arrangement.spacedBy(SectionGap)) {
+        SmallNote("All profiles · Next connection")
+        InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset) {
+            UiLabel("Direct", style = MaterialTheme.typography.titleMedium)
+            RoutingToggle("Russian sites", "GeoSite · .ru · .рф", policy.ruSitesDirect, !busy) { updateOptions(policy.copy(ruSitesDirect = it)) }
+            RoutingToggle("Russian IP addresses", "GeoIP · IPv4 and IPv6", policy.ruIpsDirect, !busy) { updateOptions(policy.copy(ruIpsDirect = it)) }
+            RoutingToggle("Russian applications", "Recognized apps bypass VPN", appPolicy.autoRussian, !busy) { updateApps(it) }
         }
-        ListSection("Blocking") {
-            RoutingToggle("Ads and trackers", "", policy.blockAdsTrackers, !busy) { updateOptions(policy.copy(blockAdsTrackers = it)) }
-            RowDivider()
-            RoutingToggle("Malicious sites", "", policy.blockMalware, !busy) { updateOptions(policy.copy(blockMalware = it)) }
+        InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset, onClick = apps) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                IconBadge(Glyph.APPS)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    UiLabel("Applications", style = MaterialTheme.typography.titleMedium)
+                    SmallNote("${appPolicy.directPackages.size} direct · ${appPolicy.vpnPackages.size} VPN")
+                }
+                AppIcon(Glyph.NEXT, Modifier.size(18.dp))
+            }
         }
-        ListSection("Custom rules") {
-            listOf(RouteAction.BLOCK, RouteAction.VPN, RouteAction.DIRECT).forEachIndexed { index, action ->
-                if (index > 0) RowDivider()
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !busy && !updating) {
-                    draft = policy.rules.entries(action).joinToString("\n"); selected = action
-                }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    RouteIcon(action, Modifier.size(20.dp))
-                    UiLabel(routeName(action), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                    UiLabel(policy.rules.entries(action).size.toString(), color = Muted)
-                    AppIcon(Glyph.NEXT, Modifier.size(16.dp))
+        InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset) {
+            UiLabel("Blocking", style = MaterialTheme.typography.titleMedium)
+            RoutingToggle("Ads and trackers", "GeoSite and HaGeZi", policy.blockAdsTrackers, !busy) { updateOptions(policy.copy(blockAdsTrackers = it)) }
+            RoutingToggle("Malicious sites", "HaGeZi threat list", policy.blockMalware, !busy) { updateOptions(policy.copy(blockMalware = it)) }
+        }
+        InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset) {
+            UiLabel("Custom rules", style = MaterialTheme.typography.titleMedium)
+            SmallNote("Block → VPN → Direct · VPN default")
+            listOf(RouteAction.BLOCK, RouteAction.VPN, RouteAction.DIRECT).forEach { action ->
+                OutlinedButton(onClick = { draft = policy.rules.entries(action).joinToString("\n"); selected = action }, modifier = Modifier.fillMaxWidth(), enabled = !busy && !updating) {
+                    UiLabel(routeName(action), color = routeColor(action), modifier = Modifier.weight(1f))
+                    UiLabel("${policy.rules.entries(action).size} rules", color = Muted)
+                    AppIcon(Glyph.NEXT, Modifier.size(18.dp))
                 }
             }
-            RowDivider()
-            NavigationRow(Glyph.SEARCH, "Check a destination", "", { if (!updating) destination = true })
+            TextButton(onClick = { destination = true }, enabled = !updating) { UiLabel("Check a destination", color = Blue) }
         }
-        ListSection("Routing data") {
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    UiLabel("GeoSite and GeoIP", style = MaterialTheme.typography.bodyLarge)
-                    SmallNote(updated.ifBlank { "Loading" }, reveal = false)
+        InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset) {
+            UiLabel("GeoSite and GeoIP", style = MaterialTheme.typography.titleMedium)
+            SmallNote(updated.ifBlank { "Reading dataset information…" })
+            OutlinedButton(enabled = !busy && !updating, onClick = {
+                updating = true
+                scope.launch {
+                    try {
+                        updated = withContext(Dispatchers.IO) { NativeRouting.updateLists(context, policy); NativeRouting.updatedLabel(context) }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { onMessage("Update failed. Previous lists retained.") }
+                    finally { updating = false }
                 }
-                TextButton(enabled = !busy && !updating, onClick = {
-                    updating = true
-                    scope.launch {
-                        try { updated = withContext(Dispatchers.IO) { NativeRouting.updateLists(context, policy); NativeRouting.updatedLabel(context) } }
-                        catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { onMessage("Update failed. Previous lists retained.") }
-                        finally { updating = false }
-                    }
-                }) { UiLabel(if (updating) "Updating…" else "Update") }
-            }
+            }) { UiLabel(if (updating) "Updating…" else "Update lists") }
             if (updating) LinearProgressIndicator(Modifier.fillMaxWidth())
-            RowDivider()
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { importPicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !busy && !updating) { UiLabel("Import rules") }
-                TextButton(onClick = { exportPicker.launch("itom-routing-rules.json") }, enabled = !busy) { UiLabel("Export rules") }
-            }
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            SmallNote("Applies on the next connection", Modifier.weight(1f), reveal = false)
-            GlyphButton(Glyph.INFO, "Rule priority and scope", { onMessage("Rules apply to every profile. Block takes priority, followed by VPN and Direct. Unmatched traffic uses VPN.") })
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = { importPicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !busy && !updating, modifier = Modifier.weight(1f)) { UiLabel("Import rules") }
+            OutlinedButton(onClick = { exportPicker.launch("itom-routing-rules.json") }, enabled = !busy, modifier = Modifier.weight(1f)) { UiLabel("Export rules") }
         }
+        Spacer(Modifier.height(4.dp))
     }
     selected?.let { action ->
         AlertDialog(onDismissRequest = { selected = null }, title = { UiLabel("${routeName(action)} rules") }, text = {
@@ -144,5 +141,5 @@ import org.itom.domain.*
 }
 
 @Composable private fun RoutingToggle(name: String, description: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
-    OptionRow(name, checked, change, subtitle = description.takeIf { it.isNotBlank() }, enabled = enabled)
+    OptionRow(name, checked, change, subtitle = description, enabled = enabled)
 }

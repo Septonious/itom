@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
 }
 
 enum class Page(val title: String, val root: String) {
-    HOME("ITOM", "home"), MESSAGES("Chats", "home"), PROFILES("Profiles", "profiles"), RULES("Rules", "rules"), SETTINGS("Settings", "settings"),
+    HOME("ITOM", "home"), MESSAGES("Conversations", "home"), PROFILES("Profiles", "profiles"), RULES("Rules", "rules"), SETTINGS("Settings", "settings"),
     APPS("Applications", "rules"), EDIT_PROFILE("Profile editor", "profiles"), DASHBOARD("Statistics", "home"),
     SOCKS("SOCKS5", "settings"), NETWORKS("VPN networks", "settings"), DNS("DNS", "settings"), NOTIFICATION("Notification", "settings"), DIAGNOSTICS("Diagnostics", "settings")
 }
@@ -127,6 +127,7 @@ fun errorText(code: String) = when (code) {
     }
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var editingProfileId by rememberSaveable { mutableStateOf<String?>(null) }
+    var orbit by rememberSaveable { mutableFloatStateOf(35f) }
     var operationIssue by remember { mutableStateOf<String?>(null) }
     var lockedInvitation by remember { mutableStateOf<String?>(null) }
     var invitationKey by remember { mutableStateOf("") }
@@ -208,15 +209,15 @@ fun errorText(code: String) = when (code) {
             if (page !in listOf(Page.APPS, Page.EDIT_PROFILE)) ItomTopBar(page, ::back, session) { page = Page.MESSAGES }
         }, bottomBar = {
             // Editors own their header, Back handling and save bar.
-            if (page in listOf(Page.HOME, Page.PROFILES, Page.RULES, Page.SETTINGS)) ItomBottomBar(page) { page = it }
+            if (page !in listOf(Page.APPS, Page.EDIT_PROFILE, Page.MESSAGES)) ItomBottomBar(page) { page = it }
         }) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                 when {
                     config.loading -> CircularProgressIndicator(Modifier.padding(24.dp))
-                    config.error != null -> PageColumn { UiLabel(errorText(config.error!!)); PrimaryButton("Retry", { scope.launch { graph.vault.load() } }) }
+                    config.error != null -> PageColumn { UiLabel(errorText(config.error!!)); GradientButton("Retry", { scope.launch { graph.vault.load() } }) }
                     else -> when (page) {
                         Page.MESSAGES -> ConversationsScreen(graph, config.selected?.profileId, config.revision, session.generation)
-                        Page.HOME -> HomeScreen(config, session, ::toggle, { page = Page.PROFILES })
+                        Page.HOME -> HomeScreen(config, session, { orbit }, { orbit = it }, ::toggle, { page = Page.PROFILES })
                         Page.PROFILES -> ProfilesScreen(config, session, busy, onSelect = { id -> perform { graph.vault.select(id); restartIfActive() } },
                             onEdit = { id -> editingProfileId = id; page = Page.EDIT_PROFILE }, onDelete = { id -> perform {
                                 if (graph.backend.snapshot.value.profileId == id) graph.backend.stop()

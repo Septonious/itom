@@ -12,23 +12,23 @@ import org.itom.domain.*
     var error by remember { mutableStateOf<String?>(null) }
     val editable = !busy && !config.loading
     PageColumn {
-        TonalPanel(Modifier.fillMaxWidth()) {
+        InfoCard(Modifier.fillMaxWidth()) {
             UiLabel("DNS resolvers", style = MaterialTheme.typography.titleMedium)
-
+            SmallNote("Both resolvers are queried together. The first answer wins, with a 250ms direct timeout.")
             OutlinedTextField(value.primary, { value = value.copy(primary = it.trim()); error = null },
                 label = { UiLabel("Primary resolver") }, singleLine = true, enabled = editable, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value.backup, { value = value.copy(backup = it.trim()); error = null },
                 label = { UiLabel("Backup resolver") }, singleLine = true, enabled = editable, modifier = Modifier.fillMaxWidth())
         }
-        TonalPanel(Modifier.fillMaxWidth()) {
+        InfoCard(Modifier.fillMaxWidth()) {
             OptionRow("IMAP fallback", value.itomFallback, { value = value.copy(itomFallback = it); error = null }, enabled = editable)
             SmallNote(if (value.itomFallback) "If neither resolver answers, use IMAP DNS until you restart the VPN."
                 else "DNS never uses mail capacity. Enable fallback to retry through ITOM only if both resolvers fail.")
         }
         TextButton({ value = DNSSettings(); error = null }, enabled = editable) { UiLabel("Use defaults") }
-        SmallNote("Saving restarts an active VPN.")
+        SmallNote("Saving restarts an active connection. Domain routing rules remain in effect.")
         error?.let { SmallNote(errorText(it), color = Red) }
-        PrimaryButton("Save", {
+        GradientButton("Save", {
             try { Validation.dns(value); onSave(value) }
             catch (e: DomainError) { error = e.code }
         }, enabled = editable, modifier = Modifier.fillMaxWidth())
