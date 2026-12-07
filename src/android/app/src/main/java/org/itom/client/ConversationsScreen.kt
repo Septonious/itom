@@ -9,12 +9,14 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,14 +27,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -57,8 +57,8 @@ import java.text.DateFormat
 import java.util.Date
 
 private const val AttachmentLimit = 32 * 1024 * 1024
-private data class ChatPeer(val id: String, val name: String)
-private data class ChatItem(val id: String, val sender: String, val text: String, val time: Long, val name: String, val mime: String, val size: Int)
+internal data class ChatPeer(val id: String, val name: String)
+internal data class ChatItem(val id: String, val sender: String, val text: String, val time: Long, val name: String, val mime: String, val size: Int)
 private data class ChatPage(val items: List<ChatItem>, val more: Boolean, val next: Long)
 private data class ChatFile(val name: String, val mime: String, val bytes: ByteArray)
 private data class ChatTransfer(val peer: String, val message: ChatItem)
@@ -107,8 +107,14 @@ private fun imagePreview(bytes: ByteArray): Bitmap? {
 }
 private fun chatSize(size: Int) = if (size >= 1024*1024) String.format(java.util.Locale.US,"%.1f MB",size/1048576.0) else "${(size+1023)/1024} KB"
 
-@Composable fun ConversationsScreen(graph: AppGraph, profileId: String?, revision: Long, generation: Long) {
-    if (profileId == null) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { UiLabel("Select a server profile first.", color = Muted) }; return }
+@Composable fun ConversationsScreen(graph: AppGraph, profileId: String?, revision: Long, generation: Long, onExit: () -> Unit) {
+    if (profileId == null) {
+        Column(Modifier.fillMaxSize()) {
+            ChatHeader("Chats", null, onExit)
+            SmallNote("Select a server profile first", Modifier.padding(PageInset))
+        }
+        return
+    }
     val context = LocalContext.current; val owner = LocalLifecycleOwner.current
     var foreground by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     var client by remember(profileId,revision) { mutableStateOf<Messenger?>(null) }
@@ -223,58 +229,126 @@ private fun chatSize(size: Int) = if (size >= 1024*1024) String.format(java.util
         }
     }
     fun choose(peer: String) { if (busy) return; deletion=null;pendingSave=null;pendingPick=null;uploadRequest=null;saveRequest=null; selected = peer; messages = emptyList(); draft = ""; before = 0L; more = false; next = 0L; preview = null; bitmap = null }
+    ConversationLayout(
+        peers = peers, selected = selected, messages = messages, admin = admin, online = online, busy = busy,
+        available = client != null && foreground, draft = draft, issue = issue, more = more, historical = before != 0L,
+        onChoose = ::choose, onExit = onExit, onLeave = { if (!busy) { selected = null; messages = emptyList(); draft = ""; before = 0L; more = false; next = 0L; preview = null; bitmap = null } },
+        onDraft = { if (it.toByteArray(Charsets.UTF_8).size <= 16 * 1024) draft = it },
+        onOlder = { before = next }, onLatest = { before = 0L },
+        onAttachment = { item ->
+            preview = item; bitmap = null
+            if (item.mime.startsWith("image/")) action(selected) { c ->
+                val result = withContext(Dispatchers.IO) { val b = c.attachment(item.id); try { imagePreview(b) } finally { b.fill(0) } }
+                if (preview?.id == item.id) bitmap = result
+            }
+        },
+        onDelete = { deletion = it }, onPick = { pendingPick = selected; pick.launch(arrayOf("*/*")) },
+        onSend = { val text = draft; action(selected) { c -> withContext(Dispatchers.IO) { c.send(text, "", "", byteArrayOf()) }; draft = ""; before = 0L } }
+    )
+    deletion?.let { item -> AlertDialog(onDismissRequest={deletion=null},title={UiLabel("Delete for both?")},text={Text("The message and its attachments will be removed from the shared encrypted conversation.")},confirmButton={TextButton(onClick={deletion=null;action(selected){c->withContext(Dispatchers.IO){c.delete(item.id)};messages=messages.filterNot{it.id==item.id}}}){UiLabel("Delete",color=Red)}},dismissButton={TextButton(onClick={deletion=null}){UiLabel("Cancel")}}) }
+    preview?.let { item -> AlertDialog(onDismissRequest={preview=null;bitmap=null},title={Text(item.name,maxLines=3,overflow=TextOverflow.Ellipsis)},text={Column{bitmap?.let{Image(it.asImageBitmap(),contentDescription=item.name,modifier=Modifier.fillMaxWidth().heightIn(max=300.dp))};UiLabel("${item.mime.ifBlank{"File"}}, ${chatSize(item.size)}",color=Muted)}},confirmButton={TextButton(enabled=!busy,onClick={selected?.let{pendingSave=ChatTransfer(it,item);save.launch(item.name)}}){UiLabel("Save file")}},dismissButton={TextButton(onClick={preview=null;bitmap=null}){UiLabel("Close")}}) }
+}
+
+
+/** Adaptive master/detail: a real chat list on phones and a persistent left
+ * pane on wide windows. A null selection never displays a conversation. */
+@Composable internal fun ConversationLayout(
+    peers: List<ChatPeer>, selected: String?, messages: List<ChatItem>, admin: Boolean, online: Boolean, busy: Boolean,
+    available: Boolean, draft: String, issue: String?, more: Boolean, historical: Boolean,
+    onChoose: (String) -> Unit, onLeave: () -> Unit, onExit: () -> Unit, onDraft: (String) -> Unit, onOlder: () -> Unit, onLatest: () -> Unit,
+    onAttachment: (ChatItem) -> Unit, onDelete: (ChatItem) -> Unit, onPick: () -> Unit, onSend: () -> Unit
+) {
     val listState = rememberLazyListState()
-    LaunchedEffect(messages.lastOrNull()?.id,selected,before) { if (messages.isNotEmpty() && before == 0L) listState.scrollToItem(messages.lastIndex + if (more) 1 else 0) }
-    val line = Color(0xFF293342)
-    Row(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp).clip(RoundedCornerShape(20.dp)).border(1.dp,line,RoundedCornerShape(20.dp)).background(Color(0xFF0A1018))) {
-        Column(Modifier.widthIn(min = 88.dp, max = 132.dp).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(0xFF151E2B),Color(0xFF101722)))).padding(8.dp)) {
-            UiLabel("Chats", fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.padding(4.dp))
-            UiLabel(if (online) "● Online" else "○ Syncing", color = if (online) Green else Muted, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp,bottom = 12.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) { items(peers,key={it.id}) { peer ->
-                val active = selected == peer.id
-                Column(Modifier.fillMaxWidth().heightIn(min = 66.dp).clip(RoundedCornerShape(14.dp)).background(if(active) Color(0xFF223A50) else Color.Transparent).clickable(enabled = !busy) { choose(peer.id) }.padding(9.dp)) {
-                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(11.dp)).background(if(active) Color(0xFF356180) else Color(0xFF253140)),contentAlignment = Alignment.Center) { UiLabel(peer.name.take(1).uppercase(),fontWeight = FontWeight.SemiBold,color = Ink) }
-                    Spacer(Modifier.height(6.dp)); UiLabel(peer.name, fontSize = 12.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color = if(active) Ink else Muted)
-                }
-            } }
-        }
-        Box(Modifier.width(1.dp).fillMaxHeight().background(line))
-        Column(Modifier.weight(1f).fillMaxHeight()) {
-            if (selected == null) {
-                Box(Modifier.fillMaxSize().padding(16.dp),contentAlignment = Alignment.Center) { UiLabel(if (peers.isEmpty() && online) "No chats" else "Select a chat",color=Muted,fontSize=13.sp) }
-            } else {
-                Row(Modifier.fillMaxWidth().background(Color(0xFF131C28)).padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { UiLabel(peers.firstOrNull { it.id==selected }?.name.orEmpty(),fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis); UiLabel("Encrypted • ${if(online) "online" else "syncing"}",color=Muted,fontSize=11.sp) }
-                    if (busy) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
-                }
-                issue?.let { UiLabel(it,color=Yellow,fontSize=11.sp,modifier=Modifier.padding(8.dp)) }
-                LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(8.dp),state=listState,verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    if(more) item { TextButton(onClick={before=next},enabled=!busy) { UiLabel("Older") } }
-                    items(messages,key={it.id}) { item ->
-                        val mine = item.sender == if(admin) "admin" else "client"
-                        Column(Modifier.fillMaxWidth(),horizontalAlignment=if(mine) Alignment.End else Alignment.Start) {
-                            Column(Modifier.fillMaxWidth(.90f).clip(RoundedCornerShape(16.dp)).background(if(mine) Color(0xFF183D55) else Color(0xFF19232F)).padding(10.dp)) {
-                                if(item.text.isNotEmpty()) Text(chatMarkdownText(item.text),style=MaterialTheme.typography.bodyMedium,color=Ink)
-                                if(item.size>0) TextButton(onClick={ preview=item;bitmap=null;if(item.mime.startsWith("image/")) action(selected) { c -> val result=withContext(Dispatchers.IO){val b=c.attachment(item.id);try{imagePreview(b)}finally{b.fill(0)}};if(preview?.id==item.id) bitmap=result } },enabled=!busy) { Column { UiLabel(item.name, maxLines=1,overflow=TextOverflow.Ellipsis); UiLabel("${chatSize(item.size)} · Preview",color=Muted,fontSize=11.sp) } }
-                                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                                    UiLabel(DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(item.time)),fontSize=9.sp,color=Muted,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-                                    UiLabel("Delete",fontSize=10.sp,color=Muted,modifier=Modifier.clickable(enabled=!busy){deletion=item}.padding(4.dp))
+    LaunchedEffect(messages.lastOrNull()?.id, selected, historical) {
+        if (messages.isNotEmpty() && !historical) listState.scrollToItem(messages.lastIndex + if (more) 1 else 0)
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 600.dp
+        BackHandler(enabled = !wide && selected != null) { onLeave() }
+        Row(Modifier.fillMaxSize()) {
+            if (wide || selected == null) {
+                Column(if (wide) Modifier.width(232.dp).fillMaxHeight().background(Panel) else Modifier.fillMaxSize()) {
+                    ChatHeader("Chats", if (online) null else "Connecting", onExit, busy = !online)
+                    issue?.let { SmallNote(it, Modifier.padding(horizontal = 16.dp), color = Yellow) }
+                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        items(peers, key = { it.id }) { peer ->
+                            val active = selected == peer.id
+                            Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).clip(RoundedCornerShape(8.dp))
+                                .background(if (active) SelectedSurface else Color.Transparent).clickable(enabled = !busy) { onChoose(peer.id) }.padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Box(Modifier.size(36.dp).clip(RoundedCornerShape(18.dp)).background(if (active) Blue else SelectedSurface), contentAlignment = Alignment.Center) {
+                                    UiLabel(peer.name.take(1).uppercase(), fontWeight = FontWeight.SemiBold, color = if (active) OnAccent else Ink)
                                 }
+                                UiLabel(peer.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                                if (!wide) AppIcon(Glyph.NEXT, Modifier.size(16.dp))
                             }
+                            RowDivider()
                         }
+                        if (peers.isEmpty() && online) item { SmallNote("No conversations", Modifier.padding(12.dp)) }
                     }
                 }
-                if(before!=0L) TextButton(onClick={before=0L},enabled=!busy){UiLabel("Latest")}
-                Column(Modifier.fillMaxWidth().background(Color(0xFF131C28)).padding(8.dp)) {
-                    OutlinedTextField(draft,{if(it.toByteArray(Charsets.UTF_8).size<=16*1024) draft=it},modifier=Modifier.fillMaxWidth(),placeholder={UiLabel("Message",fontSize=13.sp)},maxLines=4,shape=RoundedCornerShape(14.dp))
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                        TextButton(onClick={pendingPick=selected;pick.launch(arrayOf("*/*"))},enabled=!busy&&client!=null){UiLabel("Attach")}
-                        Button(onClick={val text=draft;action(selected){c->withContext(Dispatchers.IO){c.send(text,"","",byteArrayOf())};draft="";before=0L}},enabled=draft.isNotBlank()&&!busy&&client!=null){UiLabel("Send")}
+            }
+            if (wide) VerticalDivider(color = Separator)
+            if (wide || selected != null) Column(Modifier.weight(1f).fillMaxHeight()) {
+                if (selected == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { UiLabel("Select a chat", color = Muted) }
+                } else {
+                    ChatHeader(peers.firstOrNull { it.id == selected }?.name.orEmpty(), if (online) "Encrypted" else "Synchronizing", if (wide) null else onLeave, busy = busy)
+                    issue?.let { SmallNote(it, Modifier.padding(8.dp), color = Yellow) }
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (more) item { TextButton(onClick = onOlder, enabled = !busy) { UiLabel("Older messages") } }
+                        items(messages, key = { it.id }) { item ->
+                            ChatBubble(item, item.sender == if (admin) "admin" else "client", busy, { onAttachment(item) }, { onDelete(item) })
+                        }
+                        if (messages.isEmpty() && online) item { SmallNote("No messages yet", Modifier.fillMaxWidth().padding(12.dp)) }
+                    }
+                    if (historical) TextButton(onClick = onLatest, enabled = !busy) { UiLabel("Latest messages") }
+                    RowDivider()
+                    Row(Modifier.fillMaxWidth().background(Panel).padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
+                        GlyphButton(Glyph.ATTACH, "Attach file", onPick, Blue, !busy && available)
+                        TextField(draft, onDraft, modifier = Modifier.weight(1f), placeholder = { UiLabel("Message") }, maxLines = 4,
+                            colors = TextFieldDefaults.colors(focusedContainerColor = Panel, unfocusedContainerColor = Panel, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+                            shape = RoundedCornerShape(8.dp))
+                        GlyphButton(Glyph.SEND, "Send message", onSend, Blue, draft.isNotBlank() && !busy && available)
                     }
                 }
             }
         }
     }
-    deletion?.let { item -> AlertDialog(onDismissRequest={deletion=null},title={UiLabel("Delete for both?")},text={Text("The message and its attachments will be removed from the shared encrypted conversation.")},confirmButton={TextButton(onClick={deletion=null;action(selected){c->withContext(Dispatchers.IO){c.delete(item.id)};messages=messages.filterNot{it.id==item.id}}}){UiLabel("Delete",color=Red)}},dismissButton={TextButton(onClick={deletion=null}){UiLabel("Cancel")}}) }
-    preview?.let { item -> AlertDialog(onDismissRequest={preview=null;bitmap=null},title={Text(item.name,maxLines=3,overflow=TextOverflow.Ellipsis)},text={Column{bitmap?.let{Image(it.asImageBitmap(),contentDescription=item.name,modifier=Modifier.fillMaxWidth().heightIn(max=300.dp))};UiLabel("${item.mime.ifBlank{"File"}} · ${chatSize(item.size)}",color=Muted)}},confirmButton={TextButton(enabled=!busy,onClick={selected?.let{pendingSave=ChatTransfer(it,item);save.launch(item.name)}}){UiLabel("Save file")}},dismissButton={TextButton(onClick={preview=null;bitmap=null}){UiLabel("Close")}}) }
+}
+
+@Composable private fun ChatHeader(title: String, subtitle: String?, back: (() -> Unit)?, busy: Boolean = false) {
+    Column(Modifier.fillMaxWidth().background(Panel)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (back != null) GlyphButton(Glyph.BACK, "Back", back)
+            Column(Modifier.weight(1f).padding(start = if (back == null) 8.dp else 0.dp)) {
+                UiLabel(title, style = MaterialTheme.typography.titleLarge)
+                if (subtitle != null) SmallNote(subtitle, reveal = false)
+            }
+            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        }
+        RowDivider()
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable private fun ChatBubble(item: ChatItem, mine: Boolean, busy: Boolean, onAttachment: () -> Unit, onDelete: () -> Unit) {
+    var menu by remember(item.id) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+        Column(Modifier.widthIn(max = 400.dp).fillMaxWidth(.84f).clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = if (mine) 12.dp else 3.dp, bottomEnd = if (mine) 3.dp else 12.dp))
+            .background(if (mine) SelectedSurface else Panel).combinedClickable(enabled = !busy, onClick = {}, onLongClickLabel = "Message actions", onLongClick = { menu = true }).padding(horizontal = 10.dp, vertical = 8.dp)) {
+            if (item.text.isNotEmpty()) Text(chatMarkdownText(item.text), style = MaterialTheme.typography.bodyLarge, color = Ink)
+            if (item.size > 0) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !busy, onClick = onAttachment), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppIcon(Glyph.ATTACH, Modifier.size(20.dp), Blue)
+                Column(Modifier.weight(1f)) { UiLabel(item.name); SmallNote(chatSize(item.size), reveal = false) }
+                AppIcon(Glyph.NEXT, Modifier.size(16.dp))
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                UiLabel(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(item.time)), color = Muted, style = MaterialTheme.typography.labelSmall)
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { UiLabel("Delete for both", color = Red) }, onClick = { menu = false; onDelete() })
+                }
+            }
+        }
+    }
 }

@@ -29,7 +29,7 @@ private fun previewConfig(): PublicConfig {
             Scaffold(containerColor = Color.Transparent, contentColor = Ink, topBar = { ItomTopBar(Page.HOME, {}, session) },
                 bottomBar = { ItomBottomBar(Page.HOME) {} }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-                    HomeScreen(config, session, { 137f }, {}, {}, {})
+                    HomeScreen(config, session, {}, {})
                 }
             }
         }

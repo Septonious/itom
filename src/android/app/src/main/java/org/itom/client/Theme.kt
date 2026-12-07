@@ -1,8 +1,9 @@
 package org.itom.client
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -14,9 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -29,30 +27,34 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.itom.domain.*
 
-val Blue = Color(0xFF6ACDFF)
-val ActionBlue = Color(0xFF6ACDFF)
-val Green = Color(0xFF37E5B0)
-val Yellow = Color(0xFFFFCF67)
-val Red = Color(0xFFFF6685)
-val Ink = Color(0xFFF3F7FF)
-val Muted = Color(0xFFB0BED2)
-val Panel = Color(0xFF131B26)
-val Background = Color(0xFF080C12)
-val OnAccent = Color(0xFF04121F)
-val Violet = Color(0xFFB893FF)
-val Outline = Color(0xFF71849A)
+val Blue = Color(0xFF91B7FF)
+val ActionBlue = Color(0xFF91B7FF)
+val Green = Color(0xFF67D6A3)
+val Yellow = Color(0xFFF0C56B)
+val Red = Color(0xFFFF8490)
+val Ink = Color(0xFFF0F2F5)
+val Muted = Color(0xFFA8ADB8)
+val Panel = Color(0xFF191D24)
+val Background = Color(0xFF101217)
+val OnAccent = Color(0xFF101D32)
+val Violet = Color(0xFFC1B2FF)
+val Outline = Color(0xFF777E8D)
+val Separator = Color(0xFF30343D)
+val SelectedSurface = Color(0xFF243247)
 
-@Composable fun ItomSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = modifier, enabled = enabled,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = Color(0xFF05291D), checkedTrackColor = Green, checkedBorderColor = Green,
-            uncheckedThumbColor = Muted, uncheckedTrackColor = Color(0xFF182337), uncheckedBorderColor = Outline,
-            disabledCheckedThumbColor = Color(0xFF91C2AC), disabledCheckedTrackColor = Color(0xFF244C3D),
-            disabledUncheckedThumbColor = Muted.copy(alpha = .4f), disabledUncheckedTrackColor = Color(0xFF101827)))
+/** Compact visual switch; the entire enclosing row owns the native toggle action. */
+@Composable private fun SwitchMark(checked: Boolean, enabled: Boolean) {
+    Box(Modifier.size(44.dp, 44.dp), contentAlignment = Alignment.Center) {
+        val track = if (checked) Blue else Outline
+        Box(Modifier.size(36.dp, 22.dp).clip(RoundedCornerShape(11.dp)).background(track.copy(alpha = if (enabled) 1f else .45f))) {
+            Box(Modifier.align(if (checked) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 3.dp).size(16.dp)
+                .clip(RoundedCornerShape(8.dp)).background(if (checked) OnAccent else Panel))
+        }
+    }
 }
 
 fun phaseColor(p: Phase) = when (p) { Phase.OFF -> Color(0xFF8193A4); Phase.CONNECTING -> Yellow; Phase.CONNECTED -> Green; Phase.ERROR -> Red }
-fun phaseName(p: Phase) = when (p) { Phase.OFF -> "Disconnected"; Phase.CONNECTING -> "Connecting"; Phase.CONNECTED -> "Connected"; Phase.ERROR -> "Disconnected due to an error" }
+fun phaseName(p: Phase) = when (p) { Phase.OFF -> "Disconnected"; Phase.CONNECTING -> "Connecting"; Phase.CONNECTED -> "Connected"; Phase.ERROR -> "Connection failed" }
 fun routeName(action: RouteAction) = when (action) { RouteAction.VPN -> "VPN"; RouteAction.BLOCK -> "Block"; RouteAction.DIRECT -> "Direct" }
 fun routeColor(action: RouteAction) = when (action) { RouteAction.VPN -> Blue; RouteAction.BLOCK -> Red; RouteAction.DIRECT -> Green }
 fun rttColor(ms: Int?, kind: NetworkKind?) = when (Presentation.networkRttBand(ms, kind)) { 1 -> Green; 2 -> Yellow; 3 -> Red; else -> Muted }
@@ -63,60 +65,67 @@ fun appModeName(mode: AppMode) = when (mode) { AppMode.ALL -> "All applications 
     MaterialTheme(
         colorScheme = darkColorScheme(primary = Blue, onPrimary = OnAccent, secondary = Green, onSecondary = OnAccent, tertiary = Violet, onTertiary = OnAccent,
             background = Background, surface = Panel, onBackground = Ink, onSurface = Ink,
-            surfaceVariant = Color(0xFF182337), onSurfaceVariant = Muted, outline = Outline,
-            outlineVariant = Outline.copy(alpha = .6f), error = Red, onError = OnAccent,
-            primaryContainer = Color(0xFF10324C), onPrimaryContainer = Ink,
-            secondaryContainer = Color(0xFF153D35), onSecondaryContainer = Ink,
-            tertiaryContainer = Color(0xFF153D35), onTertiaryContainer = Ink,
-            inverseSurface = Color(0xFF1B293E), inverseOnSurface = Ink, inversePrimary = Blue),
-        shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(24.dp)),
+            surfaceVariant = Color(0xFF262B34), onSurfaceVariant = Muted, outline = Outline,
+            outlineVariant = Separator, error = Red, onError = OnAccent,
+            primaryContainer = SelectedSurface, onPrimaryContainer = Ink,
+            secondaryContainer = Color(0xFF20352D), onSecondaryContainer = Ink,
+            tertiaryContainer = Color(0xFF20352D), onTertiaryContainer = Ink,
+            inverseSurface = Color(0xFF303641), inverseOnSurface = Ink, inversePrimary = Blue),
+        shapes = Shapes(small = RoundedCornerShape(6.dp), medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(16.dp)),
         typography = Typography(
-            headlineSmall = TextStyle(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium),
-            titleLarge = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium),
-            titleMedium = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
-            bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 22.sp),
-            bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+            headlineSmall = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium),
+            titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
+            titleMedium = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+            bodyLarge = TextStyle(fontSize = 15.sp, lineHeight = 20.sp),
+            bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 19.sp),
             bodySmall = TextStyle(fontSize = 12.sp, lineHeight = 17.sp),
             labelLarge = TextStyle(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium),
             labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
             labelSmall = TextStyle(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium)
         ), content = {
-            // Gradient panels are Columns, not Surfaces: establish their inherited text color explicitly.
+            // Establish a consistent text color for native tonal lists and surfaces.
             CompositionLocalProvider(LocalContentColor provides Ink, content = content)
         }
     )
 }
 
 @Composable fun ItomBackdrop(content: @Composable BoxScope.() -> Unit) {
-    Box(Modifier.fillMaxSize().background(Background).drawBehind {
-        drawRect(Brush.verticalGradient(listOf(Color(0xFF0B1320), Background)))
-        val radius = size.maxDimension.coerceAtLeast(1f) * .7f
-        drawCircle(Brush.radialGradient(listOf(Blue.copy(alpha = .045f), Color.Transparent), Offset(size.width, 0f), radius), radius, Offset(size.width, 0f))
-    }, content = content)
+    Box(Modifier.fillMaxSize().background(Background), content = content)
 }
 
-// Shared layout rhythm for every regular screen. Minimum heights, not fixed
-// heights: Android font scaling and the platform touch target are preserved.
 internal val PageInset = 16.dp
 internal val SectionGap = 12.dp
-internal val CardInset = 14.dp
-internal val ControlGap = 8.dp
-internal val OptionMinHeight = 56.dp
+internal val CardInset = 12.dp
+internal val ControlGap = 4.dp
+internal val OptionMinHeight = 48.dp
 
 @Composable fun PageColumn(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = PageInset, vertical = ControlGap), verticalArrangement = Arrangement.spacedBy(SectionGap), content = content)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = PageInset, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(SectionGap), content = content)
 }
 
-@Composable fun InfoCard(
+/** A tonal surface for genuinely grouped content, not a decorative outline. */
+@Composable fun TonalPanel(
     modifier: Modifier = Modifier, accent: Color? = null, contentPadding: Dp = CardInset,
     onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(22.dp)
-    Column(modifier.clip(shape)
-        .background(Brush.linearGradient(listOf(accent?.copy(alpha = .12f) ?: Color(0xFF131E30), Color(0xFF0D1421))))
-        .border(1.dp, Brush.linearGradient(listOf(accent?.copy(alpha = .48f) ?: Color(0xFF3B4D67), Outline.copy(alpha = .55f))), shape)
+    Column(modifier.clip(RoundedCornerShape(12.dp))
+        .background(if (accent != null) SelectedSurface else Panel)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
         .padding(contentPadding), verticalArrangement = Arrangement.spacedBy(ControlGap), content = content)
+}
+
+/** Section heading is outside the list, with no redundant containing card. */
+@Composable fun ListSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        UiLabel(title, style = MaterialTheme.typography.titleMedium, color = Muted,
+            modifier = Modifier.padding(start = 2.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Panel).padding(horizontal = 12.dp), content = content)
+    }
+}
+
+@Composable fun RowDivider() {
+    HorizontalDivider(color = Separator, thickness = 1.dp)
 }
 
 /** Regular UI labels occupy exactly one line. Keep the unshortened text in
@@ -135,28 +144,21 @@ internal val OptionMinHeight = 56.dp
         softWrap = false, overflow = TextOverflow.Ellipsis, style = style)
 }
 
-/** Long explanatory notes stay one line in the main UI. Tap an ellipsized
- * note for its complete text, rather than losing important configuration help. */
+/** Explanatory content is readable at any font scale. Keep regular labels short. */
 @Composable fun SmallNote(text: String, modifier: Modifier = Modifier, color: Color = Muted, reveal: Boolean = true) {
-    var clipped by remember(text) { mutableStateOf(false) }
-    var expanded by remember(text) { mutableStateOf(false) }
-    val interactive = reveal && clipped
-    Text(text, modifier = modifier.then(if (interactive) Modifier.clickable(onClickLabel = "Read full note") { expanded = true } else Modifier),
-        color = color, style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false,
-        overflow = TextOverflow.Ellipsis, onTextLayout = { clipped = it.hasVisualOverflow || (it.lineCount > 0 && it.isLineEllipsized(0)) })
-    if (expanded) AlertDialog(onDismissRequest = { expanded = false }, title = { UiLabel("Information") },
-        text = { Text(text, style = MaterialTheme.typography.bodyMedium) }, confirmButton = { TextButton(onClick = { expanded = false }) { UiLabel("Close") } })
+    Text(text, modifier = modifier, color = color, style = MaterialTheme.typography.bodySmall,
+        maxLines = if (reveal) Int.MAX_VALUE else 1, overflow = if (reveal) TextOverflow.Clip else TextOverflow.Ellipsis)
 }
 
 /** Identical min-height, alignment and gaps for all toggle rows. */
 @Composable fun OptionRow(title: String, checked: Boolean, change: (Boolean) -> Unit, subtitle: String? = null, enabled: Boolean = true) {
-    Row(Modifier.fillMaxWidth().heightIn(min = OptionMinHeight),
+    Row(Modifier.fillMaxWidth().heightIn(min = OptionMinHeight).toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = change).padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ControlGap)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            UiLabel(title, style = MaterialTheme.typography.bodyMedium)
+            UiLabel(title, style = MaterialTheme.typography.bodyLarge)
             if (subtitle != null) SmallNote(subtitle, reveal = false)
         }
-        ItomSwitch(checked, change, enabled = enabled)
+        SwitchMark(checked, enabled)
     }
 }
 

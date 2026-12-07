@@ -12,8 +12,8 @@ class ThemeContrastTest {
     }
     @Test fun textAndActionLabelsRemainReadableInDarkTheme() {
         assertTrue("Input boundaries need 3:1 contrast", contrast(Outline, Panel) >= 3f)
-        listOf(Ink to Background, Ink to Panel, Muted to Panel, Muted to Background,
-            OnAccent to Blue, OnAccent to Green, OnAccent to Color(0xFF4A98FF)).forEach { (text, surface) ->
+        listOf(Ink to Background, Ink to Panel, Muted to Panel, Muted to Background, Ink to SelectedSurface, Blue to Panel, Green to Panel, Yellow to Panel, Red to Panel,
+            OnAccent to Blue, OnAccent to Green, OnAccent to ActionBlue).forEach { (text, surface) ->
             assertTrue("Text contrast ${contrast(text, surface)} is below 4.5", contrast(text, surface) >= 4.5f)
         }
     }

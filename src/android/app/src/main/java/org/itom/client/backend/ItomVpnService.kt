@@ -440,7 +440,7 @@ class ItomVpnService : VpnService() {
             .setAction("STOP").putExtra("generation", state.generation), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val summary = Presentation.notification(state)
         return NotificationCompat.Builder(this, "itom_vpn").setSmallIcon(R.drawable.ic_itom)
-            .setContentTitle(if (state.phase == Phase.CONNECTED) "ITOM · Connected" else "ITOM · Connecting")
+            .setContentTitle(if (state.phase == Phase.CONNECTED) "ITOM connected" else "ITOM connecting")
             .setContentText(summary).setStyle(NotificationCompat.BigTextStyle().bigText(summary))
             .setContentIntent(open).setOnlyAlertOnce(true).setOngoing(true)
             .addAction(0, "Disconnect", stop).build()

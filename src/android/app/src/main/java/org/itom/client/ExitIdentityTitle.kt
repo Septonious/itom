@@ -27,7 +27,7 @@ import org.itom.domain.ExitIdentity
         }
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        bitmap?.let { Image(it, contentDescription = code, modifier = Modifier.size(24.dp, 16.dp)) }
-        UiLabel(identity?.ip ?: "Exit IP unavailable", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        bitmap?.let { Image(it, contentDescription = code, modifier = Modifier.size(18.dp, 12.dp)) }
+        UiLabel(identity?.ip ?: "Exit IP unknown", style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

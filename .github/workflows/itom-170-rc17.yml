@@ -1,0 +1,220 @@
+name: ITOM 1.7.0 RC17 native interface rebuild
+on:
+  push:
+    branches: [field/itom-v170-rc17]
+    paths: ['.github/workflows/itom-170-rc17.yml']
+permissions:
+  contents: read
+jobs:
+  diagnostic-safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: '768MiB'
+      GOGC: '50'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Regular CLI, manager and relay safety
+        working-directory: src/core
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v ./cmd/itom ./tunnel ./relay ./accountpolicy -count=1 -timeout=8m | tee "$RUNNER_TEMP/rc17-core.log"
+      - name: Standard manager installer and lifecycle regressions
+        working-directory: src/core
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v ./manager -run '^(TestUploadedInstallPreservesStateAndRollsBack|TestLatestUploadUsesActualServerBinary|TestFailedPurgePreservesLocalCapacity|TestPurgeRetryFreshConnection|TestRC2FieldProtectedPurgeReportsPartialScope|TestRC8ExportIncludesEveryTraceGeneration)$' -count=1 -timeout=5m | tee "$RUNNER_TEMP/rc17-manager.log"
+      - name: Actual endpoint attribution and ambiguous offline purge
+        working-directory: src/core
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v ./mailbox ./probe -run '^(TestRC7|TestProtectedLegacyNames|TestPurgeProtectedAndRecover|TestPurgeRC10)' -count=3 -timeout=3m | tee "$RUNNER_TEMP/rc17-path-purge.log"
+      - name: Mailstream targeted ownership, feedback, and recovery
+        working-directory: src/mailstream
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v . -run '^(TestRC16.*|TestRC15.*|TestRC14.*|TestRC13.*|TestRC12.*|TestLiveGrantRebalancesDormantAccounts|TestRC10.*|TestRC8IdleSweepDoesNotRestartOnEveryPage|TestRC8PacingAdmissionCountersDoNotChangeRate|TestRC7AuthenticatedAccountCeiling|TestRC7RolePathTracksReplacementAndNoop|TestRC6AttachTimeoutReleasesAdmission|TestRC6DurableTwentyReconnectsPreserveForeignMail|TestRC5UrgentCoalescingPreservesGenerationOrder|TestRC5UrgentCoalescingBound|TestRC5HomeBudgetOnlyCapsMeasuredFastFlight|TestRC5SeparateFeedbackQueueAdmission|TestRC5FeedbackBatchPublishesOneChargedContainer|TestRC5BatchAcknowledgementPreservesOwnershipAndDebt|TestAccountProbeRequiresReturnOnOriginalMailbox|TestAccountProbeCancellationReleasesSlot|TestTwoPublishersShareDurableReservation|TestControlMessageReservationsBoundQueuesRecoveryAndUnknownAppend|TestControlRefundsKeepCrashReservationWithoutPerPacketDiskWrites|TestDataCollectionRejectsUnprovedUIDInPartialFolder|TestDataCollectionResumesAfterPartialUnknownOutcome|TestByteBoundedDataCollectionRetainsDebtUntilFinalAudit|TestReclamationAuditsSelectedMailboxWithoutStatus|TestAuthenticatedInitialGrant|TestRecoveryReserveCannotCarryOrdinaryTraffic|TestSlowAppendDrainDoesNotOwnSharedCleanupLease|TestSessionReplacementAfterHalfCloseAndSilentOrigin|TestCleanupRetriesUnknownOutcomeWithoutManualPurge)$' -count=1 -timeout=10m | tee "$RUNNER_TEMP/rc17-mailstream.log"
+      - name: Protected encrypted messenger integration
+        working-directory: src/core
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v ./chat ./mailbox -run '^TestRC(15|16)' -count=1 -timeout=5m | tee "$RUNNER_TEMP/rc17-chat.log"
+      - name: Native identity, routing and rebind tests
+        working-directory: src/native
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race ./... -count=1 -timeout=8m | tee "$RUNNER_TEMP/rc17-native.log"
+      - name: Preserve exact source tree
+        if: always()
+        run: |
+          git rev-parse HEAD:src > "$RUNNER_TEMP/rc17-source-tree.txt"
+          git archive --format=zip --output="$RUNNER_TEMP/rc17-source.zip" HEAD src
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc17-safety-evidence
+          path: |
+            ${{ runner.temp }}/rc17-*.log
+            ${{ runner.temp }}/rc17-source-tree.txt
+            ${{ runner.temp }}/rc17-source.zip
+          if-no-files-found: warn
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            src
+            docs
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v1.5.0-rc20
+          path: rc20-reference
+          sparse-checkout: testing/rc20/downloads
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Static UI layout audit
+        run: python3 src/qualification/rc17_ui_audit.py
+      - name: Verify and bundle actual RC20 routing data
+        run: python3 src/qualification/rc20_routing_data.py rc20-reference/testing/rc20/downloads/itom-1.5.0-rc20.apk rc20-reference/testing/rc20/downloads/SHA256SUMS src/android/app/src/main/assets/routing-data
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Build Linux ingress
+        working-directory: src/core
+        run: |
+          mkdir -p ../../dist
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -o ../../dist/itom-1.7.0-rc17-linux-amd64.bin ./cmd/itom
+          ../../dist/itom-1.7.0-rc17-linux-amd64.bin version | grep -F 'itom-1-7-0-rc17'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Ensure pinned Android SDK and NDK
+        run: |
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          "$manager" --sdk_root="$sdk" --channel=3 'platforms;android-29' 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Compile matching ARM64 native AAR
+        working-directory: src/native
+        run: |
+          go test . -run '^TestCandidateTransportVersion$' -count=1
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          mkdir -p "$(go env GOPATH)/pkg/gomobile" ../android/app/libs
+          gomobile bind -trimpath -target=android/arm64 -androidapi=29 -javapkg=org.itom.nativecore -o ../android/app/libs/itom.aar .
+      - name: Build standard testing APK
+        working-directory: src/android
+        run: gradle --no-daemon :domain:test :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify and package diagnostic pair
+        run: |
+          set -euo pipefail
+          cp src/android/app/build/outputs/apk/debug/app-debug.apk dist/itom-1.7.0-rc17-arm64-testing.apk
+          apk=dist/itom-1.7.0-rc17-arm64-testing.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | sed -n '1p' > dist/package-info.txt
+          grep -F "name='org.itom.client.testing'" dist/package-info.txt
+          grep -F "versionName='1.7.0-rc17-testing'" dist/package-info.txt
+          grep -F "versionCode='10725'" dist/package-info.txt
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" | grep -Fx 'lib/arm64-v8a/libgojni.so'
+          unzip -p "$apk" lib/arm64-v8a/libgojni.so > "$RUNNER_TEMP/rc5-native.so"
+          grep -aFq 'itom-1-7-0-rc17' "$RUNNER_TEMP/rc5-native.so"
+          cp docs/field-1.7.0-rc17.md dist/CONFIGURATION.md
+          git rev-parse HEAD:src > dist/SOURCE-TREE.txt
+          echo "$GITHUB_SHA" > dist/SOURCE.txt
+          printf '%s\n' 'RC17 UI-only field candidate: compact native interface, adaptive chat and unchanged RC16 transport/storage. Production qualification not implied.' > dist/STATUS.txt
+          cd dist
+          sha256sum *.apk *.bin > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc17-unpromoted-build
+          path: dist/
+          if-no-files-found: error
+      - name: Compile isolated native visual-review APK
+        run: |
+          set -euo pipefail
+          python3 src/qualification/ui-review/prepare_review.py src/android "$RUNNER_TEMP/itom-ui-review"
+          cd "$RUNNER_TEMP/itom-ui-review"
+          gradle --no-daemon :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/rc17-ui-review.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc17-ui-review-apk
+          path: ${{ runner.temp }}/rc17-ui-review.apk
+          if-no-files-found: error
+  visual-review:
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src/qualification/ui-review
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rc17-ui-review-apk
+          path: review
+      - name: Render actual native screens on Android
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$sdk/platform-tools:$sdk/emulator:$sdk/cmdline-tools/latest/bin:$PATH"
+          sdkmanager --sdk_root="$sdk" 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64'
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+          echo no | avdmanager create avd -n itom-review -k 'system-images;android-35;google_apis;x86_64' --force
+          emulator -avd itom-review -no-window -gpu swiftshader_indirect -no-audio -no-snapshot -no-boot-anim > emulator.log 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          bash src/qualification/ui-review/capture.sh review/rc17-ui-review.apk screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc17-rendered-ui
+          path: |
+            screenshots/
+            emulator.log
+          if-no-files-found: warn
+  diagnostic-field-artifact:
+    needs: [diagnostic-safety, packages, visual-review]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rc17-unpromoted-build
+          path: dist
+      - run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          echo 'Targeted diagnostic safety CI passed; no production qualification or performance pass claimed.' >> STATUS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: itom-1.7.0-rc17
+          path: dist/
+          if-no-files-found: error
+
+# Rebuild after controller trial supersession and bearer-generation reset.
+
+# Rebuild after residual-credit and draining-demand correction.
+
+# Rebuild with verified contrast and protected-folder reporting.
