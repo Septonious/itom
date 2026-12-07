@@ -4,7 +4,7 @@ Base transport: RC18 f7b0d6f3b4789b72324f8d4cfa7c5ede0323527c. Original RC16 pre
 
 ## Transport hypotheses
 - RC18 field fixture results show repeated mobile relative queue guard activations (9 at 53/34 and 6 at 97/57 in the 60s tests) and a 16 MB/s home publication cap. RC19 retains the starting cap and allows measured increases up to 32 MB/s only with fresh, separately timed healthy control evidence and measured full-body DATA receipt feedback; cuts on corroborated inflation, active guard, or stale feedback. Idle resets preserve counters but discard the active probe. No extra storage/credit grants.
-- Relative queue hold may end early after at least 500 ms with two separated healthy control samples and healthy full-body RTT; existing entry threshold, three-second maximum hold, and burst smoothing are retained. The full-body baseline can support ACK-clocked growth only with fresh healthy control evidence.
+- Relative queue hold may end early after at least 500 ms with two separated healthy control samples and healthy full-body RTT; existing entry threshold, three-second maximum hold, and burst smoothing are retained. The full-body baseline can support ACK-clocked growth only with fresh healthy control evidence and measured rate >= 1.5 MB/s. The independent 7 Mbps FIFO test exposed excessive queue growth before this floor was added; the original slow-link bound is retained.
 - New rate-probe and queue-recovery counters support diagnosis. Existing namespace, durable admission, authenticated account grant, recovery, storage protection and RC18 delayed-receipt fixes remain in place.
 
 ## Qualification

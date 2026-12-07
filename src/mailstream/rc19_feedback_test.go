@@ -63,10 +63,13 @@ func TestRC19QueueGuardEarlyRecoveryRequiresBothPaths(t *testing.T) {
 
 func TestRC19FullRoundBaselineNeedsFreshControl(t *testing.T) {
 	now := time.Unix(100, 0)
-	w := deliveryWindow{base:90*time.Millisecond, saturatedBase:350*time.Millisecond,
+	w := deliveryWindow{rate:5_000_000, base:90*time.Millisecond, saturatedBase:350*time.Millisecond,
 		bulkRTT:400*time.Millisecond, controlBase:90*time.Millisecond, controlRTT:110*time.Millisecond, controlAt:now}
 	if !w.lowQueueAt(now) { t.Fatal("healthy full-body round stalled growth") }
 	if w.lowQueueAt(now.Add(time.Second)) { t.Fatal("stale control allowed growth") }
 	w.controlRTT = 200*time.Millisecond
 	if w.lowQueueAt(now) { t.Fatal("inflated control allowed growth") }
+	w.controlRTT = 110*time.Millisecond
+	w.rate = 875_000
+	if w.lowQueueAt(now) { t.Fatal("slow bearer expanded full-round growth") }
 }

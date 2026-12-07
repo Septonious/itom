@@ -270,3 +270,5 @@ jobs:
           name: rc19-${{ matrix.profile }}-${{ matrix.down }}-${{ matrix.up }}-${{ matrix.seconds }}s-r${{ matrix.repeat }}
           path: ${{ runner.temp }}/transport/
           if-no-files-found: warn
+
+# RC19: rerun on the weak-link growth-floor correction.

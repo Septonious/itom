@@ -107,7 +107,7 @@ func (w *deliveryWindow) lowQueueAt(now time.Time) bool {
 	// The smallest fragment is not the full-body path baseline. Permit
 	// normal ACK-clocked growth if the full round and independent control
 	// path are both healthy, never on a stale control sample alone.
-	return w.saturatedBase > 0 && w.freshControl(now) &&
+	return w.rate >= 1_500_000 && w.saturatedBase > 0 && w.freshControl(now) &&
 		w.controlRTT <= w.controlBase+max(45*time.Millisecond, w.controlBase/3) &&
 		w.bulkRTT <= w.saturatedBase+80*time.Millisecond
 }
