@@ -51,7 +51,7 @@ func (u *UI) accountMaintenance(cfg servercfg.Config, choice string) error {
 	if err := VerifyCapacityState(u.State); err != nil {
 		return err
 	}
-	fmt.Fprintln(u.Out, "Permanently deletes ALL accessible folders and messages in this account, including non-ITOM mail. INBOX and known system folders (Trash, Spam, SentBox, DraftBox) are emptied in place, never deleted or unsubscribed. Stop all clients using this account. Protected conversations, namespace ownership markers and protected conversations, namespace ownership markers and known-broken legacy folders are skipped untouched. Other accounts are unaffected.")
+	fmt.Fprintln(u.Out, "Permanently deletes ALL accessible folders and messages in this account, including non-ITOM mail. INBOX and known system folders (Trash, Spam, SentBox, DraftBox) are emptied in place, never deleted or unsubscribed. Stop all clients using this account. Protected conversations, namespace ownership markers and known-broken legacy folders are skipped untouched. Other accounts are unaffected.")
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
 	dial := u.adminDial

@@ -73,7 +73,7 @@ func TestRC2FieldProtectedPurgeReportsPartialScope(t *testing.T) {
 	if err := u.purgeAccountRetry(context.Background(), mailbox.Config{Username: "fixture"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "1 protected legacy folder(s) remain unverified; not a completely empty account") {
+	if !strings.Contains(out.String(), "1 protected folder(s) remain unverified; not a completely empty account") {
 		t.Fatal(out.String())
 	}
 	if a.calls != 1 || !a.closed {
