@@ -1,0 +1,48 @@
+package mailstream
+
+import "time"
+
+// A recently measured fast path can restart conservatively after an idle
+// interval. Never turn a historical peak into fresh throughput evidence.
+// This hint is session-local and requires a fresh independent CONTROL sample.
+type resumeHint struct {
+	window int
+	rate, ceiling float64
+	baseline time.Duration
+}
+
+func (w *deliveryWindow) resumeAt(now time.Time) resumeHint {
+	if !w.homeBudgetActive() || w.homeProbe.ceiling < 20_000_000 ||
+		w.last.IsZero() || now.Before(w.last) || now.Sub(w.last) > 30*time.Second ||
+		!w.freshControl(now) || w.controlRTT > w.controlBase+max(45*time.Millisecond,w.controlBase/3) ||
+		now.Before(w.controlSlowUntil) || now.Before(w.queueGuardUntil) || w.pacer.guarded ||
+		w.bulkRTT <= 0 || w.bulkRTT > max(w.base,w.saturatedBase)+100*time.Millisecond {
+		return resumeHint{}
+	}
+	rate := min(16_000_000.0,w.rate*.65)
+	window := min(2<<20,w.limit,int(rate*(w.saturatedBase+50*time.Millisecond).Seconds()))
+	if window <= initialDeliveryWindow { return resumeHint{} }
+	return resumeHint{window,rate,min(24_000_000.0,w.homeProbe.ceiling),w.saturatedBase}
+}
+
+// The hint only changes the initial publication budget. After actual new
+// receipts the independent delivery clocks train capacity as before.
+func (w *deliveryWindow) beginResume(now time.Time, hint resumeHint) {
+	w.resume = hint
+	w.resumeAtTime = now
+	if hint.window != 0 { w.warmRestarts++ }
+}
+
+func (w *deliveryWindow) resumeValid(now time.Time) bool {
+	return w.resume.window > 0 && !now.Before(w.resumeAtTime) && now.Sub(w.resumeAtTime) <= time.Second &&
+		!now.Before(w.controlSlowUntil) && !now.Before(w.queueGuardUntil) &&
+		w.freshControl(now) && w.controlRTT <= w.controlBase+max(45*time.Millisecond,w.controlBase/3)
+}
+
+// The last DATA sample must have arrived after guard activation. A drained
+// flight is not evidence of congestion: requiring a large outstanding flight
+// to release a cap prevents recovery precisely when the drain succeeded.
+func (w *deliveryWindow) freshGuardData(now time.Time) bool {
+	return !w.last.IsZero() && w.last.After(w.queueGuardSince) && !now.Before(w.last) &&
+		now.Sub(w.last) <= max(750*time.Millisecond,2*w.saturatedBase)
+}

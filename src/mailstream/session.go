@@ -927,6 +927,8 @@ type Snapshot struct {
 	HomePacingCeilingBPS int64 `json:"home_pacing_ceiling_bytes_per_second,omitempty"`
 	HomePacingProbeRaises uint64 `json:"home_pacing_probe_raises"`
 	HomePacingProbeCuts uint64 `json:"home_pacing_probe_cuts"`
+	WarmRestarts uint64 `json:"warm_restarts"`
+	WarmRestartsAccepted uint64 `json:"warm_restarts_accepted"`
 	RelativeQueueEvidenceAtMS int64 `json:"relative_queue_evidence_at_ms,omitempty"`
 	RelativeQueueGuardUntilMS int64 `json:"relative_queue_guard_until_ms,omitempty"`
 	RelativeQueueGuardActivations uint64 `json:"relative_queue_guard_activations"`
@@ -970,6 +972,8 @@ func (s *Session) Snapshot() Snapshot {
 	if s.delivery.homeBudgetActive() { snapshot.HomePacingCeilingBPS = int64(s.delivery.homeRateCeiling()) }
 	snapshot.HomePacingProbeRaises = s.delivery.homeProbe.raises
 	snapshot.HomePacingProbeCuts = s.delivery.homeProbe.cuts
+	snapshot.WarmRestarts = s.delivery.warmRestarts
+	snapshot.WarmRestartsAccepted = s.delivery.warmAccepted
 	snapshot.BulkDeliveryEpochResets = s.delivery.bulkEpochResets
 	snapshot.IdleControlTails = s.delivery.idleControlTails
 	if s.err != nil {

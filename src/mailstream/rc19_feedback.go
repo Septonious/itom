@@ -74,7 +74,7 @@ func (w *deliveryWindow) observeHomeRate(sample time.Duration, now time.Time) {
 
 // Keep the existing guard entry and maximum hold. Recover early only after
 // two independently timed healthy CONTROL observations and a healthy
-// full-body DATA round; an isolated quick PING cannot release the queue.
+// fresh full-body DATA round after activation; an isolated quick PING cannot release the queue.
 func (w *deliveryWindow) observeQueueRecovery(sample time.Duration, now time.Time) {
 	if !now.Before(w.queueGuardUntil) || w.queueGuardSince.IsZero() {
 		w.queueHealthyAt = time.Time{}
@@ -82,7 +82,7 @@ func (w *deliveryWindow) observeQueueRecovery(sample time.Duration, now time.Tim
 	}
 	baseline := max(w.base, w.saturatedBase)
 	if !w.adaptive || w.saturatedBase == 0 || w.controlBase == 0 ||
-		w.bulkFlight < initialDeliveryWindow/2 || w.bulkRTT <= 0 ||
+		!w.freshGuardData(now) || w.bulkRTT <= 0 ||
 		now.Before(w.controlSlowUntil) || sample <= 0 ||
 		sample > w.controlBase+max(45*time.Millisecond, w.controlBase/3) ||
 		w.bulkRTT > baseline+max(100*time.Millisecond, baseline/4) {

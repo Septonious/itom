@@ -12,6 +12,9 @@ type deliveryMark struct {
 }
 
 type deliveryWindow struct {
+	resume resumeHint
+	resumeAtTime time.Time
+	warmRestarts, warmAccepted uint64
 	homeProbe homeProbeState
 	queueGuardSince, queueHealthyAt time.Time
 	queueGuardRecoveries uint64
@@ -61,6 +64,11 @@ func maxTimeStamp(a, b time.Time) time.Time {
 }
 
 func (w *deliveryWindow) allowanceAt(now time.Time) int {
+	// Never release a whole historical flight during the resume probe.
+	if w.newBulkEpoch && w.resume.window > 0 {
+		if w.resumeValid(now) { return w.resume.window }
+		return initialDeliveryWindow
+	}
 	if w.limit == 0 { return initialDeliveryWindow }
 	limit := w.limit
 	// A control-only stall can temporarily protect the next publication, but
@@ -183,6 +191,9 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 	// 512 KiB during slow callback rounds. Keep the legacy unmarked path for
 	// tests and non-adaptive callers; production marks every first send.
 	if w.last.IsZero() || w.newBulkEpoch || (!marked && now.Sub(w.last) > max(time.Second, 4*w.base)) {
+		warm := w.newBulkEpoch && w.resumeValid(now) && sample > 0 && sample <= w.resume.baseline+100*time.Millisecond
+		hint := w.resume
+		w.resume = resumeHint{}
 		w.newBulkEpoch = false
 		w.bulkEpochResets++
 		w.start, w.acked, w.rate = now, 0, 0
@@ -190,6 +201,13 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 		w.bulkRTT, w.horizon = 0, 0
 		w.rateSampleMax = 0
 		w.ratePeak, w.ratePeakAt = 0, time.Time{}
+		if warm {
+			w.limit = hint.window
+			w.saturatedBase = hint.baseline
+			w.homeProbe.ceiling = hint.ceiling
+			w.rate, w.ratePeak, w.ratePeakAt = hint.rate, hint.rate, now
+			w.warmAccepted++
+		}
 	}
 	if marked {
 		m := marks[0]
@@ -356,6 +374,7 @@ func (w *deliveryWindow) sent(n int, now time.Time, bulk bool) deliveryMark {
 	if w.bulkFlight == 0 {
 		w.firstSent = now
 		if w.last.IsZero() || now.Sub(w.last) > max(time.Second, 4*w.base) {
+			w.beginResume(now, w.resumeAt(now))
 			w.newBulkEpoch = true
 			w.pacer.guarded = false
 			w.queueEvidenceAt, w.queueGuardUntil = time.Time{}, time.Time{}

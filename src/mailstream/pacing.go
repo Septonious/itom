@@ -14,6 +14,7 @@ type bulkPacer struct {
 }
 
 func (w *deliveryWindow) pacingRate(now time.Time) float64 {
+	if w.newBulkEpoch && w.resumeValid(now) { return w.resume.rate }
 	// Keep the qualified startup and slow-provider behavior. Smooth publication
 	// only after independent control receipts expose shared-link queueing. Keep
 	// that burst smooth until idle; cycling it off mid-transfer refills the queue.
