@@ -14,6 +14,7 @@ type deliveryMark struct {
 type deliveryWindow struct {
 	resume resumeHint
 	resumeAtTime time.Time
+	bulkSampleAt time.Time // latest unambiguous DATA RTT observation
 	warmRestarts, warmAccepted uint64
 	homeProbe homeProbeState
 	queueGuardSince, queueHealthyAt time.Time
@@ -65,7 +66,7 @@ func maxTimeStamp(a, b time.Time) time.Time {
 
 func (w *deliveryWindow) allowanceAt(now time.Time) int {
 	// Never release a whole historical flight during the resume probe.
-	if w.newBulkEpoch && w.resume.window > 0 {
+	if w.newBulkEpoch {
 		if w.resumeValid(now) { return w.resume.window }
 		return initialDeliveryWindow
 	}
@@ -204,8 +205,8 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 		if warm {
 			w.limit = hint.window
 			w.saturatedBase = hint.baseline
-			w.homeProbe.ceiling = hint.ceiling
-			w.rate, w.ratePeak, w.ratePeakAt = hint.rate, hint.rate, now
+			// A timely new receipt validates the small window, not the old
+			// delivery rate. Do not label historical capacity as new evidence.
 			w.warmAccepted++
 		}
 	}
@@ -249,6 +250,7 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 	}
 	w.last = now
 	if sample > 0 {
+		w.bulkSampleAt = now
 		if w.bulkRTT == 0 {
 			w.bulkRTT = sample
 		} else {
@@ -373,12 +375,15 @@ func (w *deliveryWindow) sent(n int, now time.Time, bulk bool) deliveryMark {
 	}
 	if w.bulkFlight == 0 {
 		w.firstSent = now
-		if w.last.IsZero() || now.Sub(w.last) > max(time.Second, 4*w.base) {
+		if w.needsBulkEpoch(now) {
 			w.beginResume(now, w.resumeAt(now))
 			w.newBulkEpoch = true
-			w.pacer.guarded = false
-			w.queueEvidenceAt, w.queueGuardUntil = time.Time{}, time.Time{}
-			w.queueGuardSince, w.queueHealthyAt = time.Time{}, time.Time{}
+			// A drained flight is not proof that an active guard has expired.
+			w.pacer.guarded = now.Before(w.queueGuardUntil) || now.Before(w.controlSlowUntil)
+			w.queueEvidenceAt, w.queueHealthyAt = time.Time{}, time.Time{}
+			if !now.Before(w.queueGuardUntil) {
+				w.queueGuardUntil, w.queueGuardSince = time.Time{}, time.Time{}
+			}
 			w.homeProbe.reset()
 			w.saturatedBase = 0
 			clear(w.saturatedSamples[:])

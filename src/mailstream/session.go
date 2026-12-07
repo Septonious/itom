@@ -467,7 +467,7 @@ func (s *Session) dispatchLoop() {
 				}
 				continue
 			}
-			if selected.kind == frameData && !selected.priority && selected.attempts == 0 && s.delivery.flight+len(selected.wire) > s.delivery.allowanceAt(time.Now()) {
+			if selected.kind == frameData && !selected.priority && selected.attempts == 0 && s.delivery.flight+len(selected.wire) > s.delivery.publicationAllowanceAt(time.Now()) {
 				s.delivery.limited = true
 				s.mu.Unlock()
 				continue
@@ -962,7 +962,7 @@ func (s *Session) Snapshot() Snapshot {
 	snapshot := Snapshot{BulkDeliveredBytes: s.delivery.totalDelivered, InteractiveSampleAtMS: s.delivery.controlAt.UnixMilli(), BulkPacingRateBPS: int64(s.delivery.pacingRate(time.Now())), BulkPacingDeferrals: s.delivery.pacer.deferrals, InteractiveReceiptRTTMS: s.delivery.controlRTT.Milliseconds(), InteractiveReceiptMinRTTMS: s.delivery.controlBase.Milliseconds(), InteractiveQueueLimited: time.Now().Before(s.delivery.controlSlowUntil), BulkSaturatedMinRTTMS: s.delivery.saturatedBase.Milliseconds(), BulkDeliveryHorizonMS: s.delivery.horizon.Milliseconds(), BulkSmoothedRTTMS: s.delivery.bulkRTT.Milliseconds(), BulkReceiptRTTMS: s.delivery.base.Milliseconds(), BulkDeliveryRateBPS: int64(s.delivery.rate), BulkWindowLimited: s.delivery.limited && s.delivery.flight+maxPayload > s.delivery.allowanceAt(time.Now()), OpenRefusals: s.openRefusals.Load(), OpenWaits: s.openWaits.Load(), Streams: len(s.streams), PendingPackets: len(s.pending), PendingBytes: s.pendingBytes,
 		DeliveryRTTMS: s.rtt.Milliseconds(), Closed: s.err != nil, BulkOutstanding: s.bulkOutstanding,
 		ReceiveBuffered: s.receiveBuffered.Load(), ReceiptBackpressure: s.receiptRetries.Load(), Retransmissions: s.retransmissions,
-		DeliveryFlight: s.delivery.flight, DeliveryWindow: s.delivery.allowanceAt(time.Now())}
+		DeliveryFlight: s.delivery.flight, DeliveryWindow: s.delivery.publicationAllowanceAt(time.Now())}
 	now := time.Now()
 	snapshot.RelativeQueueGuardActive = now.Before(s.delivery.queueGuardUntil)
 	if !s.delivery.queueEvidenceAt.IsZero() { snapshot.RelativeQueueEvidenceAtMS = s.delivery.queueEvidenceAt.UnixMilli() }

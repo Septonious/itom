@@ -15,7 +15,7 @@ func TestRC21FastResumeRequiresNewEvidence(t *testing.T) {
 	m:=w.sent(32<<10,now,true)
 	if w.warmRestarts!=1 || w.allowanceAt(now)!=2<<20 || w.pacingRate(now)!=16_000_000 {t.Fatalf("bounded resume missing: %+v",w.resume)}
 	w.delivered(32<<10,240*time.Millisecond,now.Add(240*time.Millisecond),true,m)
-	if w.warmAccepted!=1 || w.homeRateCeiling()!=24_000_000 || w.rate>16_000_000 {t.Fatal("valid resume did not preserve bounded hint")}
+	if w.warmAccepted!=1 || w.homeRateCeiling()!=16_000_000 || w.rate!=0 || w.ratePeak!=0 {t.Fatal("valid resume did not preserve bounded hint")}
 	w=ready
 	m=w.sent(32<<10,now,true)
 	w.delivered(32<<10,500*time.Millisecond,now.Add(500*time.Millisecond),true,m)
@@ -39,6 +39,7 @@ func TestRC21DrainedGuardNeedsFreshData(t *testing.T) {
 	w.observeInteractive(110*time.Millisecond,now.Add(800*time.Millisecond))
 	if w.queueGuardRecoveries!=0 {t.Fatal("stale data released guard")}
 	w.last=now.Add(850*time.Millisecond)
+	w.bulkSampleAt = w.last
 	w.observeInteractive(110*time.Millisecond,now.Add(900*time.Millisecond))
 	w.observeInteractive(110*time.Millisecond,now.Add(1100*time.Millisecond))
 	if w.queueGuardRecoveries!=1 || !w.pacer.guarded {t.Fatal("drained healthy path did not recover")}

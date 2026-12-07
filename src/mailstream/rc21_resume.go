@@ -7,7 +7,7 @@ import "time"
 // This hint is session-local and requires a fresh independent CONTROL sample.
 type resumeHint struct {
 	window int
-	rate, ceiling float64
+	rate float64
 	baseline time.Duration
 }
 
@@ -22,7 +22,7 @@ func (w *deliveryWindow) resumeAt(now time.Time) resumeHint {
 	rate := min(16_000_000.0,w.rate*.65)
 	window := min(2<<20,w.limit,int(rate*(w.saturatedBase+50*time.Millisecond).Seconds()))
 	if window <= initialDeliveryWindow { return resumeHint{} }
-	return resumeHint{window,rate,min(24_000_000.0,w.homeProbe.ceiling),w.saturatedBase}
+	return resumeHint{window,rate,w.saturatedBase}
 }
 
 // The hint only changes the initial publication budget. After actual new
@@ -43,6 +43,24 @@ func (w *deliveryWindow) resumeValid(now time.Time) bool {
 // flight is not evidence of congestion: requiring a large outstanding flight
 // to release a cap prevents recovery precisely when the drain succeeded.
 func (w *deliveryWindow) freshGuardData(now time.Time) bool {
-	return !w.last.IsZero() && w.last.After(w.queueGuardSince) && !now.Before(w.last) &&
-		now.Sub(w.last) <= max(750*time.Millisecond,2*w.saturatedBase)
+	return !w.bulkSampleAt.IsZero() && w.bulkSampleAt.After(w.queueGuardSince) && !now.Before(w.bulkSampleAt) &&
+		now.Sub(w.bulkSampleAt) <= max(750*time.Millisecond,2*w.saturatedBase)
+}
+
+// This predicate is used before the first publication as well as after its
+// admission. It must not infer idle from delayed callbacks with active flight.
+func (w *deliveryWindow) needsBulkEpoch(now time.Time) bool {
+	return w.adaptive && !w.newBulkEpoch && w.bulkFlight == 0 &&
+		(w.last.IsZero() || now.Sub(w.last) > max(time.Second, 4*w.base))
+}
+
+// Session dispatch must enforce the new-epoch limit before sending anything.
+// allowanceAt remains a view of the existing epoch for estimator arithmetic.
+func (w *deliveryWindow) publicationAllowanceAt(now time.Time) int {
+	if w.needsBulkEpoch(now) {
+		hint := w.resumeAt(now)
+		if hint.window > 0 { return hint.window }
+		return initialDeliveryWindow
+	}
+	return w.allowanceAt(now)
 }

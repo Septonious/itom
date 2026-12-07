@@ -14,7 +14,13 @@ type bulkPacer struct {
 }
 
 func (w *deliveryWindow) pacingRate(now time.Time) float64 {
-	if w.newBulkEpoch && w.resumeValid(now) { return w.resume.rate }
+	if w.needsBulkEpoch(now) {
+		return w.resumeAt(now).rate
+	}
+	if w.newBulkEpoch {
+		if w.resumeValid(now) { return w.resume.rate }
+		return 0
+	}
 	// Keep the qualified startup and slow-provider behavior. Smooth publication
 	// only after independent control receipts expose shared-link queueing. Keep
 	// that burst smooth until idle; cycling it off mid-transfer refills the queue.
@@ -85,7 +91,7 @@ func (p *bulkPacer) admitted(n int) {
 // full-flight bound and measured healthy upload gain unchanged.
 func (w *deliveryWindow) discoveryGain(now time.Time, gain float64) float64 {
 	if gain <= 1 || w.rate < 2_500_000 || !w.freshControl(now) ||
-		w.last.IsZero() || now.Before(w.last) || now.Sub(w.last) > 750*time.Millisecond {
+		w.bulkSampleAt.IsZero() || now.Before(w.bulkSampleAt) || now.Sub(w.bulkSampleAt) > 750*time.Millisecond {
 		return gain
 	}
 	baseline := max(w.base, w.saturatedBase)

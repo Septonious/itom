@@ -53,6 +53,7 @@ func TestRC19QueueGuardEarlyRecoveryRequiresBothPaths(t *testing.T) {
 	if w.queueGuardRecoveries != 0 { t.Fatal("control-only recovery released queue") }
 	w.bulkRTT = 500*time.Millisecond
 	w.last = now.Add(990*time.Millisecond)
+	w.bulkSampleAt = w.last
 	w.observeInteractive(220*time.Millisecond, now.Add(time.Second))
 	w.observeInteractive(220*time.Millisecond, now.Add(1050*time.Millisecond))
 	if w.queueGuardRecoveries != 0 { t.Fatal("compressed recovery samples counted") }

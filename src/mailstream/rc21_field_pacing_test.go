@@ -8,7 +8,7 @@ import (
 // Snapshot-driven controller checks, not a reconstruction of packet ordering.
 func TestRC21FieldInitialDiscovery(t *testing.T) {
 	now := time.Unix(100, 0)
-	w := deliveryWindow{adaptive: true, rate: 2846344, saturatedBase: 300 * time.Millisecond, base: 200 * time.Millisecond, bulkRTT: 267 * time.Millisecond, controlBase: 124 * time.Millisecond, controlRTT: 166 * time.Millisecond, controlAt: now, last: now}
+	w := deliveryWindow{adaptive: true, rate: 2846344, saturatedBase: 300 * time.Millisecond, base: 200 * time.Millisecond, bulkRTT: 267 * time.Millisecond, controlBase: 124 * time.Millisecond, controlRTT: 166 * time.Millisecond, controlAt: now, last: now, bulkSampleAt: now, bulkFlight: initialDeliveryWindow}
 	if got := w.pacingRate(now); got != w.rate*1.20 {
 		t.Fatalf("initial measured discovery not paced: %g", got)
 	}
@@ -30,7 +30,7 @@ func TestRC21FieldInitialDiscovery(t *testing.T) {
 
 func TestRC21FieldDualInflationGain(t *testing.T) {
 	now := time.Unix(100, 0)
-	w := deliveryWindow{adaptive: true, rate: 8_000_000, saturatedBase: 250 * time.Millisecond, base: 200 * time.Millisecond, bulkRTT: 350 * time.Millisecond, controlBase: 124 * time.Millisecond, controlRTT: 190 * time.Millisecond, controlAt: now, last: now}
+	w := deliveryWindow{adaptive: true, rate: 8_000_000, saturatedBase: 250 * time.Millisecond, base: 200 * time.Millisecond, bulkRTT: 350 * time.Millisecond, controlBase: 124 * time.Millisecond, controlRTT: 190 * time.Millisecond, controlAt: now, last: now, bulkSampleAt: now, bulkFlight: initialDeliveryWindow}
 	if w.discoveryGain(now, 1.30) != 1.05 {
 		t.Fatal("dual inflation did not reduce probe gain")
 	}
