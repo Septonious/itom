@@ -16,7 +16,7 @@ class ProfileJsonHighlight : VisualTransformation {
             val color = when {
                 token.value.startsWith('"') -> Color(0xFF67B6FF)
                 token.value.first().isDigit() || token.value.startsWith('-') -> Color(0xFFFFC66D)
-                token.value in setOf("true", "false", "null") -> Color(0xFFCB9FFF)
+                token.value in setOf("true", "false", "null") -> Green
                 else -> Color(0xFF89CDA4)
             }
             result.addStyle(SpanStyle(color = color), token.range.first, token.range.last + 1)

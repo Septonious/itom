@@ -58,7 +58,7 @@ import org.itom.domain.*
             GlyphButton(Glyph.BACK, "Cancel selection and return to rules", cancel, Blue, !busy)
             Column(Modifier.weight(1f)) {
                 UiLabel("Applications", style = MaterialTheme.typography.headlineSmall)
-                UiLabel("Direct: ${direct.size} · VPN: ${vpn.size}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                UiLabel("Direct: ${direct.size}, VPN: ${vpn.size}", color = Muted, style = MaterialTheme.typography.bodySmall)
             }
             GlyphButton(Glyph.REFRESH, "Refresh applications", { refresh++ }, enabled = !loading && !busy)
         }
@@ -107,7 +107,7 @@ import org.itom.domain.*
                             UiLabel(app.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             UiLabel(app.packageName, color = Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             UiLabel(if (app.packageName in excluded) "Effective: direct" else "Effective: VPN", style = MaterialTheme.typography.labelSmall, color = Blue)
-                            if (group.size > 1) UiLabel("Shared UID · ${group.size}", color = Muted, style = MaterialTheme.typography.labelSmall)
+                            if (group.size > 1) UiLabel("Shared UID, ${group.size}", color = Muted, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {

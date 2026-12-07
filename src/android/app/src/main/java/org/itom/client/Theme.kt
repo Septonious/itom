@@ -36,7 +36,7 @@ import org.itom.domain.*
 
 val Blue = Color(0xFF53C8FF)
 val ActionBlue = Color(0xFF85DEFF)
-val Green = Color(0xFF00E5C0)
+val Green = Color(0xFF27E6A0)
 val Yellow = Color(0xFFFFC34F)
 val Red = Color(0xFFFF5555)
 val Ink = Color(0xFFF8FAFB)
@@ -56,6 +56,7 @@ val Outline = Color(0xFF78858D)
             disabledUncheckedThumbColor = Muted.copy(alpha = .4f), disabledUncheckedTrackColor = Color(0xFF12181B)))
 }
 
+internal fun homeAccentEnabled(p: Phase) = p == Phase.CONNECTED
 fun phaseColor(p: Phase) = when (p) { Phase.OFF, Phase.CONNECTING -> Silver; Phase.CONNECTED -> Green; Phase.ERROR -> Red }
 fun phaseName(p: Phase) = when (p) { Phase.OFF -> "Disconnected"; Phase.CONNECTING -> "Connecting"; Phase.CONNECTED -> "Connected"; Phase.ERROR -> "Disconnected due to an error" }
 fun routeName(action: RouteAction) = when (action) { RouteAction.VPN -> "VPN"; RouteAction.BLOCK -> "Block"; RouteAction.DIRECT -> "Direct" }
@@ -93,7 +94,7 @@ fun appModeName(mode: AppMode) = when (mode) { AppMode.ALL -> "All applications 
 }
 
 @Composable fun ItomBackdrop(homePhase: Phase? = null, content: @Composable BoxScope.() -> Unit) {
-    val illumination by animateFloatAsState(if (homePhase == null || homePhase == Phase.CONNECTED) 1f else 0f, tween(650), label = "backdropIllumination")
+    val illumination by animateFloatAsState(if (homePhase == null || homeAccentEnabled(homePhase)) 1f else 0f, tween(650), label = "backdropIllumination")
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF101416), Background, Color(0xFF0C1012))))) {
         // Only a static, decorative ambient-light layer is blurred. Controls retain their RC16 geometry.
         // On API 29/30 the analytic gradients remain the fallback.

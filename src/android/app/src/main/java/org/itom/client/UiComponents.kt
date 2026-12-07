@@ -146,7 +146,7 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
 }
 
 @Composable fun ItomBottomBar(page: Page, phase: Phase? = null, navigate: (Page) -> Unit) {
-    val activeTint by animateColorAsState(if (page == Page.HOME && phase != Phase.CONNECTED) Silver else Blue, label = "navigationTint")
+    val activeTint by animateColorAsState(if (page == Page.HOME && (phase == null || !homeAccentEnabled(phase))) Silver else Blue, label = "navigationTint")
     Row(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
         .padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp))
         .background(Brush.verticalGradient(listOf(Color(0xF51C2429), Color(0xE50D1215))))
@@ -157,7 +157,7 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
             Column(Modifier.weight(1f).clip(RoundedCornerShape(21.dp))
                 .background(Brush.linearGradient(if (selected) listOf(activeTint.copy(alpha = .20f), activeTint.copy(alpha = .08f)) else listOf(Color.Transparent, Color.Transparent)))
                 .border(1.dp, if (selected) activeTint.copy(alpha = .66f) else Color.Transparent, RoundedCornerShape(21.dp))
-                .selectable(selected, role = Role.Tab, onClick = { navigate(tab) }).padding(vertical = 6.dp),
+                .selectable(selected, role = Role.Tab, onClick = { navigate(tab) }).heightIn(min = 48.dp).padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(contentAlignment = Alignment.Center) {
                     if (selected) Canvas(Modifier.size(26.dp)) { drawCircle(Brush.radialGradient(listOf(activeTint.copy(alpha = .2f), Color.Transparent))) }

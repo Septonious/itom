@@ -25,9 +25,9 @@ private fun previewConfig(): PublicConfig {
         error = if (phase == Phase.ERROR) "CORE_NOT_INTEGRATED" else null,
         history = if (phase == Phase.CONNECTED) (1..24).map { Sample((8_000_000 + (it % 7) * 600_000).toLong(), (1_800_000 + (it % 5) * 200_000).toLong()) } else emptyList())
     ItomTheme {
-        ItomBackdrop {
+        ItomBackdrop(homePhase = session.phase) {
             Scaffold(containerColor = Color.Transparent, contentColor = Ink, topBar = { ItomTopBar(Page.HOME, {}, session) },
-                bottomBar = { ItomBottomBar(Page.HOME) {} }) { padding ->
+                bottomBar = { ItomBottomBar(Page.HOME, session.phase) {} }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                     HomeScreen(config, session, { 137f }, {}, {}, {})
                 }
@@ -36,15 +36,15 @@ private fun previewConfig(): PublicConfig {
     }
 }
 
-@Preview(name = "Phone • Connected", widthDp = 393, heightDp = 852, showSystemUi = true)
+@Preview(name = "Phone / Connected", widthDp = 393, heightDp = 852, showSystemUi = true)
 @Composable private fun ConnectedPreview() = PreviewHome(Phase.CONNECTED)
 
-@Preview(name = "Compact • Off", widthDp = 360, heightDp = 640, showSystemUi = true)
-@Preview(name = "Small • Off", widthDp = 320, heightDp = 568, showSystemUi = true)
+@Preview(name = "Compact / Off", widthDp = 360, heightDp = 640, showSystemUi = true)
+@Preview(name = "Small / Off", widthDp = 320, heightDp = 568, showSystemUi = true)
 @Composable private fun OffPreview() = PreviewHome(Phase.OFF)
 
-@Preview(name = "Landscape • Connecting", widthDp = 800, heightDp = 360, showSystemUi = true)
+@Preview(name = "Landscape / Connecting", widthDp = 800, heightDp = 360, showSystemUi = true)
 @Composable private fun ConnectingPreview() = PreviewHome(Phase.CONNECTING)
 
-@Preview(name = "Error • Text 130%", widthDp = 360, heightDp = 740, fontScale = 1.3f, showSystemUi = true)
+@Preview(name = "Error / Text 130%", widthDp = 360, heightDp = 740, fontScale = 1.3f, showSystemUi = true)
 @Composable private fun ErrorPreview() = PreviewHome(Phase.ERROR)

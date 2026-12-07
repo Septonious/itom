@@ -5,15 +5,15 @@ import kotlin.test.assertEquals
 
 class TransportFailureTest {
     @Test fun selectedMailConnectionsAreShownWithoutClaimingVPNReadiness() {
-        assertEquals("Connecting mail lines: 8/20 · Tap to cancel",
+        assertEquals("Connecting mail lines: 8/20 (tap to cancel)",
             startupStatus("""{"StartupStage":"IMAP","SelectedLines":8,"TotalLines":20}"""))
-        assertEquals("Contacting server · Tap to cancel", startupStatus("""{"StartupStage":"RENDEZVOUS"}"""))
-        assertEquals("Verifying two independent mail paths · Tap to cancel", startupStatus("""{"StartupStage":"PEER_VERIFY"}"""))
+        assertEquals("Contacting server (tap to cancel)", startupStatus("""{"StartupStage":"RENDEZVOUS"}"""))
+        assertEquals("Verifying two independent mail paths (tap to cancel)", startupStatus("""{"StartupStage":"PEER_VERIFY"}"""))
     }
 
     @Test fun unknownStartupDataNeverBecomesInterfaceText() {
         assertEquals("Tap to cancel", startupStatus("""{"StartupStage":"provider secret"}"""))
-        assertEquals("Connecting mail lines · Tap to cancel",
+        assertEquals("Connecting mail lines (tap to cancel)",
             startupStatus("""{"StartupStage":"IMAP","SelectedLines":21,"TotalLines":20}"""))
     }
     @Test fun startupPhasesSurviveTheNativeBoundary() {

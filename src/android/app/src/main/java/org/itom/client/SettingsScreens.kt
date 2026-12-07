@@ -117,7 +117,7 @@ import org.itom.domain.*
         val view = remember(observation) { TransportDiagnostics.parse(observation) }
         val assignedLines = remember(observation) { view.assignedLines }
         if (assignedLines.isNotEmpty()) {
-            SmallNote("TCP connections: ${view.root.field("TCP") ?: "—"} · Tunnel streams: ${view.root.field("TransportStreams") ?: "—"}")
+            SmallNote("TCP connections: ${view.root.field("TCP") ?: "—"}, Tunnel streams: ${view.root.field("TransportStreams") ?: "—"}")
             SmallNote("Streams using an account can overlap and include opening or closing streams. Account speeds include transport overhead and duplicate deliveries.")
         }
         if (assignedLines.isEmpty()) SmallNote("Account metrics appear when you connect.")

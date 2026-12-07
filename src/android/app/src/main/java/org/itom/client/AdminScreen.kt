@@ -167,7 +167,7 @@ private enum class AdminSection(val label: String, val description: String, val 
             if (status == null) item { InfoCard(Modifier.fillMaxWidth()) { UiLabel("Connecting to the server manager", style = MaterialTheme.typography.titleMedium); SmallNote("Keep the VPN connected. Admin access is verified by the server.") } }
             if (status != null) when (section) {
                 AdminSection.OVERVIEW -> {
-                    item { InfoCard(Modifier.fillMaxWidth(), accent = Green) { StatusLabel("ADMIN · ${status.current_uid}", Green); UiLabel(status.provider, style = MaterialTheme.typography.headlineSmall); SmallNote("Service ${status.service} · ${status.accounts.size} accounts · ${status.users.size}/10 clients"); SmallNote(if (status.watchdog_available) "Automatic rollback protection is available." else "Changes require the installed Linux service and an independent rollback watchdog.") } }
+                    item { InfoCard(Modifier.fillMaxWidth(), accent = Green) { StatusLabel("ADMIN: ${status.current_uid}", Green); UiLabel(status.provider, style = MaterialTheme.typography.headlineSmall); SmallNote("Service ${status.service}, ${status.accounts.size} accounts, ${status.users.size}/10 clients"); SmallNote(if (status.watchdog_available) "Automatic rollback protection is available." else "Changes require the installed Linux service and an independent rollback watchdog.") } }
                     item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { AdminStat("Accounts", status.accounts.size.toString(), Modifier.weight(1f)); AdminStat("Clients", status.users.size.toString(), Modifier.weight(1f)) } }
                     status.traffic?.let { traffic -> item { AdminTraffic(traffic, status.users) } }
                     item { AdminHeading("Access & communication", "Manage who connects and what clients see.") }
@@ -182,7 +182,7 @@ private enum class AdminSection(val label: String, val description: String, val 
                     item { AdminHeading("Clients", "Client identities and mailbox journals are preserved when a registration is removed.") }
                     items(status.users, key = { it.id }) { user -> InfoCard(Modifier.fillMaxWidth()) {
                         Row(Modifier.fillMaxWidth()) { UiLabel(user.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); StatusLabel(if (user.enabled) "ENABLED" else "DISABLED", if (user.enabled) Green else Muted) }
-                        SmallNote("UID ${user.id}${if (user.id == status.current_uid) " · This client" else ""}")
+                        SmallNote("UID ${user.id}${if (user.id == status.current_uid) ", This client" else ""}")
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                             TextButton(onClick = { textForm("Rename client", "Name", user.name) { value -> change("Rename ${user.name}", "client_rename") { put("uid", user.id); put("name", value) } } }, enabled = canChange) { UiLabel("Rename") }
                             TextButton(onClick = { change(if (user.enabled) "Disable client" else "Enable client", "client_enabled") { put("uid", user.id); put("enabled", !user.enabled) } }, enabled = canChange) { UiLabel(if (user.enabled) "Disable" else "Enable") }
@@ -196,7 +196,7 @@ private enum class AdminSection(val label: String, val description: String, val 
                     item { AdminHeading("Mail accounts", "Update client invitations after changing account credentials or membership.") }
                     items(status.accounts, key = { it.id }) { account -> InfoCard(Modifier.fillMaxWidth()) {
                         UiLabel(account.username, style = MaterialTheme.typography.titleMedium)
-                        SmallNote("${account.id} · ${account.host}:${account.port} · ${if (account.tls == "tls") "TLS" else "STARTTLS"}")
+                        SmallNote("${account.id}, ${account.host}:${account.port}, ${if (account.tls == "tls") "TLS" else "STARTTLS"}")
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                             TextButton(onClick = { call(request("check") { put("account_id", account.id) }) { checkID = it.id } }, enabled = !busy && checkID.isEmpty()) { UiLabel("Check") }
                             TextButton(onClick = { textForm("Change account password", "Application password", secret = true) { value -> change("Change account password", "account_password") { put("account_id", account.id); put("password", value) } } }, enabled = canChange) { UiLabel("Password") }
@@ -205,10 +205,10 @@ private enum class AdminSection(val label: String, val description: String, val 
                     } }
                     item { InfoCard(Modifier.fillMaxWidth(), accent = Blue) {
                         UiLabel("Profile IMAP IP pin", style = MaterialTheme.typography.titleMedium)
-                        SmallNote("Current: ${status.imap_dial_ip.ifBlank { "DNS" }} · All ${status.accounts.size} accounts on this server · TLS hostname unchanged")
+                        SmallNote("Current: ${status.imap_dial_ip.ifBlank { "DNS" }}, All ${status.accounts.size} accounts on this server, TLS hostname unchanged")
                         SmallNote("A protected server restart tests the change. When the trial commits, this app updates the matching local server profile; other devices must reconnect or import a new invitation.")
                         OutlinedButton(onClick = {
-                            form = AdminForm("IMAP IP · server profile", listOf(AdminField("ip", "IPv4/IPv6; blank restores DNS", status.imap_dial_ip, required = false))) { fields ->
+                            form = AdminForm("IMAP IP (server profile)", listOf(AdminField("ip", "IPv4/IPv6; blank restores DNS", status.imap_dial_ip, required = false))) { fields ->
                                 val ip = fields.getValue("ip").trim()
                                 if (!Validation.validDialIP(ip)) onMessage("Enter a literal IPv4/IPv6 address or leave blank for DNS.")
                                 else change("Pin IMAP IP for this server profile", "imap_pin") { put("dial_ip", ip) }
@@ -247,7 +247,7 @@ private enum class AdminSection(val label: String, val description: String, val 
                 }
                 AdminSection.TRANSPORT -> {
                     item { AdminHeading("Connection resources", "Changes restart the server with automatic rollback protection. Export a new invitation when changing client settings.") }
-                    item { InfoCard(Modifier.fillMaxWidth()) { UiLabel("Transport resources", style = MaterialTheme.typography.titleMedium); val t = status.transport; SmallNote("${t.layout} · ${t.data_shards} DATA shards · ${t.account_sessions} account sessions · ${t.endpoint_connections} endpoint sockets"); OutlinedButton(onClick = {
+                    item { InfoCard(Modifier.fillMaxWidth()) { UiLabel("Transport resources", style = MaterialTheme.typography.titleMedium); val t = status.transport; SmallNote("${t.layout}, ${t.data_shards} DATA shards, ${t.account_sessions} account sessions, ${t.endpoint_connections} endpoint sockets"); OutlinedButton(onClick = {
                         form = AdminForm("Transport resources", listOf(AdminField("layout", "Mailbox layout", t.layout, choices = listOf("auto" to "Automatic", "mixed" to "Mixed", "split" to "Split")), AdminField("data_shards", "DATA shards", t.data_shards.toString(), choices = listOf("1" to "1", "2" to "2", "4" to "4")), AdminField("account_sessions", "Sessions per account: 2–128", t.account_sessions.toString()), AdminField("endpoint_connections", "Endpoint sockets: 2–4096", t.endpoint_connections.toString()), AdminField("login_parallelism", "Parallel logins: 1–32", t.login_parallelism.toString()))) { fields ->
                             val numbers = fields.filterKeys { it != "layout" }.mapValues { it.value.toIntOrNull() }
                             if (numbers.values.any { it == null }) onMessage("Enter whole numbers for resource limits.")
@@ -291,7 +291,7 @@ private enum class AdminSection(val label: String, val description: String, val 
 
 @Composable private fun AdminHeading(title: String, subtitle: String) { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { UiLabel(title, style = MaterialTheme.typography.headlineSmall); SmallNote(subtitle) } }
 @Composable private fun AdminStat(label: String, value: String, modifier: Modifier) { InfoCard(modifier) { SmallNote(label); UiLabel(value, style = MaterialTheme.typography.headlineSmall, color = Blue) } }
-@Composable private fun AdminOutput(text: String) { InfoCard(Modifier.fillMaxWidth()) { SelectionContainer { Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) } } }
+@Composable private fun AdminOutput(text: String) { InfoCard(Modifier.fillMaxWidth()) { SelectionContainer { Text(text.replace(" \u00b7 ", ", "), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) } } }
 @Composable private fun AdminTraffic(traffic: JsonObject, users: List<AdminUser>) {
     InfoCard(Modifier.fillMaxWidth()) {
         UiLabel("Live client traffic", style = MaterialTheme.typography.titleMedium)
@@ -314,8 +314,8 @@ private enum class AdminSection(val label: String, val description: String, val 
             val before=oldRows.firstOrNull { (it["uid"] as? JsonPrimitive)?.contentOrNull==id }
             val upRate=if(sameInstance && before!=null && up>=number(before,"upload_bytes")) "%.1f".format((up-number(before,"upload_bytes"))*8.0/elapsed/1000) else "—"
             val downRate=if(sameInstance && before!=null && down>=number(before,"download_bytes")) "%.1f".format((down-number(before,"download_bytes"))*8.0/elapsed/1000) else "—"
-            SmallNote("↑ $upRate · ↓ $downRate Mbps")
-            SmallNote("${value("tcp_sockets", "Sockets")} TCP · ↑ ${"%.1f".format(up / 1e6)} MB · ↓ ${"%.1f".format(down / 1e6)} MB")
+            SmallNote("↑ $upRate, ↓ $downRate Mbps")
+            SmallNote("${value("tcp_sockets", "Sockets")} TCP, ↑ ${"%.1f".format(up / 1e6)} MB, ↓ ${"%.1f".format(down / 1e6)} MB")
         }
     }
 }
@@ -325,7 +325,7 @@ private enum class AdminSection(val label: String, val description: String, val 
     InfoCard(Modifier.fillMaxWidth(), accent = Yellow) {
         UiLabel(if (pending.state == "rolling_back") "Restoring previous configuration" else "Verifying connection", style = MaterialTheme.typography.titleMedium, color = Yellow)
         SmallNote("Keep ITOM connected. The change is kept after 60 seconds of verified two-way connectivity; 60 seconds without recovery triggers rollback.")
-        SmallNote("Recovery lease: ${AdminCodec.trialSeconds(pending, elapsed)} s · ${pending.state.replace('_', ' ')}")
+        SmallNote("Recovery lease: ${AdminCodec.trialSeconds(pending, elapsed)} s, ${pending.state.replace('_', ' ')}")
         if (pending.state != "rolling_back") TextButton(onClick = undo, enabled = enabled) { UiLabel("Revert now", color = Yellow) }
     }
 }
@@ -336,7 +336,7 @@ private enum class AdminSection(val label: String, val description: String, val 
         OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth(), label = { UiLabel("Message") }, placeholder = { UiLabel(hint) }, minLines = 2, maxLines = 5, isError = !AdminCodec.messageValid(text), enabled = enabled)
         SmallNote("Preview")
         Text(serverMessageText(text.ifEmpty { fallback }).let { if (it.text.isBlank()) androidx.compose.ui.text.AnnotatedString("No server message") else it })
-        SmallNote("${text.toByteArray(Charsets.UTF_8).size}/2048 bytes · $hint")
+        SmallNote("${text.toByteArray(Charsets.UTF_8).size}/2048 bytes, $hint")
         OutlinedButton(onClick = { save(text) }, enabled = enabled && AdminCodec.messageValid(text)) { UiLabel("Save message") }
     }
 }

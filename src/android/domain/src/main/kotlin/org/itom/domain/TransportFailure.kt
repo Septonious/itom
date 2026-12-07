@@ -38,5 +38,5 @@ fun startupStatus(raw: String): String {
         "READY" -> "Starting VPN"
         else -> return "Tap to cancel"
     }
-    return "$label · Tap to cancel"
+    return "$label (tap to cancel)"
 }

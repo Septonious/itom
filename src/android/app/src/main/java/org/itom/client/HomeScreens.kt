@@ -182,7 +182,7 @@ import kotlin.math.sin
 
 @Composable private fun SpeedCard(label: String, bps: Long, glyph: Glyph, color: Color, session: SessionSnapshot, down: Boolean, compact: Boolean, modifier: Modifier) {
     val rate = Presentation.rate(bps)
-    val illumination by animateFloatAsState(if (session.phase == Phase.CONNECTED) 1f else 0f, tween(650), label = "trafficIllumination")
+    val illumination by animateFloatAsState(if (homeAccentEnabled(session.phase)) 1f else 0f, tween(650), label = "trafficIllumination")
     val displayColor = lerp(Silver, color, illumination)
     InfoCard(modifier, accent = color, accentStrength = illumination, contentPadding = if (compact) 10.dp else 13.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -203,14 +203,15 @@ import kotlin.math.sin
     val configured = diagnostics.root.field("ConfiguredAccounts")?.toIntOrNull()?.takeIf { it > 0 }
         ?: profile?.accounts?.count { it.enabled } ?: 0
     val sockets = diagnostics.socketCounts(session.phase, session.metrics.activeLines, configured)
-    val color = if (session.phase != Phase.CONNECTED) Silver else if (session.metrics.minimumAccountsDegraded) Red else when (sockets.band) { 1 -> Green; 2 -> Yellow; 3 -> Red; else -> Ink }
+    val color by animateColorAsState(if (!homeAccentEnabled(session.phase)) Silver else if (session.metrics.minimumAccountsDegraded) Red else when (sockets.band) { 1 -> Green; 2 -> Yellow; 3 -> Red; else -> Ink }, tween(500), label = "socketTint")
+    val rttTint by animateColorAsState(if (homeAccentEnabled(session.phase)) rttColor(session.metrics.rttMs, session.metrics.networkKind) else Silver, tween(500), label = "rttTint")
     val text = buildAnnotatedString {
         withStyle(SpanStyle(color = color)) { append(sockets.active.toString()) }
         append(" / ${sockets.target?.toString() ?: "—"} / ${sockets.maximum?.toString() ?: "—"}")
     }
     InfoCard(Modifier.fillMaxWidth(), contentPadding = if (compact) 9.dp else 11.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Vital("RTT", Presentation.rtt(session.metrics.rttMs), if (session.phase == Phase.CONNECTED) rttColor(session.metrics.rttMs, session.metrics.networkKind) else Silver, Modifier.weight(1f))
+            Vital("RTT", Presentation.rtt(session.metrics.rttMs), rttTint, Modifier.weight(1f))
             VerticalDivider(Modifier.height(28.dp), color = Outline)
             Vital("TCP streams", session.metrics.tcp.toString(), Ink, Modifier.weight(1f))
             VerticalDivider(Modifier.height(28.dp), color = Outline)

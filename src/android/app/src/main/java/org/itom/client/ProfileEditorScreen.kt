@@ -159,7 +159,7 @@ class ProfileEditorViewModel : ViewModel() {
                         UiLabel("Server settings", style = MaterialTheme.typography.titleMedium)
                         ProfileField("Server ID", draft.serverId, 32, !state.saving, help = "32 hexadecimal characters") { value -> editor.change { it.copy(serverId = value) } }
                         ProfileField("Pair ID", draft.pairId, 32, !state.saving, help = "32 hexadecimal characters") { value -> editor.change { it.copy(pairId = value) } }
-                        SecretProfileField("Encryption key · Base64", draft.pskBase64, 128, !state.saving) { value -> editor.change { it.copy(pskBase64 = value) } }
+                        SecretProfileField("Encryption key (Base64)", draft.pskBase64, 128, !state.saving) { value -> editor.change { it.copy(pskBase64 = value) } }
                         SmallNote("Key: 32 bytes in Base64. Passwords and keys are encrypted at rest.")
                     }
                 }
