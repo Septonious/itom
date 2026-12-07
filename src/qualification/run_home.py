@@ -23,13 +23,13 @@ def build(package, dest):
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
-def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False):
+def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False):
     dest.mkdir()
     with tempfile.TemporaryDirectory() as name, (dest / "log.txt").open("w") as log:
         state = Path(name)
         descriptor = state / "provider.json"
-        args = [provider, "-dir", state, "-accounts", "15", "-client-latency-profile", "home",
-                "-client-upload-mbps", "500", "-client-download-mbps", "500", "-variable=true"]
+        args = [provider, "-dir", state, "-accounts", "15", "-client-latency-profile", profile,
+                "-client-upload-mbps", str(upload_mbps), "-client-download-mbps", str(download_mbps), "-variable=true"]
         if mode == "minus":
             args.append("-literal-minus")
         if service:
@@ -60,7 +60,7 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False)
                 proc.kill()
                 proc.wait()
     data = json.loads((dest / "result.json").read_text())
-    problems = check(data, seconds, cycles)
+    problems = [] if diagnostic and data.get('success') is True and data.get('stage') == 'complete' else (['worker did not complete'] if diagnostic else check(data, seconds, cycles))
     if encrypted and data.get("encrypted_exit") is not True:
         problems.append("missing encrypted-exit fixture evidence")
     ramp = {}
