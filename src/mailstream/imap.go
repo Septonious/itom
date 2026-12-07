@@ -91,7 +91,7 @@ type mailAccountState struct {
 	startupRetryAt                                             time.Time
 	control, writer, data                                      *mailPipe
 	controlWriter                                              *mailPipe
-	writerRecovering                                           bool
+	writerRecovering, dataWriterRecovering                     bool
 	writerReconnects                                           uint64
 	writerRecoveryReason                                       string
 	writerRecoveryStop                                         context.CancelFunc
@@ -438,8 +438,8 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		}
 	}
 	l.mu.Unlock()
-	// Rank only small interactive traffic outside bulk bursts. The score is
-	// based on independent control APPEND service, not mixed DATA completion.
+	// Rank only small interactive traffic, including during bulk bursts. The
+	// score is based on independent CONTROL APPEND service, not mixed DATA.
 	// Continue periodic round-robin exploration and keep the independent
 	// idle-writer pass. Bulk and feedback admission are unchanged.
 	var order []int
@@ -499,7 +499,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		lastBulk := l.lastBulk.Load()
 		separateFeedback := feedback && a.feedbackQueue != nil && lastBulk != 0 && time.Since(time.Unix(0, lastBulk)) < 300*time.Millisecond
 		independent := matched && priority && (!feedback || separateFeedback) && !recovery && a.controlWriter != nil && !a.parking.Load() && a.interactive != nil
-		available := a.ready && !a.failed && !a.writerRecovering && (!a.reclaiming.Load() || independent) && (priority || a.id != (SessionID{}) && a.writer != nil && !a.parking.Load() && !a.bulkBlocked) && a.spent+a.queuedBytes+work.charge <= budget
+		available := a.ready && !a.failed && (!a.writerRecovering || a.dataWriterRecovering && independent) && (!a.reclaiming.Load() || independent) && (priority || a.id != (SessionID{}) && a.writer != nil && !a.parking.Load() && !a.bulkBlocked) && a.spent+a.queuedBytes+work.charge <= budget
 		messageBudget := uint64(controlMessageLimit)
 		if recovery {
 			messageBudget += controlRecoveryMessages
@@ -1546,6 +1546,7 @@ type MailAccountSnapshot struct {
 	Writer                     bool       `json:"writer"`
 	ControlWriter              bool       `json:"control_writer"`
 	WriterRecovering           bool       `json:"writer_recovering"`
+	DataWriterRecovering       bool       `json:"data_writer_recovering"`
 	WriterReconnects           uint64     `json:"writer_reconnects"`
 	WriterRecoveryReason       string     `json:"writer_recovery_reason,omitempty"`
 	Data                       bool       `json:"data"`
@@ -1621,6 +1622,7 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 			}
 		}
 		line.WriterRecovering, line.WriterReconnects, line.WriterRecoveryReason = a.writerRecovering, a.writerReconnects, a.writerRecoveryReason
+		line.DataWriterRecovering = a.dataWriterRecovering
 		line.DataAppended, line.ControlAppended = a.dataAppendCount.Load(), a.controlAppendCount.Load()
 		line.DataMIMEBytes, line.ControlMIMEBytes = a.dataMIMEBytes.Load(), a.controlMIMEBytes.Load()
 		line.AppendCompletionMS = time.Duration(a.appendLatency.Load()).Milliseconds()

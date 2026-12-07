@@ -55,11 +55,8 @@ func (a *mailAccountState) observeControlPublication(d time.Duration) {
 
 func (l *IMAPLink) idleInteractiveOrder(start int, allowed [20]bool, excluded *mailAccountState) []int {
 	now := time.Now()
-	bulk := l.lastBulk.Load()
-	if bulk != 0 && now.Sub(time.Unix(0, bulk)) < time.Second {
-		return nil
-	}
 	// Keep one full-pool round-robin exploration position for stale estimates.
+	// Publication estimates remain independent of DATA during load.
 	if start == 0 {
 		return nil
 	}
@@ -70,7 +67,7 @@ func (l *IMAPLink) idleInteractiveOrder(start int, allowed [20]bool, excluded *m
 		a := l.accounts[i]
 		cost := 24 * time.Hour
 		if allowed[i] && a != excluded && a.mu.TryLock() {
-			if a.ready && !a.failed && !a.writerRecovering && a.controlWriter != nil && !a.parking.Load() {
+			if a.ready && !a.failed && (!a.writerRecovering || a.dataWriterRecovering) && a.controlWriter != nil && !a.parking.Load() {
 				cost = 80 * time.Millisecond
 				at := a.controlServiceAt.Load()
 				mean := a.controlServiceMean.Load()
@@ -80,6 +77,12 @@ func (l *IMAPLink) idleInteractiveOrder(start int, allowed [20]bool, excluded *m
 				}
 				// Queued literals and occupied tagged-result slots are real service debt.
 				cost += time.Duration(len(a.interactive)+len(a.controlWriter.interactiveTags)) * max(20*time.Millisecond, cost/2)
+				// Provider mutations may contend across sockets. Prefer a healthy
+				// alternative without forbidding a pinned route or starving all
+				// control traffic when every usable account has storage debt.
+				if a.reclaiming.Load() {
+					cost += max(25*time.Millisecond, cost/2)
+				}
 			}
 			a.mu.Unlock()
 		}

@@ -11,6 +11,7 @@ type bulkPacer struct {
 	bytes               int
 	deferrals           uint64
 	guarded             bool
+	homeQualified       bool
 	admittedWireBytes   uint64
 	pacedWireBytes      uint64
 	homeCappedWireBytes uint64
@@ -31,6 +32,11 @@ func (w *deliveryWindow) pacingDecision(now time.Time) (float64, bool) {
 		return 0, false
 	}
 	if !w.pacer.guarded {
+		// A fast round qualified earlier in this burst remains paced even if
+		// a sparse receipt interval crosses the four-container threshold.
+		if w.homeBudgetActive() {
+			return w.capDecision(w.rate * 1.30)
+		}
 		// Once multiple MIME containers fit in a measured flight, a burst
 		// of compressed receipts must not release the whole flight at once.
 		// Retain headroom to discover bandwidth on a faster path.

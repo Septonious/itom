@@ -194,6 +194,9 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 			w.ratePeak, w.ratePeakAt = rate, now
 		}
 		w.rate = w.ratePeak
+		if w.adaptive && w.saturatedBase > 0 && w.saturatedBase <= 300*time.Millisecond && w.rate >= rc9HomeQualificationRate {
+			w.pacer.homeQualified = true
+		}
 		// Use the minimum bulk path RTT plus a finite queue allowance. A
 		// small setup response can have a much faster FETCH/receipt path than
 		// full DATA. When we blocked queued bytes, probe beyond that baseline
@@ -274,6 +277,8 @@ func (w *deliveryWindow) sent(n int, now time.Time, bulk bool) deliveryMark {
 		w.firstSent = now
 		if w.last.IsZero() || now.Sub(w.last) > max(time.Second, 4*w.base) {
 			w.pacer.guarded = false
+			w.pacer.homeQualified = false
+			w.pacer.started, w.pacer.bytes = time.Time{}, 0
 			w.saturatedBase = 0
 			clear(w.saturatedSamples[:])
 			w.saturatedBytes = 0

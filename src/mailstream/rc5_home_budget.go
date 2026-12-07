@@ -8,16 +8,20 @@ import "time"
 // flight for the measured full DATA round plus 100 ms. No promise of useful
 // throughput follows from carrier bytes; only sink verification can establish it.
 const rc5HomePacingCeiling = 16_000_000.0
+const rc9HomeQualificationRate = 12_500_000.0
 
 func (w *deliveryWindow) homeBudgetActive() bool {
-	return w.adaptive && w.saturatedBase > 0 && w.saturatedBase <= 300*time.Millisecond && w.rate >= 12_500_000
+	return w.adaptive && w.saturatedBase > 0 && w.saturatedBase <= 300*time.Millisecond && (w.rate >= rc9HomeQualificationRate || w.pacer.homeQualified)
 }
 
 func (w *deliveryWindow) homeFlightCeiling() int {
 	if !w.homeBudgetActive() {
 		return 0
 	}
-	rate := min(w.rate, rc5HomePacingCeiling)
+	// A transiently low sample must not reopen the full generic window.
+	// Retain the qualification-rate BDP floor, not the previous large grant;
+	// the actual pacing rate still follows current delivery evidence.
+	rate := min(max(w.rate, rc9HomeQualificationRate), rc5HomePacingCeiling)
 	horizon := max(w.base, w.saturatedBase) + 100*time.Millisecond
 	return max(initialDeliveryWindow, int(rate*horizon.Seconds()))
 }

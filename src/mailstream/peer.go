@@ -114,7 +114,7 @@ func (l *IMAPLink) sendOnAccount(ctx context.Context, id SessionID, account stri
 			return ErrCapacity
 		}
 		queue := a.fast
-		if a.controlWriter != nil && a.interactive != nil && !a.parking.Load() && !a.writerRecovering {
+		if a.controlWriter != nil && a.interactive != nil && !a.parking.Load() && (!a.writerRecovering || a.dataWriterRecovering) {
 			queue = a.interactive
 			work.target = a.controlWriter
 			work.queuedAt = time.Now()

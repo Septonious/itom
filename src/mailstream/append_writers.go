@@ -74,60 +74,75 @@ func (a *mailAccountState) openAppendWriters(attempt context.Context, writer **m
 	return nil
 }
 
-// Cleanup operates only on the DATA writer. Do not destroy a healthy independent
-// control APPEND connection after a refused STORE/EXPUNGE. Existing reservation
-// and audit rules remain unchanged. A failed replacement is still handled by
-// the normal writer recovery loop, which owns both sockets.
+// A DATA-writer mutation or EOF must not tear down the healthy independent
+// CONTROL publisher. The actor calls this only after fencing DATA admission.
+func writerPipeHealthy(p *mailPipe) bool {
+	if p == nil || p.client == nil {
+		return false
+	}
+	select {
+	case <-p.done:
+		return false
+	case <-p.client.Closed():
+		return false
+	default:
+		return true
+	}
+}
+
+func (a *mailAccountState) reopenDataWriter(attempt context.Context, writer **mailPipe, completed chan error, inFlight *int, wait *sync.WaitGroup) error {
+	a.mu.Lock()
+	a.writer = nil
+	a.mu.Unlock()
+	if *writer != nil {
+		(*writer).close()
+		*writer = nil
+	}
+	wait.Wait()
+	for {
+		select {
+		case <-completed:
+			continue
+		default:
+		}
+		break
+	}
+	*inFlight = 0
+	select {
+	case a.link.login <- struct{}{}:
+	case <-attempt.Done():
+		return attempt.Err()
+	case <-a.ctx.Done():
+		return a.ctx.Err()
+	}
+	defer func() { <-a.link.login }()
+	bounded, cancel := context.WithTimeout(attempt, 15*time.Second)
+	defer cancel()
+	fresh, err := openMailPipeAttempt(bounded, a.ctx, a.config)
+	if err != nil {
+		return err
+	}
+	if a.parking.Load() || a.ctx.Err() != nil || attempt.Err() != nil {
+		fresh.close()
+		return ErrClosed
+	}
+	*writer = fresh
+	a.mu.Lock()
+	a.writer = fresh
+	a.mu.Unlock()
+	return nil
+}
+
+// Cleanup operates only on the DATA writer. Never destroy a healthy independent
+// CONTROL APPEND connection after a refused STORE/EXPUNGE. A failed replacement
+// is retried at the idle fence without taking that independent socket down.
 func (a *mailAccountState) reopenAppendWriters(attempt context.Context, writer **mailPipe, completed chan error, inFlight *int, wait *sync.WaitGroup) {
 	a.mu.Lock()
 	control := a.controlWriter
 	a.mu.Unlock()
-	if control != nil && !a.parking.Load() && a.ctx.Err() == nil {
-		select {
-		case <-control.done:
-		case <-control.client.Closed():
-		default:
-			a.mu.Lock()
-			a.writer = nil
-			a.mu.Unlock()
-			if *writer != nil {
-				(*writer).close()
-				*writer = nil
-			}
-			wait.Wait()
-			for {
-				select {
-				case <-completed:
-					continue
-				default:
-				}
-				break
-			}
-			*inFlight = 0
-			select {
-			case a.link.login <- struct{}{}:
-			case <-attempt.Done():
-				return
-			case <-a.ctx.Done():
-				return
-			}
-			defer func() { <-a.link.login }()
-			bounded, cancel := context.WithTimeout(attempt, 15*time.Second)
-			defer cancel()
-			fresh, err := openMailPipeAttempt(bounded, a.ctx, a.config)
-			if err != nil {
-				return
-			}
-			if a.parking.Load() || a.ctx.Err() != nil {
-				fresh.close()
-				return
-			}
-			*writer = fresh
-			a.mu.Lock()
-			a.writer = fresh
-			a.mu.Unlock()
-			return
-		}
+	if writerPipeHealthy(control) && !a.parking.Load() && a.ctx.Err() == nil {
+		_ = a.reopenDataWriter(attempt, writer, completed, inFlight, wait)
+		return
 	}
 	companion := a.closeAppendWriters(writer, completed, inFlight, wait)
 	_ = a.openAppendWriters(attempt, writer, companion)
@@ -140,6 +155,9 @@ func (a *mailAccountState) recoverIdleAppendWriters(writer **mailPipe, completed
 	a.mu.Lock()
 	a.writerRecoveryStop = stopRecovery
 	a.writerRecovering = true
+	control := a.controlWriter
+	isolated := reason == "WRITER_EOF" && !writerPipeHealthy(*writer) && writerPipeHealthy(control)
+	a.dataWriterRecovering = isolated
 	a.writerRecoveryReason = reason
 	a.stage = "writer_reconnecting"
 	a.mu.Unlock()
@@ -148,13 +166,32 @@ func (a *mailAccountState) recoverIdleAppendWriters(writer **mailPipe, completed
 		stopRecovery()
 		a.mu.Lock()
 		a.writerRecovering = false
+		a.dataWriterRecovering = false
 		a.writerRecoveryStop = nil
 		a.mu.Unlock()
 		a.link.notify()
 	}()
-	companion := a.closeAppendWriters(writer, completed, inFlight, wait)
+	var companion bool
+	if !isolated {
+		companion = a.closeAppendWriters(writer, completed, inFlight, wait)
+	}
 	for tries := uint(0); a.ctx.Err() == nil && !a.parking.Load(); tries++ {
-		if err := a.openAppendWriters(retryCtx, writer, companion); err == nil {
+		if isolated && !writerPipeHealthy(control) {
+			// The CONTROL socket itself failed while DATA was recovering.
+			// Return to the ordinary paired recovery; never preserve a dead path.
+			isolated = false
+			a.mu.Lock()
+			a.dataWriterRecovering = false
+			a.mu.Unlock()
+			companion = a.closeAppendWriters(writer, completed, inFlight, wait)
+		}
+		var err error
+		if isolated {
+			err = a.reopenDataWriter(retryCtx, writer, completed, inFlight, wait)
+		} else {
+			err = a.openAppendWriters(retryCtx, writer, companion)
+		}
+		if err == nil {
 			a.mu.Lock()
 			a.writerReconnects++
 			a.stage = "serving"

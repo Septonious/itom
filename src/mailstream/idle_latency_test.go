@@ -32,8 +32,13 @@ func TestRC7IdleSelectionUsesIndependentPublicationTail(t *testing.T) {
 		t.Fatal("round robin exploration disabled")
 	}
 	l.lastBulk.Store(time.Now().UnixNano())
-	if l.idleInteractiveOrder(1, allowed, nil) != nil {
-		t.Fatal("ranking under bulk")
+	if order := l.idleInteractiveOrder(1, allowed, nil); len(order) != 4 || order[0] != 2 {
+		t.Fatalf("fresh independent ranking lost during bulk: %v", order)
+	}
+	l.accounts[2].reclaiming.Store(true)
+	<-l.accounts[3].interactive
+	if order := l.idleInteractiveOrder(1, allowed, nil); len(order) != 4 || order[0] != 3 {
+		t.Fatalf("maintenance path was preferred: %v", order)
 	}
 }
 func TestRC7StandbyControlPollingRetainsFastGrantedPaths(t *testing.T) {
