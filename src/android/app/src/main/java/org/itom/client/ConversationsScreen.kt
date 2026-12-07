@@ -259,7 +259,7 @@ private fun chatSize(size: Int) = if (size >= 1024*1024) String.format(java.util
         BackHandler(enabled = !wide && selected != null) { onLeave() }
         Row(Modifier.fillMaxSize()) {
             if (wide || selected == null) {
-                Column(if (wide) Modifier.width(232.dp).fillMaxHeight().background(Panel) else Modifier.fillMaxSize()) {
+                Column(if (wide) Modifier.width(232.dp).fillMaxHeight().glassSurface(radius = 24.dp) else Modifier.fillMaxSize()) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         UiLabel(if (online) "Online" else "Connecting", Modifier.weight(1f), color = if (online) Green else Muted, style = MaterialTheme.typography.labelMedium)
                         if (!online) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -269,7 +269,7 @@ private fun chatSize(size: Int) = if (size >= 1024*1024) String.format(java.util
                         items(peers, key = { it.id }) { peer ->
                             val active = selected == peer.id
                             Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).clip(RoundedCornerShape(8.dp))
-                                .background(if (active) SelectedSurface else Color.Transparent).clickable(enabled = !busy) { onChoose(peer.id) }.padding(horizontal = 8.dp),
+                                .then(if (active) Modifier.glassSurface(accent = Blue, radius = 16.dp) else Modifier).clickable(enabled = !busy) { onChoose(peer.id) }.padding(horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Box(Modifier.size(36.dp).clip(RoundedCornerShape(18.dp)).background(if (active) Blue else SelectedSurface), contentAlignment = Alignment.Center) {
                                     UiLabel(peer.name.take(1).uppercase(), fontWeight = FontWeight.SemiBold, color = if (active) OnAccent else Ink)
@@ -288,7 +288,7 @@ private fun chatSize(size: Int) = if (size >= 1024*1024) String.format(java.util
                 if (selected == null) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { UiLabel("Select a chat", color = Muted) }
                 } else {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).background(Panel).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).glassSurface(radius = 18.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (!wide) GlyphButton(Glyph.BACK, "Back to chats", onLeave, enabled = !busy)
                         Column(Modifier.weight(1f).padding(start = if (wide) 8.dp else 0.dp)) {
                             UiLabel(peers.firstOrNull { it.id == selected }?.name.orEmpty(), style = MaterialTheme.typography.titleMedium)
@@ -307,7 +307,7 @@ private fun chatSize(size: Int) = if (size >= 1024*1024) String.format(java.util
                     }
                     if (historical) TextButton(onClick = onLatest, enabled = !busy) { UiLabel("Latest messages") }
                     RowDivider()
-                    Row(Modifier.fillMaxWidth().background(Panel).padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
+                    Row(Modifier.fillMaxWidth().glassSurface(radius = 22.dp).padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
                         GlyphButton(Glyph.ATTACH, "Attach file", onPick, Blue, !busy && available)
                         TextField(draft, onDraft, modifier = Modifier.weight(1f), placeholder = { UiLabel("Message") }, maxLines = 4,
                             colors = TextFieldDefaults.colors(focusedContainerColor = Panel, unfocusedContainerColor = Panel, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
@@ -324,7 +324,7 @@ private fun chatSize(size: Int) = if (size >= 1024*1024) String.format(java.util
     var menu by remember(item.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
         Column(Modifier.widthIn(max = 400.dp).fillMaxWidth(.84f).clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = if (mine) 12.dp else 3.dp, bottomEnd = if (mine) 3.dp else 12.dp))
-            .background(if (mine) SelectedSurface else Panel).padding(horizontal = 10.dp, vertical = 8.dp)) {
+            .glassSurface(accent = if (mine) Blue else null, radius = 18.dp).padding(horizontal = 10.dp, vertical = 8.dp)) {
             if (item.text.isNotEmpty()) Text(chatMarkdownText(item.text), style = MaterialTheme.typography.bodyLarge, color = Ink)
             if (item.size > 0) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !busy, onClick = onAttachment), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppIcon(Glyph.ATTACH, Modifier.size(20.dp), Blue)
