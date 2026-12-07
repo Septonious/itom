@@ -113,7 +113,7 @@ func (u *UI) chatSession(s *chat.Session, name string) error {
 				if answer != "DELETE" {
 					continue
 				}
-				ctx, cancel = context.WithTimeout(context.Background(), 2*time.Minute)
+				ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
 				e = s.Delete(ctx, m.ID)
 				cancel()
 				if e != nil {
@@ -127,7 +127,7 @@ func (u *UI) chatSession(s *chat.Session, name string) error {
 				if e != nil {
 					return e
 				}
-				ctx, cancel = context.WithTimeout(context.Background(), 2*time.Minute)
+				ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
 				data, e := s.Attachment(ctx, m.ID)
 				cancel()
 				if e != nil {
@@ -149,7 +149,7 @@ func (u *UI) chatSession(s *chat.Session, name string) error {
 				}
 			}
 		case "4":
-			path, e := u.ask("Local attachment path (up to 16 MiB)")
+			path, e := u.ask("Local attachment path (up to 32 MiB)")
 			if e != nil {
 				return e
 			}
@@ -173,7 +173,7 @@ func (u *UI) chatSession(s *chat.Session, name string) error {
 				return e
 			}
 			kind := mime.TypeByExtension(filepath.Ext(path))
-			ctx, cancel = context.WithTimeout(context.Background(), 2*time.Minute)
+			ctx, cancel = context.WithTimeout(context.Background(), 10*time.Minute)
 			e = s.Send(ctx, caption, filepath.Base(path), kind, data)
 			cancel()
 			clear(data)

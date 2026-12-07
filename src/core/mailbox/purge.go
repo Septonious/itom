@@ -10,6 +10,9 @@ import (
 // paced and bounded. New mail arriving during verification makes the pass fail
 // closed so a caller never reports a concurrent mailbox as clean.
 func (c *Client) PurgeFolder(ctx context.Context, folder string, pace time.Duration) (int, error) {
+	if protectedLegacyFolder(Folder{Name: folder}) {
+		return 0, ErrScope
+	}
 	cur := Cursor{}
 	removed := 0
 	for pages := 0; pages < 1024; pages++ {

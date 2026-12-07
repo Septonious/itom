@@ -38,14 +38,36 @@ func (s *Session) LoadRoster(ctx context.Context, uid string) ([]Peer, error) {
 	}
 	k := rosterKey(s.key)
 	subject := tag(k) + "R"
-	v, ids, e := s.c.ConversationIndex(ctx, s.folder, subject)
+	folder, exists, e := s.c.ConversationRoster(ctx, s.folder, false)
 	if e != nil {
 		return nil, e
+	}
+	var v uint32
+	var ids []uint32
+	if exists {
+		v, ids, e = s.c.ConversationIndex(ctx, folder, subject)
+		if e != nil {
+			return nil, e
+		}
+	}
+	if len(ids) == 0 { // RC15 compatibility, read only; do not copy old records.
+		legacy, e := s.c.LegacyConversationExists(ctx, s.folder)
+		if e != nil {
+			return nil, e
+		}
+		if !legacy {
+			return nil, nil
+		}
+		folder = s.folder
+		v, ids, e = s.c.ConversationIndex(ctx, folder, subject)
+		if e != nil {
+			return nil, e
+		}
 	}
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, e := s.c.FetchExact(ctx, s.folder, v, []uint32{ids[len(ids)-1]})
+	rows, e := s.c.FetchExact(ctx, folder, v, []uint32{ids[len(ids)-1]})
 	if e != nil || len(rows) != 1 {
 		return nil, ErrUnavailable
 	}
@@ -69,9 +91,13 @@ func (s *Session) publishRoster(ctx context.Context, r Roster) error {
 	if e := s.connect(ctx); e != nil {
 		return e
 	}
+	folder, _, e := s.c.ConversationRoster(ctx, s.folder, true)
+	if e != nil {
+		return e
+	}
 	k := rosterKey(s.key)
 	subject := tag(k) + "R"
-	v, ids, e := s.c.ConversationIndex(ctx, s.folder, subject)
+	v, ids, e := s.c.ConversationIndex(ctx, folder, subject)
 	if e != nil {
 		return e
 	}
@@ -87,7 +113,7 @@ func (s *Session) publishRoster(ctx context.Context, r Roster) error {
 		ids = ids[len(ids)-32:]
 	}
 	for _, id := range ids {
-		rows, e := s.c.FetchExact(ctx, s.folder, v, []uint32{id})
+		rows, e := s.c.FetchExact(ctx, folder, v, []uint32{id})
 		if e != nil {
 			return e
 		}
@@ -110,7 +136,7 @@ func (s *Session) publishRoster(ctx context.Context, r Roster) error {
 		if e != nil {
 			return e
 		}
-		if e = s.c.Append(ctx, s.folder, raw); e != nil {
+		if e = s.c.Append(ctx, folder, raw); e != nil {
 			return e
 		}
 	}

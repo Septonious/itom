@@ -84,9 +84,9 @@ import kotlin.math.sin
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
                 ConnectionHero(session, color, angle, toggle, Modifier.weight(1f).fillMaxWidth())
                 Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Traffic", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Muted)
+                    UiLabel("Traffic", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Muted)
                     GlowDot(if (session.phase == Phase.CONNECTED) color else Muted)
-                    Text(if (session.phase == Phase.CONNECTED) "LIVE" else "IDLE", fontSize = 10.sp, color = Muted, letterSpacing = 1.sp)
+                    UiLabel(if (session.phase == Phase.CONNECTED) "LIVE" else "IDLE", fontSize = 10.sp, color = Muted, letterSpacing = 1.sp)
                 }
                 SpeedCards(session, compact)
                 Vitals(config, session, compact)
@@ -118,8 +118,8 @@ import kotlin.math.sin
                 .clickable(role = Role.Button, onClickLabel = "Show disconnection reason", onClick = { showError = true }) else Modifier),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 FitText(phaseName(session.phase), Modifier.fillMaxWidth(), color, maxSize = 24, minSize = 14, align = TextAlign.Center)
-                Text(hint, color = if (session.error != null) Red else Muted,
-                    fontSize = 10.sp, lineHeight = 14.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                UiLabel(hint, color = if (session.error != null) Red else Muted,
+                    fontSize = 10.sp, lineHeight = 14.sp, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (horizontal) {
@@ -135,8 +135,8 @@ import kotlin.math.sin
             }
         }
     }
-    if (showError && errorCode != null) AlertDialog(onDismissRequest = { showError = false }, title = { Text("Disconnection reason") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { DiagnosticCode(errorCode, terminal = true); Text(errorText(errorCode)) } }, confirmButton = { TextButton(onClick = { showError = false }) { Text("OK") } })
+    if (showError && errorCode != null) AlertDialog(onDismissRequest = { showError = false }, title = { UiLabel("Disconnection reason") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { DiagnosticCode(errorCode, terminal = true); Text(errorText(errorCode)) } }, confirmButton = { TextButton(onClick = { showError = false }) { UiLabel("OK") } })
 }
 
 @Composable private fun PowerOrb(phase: Phase, color: Color, angle: () -> Float, toggle: () -> Unit, modifier: Modifier) {
@@ -183,11 +183,11 @@ import kotlin.math.sin
     InfoCard(modifier, contentPadding = if (compact) 12.dp else 16.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             AppIcon(glyph, Modifier.size(17.dp), color)
-            Text(label, color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            UiLabel(label, color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             FitText(rate.substringBefore(' '), Modifier.weight(1f), maxSize = if (compact) 26 else 32)
-            Text(rate.substringAfter(' '), color = Muted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 3.dp))
+            UiLabel(rate.substringAfter(' '), color = Muted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 3.dp))
         }
         Sparkline(session.history.takeLast(24), down, color, Modifier.fillMaxWidth().height(if (compact) 12.dp else 23.dp))
     }
@@ -211,7 +211,7 @@ import kotlin.math.sin
             Vital("TCP streams", session.metrics.tcp.toString(), Ink, Modifier.weight(1f))
             VerticalDivider(Modifier.height(28.dp), color = Outline)
             Column(Modifier.weight(1.65f).padding(horizontal = 3.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("IMAP sockets", color = Muted, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                UiLabel("IMAP sockets", color = Muted, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 BasicText(text, Modifier.fillMaxWidth().semantics { contentDescription = "${sockets.active} active, ${sockets.target ?: "unknown"} targeted, ${sockets.maximum ?: "unknown"} maximum IMAP sockets" },
                     style = MaterialTheme.typography.bodyLarge.copy(color = Ink, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum", textAlign = TextAlign.Center, lineHeight = TextUnit.Unspecified),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 21.sp, stepSize = 1.sp))
@@ -223,7 +223,7 @@ import kotlin.math.sin
 
 @Composable private fun Vital(label: String, value: String, color: Color, modifier: Modifier) {
     Column(modifier.padding(horizontal = 3.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, color = Muted, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        UiLabel(label, color = Muted, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         FitText(value, Modifier.fillMaxWidth(), color, maxSize = 21, minSize = 13, align = TextAlign.Center)
     }
 }
@@ -250,7 +250,7 @@ import kotlin.math.sin
 
 @Composable fun TransportChart(session: SessionSnapshot) {
         InfoCard(Modifier.fillMaxWidth()) {
-            Text("Throughput", style = MaterialTheme.typography.titleMedium)
+            UiLabel("Throughput", style = MaterialTheme.typography.titleMedium)
             if (session.history.isEmpty()) SmallNote("Data appears after connecting.")
             Canvas(Modifier.fillMaxWidth().height(120.dp)) {
                 for (i in 0..3) drawLine(Muted.copy(alpha = .14f), Offset(0f, size.height * i / 3), Offset(size.width, size.height * i / 3), 1.dp.toPx())
@@ -268,8 +268,8 @@ import kotlin.math.sin
                 }
                 line(true, Blue); line(false, Green)
             }
-            Text("↓ ${Presentation.rate(session.metrics.downBps)}", color = Blue)
-            Text("↑ ${Presentation.rate(session.metrics.upBps)}", color = Green)
+            UiLabel("↓ ${Presentation.rate(session.metrics.downBps)}", color = Blue)
+            UiLabel("↑ ${Presentation.rate(session.metrics.upBps)}", color = Green)
             SmallNote("RTT ${Presentation.rtt(session.metrics.rttMs)} · TCP ${session.metrics.tcp} · sockets ${Presentation.lanes(session.metrics.activeLines, session.metrics.totalLines, null)}")
         }
 }

@@ -53,43 +53,43 @@ import org.itom.domain.*
             catch (_: Exception) { onMessage("Could not export rules.") }
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SmallNote("Applies to all profiles. Changes apply on the next connection.")
-        InfoCard(Modifier.fillMaxWidth(), contentPadding = 12.dp) {
-            Text("Direct", style = MaterialTheme.typography.titleMedium)
-            RoutingToggle("Russian sites", "GeoSite and .ru or .рф domains", policy.ruSitesDirect, !busy) { updateOptions(policy.copy(ruSitesDirect = it)) }
-            RoutingToggle("Russian IP addresses", "IPv4 and IPv6 ranges in GeoIP", policy.ruIpsDirect, !busy) { updateOptions(policy.copy(ruIpsDirect = it)) }
-            RoutingToggle("Russian applications", "Automatically bypass the VPN for recognized apps", appPolicy.autoRussian, !busy) { updateApps(it) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = PageInset, vertical = ControlGap), verticalArrangement = Arrangement.spacedBy(SectionGap)) {
+        SmallNote("All profiles · Next connection")
+        InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset) {
+            UiLabel("Direct", style = MaterialTheme.typography.titleMedium)
+            RoutingToggle("Russian sites", "GeoSite · .ru · .рф", policy.ruSitesDirect, !busy) { updateOptions(policy.copy(ruSitesDirect = it)) }
+            RoutingToggle("Russian IP addresses", "GeoIP · IPv4 and IPv6", policy.ruIpsDirect, !busy) { updateOptions(policy.copy(ruIpsDirect = it)) }
+            RoutingToggle("Russian applications", "Recognized apps bypass VPN", appPolicy.autoRussian, !busy) { updateApps(it) }
         }
-        InfoCard(Modifier.fillMaxWidth(), contentPadding = 12.dp, onClick = apps) {
+        InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset, onClick = apps) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 IconBadge(Glyph.APPS)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Applications", style = MaterialTheme.typography.titleMedium)
+                    UiLabel("Applications", style = MaterialTheme.typography.titleMedium)
                     SmallNote("${appPolicy.directPackages.size} direct · ${appPolicy.vpnPackages.size} VPN")
                 }
                 AppIcon(Glyph.NEXT, Modifier.size(18.dp))
             }
         }
-        InfoCard(Modifier.fillMaxWidth(), contentPadding = 12.dp) {
-            Text("Blocking", style = MaterialTheme.typography.titleMedium)
-            RoutingToggle("Ads and trackers", "GeoSite and HaGeZi blocklists", policy.blockAdsTrackers, !busy) { updateOptions(policy.copy(blockAdsTrackers = it)) }
-            RoutingToggle("Malicious sites", "HaGeZi threat intelligence list", policy.blockMalware, !busy) { updateOptions(policy.copy(blockMalware = it)) }
+        InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset) {
+            UiLabel("Blocking", style = MaterialTheme.typography.titleMedium)
+            RoutingToggle("Ads and trackers", "GeoSite and HaGeZi", policy.blockAdsTrackers, !busy) { updateOptions(policy.copy(blockAdsTrackers = it)) }
+            RoutingToggle("Malicious sites", "HaGeZi threat list", policy.blockMalware, !busy) { updateOptions(policy.copy(blockMalware = it)) }
         }
-        InfoCard(Modifier.fillMaxWidth(), contentPadding = 12.dp) {
-            Text("Custom rules", style = MaterialTheme.typography.titleMedium)
-            SmallNote("Block takes priority, then VPN, then Direct. Unmatched traffic uses VPN.")
+        InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset) {
+            UiLabel("Custom rules", style = MaterialTheme.typography.titleMedium)
+            SmallNote("Block → VPN → Direct · VPN default")
             listOf(RouteAction.BLOCK, RouteAction.VPN, RouteAction.DIRECT).forEach { action ->
                 OutlinedButton(onClick = { draft = policy.rules.entries(action).joinToString("\n"); selected = action }, modifier = Modifier.fillMaxWidth(), enabled = !busy && !updating) {
-                    Text(routeName(action), color = routeColor(action), modifier = Modifier.weight(1f))
-                    Text("${policy.rules.entries(action).size} rules", color = Muted)
+                    UiLabel(routeName(action), color = routeColor(action), modifier = Modifier.weight(1f))
+                    UiLabel("${policy.rules.entries(action).size} rules", color = Muted)
                     AppIcon(Glyph.NEXT, Modifier.size(18.dp))
                 }
             }
-            TextButton(onClick = { destination = true }, enabled = !updating) { Text("Check a destination", color = Blue) }
+            TextButton(onClick = { destination = true }, enabled = !updating) { UiLabel("Check a destination", color = Blue) }
         }
-        InfoCard(Modifier.fillMaxWidth(), contentPadding = 12.dp) {
-            Text("GeoSite and GeoIP", style = MaterialTheme.typography.titleMedium)
+        InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset) {
+            UiLabel("GeoSite and GeoIP", style = MaterialTheme.typography.titleMedium)
             SmallNote(updated.ifBlank { "Reading dataset information…" })
             OutlinedButton(enabled = !busy && !updating, onClick = {
                 updating = true
@@ -100,28 +100,28 @@ import org.itom.domain.*
                     catch (_: Exception) { onMessage("Update failed. Previous lists retained.") }
                     finally { updating = false }
                 }
-            }) { Text(if (updating) "Updating…" else "Update lists") }
+            }) { UiLabel(if (updating) "Updating…" else "Update lists") }
             if (updating) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = { importPicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !busy && !updating, modifier = Modifier.weight(1f)) { Text("Import rules") }
-            OutlinedButton(onClick = { exportPicker.launch("itom-routing-rules.json") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Export rules") }
+            OutlinedButton(onClick = { importPicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !busy && !updating, modifier = Modifier.weight(1f)) { UiLabel("Import rules") }
+            OutlinedButton(onClick = { exportPicker.launch("itom-routing-rules.json") }, enabled = !busy, modifier = Modifier.weight(1f)) { UiLabel("Export rules") }
         }
         Spacer(Modifier.height(4.dp))
     }
     selected?.let { action ->
-        AlertDialog(onDismissRequest = { selected = null }, title = { Text("${routeName(action)} rules") }, text = {
+        AlertDialog(onDismissRequest = { selected = null }, title = { UiLabel("${routeName(action)} rules") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(draft, { if (it.length <= 128 * 1024) draft = it }, label = { Text("One address per line") }, placeholder = { Text("google.com\n.ru\n192.0.2.0/24") }, minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(draft, { if (it.length <= 128 * 1024) draft = it }, label = { UiLabel("One address per line") }, placeholder = { Text("google.com\n.ru\n192.0.2.0/24") }, minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth())
                 SmallNote("Domain or IP, domain:, full:, ip:, geosite: and geoip:ru.")
             }
-        }, confirmButton = { TextButton(enabled = !busy, onClick = { apply(action, draft.lines()); selected = null }) { Text("Save") } }, dismissButton = { TextButton(onClick = { selected = null }) { Text("Cancel") } })
+        }, confirmButton = { TextButton(enabled = !busy, onClick = { apply(action, draft.lines()); selected = null }) { UiLabel("Save") } }, dismissButton = { TextButton(onClick = { selected = null }) { UiLabel("Cancel") } })
     }
-    if (destination) AlertDialog(onDismissRequest = { destination = false }, title = { Text("Check a destination") }, text = {
+    if (destination) AlertDialog(onDismissRequest = { destination = false }, title = { UiLabel("Check a destination") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(test, { test = it; result = "" }, label = { Text("Domain or IP") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(test, { test = it; result = "" }, label = { UiLabel("Domain or IP") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             if (checking) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (result.isNotEmpty()) Text(result, color = Blue)
+            if (result.isNotEmpty()) UiLabel(result, color = Blue)
             SmallNote("Checks saved rules without opening a connection.")
         }
     }, confirmButton = { TextButton(enabled = !checking && test.isNotBlank(), onClick = {
@@ -132,20 +132,14 @@ import org.itom.domain.*
             catch (_: Exception) { result = "Invalid target or routing data" }
             finally { checking = false }
         }
-    }) { Text("Check") } }, dismissButton = { TextButton(onClick = { destination = false }) { Text("Close") } })
-    incoming?.let { rules -> AlertDialog(onDismissRequest = { incoming = null }, title = { Text("Replace custom rules?") },
+    }) { UiLabel("Check") } }, dismissButton = { TextButton(onClick = { destination = false }) { UiLabel("Close") } })
+    incoming?.let { rules -> AlertDialog(onDismissRequest = { incoming = null }, title = { UiLabel("Replace custom rules?") },
         text = { Text("Import ${rules.Block.size} Block, ${rules.VPN.size} VPN and ${rules.Direct.size} Direct rules. Existing custom rules will be replaced. Other settings are unchanged.") },
-        confirmButton = { TextButton(enabled = !busy, onClick = { importRules(rules); incoming = null }) { Text("Import") } },
-        dismissButton = { TextButton(onClick = { incoming = null }) { Text("Cancel") } }) }
+        confirmButton = { TextButton(enabled = !busy, onClick = { importRules(rules); incoming = null }) { UiLabel("Import") } },
+        dismissButton = { TextButton(onClick = { incoming = null }) { UiLabel("Cancel") } }) }
 
 }
 
 @Composable private fun RoutingToggle(name: String, description: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(name, style = MaterialTheme.typography.bodyMedium)
-            SmallNote(description)
-        }
-        ItomSwitch(checked = checked, enabled = enabled, onCheckedChange = change)
-    }
+    OptionRow(name, checked, change, subtitle = description, enabled = enabled)
 }

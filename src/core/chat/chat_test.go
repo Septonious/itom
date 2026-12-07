@@ -170,6 +170,10 @@ func TestRC15ConversationTLS(t *testing.T) {
 		}
 	}
 	id := snap.Messages[1].ID
+	shard := client.rows[id].physical.Folder
+	if shard == client.folder {
+		t.Fatal("new message stored in legacy root")
+	}
 	got, e := client.Attachment(ctx, id)
 	if e != nil || !bytes.Equal(got, data) {
 		t.Fatal("attachment integrity", e)
@@ -193,7 +197,7 @@ func TestRC15ConversationTLS(t *testing.T) {
 		t.Fatalf("deleted attachment cache retained %d", len(entries))
 	}
 	for i := 0; i < 2; i++ {
-		_, ids, e := client.c.ConversationIndex(ctx, client.folder, chunkSubject(key, id, i))
+		_, ids, e := client.c.ConversationIndex(ctx, shard, chunkSubject(client.recordKey(shard), id, i))
 		if e != nil || len(ids) != 0 {
 			t.Fatal("chunk not expunged", ids, e)
 		}

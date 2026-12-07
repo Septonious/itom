@@ -11,13 +11,11 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/mail"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -27,7 +25,7 @@ import (
 	"itom.local/core/wire"
 )
 
-const MaxAttachment = 16 << 20
+const MaxAttachment = 32 << 20
 const chunkSize = 512 << 10
 const MaxText = 16 << 10
 const PageSize = 100
@@ -62,17 +60,21 @@ type record struct {
 	physical mailbox.Message
 }
 type Session struct {
-	mu        sync.Mutex
-	cfg       mailbox.Config
-	folder    string
-	network   mailbox.NetworkDialer
-	c         *mailbox.Client
-	key       Key
-	sender    string
-	cache     *Cache
-	rows      map[uint32]record
-	validity  uint32
-	indexHash [32]byte
+	mu          sync.Mutex
+	cfg         mailbox.Config
+	folder      string
+	network     mailbox.NetworkDialer
+	c           *mailbox.Client
+	key         Key
+	sender      string
+	cache       *Cache
+	rows        map[string]record
+	indexHashes map[string][32]byte
+	indices     map[string]cachedIndex
+	cursors     map[uint32]map[string]pageBoundary
+	nextCursor  map[uint32]uint32
+	cursorSeq   uint32
+	limits      folderLimits
 }
 
 func derive(key []byte, label string) Key {
@@ -164,7 +166,7 @@ func New(cfg mailbox.Config, server wire.ID, key Key, sender string, network mai
 	if cfg.Validate() != nil || server == (wire.ID{}) || key == (Key{}) || (sender != "admin" && sender != "client") {
 		return nil, ErrChat
 	}
-	return &Session{cfg: cfg, folder: Folder(server), network: network, key: key, sender: sender, cache: cache, rows: map[uint32]record{}}, nil
+	return &Session{cfg: cfg, folder: Folder(server), network: network, key: key, sender: sender, cache: cache, rows: map[string]record{}, indexHashes: map[string][32]byte{}, indices: map[string]cachedIndex{}, cursors: map[uint32]map[string]pageBoundary{}, nextCursor: map[uint32]uint32{}, limits: defaultFolderLimits()}, nil
 }
 func (s *Session) connect(ctx context.Context) error {
 	if s.c != nil && s.c.Ready() {
@@ -178,11 +180,7 @@ func (s *Session) connect(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
-	if e = s.c.EnsureConversation(ctx, s.folder); e != nil {
-		_ = s.c.Close()
-		s.c = nil
-	}
-	return e
+	return nil
 }
 func (s *Session) Close() {
 	s.mu.Lock()
@@ -192,19 +190,28 @@ func (s *Session) Close() {
 		s.c = nil
 	}
 	clear(s.rows)
-	s.indexHash = [32]byte{}
+	clear(s.indexHashes)
+	clear(s.indices)
+	clear(s.cursors)
+	clear(s.nextCursor)
 }
-func (s *Session) scope() string {
-	h := sha256.Sum256([]byte(s.folder + "\x00" + s.cfg.Host + "\x00" + s.cfg.Username + "\x00" + tag(s.key)))
+func (s *Session) recordKey(folder string) Key {
+	if folder == s.folder {
+		return s.key
+	}
+	return derive(s.key[:], "ITOM/chat/v2/record/"+folder)
+}
+func (s *Session) scopeFor(folder string) string {
+	h := sha256.Sum256([]byte(folder + "\x00" + s.cfg.Host + "\x00" + s.cfg.Username + "\x00" + tag(s.key)))
 	return hex.EncodeToString(h[:])
 }
-func (s *Session) fetch(ctx context.Context, part string, v, uid uint32) (mailbox.Message, error) {
+func (s *Session) fetch(ctx context.Context, folder, part string, v, uid uint32) (mailbox.Message, error) {
 	if s.cache != nil {
-		if b := s.cache.Get(s.scope()+part, v, uid); b != nil {
-			return mailbox.Message{Folder: s.folder, Validity: v, UID: uid, MIME: b}, nil
+		if b := s.cache.Get(s.scopeFor(folder)+part, v, uid); b != nil {
+			return mailbox.Message{Folder: folder, Validity: v, UID: uid, MIME: b}, nil
 		}
 	}
-	r, e := s.c.FetchExact(ctx, s.folder, v, []uint32{uid})
+	r, e := s.c.FetchExact(ctx, folder, v, []uint32{uid})
 	if e != nil {
 		return mailbox.Message{}, e
 	}
@@ -218,140 +225,13 @@ func (s *Session) Sync(ctx context.Context, before uint32) (Snapshot, error) {
 	defer s.mu.Unlock()
 	return s.sync(ctx, before)
 }
-func (s *Session) sync(ctx context.Context, before uint32) (Snapshot, error) {
-	if e := s.connect(ctx); e != nil {
-		return Snapshot{}, e
-	}
-	subject := tag(s.key) + "M"
-	v, ids, e := s.c.ConversationIndex(ctx, s.folder, subject)
-	if e != nil {
-		return Snapshot{}, e
-	}
-	if v != s.validity {
-		clear(s.rows)
-		s.validity = v
-	}
-	live := map[uint32]bool{}
-	for _, id := range ids {
-		live[id] = true
-	}
-	for id := range s.rows {
-		if !live[id] {
-			delete(s.rows, id)
-		}
-	}
-	h := sha256.New()
-	var word [4]byte
-	binary.BigEndian.PutUint32(word[:], v)
-	h.Write(word[:])
-	for _, id := range ids {
-		binary.BigEndian.PutUint32(word[:], id)
-		h.Write(word[:])
-	}
-	var currentHash [32]byte
-	copy(currentHash[:], h.Sum(nil))
-	if s.cache != nil && currentHash != s.indexHash {
-		s.cache.Reconcile(s.scope(), v, live, func(raw []byte) string {
-			p, e := decode(s.key, subject, raw)
-			if e != nil {
-				return ""
-			}
-			defer clear(p)
-			var m Message
-			if json.Unmarshal(p, &m) != nil || !validMessage(m) {
-				return ""
-			}
-			return m.ID
-		})
-	}
-	s.indexHash = currentHash
-	if before != 0 {
-		n := sort.Search(len(ids), func(i int) bool { return ids[i] >= before })
-		ids = ids[:n]
-	}
-	more := len(ids) > PageSize
-	if more {
-		ids = ids[len(ids)-PageSize:]
-	}
-	out := Snapshot{Messages: []Message{}, More: more}
-	if len(ids) > 0 {
-		out.Next = ids[0]
-	}
-	// Batch only missing metadata UIDs, never attachment UIDs. Keep each
-	// provider command bounded and authenticate every complete record.
-	newRows := map[uint32]mailbox.Message{}
-	missing := []uint32{}
-	for _, id := range ids {
-		if _, ok := s.rows[id]; ok {
-			continue
-		}
-		if s.cache != nil {
-			if b := s.cache.Get(s.scope()+"-m", v, id); b != nil {
-				if p, e := decode(s.key, subject, b); e == nil {
-					clear(p)
-					newRows[id] = mailbox.Message{Folder: s.folder, Validity: v, UID: id, MIME: b}
-					continue
-				}
-				s.cache.Remove(s.scope()+"-m", v, id)
-			}
-		}
-		missing = append(missing, id)
-	}
-	for len(missing) > 0 {
-		n := min(32, len(missing))
-		batch, e := s.c.FetchExact(ctx, s.folder, v, missing[:n])
-		if e != nil {
-			return Snapshot{}, e
-		}
-		for _, p := range batch {
-			newRows[p.UID] = p
-		}
-		missing = missing[n:]
-	}
-	dedup := map[string]bool{}
-	for _, id := range ids {
-		r, ok := s.rows[id]
-		if !ok {
-			p, found := newRows[id]
-			if !found {
-				continue
-			}
-			plain, e := decode(s.key, subject, p.MIME)
-			if e != nil {
-				continue
-			}
-			var m Message
-			e = json.Unmarshal(plain, &m)
-			clear(plain)
-			if e != nil || !validMessage(m) {
-				continue
-			}
-			if s.cache != nil {
-				s.cache.Put(s.scope()+"-m", v, id, p.MIME)
-			}
-			r = record{m, p}
-			s.rows[id] = r
-		}
-		if !dedup[r.message.ID] {
-			out.Messages = append(out.Messages, r.message)
-			dedup[r.message.ID] = true
-		}
-	}
-	// Bound resident plaintext even when browsing history. The disk cache contains ciphertext only.
-	keep := map[uint32]bool{}
-	for _, id := range ids {
-		keep[id] = true
-	}
-	for id := range s.rows {
-		if !keep[id] {
-			delete(s.rows, id)
-		}
-	}
-	return out, nil
-}
+
 func (s *Session) Send(ctx context.Context, text, name, mime string, data []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(data) > MaxAttachment {
+		return ErrChat
+	}
 	id := make([]byte, 16)
 	if _, e := rand.Read(id); e != nil {
 		return e
@@ -368,26 +248,62 @@ func (s *Session) Send(ctx context.Context, text, name, mime string, data []byte
 	if e := s.connect(ctx); e != nil {
 		return e
 	}
-	for i := 0; i < m.Chunks; i++ {
-		subject := chunkSubject(s.key, m.ID, i)
-		raw, e := encode(s.key, subject, data[i*chunkSize:min(len(data), (i+1)*chunkSize)])
-		if e != nil {
-			return e
-		}
-		if e = s.c.Append(ctx, s.folder, raw); e != nil {
-			return e
-		}
-	}
 	p, e := json.Marshal(m)
 	if e != nil {
 		return e
 	}
+	defer clear(p)
 	raw, e := encode(s.key, tag(s.key)+"M", p)
-	clear(p)
 	if e != nil {
 		return e
 	}
-	return s.c.Append(ctx, s.folder, raw)
+	// Reserve the entire encoded batch, including manifest and every chunk,
+	// before sending a single APPEND. Encoding is deterministic in length.
+	count := m.Chunks + 1
+	size := int64(len(raw)) + recordOverhead
+	for i := 0; i < m.Chunks; i++ {
+		n := min(chunkSize, m.Size-i*chunkSize)
+		encoded, e := mailbox.EncodedSize(n + 28)
+		if e != nil {
+			return e
+		}
+		size += int64(encoded) + int64(len(chunkSubject(s.key, m.ID, i))-len("ITOM")) + recordOverhead
+	}
+	lease := s.writer()
+	lease.mu.Lock()
+	defer lease.mu.Unlock()
+	folder, e := s.reserveFolder(ctx, lease, count, size)
+	if e != nil {
+		return e
+	}
+	// Once reserved, unknown outcomes never refund a folder's budget. A failed
+	// batch seals this writer's shard; the manifest is always published last.
+	key := s.recordKey(folder)
+	raw, e = encode(key, tag(key)+"M", p)
+	if e != nil {
+		return e
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			lease.folder = ""
+		}
+	}()
+	for i := 0; i < m.Chunks; i++ {
+		subject := chunkSubject(key, m.ID, i)
+		chunk, e := encode(key, subject, data[i*chunkSize:min(len(data), (i+1)*chunkSize)])
+		if e != nil {
+			return e
+		}
+		if e = s.c.Append(ctx, folder, chunk); e != nil {
+			return e
+		}
+	}
+	if e = s.c.Append(ctx, folder, raw); e != nil {
+		return e
+	}
+	committed = true
+	return nil
 }
 func chunkSubject(key Key, id string, i int) string {
 	return fmt.Sprintf("%sA-%s-%04d", tag(key), id, i)
@@ -396,45 +312,45 @@ func (s *Session) find(id string) (record, error) {
 	if !validID(id) {
 		return record{}, ErrChat
 	}
-	for _, r := range s.rows {
-		if r.message.ID == id {
-			return r, nil
-		}
+	r, ok := s.rows[id]
+	if !ok {
+		return record{}, ErrUnavailable
 	}
-	return record{}, ErrUnavailable
+	return r, nil
 }
-func (s *Session) chunks(ctx context.Context, m Message) ([]byte, []mailbox.Message, error) {
+func (s *Session) chunks(ctx context.Context, r record) ([]byte, error) {
+	m := r.message
+	folder, validity := r.physical.Folder, r.physical.Validity
+	key := s.recordKey(folder)
 	data := make([]byte, 0, m.Size)
-	var records []mailbox.Message
 	for i := 0; i < m.Chunks; i++ {
-		subject := chunkSubject(s.key, m.ID, i)
-		v, ids, e := s.c.ConversationIndex(ctx, s.folder, subject)
+		subject := chunkSubject(key, m.ID, i)
+		v, ids, e := s.c.ConversationIndex(ctx, folder, subject)
 		if e != nil {
-			return nil, nil, e
+			return nil, e
 		}
-		if v != s.validity || len(ids) != 1 {
-			return nil, nil, ErrUnavailable
+		if v != validity || len(ids) != 1 {
+			return nil, ErrUnavailable
 		}
-		r, e := s.fetch(ctx, "-a-"+m.ID, v, ids[0])
+		r, e := s.fetch(ctx, folder, "-a-"+m.ID, v, ids[0])
 		if e != nil {
-			return nil, nil, e
+			return nil, e
 		}
-		p, e := decode(s.key, subject, r.MIME)
+		p, e := decode(key, subject, r.MIME)
 		if e != nil || len(p) != min(chunkSize, m.Size-i*chunkSize) {
-			return nil, nil, ErrChat
+			return nil, ErrChat
 		}
 		if s.cache != nil {
-			s.cache.Put(s.scope()+"-a-"+m.ID, v, r.UID, r.MIME)
+			s.cache.Put(s.scopeFor(folder)+"-a-"+m.ID, v, r.UID, r.MIME)
 		}
 		data = append(data, p...)
 		clear(p)
-		records = append(records, r)
 	}
 	sum := sha256.Sum256(data)
 	if hex.EncodeToString(sum[:]) != m.Digest {
-		return nil, nil, ErrChat
+		return nil, ErrChat
 	}
-	return data, records, nil
+	return data, nil
 }
 func (s *Session) Attachment(ctx context.Context, id string) ([]byte, error) {
 	s.mu.Lock()
@@ -446,8 +362,10 @@ func (s *Session) Attachment(ctx context.Context, id string) ([]byte, error) {
 	if e = s.connect(ctx); e != nil {
 		return nil, e
 	}
-	b, _, e := s.chunks(ctx, r.message)
-	return b, e
+	if e = s.authorizeRecord(ctx, r); e != nil {
+		return nil, e
+	}
+	return s.chunks(ctx, r)
 }
 func (s *Session) Delete(ctx context.Context, id string) error {
 	s.mu.Lock()
@@ -459,11 +377,16 @@ func (s *Session) Delete(ctx context.Context, id string) error {
 	if e = s.connect(ctx); e != nil {
 		return e
 	}
+	folder := r.physical.Folder
+	if e = s.authorizeRecord(ctx, r); e != nil {
+		return e
+	}
+	key := s.recordKey(folder)
 	// The manifest remains until all authenticated chunks are gone. A retry
 	// after a partially successful EXPUNGE accepts already absent chunk UIDs.
 	for i := 0; i < r.message.Chunks; i++ {
-		subject := chunkSubject(s.key, r.message.ID, i)
-		v, ids, e := s.c.ConversationIndex(ctx, s.folder, subject)
+		subject := chunkSubject(key, r.message.ID, i)
+		v, ids, e := s.c.ConversationIndex(ctx, folder, subject)
 		if e != nil {
 			return e
 		}
@@ -471,11 +394,11 @@ func (s *Session) Delete(ctx context.Context, id string) error {
 			return ErrChat
 		}
 		for _, uid := range ids {
-			p, e := s.fetch(ctx, "-a-"+r.message.ID, v, uid)
+			p, e := s.fetch(ctx, folder, "-a-"+r.message.ID, v, uid)
 			if e != nil {
 				return e
 			}
-			decoded, e := decode(s.key, subject, p.MIME)
+			decoded, e := decode(key, subject, p.MIME)
 			ok := e == nil && len(decoded) == min(chunkSize, r.message.Size-i*chunkSize)
 			clear(decoded)
 			if !ok {
@@ -485,7 +408,7 @@ func (s *Session) Delete(ctx context.Context, id string) error {
 				return e
 			}
 			if s.cache != nil {
-				s.cache.Remove(s.scope()+"-a-"+r.message.ID, v, uid)
+				s.cache.Remove(s.scopeFor(folder)+"-a-"+r.message.ID, v, uid)
 			}
 		}
 	}
@@ -493,10 +416,27 @@ func (s *Session) Delete(ctx context.Context, id string) error {
 	if e = s.c.DeleteConversationMessage(ctx, r.physical); e != nil {
 		return e
 	}
-	delete(s.rows, r.physical.UID)
+	delete(s.rows, r.message.ID)
 	if s.cache != nil {
-		s.cache.Remove(s.scope()+"-m", r.physical.Validity, r.physical.UID)
-		s.cache.RemoveAttachment(s.scope(), r.message.ID)
+		s.cache.Remove(s.scopeFor(folder)+"-m", r.physical.Validity, r.physical.UID)
+		s.cache.RemoveAttachment(s.scopeFor(folder), r.message.ID)
 	}
 	return nil
+}
+
+// Reconnect may have lost the connection-scoped folder allowlist.
+func (s *Session) authorizeRecord(ctx context.Context, r record) error {
+	legacy, folders, e := s.c.ConversationShards(ctx, s.folder, s.prefix())
+	if e != nil {
+		return e
+	}
+	if legacy && r.physical.Folder == s.folder {
+		return nil
+	}
+	for _, f := range folders {
+		if f == r.physical.Folder {
+			return nil
+		}
+	}
+	return ErrUnavailable
 }

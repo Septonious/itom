@@ -115,11 +115,11 @@ class ProfileEditorViewModel : ViewModel() {
     BackHandler { requestExit() }
     val draft = state.draft
     val session = state.session
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = PageInset), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
             GlyphButton(Glyph.BACK, "Back to profiles", ::requestExit, Blue, !state.saving)
             Column(Modifier.weight(1f)) {
-                Text("Profile editor", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                UiLabel("Profile editor", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 SmallNote("Server profile settings")
             }
         }
@@ -135,28 +135,28 @@ class ProfileEditorViewModel : ViewModel() {
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
                 item(key = "general") {
                     InfoCard(Modifier.fillMaxWidth()) {
-                        Text("Profile", style = MaterialTheme.typography.titleMedium)
+                        UiLabel("Profile", style = MaterialTheme.typography.titleMedium)
                         ProfileField("Name", draft.name, 80, !state.saving) { value -> editor.change { it.copy(name = value) } }
                         ProfileField("User ID", draft.userId, 8, !state.saving, KeyboardType.Ascii) { value -> editor.change { it.copy(userId = value) } }
                         val maximum = draft.accounts.count { it.enabled }
                         val minimum = minOf(2, maximum)
                         val selected = if (draft.maximumAllocatedAccounts == 0) maximum else draft.maximumAllocatedAccounts
-                        Text("Maximum allocated accounts", style = MaterialTheme.typography.bodyMedium)
+                        UiLabel("Maximum allocated accounts", style = MaterialTheme.typography.bodyMedium)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedButton(onClick = { editor.change { it.copy(maximumAllocatedAccounts = selected - 1) } },
-                                enabled = !state.saving && selected > minimum) { Text("−") }
-                            Text(selected.toString(), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                                enabled = !state.saving && selected > minimum) { UiLabel("−") }
+                            UiLabel(selected.toString(), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                             OutlinedButton(onClick = { editor.change { it.copy(maximumAllocatedAccounts = selected + 1) } },
-                                enabled = !state.saving && selected < maximum) { Text("+") }
+                                enabled = !state.saving && selected < maximum) { UiLabel("+") }
                         }
                         SmallNote(if (maximum < 2) "At least two enabled accounts are required to connect." else "Negotiated with the server on each new session. Allowed: ${minimum}–${maximum}.")
                         TextButton(onClick = { editor.change { it.copy(maximumAllocatedAccounts = 0) } },
-                            enabled = !state.saving && draft.maximumAllocatedAccounts != 0) { Text("Use profile maximum") }
+                            enabled = !state.saving && draft.maximumAllocatedAccounts != 0) { UiLabel("Use profile maximum") }
                     }
                 }
                 item(key = "server") {
                     InfoCard(Modifier.fillMaxWidth()) {
-                        Text("Server settings", style = MaterialTheme.typography.titleMedium)
+                        UiLabel("Server settings", style = MaterialTheme.typography.titleMedium)
                         ProfileField("Server ID", draft.serverId, 32, !state.saving, help = "32 hexadecimal characters") { value -> editor.change { it.copy(serverId = value) } }
                         ProfileField("Pair ID", draft.pairId, 32, !state.saving, help = "32 hexadecimal characters") { value -> editor.change { it.copy(pairId = value) } }
                         SecretProfileField("Encryption key · Base64", draft.pskBase64, 128, !state.saving) { value -> editor.change { it.copy(pskBase64 = value) } }
@@ -166,27 +166,27 @@ class ProfileEditorViewModel : ViewModel() {
             }
             state.error?.let { code ->
                 SmallNote(errorText(code), color = Red)
-                if (code == "PROFILE_EDIT_CONFLICT") TextButton(onClick = { reload = true }) { Text("Reload latest data") }
+                if (code == "PROFILE_EDIT_CONFLICT") TextButton(onClick = { reload = true }) { UiLabel("Reload latest data") }
             }
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = ::requestExit, enabled = !state.saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Cancel") }
+                OutlinedButton(onClick = ::requestExit, enabled = !state.saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { UiLabel("Cancel") }
                 GradientButton(if (state.saving) "Saving…" else "Save", { editor.save(graph) }, Modifier.weight(1f),
                     enabled = !state.saving && draft != session.initial, glyph = Glyph.CHECK)
             }
         }
     }
-    if (discard || reload) AlertDialog(onDismissRequest = { discard = false; reload = false }, title = { Text("Discard changes?") },
+    if (discard || reload) AlertDialog(onDismissRequest = { discard = false; reload = false }, title = { UiLabel("Discard changes?") },
         text = { Text(if (reload) "The draft will be replaced with the latest saved data." else "This profile has unsaved changes.") },
         confirmButton = { TextButton(onClick = {
             if (reload) { reload = false; editor.open(graph.vault, profileId, reload = true) } else { discard = false; exit() }
-        }) { Text(if (reload) "Load" else "Leave") } },
-        dismissButton = { TextButton(onClick = { discard = false; reload = false }) { Text("Continue") } })
+        }) { UiLabel(if (reload) "Load" else "Leave") } },
+        dismissButton = { TextButton(onClick = { discard = false; reload = false }) { UiLabel("Continue") } })
 }
 
 @Composable private fun ProfileField(label: String, value: String, limit: Int, enabled: Boolean,
     keyboard: KeyboardType = KeyboardType.Text, help: String? = null, change: (String) -> Unit) {
     OutlinedTextField(value, { if (it.length <= limit) change(it) }, modifier = Modifier.fillMaxWidth(), enabled = enabled,
-        label = { Text(label) }, singleLine = true, shape = MaterialTheme.shapes.medium,
+        label = { UiLabel(label) }, singleLine = true, shape = MaterialTheme.shapes.medium,
         keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Next),
         supportingText = if (help == null) null else ({ SmallNote(help) }))
 }
@@ -194,8 +194,8 @@ class ProfileEditorViewModel : ViewModel() {
 @Composable private fun SecretProfileField(label: String, value: String, limit: Int, enabled: Boolean, change: (String) -> Unit) {
     var visible by remember { mutableStateOf(false) }
     OutlinedTextField(value, { if (it.length <= limit) change(it) }, modifier = Modifier.fillMaxWidth(), enabled = enabled,
-        label = { Text(label) }, singleLine = true, shape = MaterialTheme.shapes.medium,
+        label = { UiLabel(label) }, singleLine = true, shape = MaterialTheme.shapes.medium,
         visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
-        trailingIcon = { TextButton(onClick = { visible = !visible }, enabled = enabled) { Text(if (visible) "Hide" else "Show", color = Ink) } })
+        trailingIcon = { TextButton(onClick = { visible = !visible }, enabled = enabled) { UiLabel(if (visible) "Hide" else "Show", color = Ink) } })
 }

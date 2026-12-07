@@ -202,8 +202,11 @@ func TestPurgeRC10SystemFolderNames(t *testing.T) {
 func TestRC15ProtectedConversationPurge(t *testing.T) {
 	const chat = "ITOM-CHAT-PROTECTED-00000000000000000000000000000001"
 	const owner = "ITOM-OWNER-Ab12"
+	const shard = chat + "-0123456789abcdef0123456789abcdef-01"
+	const second = chat + "-0123456789abcdef0123456789abcdef-02"
+	const roster = chat + "-ROSTER"
 	f := &purgeFixture{folders: map[string]Folder{}, messages: map[string]int{}}
-	for _, name := range []string{"INBOX", chat, chat + "/child", owner, "container", "container/" + chat, "ordinary"} {
+	for _, name := range []string{"INBOX", chat, chat + "/child", shard, second, roster, owner, "container", "container/" + chat, "ordinary"} {
 		f.folders[name] = Folder{Name: name, Delimiter: '/'}
 		f.messages[name] = 3
 	}
@@ -211,7 +214,7 @@ func TestRC15ProtectedConversationPurge(t *testing.T) {
 	if e != nil || !report.Verified {
 		t.Fatalf("purge %+v %v", report, e)
 	}
-	for _, name := range []string{chat, chat + "/child", owner, "container", "container/" + chat} {
+	for _, name := range []string{chat, chat + "/child", shard, second, roster, owner, "container", "container/" + chat} {
 		if _, ok := f.folders[name]; !ok || f.messages[name] != 3 {
 			t.Fatal("protected folder altered", name)
 		}

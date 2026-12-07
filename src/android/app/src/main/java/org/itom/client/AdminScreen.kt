@@ -34,13 +34,13 @@ private data class AdminField(val key: String, val label: String, val initial: S
 private data class AdminForm(val title: String, val fields: List<AdminField>, val messagePreview: String? = null, val submit: (Map<String, String>) -> Unit)
 private data class AdminChange(val title: String, val detail: String, val request: JsonObject)
 private enum class AdminSection(val label: String, val description: String, val glyph: Glyph) {
-    OVERVIEW("Overview", "Server status and live traffic", Glyph.HOME),
+    OVERVIEW("Overview", "Status and traffic", Glyph.HOME),
     CLIENTS("Clients", "Access and invitations", Glyph.APPS),
-    ACCOUNTS("Mail accounts", "Credentials and connectivity", Glyph.MAIL),
-    MESSAGES("Conversations", "Encrypted client conversations", Glyph.BELL),
-    TRANSPORT("Transport", "Mailbox layout and resource limits", Glyph.NETWORK),
+    ACCOUNTS("Mail accounts", "Accounts and checks", Glyph.MAIL),
+    MESSAGES("Conversations", "Encrypted chats", Glyph.BELL),
+    TRANSPORT("Transport", "Layout and limits", Glyph.NETWORK),
     DIAGNOSTICS("Diagnostics", "Full trace export", Glyph.CHART),
-    SERVICE("Service", "Start, restart and recovery", Glyph.SETTINGS)
+    SERVICE("Service", "Service control", Glyph.SETTINGS)
 }
 
 @Composable fun AdminScreen(backend: SessionBackend, session: SessionSnapshot, onMessage: (String) -> Unit, onConversations: () -> Unit = {}) {
@@ -145,14 +145,14 @@ private enum class AdminSection(val label: String, val description: String, val 
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             IconBadge(section.glyph)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(section.label, style = MaterialTheme.typography.titleLarge)
+                UiLabel(section.label, style = MaterialTheme.typography.titleLarge)
                 SmallNote(section.description)
             }
             Box {
-                OutlinedButton(onClick = { sectionsOpen = true }) { Text("Sections") }
+                OutlinedButton(onClick = { sectionsOpen = true }) { UiLabel("Sections") }
                 DropdownMenu(expanded = sectionsOpen, onDismissRequest = { sectionsOpen = false }) {
                     AdminSection.entries.forEach { item ->
-                        DropdownMenuItem(text = { Text(item.label, color = if (item == section) Blue else Ink) }, leadingIcon = { AppIcon(item.glyph, Modifier.size(20.dp), if (item == section) Blue else Muted) }, onClick = { sectionsOpen = false; section = item; output = "" })
+                        DropdownMenuItem(text = { UiLabel(item.label, color = if (item == section) Blue else Ink) }, leadingIcon = { AppIcon(item.glyph, Modifier.size(20.dp), if (item == section) Blue else Muted) }, onClick = { sectionsOpen = false; section = item; output = "" })
                     }
                 }
             }
@@ -164,47 +164,47 @@ private enum class AdminSection(val label: String, val description: String, val 
             if (pending != null && !pending.active) item {
                 StatusLabel(when (pending.state) { "committed" -> "Change verified and saved"; "rolled_back" -> "Previous configuration restored"; else -> "Change canceled" }, if (pending.state == "committed") Green else Yellow)
             }
-            if (status == null) item { InfoCard(Modifier.fillMaxWidth()) { Text("Connecting to the server manager", style = MaterialTheme.typography.titleMedium); SmallNote("Keep the VPN connected. Admin access is verified by the server.") } }
+            if (status == null) item { InfoCard(Modifier.fillMaxWidth()) { UiLabel("Connecting to the server manager", style = MaterialTheme.typography.titleMedium); SmallNote("Keep the VPN connected. Admin access is verified by the server.") } }
             if (status != null) when (section) {
                 AdminSection.OVERVIEW -> {
-                    item { InfoCard(Modifier.fillMaxWidth(), accent = Green) { StatusLabel("ADMIN · ${status.current_uid}", Green); Text(status.provider, style = MaterialTheme.typography.headlineSmall); SmallNote("Service ${status.service} · ${status.accounts.size} accounts · ${status.users.size}/10 clients"); SmallNote(if (status.watchdog_available) "Automatic rollback protection is available." else "Changes require the installed Linux service and an independent rollback watchdog.") } }
+                    item { InfoCard(Modifier.fillMaxWidth(), accent = Green) { StatusLabel("ADMIN · ${status.current_uid}", Green); UiLabel(status.provider, style = MaterialTheme.typography.headlineSmall); SmallNote("Service ${status.service} · ${status.accounts.size} accounts · ${status.users.size}/10 clients"); SmallNote(if (status.watchdog_available) "Automatic rollback protection is available." else "Changes require the installed Linux service and an independent rollback watchdog.") } }
                     item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { AdminStat("Accounts", status.accounts.size.toString(), Modifier.weight(1f)); AdminStat("Clients", status.users.size.toString(), Modifier.weight(1f)) } }
                     status.traffic?.let { traffic -> item { AdminTraffic(traffic, status.users) } }
                     item { AdminHeading("Access & communication", "Manage who connects and what clients see.") }
                     item { AdminCategoryRow(AdminSection.CLIENTS, AdminSection.ACCOUNTS) { section = it } }
-                    item { NavigationRow(Glyph.BELL, "Conversations", "Encrypted client conversations") { onConversations() } }
+                    item { NavigationRow(Glyph.BELL, "Conversations", "Encrypted chats") { onConversations() } }
                     item { AdminHeading("System", "Observe the server and manage its configuration.") }
                     item { AdminCategoryRow(AdminSection.TRANSPORT, AdminSection.DIAGNOSTICS) { section = it } }
                     item { NavigationRow(Glyph.SETTINGS, "Service control", "Service state and protected recovery actions") { section = AdminSection.SERVICE } }
-                    item { TextButton(onClick = { call(request("status")) }, enabled = !busy) { Text("Refresh server status") } }
+                    item { TextButton(onClick = { call(request("status")) }, enabled = !busy) { UiLabel("Refresh server status") } }
                 }
                 AdminSection.CLIENTS -> {
                     item { AdminHeading("Clients", "Client identities and mailbox journals are preserved when a registration is removed.") }
                     items(status.users, key = { it.id }) { user -> InfoCard(Modifier.fillMaxWidth()) {
-                        Row(Modifier.fillMaxWidth()) { Text(user.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); StatusLabel(if (user.enabled) "ENABLED" else "DISABLED", if (user.enabled) Green else Muted) }
+                        Row(Modifier.fillMaxWidth()) { UiLabel(user.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); StatusLabel(if (user.enabled) "ENABLED" else "DISABLED", if (user.enabled) Green else Muted) }
                         SmallNote("UID ${user.id}${if (user.id == status.current_uid) " · This client" else ""}")
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                            TextButton(onClick = { textForm("Rename client", "Name", user.name) { value -> change("Rename ${user.name}", "client_rename") { put("uid", user.id); put("name", value) } } }, enabled = canChange) { Text("Rename") }
-                            TextButton(onClick = { change(if (user.enabled) "Disable client" else "Enable client", "client_enabled") { put("uid", user.id); put("enabled", !user.enabled) } }, enabled = canChange) { Text(if (user.enabled) "Disable" else "Enable") }
-                            TextButton(onClick = { change("Remove ${user.name}", "client_remove") { put("uid", user.id) } }, enabled = canChange) { Text("Remove", color = if (canChange) Red else Muted) }
+                            TextButton(onClick = { textForm("Rename client", "Name", user.name) { value -> change("Rename ${user.name}", "client_rename") { put("uid", user.id); put("name", value) } } }, enabled = canChange) { UiLabel("Rename") }
+                            TextButton(onClick = { change(if (user.enabled) "Disable client" else "Enable client", "client_enabled") { put("uid", user.id); put("enabled", !user.enabled) } }, enabled = canChange) { UiLabel(if (user.enabled) "Disable" else "Enable") }
+                            TextButton(onClick = { change("Remove ${user.name}", "client_remove") { put("uid", user.id) } }, enabled = canChange) { UiLabel("Remove", color = if (canChange) Red else Muted) }
                         }
-                        OutlinedButton(onClick = { call(request("profile") { put("uid", user.id) }) { reply -> form = AdminForm("Android invitation", emptyList(), submit = {}) ; invitation = reply.text } }, enabled = !busy && user.enabled) { Text("Export Android invitation") }
+                        OutlinedButton(onClick = { call(request("profile") { put("uid", user.id) }) { reply -> form = AdminForm("Android invitation", emptyList(), submit = {}) ; invitation = reply.text } }, enabled = !busy && user.enabled) { UiLabel("Export Android invitation") }
                     } }
                     item { GradientButton("Add client", { textForm("Add client", "Client name") { value -> change("Add client", "client_add") { put("name", value) } } }, Modifier.fillMaxWidth(), enabled = canChange && status.users.size < 2, glyph = Glyph.PLUS) }
                 }
                 AdminSection.ACCOUNTS -> {
                     item { AdminHeading("Mail accounts", "Update client invitations after changing account credentials or membership.") }
                     items(status.accounts, key = { it.id }) { account -> InfoCard(Modifier.fillMaxWidth()) {
-                        Text(account.username, style = MaterialTheme.typography.titleMedium)
+                        UiLabel(account.username, style = MaterialTheme.typography.titleMedium)
                         SmallNote("${account.id} · ${account.host}:${account.port} · ${if (account.tls == "tls") "TLS" else "STARTTLS"}")
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                            TextButton(onClick = { call(request("check") { put("account_id", account.id) }) { checkID = it.id } }, enabled = !busy && checkID.isEmpty()) { Text("Check") }
-                            TextButton(onClick = { textForm("Change account password", "Application password", secret = true) { value -> change("Change account password", "account_password") { put("account_id", account.id); put("password", value) } } }, enabled = canChange) { Text("Password") }
-                            TextButton(onClick = { change("Remove account", "account_remove") { put("account_id", account.id) } }, enabled = canChange) { Text("Remove", color = if (canChange) Red else Muted) }
+                            TextButton(onClick = { call(request("check") { put("account_id", account.id) }) { checkID = it.id } }, enabled = !busy && checkID.isEmpty()) { UiLabel("Check") }
+                            TextButton(onClick = { textForm("Change account password", "Application password", secret = true) { value -> change("Change account password", "account_password") { put("account_id", account.id); put("password", value) } } }, enabled = canChange) { UiLabel("Password") }
+                            TextButton(onClick = { change("Remove account", "account_remove") { put("account_id", account.id) } }, enabled = canChange) { UiLabel("Remove", color = if (canChange) Red else Muted) }
                         }
                     } }
                     item { InfoCard(Modifier.fillMaxWidth(), accent = Blue) {
-                        Text("Profile IMAP IP pin", style = MaterialTheme.typography.titleMedium)
+                        UiLabel("Profile IMAP IP pin", style = MaterialTheme.typography.titleMedium)
                         SmallNote("Current: ${status.imap_dial_ip.ifBlank { "DNS" }} · All ${status.accounts.size} accounts on this server · TLS hostname unchanged")
                         SmallNote("A protected server restart tests the change. When the trial commits, this app updates the matching local server profile; other devices must reconnect or import a new invitation.")
                         OutlinedButton(onClick = {
@@ -213,7 +213,7 @@ private enum class AdminSection(val label: String, val description: String, val 
                                 if (!Validation.validDialIP(ip)) onMessage("Enter a literal IPv4/IPv6 address or leave blank for DNS.")
                                 else change("Pin IMAP IP for this server profile", "imap_pin") { put("dial_ip", ip) }
                             }
-                        }, enabled = canChange) { Text("Change server profile IP") }
+                        }, enabled = canChange) { UiLabel("Change server profile IP") }
                     } }
                     item { GradientButton("Add mail account", {
                         val first = status.accounts.firstOrNull()
@@ -223,7 +223,7 @@ private enum class AdminSection(val label: String, val description: String, val 
                             else change("Add mail account", "account_add") { put("mail", buildJsonObject { fields.forEach { (key, value) -> if (key == "port") put(key, port) else put(key, value) } }) }
                         }
                     }, Modifier.fillMaxWidth(), enabled = canChange, glyph = Glyph.PLUS) }
-                    item { OutlinedButton(onClick = { call(request("check")) { checkID = it.id } }, enabled = !busy && checkID.isEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Check all accounts") } }
+                    item { OutlinedButton(onClick = { call(request("check")) { checkID = it.id } }, enabled = !busy && checkID.isEmpty(), modifier = Modifier.fillMaxWidth()) { UiLabel("Check all accounts") } }
                     if (output.isNotEmpty()) item { AdminOutput(output) }
                 }
                 AdminSection.MESSAGES -> {
@@ -247,23 +247,23 @@ private enum class AdminSection(val label: String, val description: String, val 
                 }
                 AdminSection.TRANSPORT -> {
                     item { AdminHeading("Connection resources", "Changes restart the server with automatic rollback protection. Export a new invitation when changing client settings.") }
-                    item { InfoCard(Modifier.fillMaxWidth()) { Text("Transport resources", style = MaterialTheme.typography.titleMedium); val t = status.transport; SmallNote("${t.layout} · ${t.data_shards} DATA shards · ${t.account_sessions} account sessions · ${t.endpoint_connections} endpoint sockets"); OutlinedButton(onClick = {
+                    item { InfoCard(Modifier.fillMaxWidth()) { UiLabel("Transport resources", style = MaterialTheme.typography.titleMedium); val t = status.transport; SmallNote("${t.layout} · ${t.data_shards} DATA shards · ${t.account_sessions} account sessions · ${t.endpoint_connections} endpoint sockets"); OutlinedButton(onClick = {
                         form = AdminForm("Transport resources", listOf(AdminField("layout", "Mailbox layout", t.layout, choices = listOf("auto" to "Automatic", "mixed" to "Mixed", "split" to "Split")), AdminField("data_shards", "DATA shards", t.data_shards.toString(), choices = listOf("1" to "1", "2" to "2", "4" to "4")), AdminField("account_sessions", "Sessions per account: 2–128", t.account_sessions.toString()), AdminField("endpoint_connections", "Endpoint sockets: 2–4096", t.endpoint_connections.toString()), AdminField("login_parallelism", "Parallel logins: 1–32", t.login_parallelism.toString()))) { fields ->
                             val numbers = fields.filterKeys { it != "layout" }.mapValues { it.value.toIntOrNull() }
                             if (numbers.values.any { it == null }) onMessage("Enter whole numbers for resource limits.")
                             else change("Update transport resources", "transport") { put("transport", buildJsonObject { put("layout", fields.getValue("layout")); numbers.forEach { (key, value) -> put(key, requireNotNull(value)) } }) }
                         }
-                    }, enabled = canChange) { Text("Edit resources") } } }
+                    }, enabled = canChange) { UiLabel("Edit resources") } } }
                     item { InfoCard(Modifier.fillMaxWidth(), accent = Blue) {
-                        Text("IMAP routing", style = MaterialTheme.typography.titleMedium)
+                        UiLabel("IMAP routing", style = MaterialTheme.typography.titleMedium)
                         SmallNote("One IMAP TCP IP per server profile for all accounts. TLS continues to verify the original hostname.")
-                        TextButton(onClick = { section = AdminSection.ACCOUNTS }) { Text("Manage mail accounts") }
+                        TextButton(onClick = { section = AdminSection.ACCOUNTS }) { UiLabel("Manage mail accounts") }
                     } }
                 }
                 AdminSection.SERVICE -> {
                     item { AdminHeading("Service control", "Disruptive changes restart the service. A stopped service automatically returns if this admin client cannot reconnect within 60 seconds.") }
-                    item { InfoCard(Modifier.fillMaxWidth()) { Text("itom.service", style = MaterialTheme.typography.titleMedium); StatusLabel(status.service.uppercase(), Green); Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) { listOf("Start" to "service_start", "Restart" to "service_restart", "Stop" to "service_stop").forEach { (label, operation) -> TextButton(onClick = { change("$label service", operation) }, enabled = canChange) { Text(label, color = if (label == "Stop" && canChange) Red else Blue) } } } } }
-                    item { OutlinedButton(onClick = { change("Reinstall current service", "service_install", "Reinstalls the already installed binary and service unit. The previous unit and configuration are retained during the rollback trial.") }, enabled = canChange, modifier = Modifier.fillMaxWidth()) { Text("Reinstall current service") } }
+                    item { InfoCard(Modifier.fillMaxWidth()) { UiLabel("itom.service", style = MaterialTheme.typography.titleMedium); StatusLabel(status.service.uppercase(), Green); Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) { listOf("Start" to "service_start", "Restart" to "service_restart", "Stop" to "service_stop").forEach { (label, operation) -> TextButton(onClick = { change("$label service", operation) }, enabled = canChange) { UiLabel(label, color = if (label == "Stop" && canChange) Red else Blue) } } } } }
+                    item { OutlinedButton(onClick = { change("Reinstall current service", "service_install", "Reinstalls the already installed binary and service unit. The previous unit and configuration are retained during the rollback trial.") }, enabled = canChange, modifier = Modifier.fillMaxWidth()) { UiLabel("Reinstall current service") } }
                     item { SmallNote("Permanent mailbox purges, uninstall and journal migrations stay in the CLI. Initial setup and supplying a newer server binary also require local server access.") }
                 }
             }
@@ -271,10 +271,10 @@ private enum class AdminSection(val label: String, val description: String, val 
         }
     }
     form?.let { dialog ->
-        if (dialog.fields.isEmpty()) AlertDialog(onDismissRequest = { form = null; invitation = "" }, title = { Text(dialog.title) }, text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) { SmallNote("This invitation contains credentials. Share it only with the intended client."); SelectionContainer { Text(invitation, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) } } }, confirmButton = { TextButton(onClick = { saveInvitation.launch("ITOM-invitation.txt") }) { Text("Save invitation") } }, dismissButton = { TextButton(onClick = { form = null; invitation = "" }) { Text("Done") } })
+        if (dialog.fields.isEmpty()) AlertDialog(onDismissRequest = { form = null; invitation = "" }, title = { UiLabel(dialog.title) }, text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) { SmallNote("This invitation contains credentials. Share it only with the intended client."); SelectionContainer { Text(invitation, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) } } }, confirmButton = { TextButton(onClick = { saveInvitation.launch("ITOM-invitation.txt") }) { UiLabel("Save invitation") } }, dismissButton = { TextButton(onClick = { form = null; invitation = "" }) { UiLabel("Done") } })
         else AdminFormDialog(dialog, dismiss = { form = null }, submit = { values -> form = null; dialog.submit(values) })
     }
-    confirmation?.let { change -> AlertDialog(onDismissRequest = { confirmation = null }, title = { Text(change.title) }, text = { Text(change.detail) }, confirmButton = { TextButton(onClick = { confirmation = null; call(change.request) }, enabled = canChange) { Text("Apply with rollback") } }, dismissButton = { TextButton(onClick = { confirmation = null }) { Text("Cancel") } }) }
+    confirmation?.let { change -> AlertDialog(onDismissRequest = { confirmation = null }, title = { UiLabel(change.title) }, text = { Text(change.detail) }, confirmButton = { TextButton(onClick = { confirmation = null; call(change.request) }, enabled = canChange) { UiLabel("Apply with rollback") } }, dismissButton = { TextButton(onClick = { confirmation = null }) { UiLabel("Cancel") } }) }
 }
 
 @Composable private fun AdminCategoryRow(first: AdminSection, second: AdminSection, onSelect: (AdminSection) -> Unit) {
@@ -282,19 +282,19 @@ private enum class AdminSection(val label: String, val description: String, val 
         listOf(first, second).forEach { item ->
             InfoCard(Modifier.weight(1f).fillMaxHeight(), accent = Blue, onClick = { onSelect(item) }) {
                 AppIcon(item.glyph, Modifier.size(24.dp), Blue)
-                Text(item.label, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                SmallNote(item.description)
+                UiLabel(item.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                SmallNote(item.description, reveal = false)
             }
         }
     }
 }
 
-@Composable private fun AdminHeading(title: String, subtitle: String) { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { Text(title, style = MaterialTheme.typography.headlineSmall); SmallNote(subtitle) } }
-@Composable private fun AdminStat(label: String, value: String, modifier: Modifier) { InfoCard(modifier) { SmallNote(label); Text(value, style = MaterialTheme.typography.headlineSmall, color = Blue) } }
+@Composable private fun AdminHeading(title: String, subtitle: String) { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { UiLabel(title, style = MaterialTheme.typography.headlineSmall); SmallNote(subtitle) } }
+@Composable private fun AdminStat(label: String, value: String, modifier: Modifier) { InfoCard(modifier) { SmallNote(label); UiLabel(value, style = MaterialTheme.typography.headlineSmall, color = Blue) } }
 @Composable private fun AdminOutput(text: String) { InfoCard(Modifier.fillMaxWidth()) { SelectionContainer { Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) } } }
 @Composable private fun AdminTraffic(traffic: JsonObject, users: List<AdminUser>) {
     InfoCard(Modifier.fillMaxWidth()) {
-        Text("Live client traffic", style = MaterialTheme.typography.titleMedium)
+        UiLabel("Live client traffic", style = MaterialTheme.typography.titleMedium)
         var previous by remember { mutableStateOf<JsonObject?>(null) }
         val old=remember(traffic) { previous }
         SideEffect { previous=traffic }
@@ -310,7 +310,7 @@ private enum class AdminSection(val label: String, val description: String, val 
             val id = value("uid", "ID", "id")
             val up = value("upload_bytes", "Upload", "upload").toLongOrNull() ?: 0
             val down = value("download_bytes", "Download", "download").toLongOrNull() ?: 0
-            Text(users.firstOrNull { it.id == id }?.name ?: id, style = MaterialTheme.typography.labelLarge)
+            UiLabel(users.firstOrNull { it.id == id }?.name ?: id, style = MaterialTheme.typography.labelLarge)
             val before=oldRows.firstOrNull { (it["uid"] as? JsonPrimitive)?.contentOrNull==id }
             val upRate=if(sameInstance && before!=null && up>=number(before,"upload_bytes")) "%.1f".format((up-number(before,"upload_bytes"))*8.0/elapsed/1000) else "—"
             val downRate=if(sameInstance && before!=null && down>=number(before,"download_bytes")) "%.1f".format((down-number(before,"download_bytes"))*8.0/elapsed/1000) else "—"
@@ -323,33 +323,33 @@ private enum class AdminSection(val label: String, val description: String, val 
     var elapsed by remember(pending) { mutableLongStateOf(0) }
     LaunchedEffect(pending) { val start = SystemClock.elapsedRealtime(); while (isActive) { elapsed = SystemClock.elapsedRealtime() - start; delay(1000) } }
     InfoCard(Modifier.fillMaxWidth(), accent = Yellow) {
-        Text(if (pending.state == "rolling_back") "Restoring previous configuration" else "Verifying connection", style = MaterialTheme.typography.titleMedium, color = Yellow)
+        UiLabel(if (pending.state == "rolling_back") "Restoring previous configuration" else "Verifying connection", style = MaterialTheme.typography.titleMedium, color = Yellow)
         SmallNote("Keep ITOM connected. The change is kept after 60 seconds of verified two-way connectivity; 60 seconds without recovery triggers rollback.")
         SmallNote("Recovery lease: ${AdminCodec.trialSeconds(pending, elapsed)} s · ${pending.state.replace('_', ' ')}")
-        if (pending.state != "rolling_back") TextButton(onClick = undo, enabled = enabled) { Text("Revert now", color = Yellow) }
+        if (pending.state != "rolling_back") TextButton(onClick = undo, enabled = enabled) { UiLabel("Revert now", color = Yellow) }
     }
 }
 @Composable private fun AdminMessageCard(title: String, original: String, hint: String, enabled: Boolean, fallback: String = "", save: (String) -> Unit) {
     var text by remember(original) { mutableStateOf(original) }
     InfoCard(Modifier.fillMaxWidth(), accent = Blue) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Message") }, placeholder = { Text(hint) }, minLines = 2, maxLines = 5, isError = !AdminCodec.messageValid(text), enabled = enabled)
+        UiLabel(title, style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth(), label = { UiLabel("Message") }, placeholder = { UiLabel(hint) }, minLines = 2, maxLines = 5, isError = !AdminCodec.messageValid(text), enabled = enabled)
         SmallNote("Preview")
         Text(serverMessageText(text.ifEmpty { fallback }).let { if (it.text.isBlank()) androidx.compose.ui.text.AnnotatedString("No server message") else it })
         SmallNote("${text.toByteArray(Charsets.UTF_8).size}/2048 bytes · $hint")
-        OutlinedButton(onClick = { save(text) }, enabled = enabled && AdminCodec.messageValid(text)) { Text("Save message") }
+        OutlinedButton(onClick = { save(text) }, enabled = enabled && AdminCodec.messageValid(text)) { UiLabel("Save message") }
     }
 }
 @Composable private fun AdminFormDialog(form: AdminForm, dismiss: () -> Unit, submit: (Map<String, String>) -> Unit) {
     val values = remember(form) { mutableStateMapOf<String, String>().apply { form.fields.forEach { put(it.key, it.initial) } } }
-    AlertDialog(onDismissRequest = dismiss, title = { Text(form.title) }, text = {
+    AlertDialog(onDismissRequest = dismiss, title = { UiLabel(form.title) }, text = {
         Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             form.fields.forEach { field -> if (field.choices.isNotEmpty()) {
  SmallNote(field.label)
- Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { field.choices.forEach { (key, label) -> FilterChip(values[field.key] == key, { values[field.key] = key }, label = { Text(label) }) } }
- } else OutlinedTextField(values[field.key].orEmpty(), { value -> if (value.toByteArray(Charsets.UTF_8).size <= 4096) values[field.key] = value }, label = { Text(field.label) }, modifier = Modifier.fillMaxWidth(), singleLine = !field.multiline, visualTransformation = if (field.secret) PasswordVisualTransformation() else VisualTransformation.None, keyboardOptions = KeyboardOptions(keyboardType = if (field.secret) KeyboardType.Password else KeyboardType.Text)) }
+ Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { field.choices.forEach { (key, label) -> FilterChip(values[field.key] == key, { values[field.key] = key }, label = { UiLabel(label) }) } }
+ } else OutlinedTextField(values[field.key].orEmpty(), { value -> if (value.toByteArray(Charsets.UTF_8).size <= 4096) values[field.key] = value }, label = { UiLabel(field.label) }, modifier = Modifier.fillMaxWidth(), singleLine = !field.multiline, visualTransformation = if (field.secret) PasswordVisualTransformation() else VisualTransformation.None, keyboardOptions = KeyboardOptions(keyboardType = if (field.secret) KeyboardType.Password else KeyboardType.Text)) }
         }
-    }, confirmButton = { TextButton(onClick = { submit(values.toMap()) }, enabled = form.fields.all { !it.required || values[it.key].orEmpty().isNotBlank() }) { Text("Continue") } }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+    }, confirmButton = { TextButton(onClick = { submit(values.toMap()) }, enabled = form.fields.all { !it.required || values[it.key].orEmpty().isNotBlank() }) { UiLabel("Continue") } }, dismissButton = { TextButton(onClick = dismiss) { UiLabel("Cancel") } })
 }
 fun adminError(code: String) = when (code) {
     "ADMIN_ACCESS_DENIED" -> "This server has not granted admin access to this client."

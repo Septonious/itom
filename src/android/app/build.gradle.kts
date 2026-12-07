@@ -11,9 +11,9 @@ android {
     defaultConfig {
         applicationId = "org.itom.client"
         minSdk = 29; targetSdk = 37
-        versionCode = 10723; versionName = "1.7.0-rc15"
+        versionCode = 10724; versionName = "1.7.0-rc16"
         ndk { abiFilters.addAll(if (itomAbi == "arm64") listOf("arm64-v8a") else listOf("arm64-v8a", "armeabi-v7a")) }
-        buildConfigField("String", "UI_BASELINE", "\"ui-rev16-conversations\"")
+        buildConfigField("String", "UI_BASELINE", "\"ui-rev17-unified-rows\"")
         buildConfigField("int", "CONFIG_SCHEMA", "5")
     }
     signingConfigs {

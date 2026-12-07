@@ -179,8 +179,8 @@ fun errorText(code: String) = when (code) {
       ItomBackdrop {
         operationIssue?.let { issue ->
             AlertDialog(onDismissRequest = { operationIssue = null },
-                title = { Text("ITOM") }, text = { Text(issue) },
-                confirmButton = { TextButton(onClick = { operationIssue = null }) { Text("OK") } })
+                title = { UiLabel("ITOM") }, text = { Text(issue) },
+                confirmButton = { TextButton(onClick = { operationIssue = null }) { UiLabel("OK") } })
         }
         Scaffold(containerColor = Color.Transparent, contentColor = Ink, contentWindowInsets = WindowInsets.safeDrawing, topBar = {
             if (page !in listOf(Page.APPS, Page.EDIT_PROFILE)) ItomTopBar(page, ::back, session) { page = Page.MESSAGES }
@@ -191,7 +191,7 @@ fun errorText(code: String) = when (code) {
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                 when {
                     config.loading -> CircularProgressIndicator(Modifier.padding(24.dp))
-                    config.error != null -> PageColumn { Text(errorText(config.error!!)); GradientButton("Retry", { scope.launch { graph.vault.load() } }) }
+                    config.error != null -> PageColumn { UiLabel(errorText(config.error!!)); GradientButton("Retry", { scope.launch { graph.vault.load() } }) }
                     else -> when (page) {
                         Page.MESSAGES -> ConversationsScreen(graph, config.selected?.profileId, config.revision, session.generation)
                         Page.HOME -> HomeScreen(config, session, { orbit }, { orbit = it }, ::toggle, { page = Page.PROFILES })

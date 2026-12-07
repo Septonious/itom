@@ -218,7 +218,7 @@ func (m *Messenger) Send(text, name, mime string, data []byte) error {
 	if m.closed || m.selected == nil {
 		return chat.ErrUnavailable
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(m.ctx, 10*time.Minute)
 	defer cancel()
 	return m.selected.Send(ctx, text, name, mime, data)
 }
@@ -228,7 +228,7 @@ func (m *Messenger) Attachment(id string) ([]byte, error) {
 	if m.closed || m.selected == nil {
 		return nil, chat.ErrUnavailable
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(m.ctx, 10*time.Minute)
 	defer cancel()
 	return m.selected.Attachment(ctx, id)
 }
@@ -238,7 +238,7 @@ func (m *Messenger) Delete(id string) error {
 	if m.closed || m.selected == nil {
 		return chat.ErrUnavailable
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(m.ctx, 10*time.Minute)
 	defer cancel()
 	return m.selected.Delete(ctx, id)
 }

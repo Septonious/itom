@@ -23,14 +23,14 @@ import java.io.ByteArrayOutputStream
     onDelete: (String) -> Unit, onImport: () -> Unit, onMessage: (String) -> Unit) {
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<ServerProfile?>(null) }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Server profiles", style = MaterialTheme.typography.titleMedium,
+    Column(Modifier.fillMaxSize().padding(horizontal = PageInset, vertical = ControlGap), verticalArrangement = Arrangement.spacedBy(SectionGap)) {
+        UiLabel("Server profiles", style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.fillMaxWidth())
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
             if (config.profiles.isEmpty()) item {
                 InfoCard(Modifier.fillMaxWidth()) {
                     IconBadge(Glyph.SERVERS)
-                    Text("No server profiles", style = MaterialTheme.typography.titleLarge)
+                    UiLabel("No server profiles", style = MaterialTheme.typography.titleLarge)
                     SmallNote("Copy your invitation, then tap Import from clipboard.")
                 }
             }
@@ -42,15 +42,15 @@ import java.io.ByteArrayOutputStream
                         IconBadge(Glyph.SERVERS, color = if (active) Blue else Muted)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
                             ExitIdentityTitle(session.exitIdentities[profile.profileId])
-                            SmallNote(profile.name)
+                            SmallNote(profile.name, reveal = false)
                         }
                         if (active) StatusLabel("Selected", Blue)
                     }
-                    if (profile.profileId in config.incompleteProfileIds) Text("Setup required", style = MaterialTheme.typography.labelSmall, color = Yellow)
+                    if (profile.profileId in config.incompleteProfileIds) UiLabel("Setup required", style = MaterialTheme.typography.labelSmall, color = Yellow)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedButton(enabled = !busy && profile.profileId !in config.incompleteProfileIds, onClick = { onEdit(profile.profileId) }, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium) { Text("Edit") }
+                        OutlinedButton(enabled = !busy && profile.profileId !in config.incompleteProfileIds, onClick = { onEdit(profile.profileId) }, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium) { UiLabel("Edit") }
                         TextButton(modifier = Modifier.weight(1f), onClick = { expanded = if (expanded == profile.profileId) null else profile.profileId }) {
-                            Text(if (expanded == profile.profileId) "Hide details" else "Profile details")
+                            UiLabel(if (expanded == profile.profileId) "Hide details" else "Profile details")
                         }
                     }
                     if (expanded == profile.profileId) {
@@ -60,7 +60,7 @@ import java.io.ByteArrayOutputStream
                         SmallNote("Maximum allocated accounts: ${profile.effectiveMaximumAllocatedAccounts}")
                         SmallNote(if (profile.profileId in config.incompleteProfileIds) "Remove this profile and import a complete invitation." else "The key is protected by Android Keystore.")
                         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(enabled = !busy, onClick = { removing = profile }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove", color = Red) }
+                            TextButton(enabled = !busy, onClick = { removing = profile }, modifier = Modifier.heightIn(min = 48.dp)) { UiLabel("Remove", color = Red) }
                         }
                     }
                 }
@@ -70,8 +70,8 @@ import java.io.ByteArrayOutputStream
             }
         }
     }
-    removing?.let { p -> AlertDialog(onDismissRequest = { removing = null }, title = { Text("Remove profile?") }, text = { Text("Local settings and secrets for this profile will be removed. The server registration will remain.") },
-        confirmButton = { TextButton(enabled = !busy, onClick = { onDelete(p.profileId); removing = null }) { Text("Remove", color = Red) } }, dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } }) }
+    removing?.let { p -> AlertDialog(onDismissRequest = { removing = null }, title = { UiLabel("Remove profile?") }, text = { Text("Local settings and secrets for this profile will be removed. The server registration will remain.") },
+        confirmButton = { TextButton(enabled = !busy, onClick = { onDelete(p.profileId); removing = null }) { UiLabel("Remove", color = Red) } }, dismissButton = { TextButton(onClick = { removing = null }) { UiLabel("Cancel") } }) }
 }
 
 internal suspend fun readBounded(context: Context, uri: Uri, limit: Int): ByteArray = withContext(Dispatchers.IO) {

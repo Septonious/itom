@@ -30,16 +30,16 @@ import org.itom.domain.*
     LaunchedEffect(admin.authorized) { if (!admin.authorized) selected = 0 }
     Column(Modifier.fillMaxSize()) {
         if (admin.authorized) PrimaryTabRow(selectedTabIndex = selected, containerColor = androidx.compose.ui.graphics.Color.Transparent) {
-            Tab(selected = selected == 0, onClick = { selected = 0 }, text = { Text("App settings") })
-            Tab(selected = selected == 1, onClick = { selected = 1 }, text = { Text("Server admin") })
+            Tab(selected = selected == 0, onClick = { selected = 0 }, text = { UiLabel("App settings") })
+            Tab(selected = selected == 1, onClick = { selected = 1 }, text = { UiLabel("Server admin") })
         }
         if (selected == 1 && admin.authorized) AdminScreen(backend, session, onMessage) { navigate(Page.MESSAGES) }
         else PageColumn {
-            NavigationRow(Glyph.NETWORK, "VPN networks", "Choose Wi-Fi, mobile, or both") { navigate(Page.NETWORKS) }
-            NavigationRow(Glyph.NETWORK, "DNS", "Direct resolvers and IMAP fallback") { navigate(Page.DNS) }
+            NavigationRow(Glyph.NETWORK, "VPN networks", "Wi-Fi and mobile") { navigate(Page.NETWORKS) }
+            NavigationRow(Glyph.NETWORK, "DNS", "Resolvers and fallback") { navigate(Page.DNS) }
             NavigationRow(Glyph.NETWORK, "SOCKS5", "Port and authentication") { navigate(Page.SOCKS) }
-            NavigationRow(Glyph.BELL, "Notifications", "Android permission and notification settings") { navigate(Page.NOTIFICATION) }
-            NavigationRow(Glyph.CHART, "Diagnostics", "Account metrics and full diagnostics export") { navigate(Page.DIAGNOSTICS) }
+            NavigationRow(Glyph.BELL, "Notifications", "Permission and display") { navigate(Page.NOTIFICATION) }
+            NavigationRow(Glyph.CHART, "Diagnostics", "Metrics and trace export") { navigate(Page.DIAGNOSTICS) }
             if (!admin.authorized) SmallNote("Server administration appears here when the connected server grants this client admin access.")
         }
     }
@@ -49,16 +49,10 @@ import org.itom.domain.*
     PageColumn {
         SmallNote("VPN stops when you switch to an unselected network type. Select both to keep VPN active across Wi-Fi and mobile changes.")
         InfoCard(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("Wi-Fi", Modifier.weight(1f))
-                ItomSwitch(config.settings.networks.wifi, { onNetworksChanged(config.settings.networks.copy(wifi = it)) },
-                    enabled = !busy && !config.loading && (config.settings.networks.mobile || !config.settings.networks.wifi))
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("Mobile", Modifier.weight(1f))
-                ItomSwitch(config.settings.networks.mobile, { onNetworksChanged(config.settings.networks.copy(mobile = it)) },
-                    enabled = !busy && !config.loading && (config.settings.networks.wifi || !config.settings.networks.mobile))
-            }
+            OptionRow("Wi-Fi", config.settings.networks.wifi, { onNetworksChanged(config.settings.networks.copy(wifi = it)) },
+                enabled = !busy && !config.loading && (config.settings.networks.mobile || !config.settings.networks.wifi))
+            OptionRow("Mobile", config.settings.networks.mobile, { onNetworksChanged(config.settings.networks.copy(mobile = it)) },
+                enabled = !busy && !config.loading && (config.settings.networks.wifi || !config.settings.networks.mobile))
         }
         SmallNote("At least one network type must remain selected.")
     }
@@ -77,8 +71,8 @@ import org.itom.domain.*
     }
     PageColumn {
         InfoCard(Modifier.fillMaxWidth()) {
-            Text("ITOM notifications", style = MaterialTheme.typography.titleMedium)
-            Text(if (enabled) "Notifications are allowed" else "Notifications are disabled in Android")
+            UiLabel("ITOM notifications", style = MaterialTheme.typography.titleMedium)
+            UiLabel(if (enabled) "Notifications are allowed" else "Notifications are disabled in Android")
             SmallNote("The VPN notification shows current speeds and RTT.")
         }
         NavigationRow(Glyph.BELL, "Android settings", "Permission and notification display") { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
@@ -116,13 +110,8 @@ import org.itom.domain.*
     }
     PageColumn {
         InfoCard(Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Logs and tracing", style = MaterialTheme.typography.titleMedium)
-                    SmallNote(if (config.settings.diagnosticsEnabled) "Recording transport events." else "Tracing is off. The last connection attempt is still saved for diagnostics.")
-                }
-                ItomSwitch(config.settings.diagnosticsEnabled, onDiagnosticsChanged)
-            }
+            OptionRow("Logs and tracing", config.settings.diagnosticsEnabled, onDiagnosticsChanged,
+                subtitle = if (config.settings.diagnosticsEnabled) "Recording transport events" else "Last connection saved")
         }
         StatusLabel(phaseName(session.phase), phaseColor(session.phase))
         val view = remember(observation) { TransportDiagnostics.parse(observation) }

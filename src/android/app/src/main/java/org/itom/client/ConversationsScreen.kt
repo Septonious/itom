@@ -56,7 +56,7 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-private const val AttachmentLimit = 16 * 1024 * 1024
+private const val AttachmentLimit = 32 * 1024 * 1024
 private data class ChatPeer(val id: String, val name: String)
 private data class ChatItem(val id: String, val sender: String, val text: String, val time: Long, val name: String, val mime: String, val size: Int)
 private data class ChatPage(val items: List<ChatItem>, val more: Boolean, val next: Long)
@@ -108,7 +108,7 @@ private fun imagePreview(bytes: ByteArray): Bitmap? {
 private fun chatSize(size: Int) = if (size >= 1024*1024) String.format(java.util.Locale.US,"%.1f MB",size/1048576.0) else "${(size+1023)/1024} KB"
 
 @Composable fun ConversationsScreen(graph: AppGraph, profileId: String?, revision: Long, generation: Long) {
-    if (profileId == null) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Select a server profile first.", color = Muted) }; return }
+    if (profileId == null) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { UiLabel("Select a server profile first.", color = Muted) }; return }
     val context = LocalContext.current; val owner = LocalLifecycleOwner.current
     var foreground by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     var client by remember(profileId,revision) { mutableStateOf<Messenger?>(null) }
@@ -228,53 +228,53 @@ private fun chatSize(size: Int) = if (size >= 1024*1024) String.format(java.util
     val line = Color(0xFF293342)
     Row(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp).clip(RoundedCornerShape(20.dp)).border(1.dp,line,RoundedCornerShape(20.dp)).background(Color(0xFF0A1018))) {
         Column(Modifier.widthIn(min = 88.dp, max = 132.dp).fillMaxHeight().background(Brush.verticalGradient(listOf(Color(0xFF151E2B),Color(0xFF101722)))).padding(8.dp)) {
-            Text("Chats", fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.padding(4.dp))
-            Text(if (online) "● Online" else "○ Syncing", color = if (online) Green else Muted, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp,bottom = 12.dp))
+            UiLabel("Chats", fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.padding(4.dp))
+            UiLabel(if (online) "● Online" else "○ Syncing", color = if (online) Green else Muted, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp,bottom = 12.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) { items(peers,key={it.id}) { peer ->
                 val active = selected == peer.id
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if(active) Color(0xFF223A50) else Color.Transparent).clickable(enabled = !busy) { choose(peer.id) }.padding(9.dp)) {
-                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(11.dp)).background(if(active) Color(0xFF356180) else Color(0xFF253140)),contentAlignment = Alignment.Center) { Text(peer.name.take(1).uppercase(),fontWeight = FontWeight.SemiBold,color = Ink) }
-                    Spacer(Modifier.height(6.dp)); Text(peer.name, fontSize = 12.sp,maxLines=2,overflow=TextOverflow.Ellipsis,color = if(active) Ink else Muted)
+                Column(Modifier.fillMaxWidth().heightIn(min = 66.dp).clip(RoundedCornerShape(14.dp)).background(if(active) Color(0xFF223A50) else Color.Transparent).clickable(enabled = !busy) { choose(peer.id) }.padding(9.dp)) {
+                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(11.dp)).background(if(active) Color(0xFF356180) else Color(0xFF253140)),contentAlignment = Alignment.Center) { UiLabel(peer.name.take(1).uppercase(),fontWeight = FontWeight.SemiBold,color = Ink) }
+                    Spacer(Modifier.height(6.dp)); UiLabel(peer.name, fontSize = 12.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color = if(active) Ink else Muted)
                 }
             } }
         }
         Box(Modifier.width(1.dp).fillMaxHeight().background(line))
         Column(Modifier.weight(1f).fillMaxHeight()) {
             if (selected == null) {
-                Box(Modifier.fillMaxSize().padding(16.dp),contentAlignment = Alignment.Center) { Text(if (peers.isEmpty() && online) "No conversations" else "Select a conversation",color=Muted,fontSize=13.sp) }
+                Box(Modifier.fillMaxSize().padding(16.dp),contentAlignment = Alignment.Center) { UiLabel(if (peers.isEmpty() && online) "No chats" else "Select a chat",color=Muted,fontSize=13.sp) }
             } else {
                 Row(Modifier.fillMaxWidth().background(Color(0xFF131C28)).padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text(peers.firstOrNull { it.id==selected }?.name.orEmpty(),fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis); Text("Encrypted • ${if(online) "online" else "syncing"}",color=Muted,fontSize=11.sp) }
+                    Column(Modifier.weight(1f)) { UiLabel(peers.firstOrNull { it.id==selected }?.name.orEmpty(),fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis); UiLabel("Encrypted • ${if(online) "online" else "syncing"}",color=Muted,fontSize=11.sp) }
                     if (busy) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
                 }
-                issue?.let { Text(it,color=Yellow,fontSize=11.sp,modifier=Modifier.padding(8.dp)) }
+                issue?.let { UiLabel(it,color=Yellow,fontSize=11.sp,modifier=Modifier.padding(8.dp)) }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(8.dp),state=listState,verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    if(more) item { TextButton(onClick={before=next},enabled=!busy) { Text("Older messages") } }
+                    if(more) item { TextButton(onClick={before=next},enabled=!busy) { UiLabel("Older") } }
                     items(messages,key={it.id}) { item ->
                         val mine = item.sender == if(admin) "admin" else "client"
                         Column(Modifier.fillMaxWidth(),horizontalAlignment=if(mine) Alignment.End else Alignment.Start) {
                             Column(Modifier.fillMaxWidth(.90f).clip(RoundedCornerShape(16.dp)).background(if(mine) Color(0xFF183D55) else Color(0xFF19232F)).padding(10.dp)) {
                                 if(item.text.isNotEmpty()) Text(chatMarkdownText(item.text),style=MaterialTheme.typography.bodyMedium,color=Ink)
-                                if(item.size>0) TextButton(onClick={ preview=item;bitmap=null;if(item.mime.startsWith("image/")) action(selected) { c -> val result=withContext(Dispatchers.IO){val b=c.attachment(item.id);try{imagePreview(b)}finally{b.fill(0)}};if(preview?.id==item.id) bitmap=result } },enabled=!busy) { Column { Text(item.name, maxLines=2,overflow=TextOverflow.Ellipsis); Text("${chatSize(item.size)} · Preview",color=Muted,fontSize=11.sp) } }
+                                if(item.size>0) TextButton(onClick={ preview=item;bitmap=null;if(item.mime.startsWith("image/")) action(selected) { c -> val result=withContext(Dispatchers.IO){val b=c.attachment(item.id);try{imagePreview(b)}finally{b.fill(0)}};if(preview?.id==item.id) bitmap=result } },enabled=!busy) { Column { UiLabel(item.name, maxLines=1,overflow=TextOverflow.Ellipsis); UiLabel("${chatSize(item.size)} · Preview",color=Muted,fontSize=11.sp) } }
                                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                                    Text(DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(item.time)),fontSize=9.sp,color=Muted,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-                                    Text("Delete",fontSize=10.sp,color=Muted,modifier=Modifier.clickable(enabled=!busy){deletion=item}.padding(4.dp))
+                                    UiLabel(DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(item.time)),fontSize=9.sp,color=Muted,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    UiLabel("Delete",fontSize=10.sp,color=Muted,modifier=Modifier.clickable(enabled=!busy){deletion=item}.padding(4.dp))
                                 }
                             }
                         }
                     }
                 }
-                if(before!=0L) TextButton(onClick={before=0L},enabled=!busy){Text("Latest messages")}
+                if(before!=0L) TextButton(onClick={before=0L},enabled=!busy){UiLabel("Latest")}
                 Column(Modifier.fillMaxWidth().background(Color(0xFF131C28)).padding(8.dp)) {
-                    OutlinedTextField(draft,{if(it.toByteArray(Charsets.UTF_8).size<=16*1024) draft=it},modifier=Modifier.fillMaxWidth(),placeholder={Text("Message",fontSize=13.sp)},maxLines=4,shape=RoundedCornerShape(14.dp))
+                    OutlinedTextField(draft,{if(it.toByteArray(Charsets.UTF_8).size<=16*1024) draft=it},modifier=Modifier.fillMaxWidth(),placeholder={UiLabel("Message",fontSize=13.sp)},maxLines=4,shape=RoundedCornerShape(14.dp))
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                        TextButton(onClick={pendingPick=selected;pick.launch(arrayOf("*/*"))},enabled=!busy&&client!=null){Text("Attach")}
-                        Button(onClick={val text=draft;action(selected){c->withContext(Dispatchers.IO){c.send(text,"","",byteArrayOf())};draft="";before=0L}},enabled=draft.isNotBlank()&&!busy&&client!=null){Text("Send")}
+                        TextButton(onClick={pendingPick=selected;pick.launch(arrayOf("*/*"))},enabled=!busy&&client!=null){UiLabel("Attach")}
+                        Button(onClick={val text=draft;action(selected){c->withContext(Dispatchers.IO){c.send(text,"","",byteArrayOf())};draft="";before=0L}},enabled=draft.isNotBlank()&&!busy&&client!=null){UiLabel("Send")}
                     }
                 }
             }
         }
     }
-    deletion?.let { item -> AlertDialog(onDismissRequest={deletion=null},title={Text("Delete for both?")},text={Text("The message and its attachments will be removed from the shared encrypted conversation.")},confirmButton={TextButton(onClick={deletion=null;action(selected){c->withContext(Dispatchers.IO){c.delete(item.id)};messages=messages.filterNot{it.id==item.id}}}){Text("Delete",color=Red)}},dismissButton={TextButton(onClick={deletion=null}){Text("Cancel")}}) }
-    preview?.let { item -> AlertDialog(onDismissRequest={preview=null;bitmap=null},title={Text(item.name,maxLines=2,overflow=TextOverflow.Ellipsis)},text={Column{bitmap?.let{Image(it.asImageBitmap(),contentDescription=item.name,modifier=Modifier.fillMaxWidth().heightIn(max=300.dp))};Text("${item.mime.ifBlank{"File"}} · ${chatSize(item.size)}",color=Muted)}},confirmButton={TextButton(enabled=!busy,onClick={selected?.let{pendingSave=ChatTransfer(it,item);save.launch(item.name)}}){Text("Save file")}},dismissButton={TextButton(onClick={preview=null;bitmap=null}){Text("Close")}}) }
+    deletion?.let { item -> AlertDialog(onDismissRequest={deletion=null},title={UiLabel("Delete for both?")},text={Text("The message and its attachments will be removed from the shared encrypted conversation.")},confirmButton={TextButton(onClick={deletion=null;action(selected){c->withContext(Dispatchers.IO){c.delete(item.id)};messages=messages.filterNot{it.id==item.id}}}){UiLabel("Delete",color=Red)}},dismissButton={TextButton(onClick={deletion=null}){UiLabel("Cancel")}}) }
+    preview?.let { item -> AlertDialog(onDismissRequest={preview=null;bitmap=null},title={Text(item.name,maxLines=3,overflow=TextOverflow.Ellipsis)},text={Column{bitmap?.let{Image(it.asImageBitmap(),contentDescription=item.name,modifier=Modifier.fillMaxWidth().heightIn(max=300.dp))};UiLabel("${item.mime.ifBlank{"File"}} · ${chatSize(item.size)}",color=Muted)}},confirmButton={TextButton(enabled=!busy,onClick={selected?.let{pendingSave=ChatTransfer(it,item);save.launch(item.name)}}){UiLabel("Save file")}},dismissButton={TextButton(onClick={preview=null;bitmap=null}){UiLabel("Close")}}) }
 }

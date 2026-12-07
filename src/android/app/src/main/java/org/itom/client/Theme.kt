@@ -10,8 +10,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -94,12 +95,20 @@ fun appModeName(mode: AppMode) = when (mode) { AppMode.ALL -> "All applications 
     }, content = content)
 }
 
+// Shared layout rhythm for every regular screen. Minimum heights, not fixed
+// heights: Android font scaling and the platform touch target are preserved.
+internal val PageInset = 16.dp
+internal val SectionGap = 12.dp
+internal val CardInset = 14.dp
+internal val ControlGap = 8.dp
+internal val OptionMinHeight = 56.dp
+
 @Composable fun PageColumn(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = PageInset, vertical = ControlGap), verticalArrangement = Arrangement.spacedBy(SectionGap), content = content)
 }
 
 @Composable fun InfoCard(
-    modifier: Modifier = Modifier, accent: Color? = null, contentPadding: Dp = 16.dp,
+    modifier: Modifier = Modifier, accent: Color? = null, contentPadding: Dp = CardInset,
     onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(22.dp)
@@ -107,11 +116,48 @@ fun appModeName(mode: AppMode) = when (mode) { AppMode.ALL -> "All applications 
         .background(Brush.linearGradient(listOf(accent?.copy(alpha = .12f) ?: Color(0xFF131E30), Color(0xFF0D1421))))
         .border(1.dp, Brush.linearGradient(listOf(accent?.copy(alpha = .48f) ?: Color(0xFF3B4D67), Outline.copy(alpha = .55f))), shape)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-        .padding(contentPadding), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+        .padding(contentPadding), verticalArrangement = Arrangement.spacedBy(ControlGap), content = content)
 }
 
-@Composable fun SmallNote(text: String, modifier: Modifier = Modifier, color: Color = Muted) {
-    Text(text, modifier = modifier, color = color, style = MaterialTheme.typography.bodySmall)
+/** Regular UI labels occupy exactly one line. Keep the unshortened text in
+ * Compose semantics; explicit content views (messages, logs, dialogs) use Text. */
+@Composable fun UiLabel(
+    text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified,
+    fontSize: TextUnit = TextUnit.Unspecified, fontWeight: FontWeight? = null,
+    fontFamily: FontFamily? = null, letterSpacing: TextUnit = TextUnit.Unspecified,
+    textAlign: TextAlign? = null, lineHeight: TextUnit = TextUnit.Unspecified,
+    maxLines: Int = 1, overflow: TextOverflow = TextOverflow.Ellipsis,
+    style: TextStyle = LocalTextStyle.current
+) {
+    Text(text = text, modifier = modifier, color = color, fontSize = fontSize,
+        fontWeight = fontWeight, fontFamily = fontFamily, letterSpacing = letterSpacing,
+        textAlign = textAlign, lineHeight = lineHeight, maxLines = 1,
+        softWrap = false, overflow = TextOverflow.Ellipsis, style = style)
+}
+
+/** Long explanatory notes stay one line in the main UI. Tap an ellipsized
+ * note for its complete text, rather than losing important configuration help. */
+@Composable fun SmallNote(text: String, modifier: Modifier = Modifier, color: Color = Muted, reveal: Boolean = true) {
+    var clipped by remember(text) { mutableStateOf(false) }
+    var expanded by remember(text) { mutableStateOf(false) }
+    val interactive = reveal && clipped
+    Text(text, modifier = modifier.then(if (interactive) Modifier.clickable(onClickLabel = "Read full note") { expanded = true } else Modifier),
+        color = color, style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false,
+        overflow = TextOverflow.Ellipsis, onTextLayout = { clipped = it.hasVisualOverflow || (it.lineCount > 0 && it.isLineEllipsized(0)) })
+    if (expanded) AlertDialog(onDismissRequest = { expanded = false }, title = { UiLabel("Information") },
+        text = { Text(text, style = MaterialTheme.typography.bodyMedium) }, confirmButton = { TextButton(onClick = { expanded = false }) { UiLabel("Close") } })
+}
+
+/** Identical min-height, alignment and gaps for all toggle rows. */
+@Composable fun OptionRow(title: String, checked: Boolean, change: (Boolean) -> Unit, subtitle: String? = null, enabled: Boolean = true) {
+    Row(Modifier.fillMaxWidth().heightIn(min = OptionMinHeight),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ControlGap)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            UiLabel(title, style = MaterialTheme.typography.bodyMedium)
+            if (subtitle != null) SmallNote(subtitle, reveal = false)
+        }
+        ItomSwitch(checked, change, enabled = enabled)
+    }
 }
 
 /** Bounded, single-line labels adapt locally without changing the system font scale. */

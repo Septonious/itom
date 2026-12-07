@@ -71,20 +71,17 @@ class SocksEditor : ViewModel() {
         if (editor.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (d != null) {
             OutlinedTextField(d.port, { if (it.length <= 5 && it.all(Char::isDigit)) editor.change(d.copy(port = it)) },
-                label = { Text("SOCKS5 port") }, singleLine = true, enabled = !editor.busy,
+                label = { UiLabel("SOCKS5 port") }, singleLine = true, enabled = !editor.busy,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("SOCKS5 authentication", modifier = Modifier.weight(1f))
-                ItomSwitch(d.authentication, editor::authentication, enabled = !editor.busy)
-            }
+            OptionRow("Authentication", d.authentication, editor::authentication, enabled = !editor.busy)
             if (d.authentication) {
                 OutlinedTextField(d.username, { if (it.toByteArray(Charsets.UTF_8).size <= 255) editor.change(d.copy(username = it)) },
-                    label = { Text("Username") }, singleLine = true, enabled = !editor.busy, modifier = Modifier.fillMaxWidth(),
+                    label = { UiLabel("Username") }, singleLine = true, enabled = !editor.busy, modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                 OutlinedTextField(d.password, { if (it.toByteArray(Charsets.UTF_8).size <= 255) editor.change(d.copy(password = it)) },
-                    label = { Text("Password") }, singleLine = true, enabled = !editor.busy, modifier = Modifier.fillMaxWidth(),
+                    label = { UiLabel("Password") }, singleLine = true, enabled = !editor.busy, modifier = Modifier.fillMaxWidth(),
                     visualTransformation = if (revealPassword) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = { TextButton(onClick = { revealPassword = !revealPassword }) { Text(if (revealPassword) "Hide" else "Show") } }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                    trailingIcon = { TextButton(onClick = { revealPassword = !revealPassword }) { UiLabel(if (revealPassword) "Hide" else "Show") } }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
             }
             SmallNote("Changes apply on the next connection. Credentials are stored in the encrypted app vault.")
             GradientButton("Save", { editor.save(graph.vault) }, enabled = !editor.busy, modifier = Modifier.fillMaxWidth())

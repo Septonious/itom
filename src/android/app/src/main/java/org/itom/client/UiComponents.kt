@@ -109,17 +109,17 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
         enabled = enabled, shape = shape, colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = OnAccent, disabledContainerColor = Color.Transparent, disabledContentColor = Muted),
         border = BorderStroke(1.dp, if (enabled) Blue.copy(alpha = .55f) else Outline), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
         if (glyph != null) { AppIcon(glyph, Modifier.size(18.dp), if (enabled) OnAccent else Muted); Spacer(Modifier.width(8.dp)) }
-        Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        UiLabel(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable fun NavigationRow(glyph: Glyph, title: String, subtitle: String, onClick: () -> Unit) {
     InfoCard(Modifier.fillMaxWidth(), onClick = onClick) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = OptionMinHeight), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(SectionGap)) {
             IconBadge(glyph)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                SmallNote(subtitle)
+                UiLabel(title, style = MaterialTheme.typography.titleMedium)
+                SmallNote(subtitle, reveal = false)
             }
             AppIcon(Glyph.NEXT, Modifier.size(18.dp))
         }
@@ -132,14 +132,14 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
         .fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (!isRoot) GlyphButton(Glyph.BACK, "Back", back, Blue) else Spacer(Modifier.width(8.dp))
         if (page == Page.HOME) {
-            Text("ITOM", fontSize = 28.sp, fontWeight = FontWeight.Medium, letterSpacing = 3.sp,
+            UiLabel("ITOM", fontSize = 28.sp, fontWeight = FontWeight.Medium, letterSpacing = 3.sp,
                 maxLines = 1, modifier = Modifier.padding(end = 12.dp))
             InfoCard(Modifier.weight(1f), onClick = onMessages, contentPadding = 10.dp) {
-                Text("Conversations", color = Ink, style = MaterialTheme.typography.titleMedium)
-                Text("Encrypted messaging", color = Muted, style = MaterialTheme.typography.labelSmall)
+                UiLabel("Conversations", color = Ink, style = MaterialTheme.typography.titleMedium)
+                UiLabel("Encrypted messaging", color = Muted, style = MaterialTheme.typography.labelSmall)
             }
         } else {
-            Text(page.title, Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.Medium,
+            UiLabel(page.title, Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -162,14 +162,14 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
                     if (selected) Canvas(Modifier.size(26.dp)) { drawCircle(Brush.radialGradient(listOf(Blue.copy(alpha = .2f), Color.Transparent))) }
                     AppIcon(glyph, Modifier.size(23.dp), color)
                 }
-                Text(if (tab == Page.HOME) "Home" else tab.title, fontSize = 10.sp, lineHeight = 13.sp, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                UiLabel(if (tab == Page.HOME) "Home" else tab.title, fontSize = 10.sp, lineHeight = 13.sp, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
 @Composable fun StatusLabel(text: String, color: Color) {
-    Text(text, color = color, style = MaterialTheme.typography.labelSmall,
+    UiLabel(text, color = color, style = MaterialTheme.typography.labelSmall,
         modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(color.copy(alpha = .10f)).padding(horizontal = 8.dp, vertical = 5.dp))
 }
 

@@ -28,6 +28,6 @@ import org.itom.domain.ExitIdentity
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         bitmap?.let { Image(it, contentDescription = code, modifier = Modifier.size(24.dp, 16.dp)) }
-        Text(identity?.ip ?: "Exit IP unavailable", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        UiLabel(identity?.ip ?: "Exit IP unavailable", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

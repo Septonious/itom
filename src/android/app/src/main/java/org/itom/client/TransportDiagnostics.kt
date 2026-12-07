@@ -30,7 +30,7 @@ import org.itom.domain.*
     }
     InfoCard(Modifier.fillMaxWidth(), accent = color, contentPadding = 14.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            UiLabel(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             GlowDot(color)
         }
         if (line.field("ControlBackpressure") == "true") {
@@ -53,7 +53,7 @@ import org.itom.domain.*
 
 @Composable private fun AccountMetric(label: String, value: String, color: Color, modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, color = Muted, style = MaterialTheme.typography.labelSmall)
-        Text(value, color = color, style = MaterialTheme.typography.bodyMedium)
+        UiLabel(label, color = Muted, style = MaterialTheme.typography.labelSmall)
+        UiLabel(value, color = color, style = MaterialTheme.typography.bodyMedium)
     }
 }
