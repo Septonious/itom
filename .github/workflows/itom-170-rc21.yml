@@ -290,3 +290,5 @@ jobs:
         with:
           name: itom-1.7.0-rc21
           path: dist/
+
+# RC21: include field-handoff-inspired startup pacing regression tests.

@@ -25,16 +25,27 @@ func (w *deliveryWindow) pacingRate(now time.Time) float64 {
 		// Once multiple MIME containers fit in a measured flight, a burst
 		// of compressed receipts must not release the whole flight at once.
 		// Retain headroom to discover bandwidth on a faster path.
-		if w.controlBase == 0 || w.rate*w.saturatedBase.Seconds() < 4*maxMailPlain {
+		if w.controlBase == 0 {
 			return 0
 		}
-		return w.homePacingCeiling(w.rate * 1.30)
+		if w.rate*w.saturatedBase.Seconds() < 4*maxMailPlain {
+			// RC19 field download initially had a measured 2.85 MB/s rate
+			// and 300 ms full round but no pacing. Smooth the discovery
+			// flight earlier only on measured, independently healthy paths.
+			if w.rate >= 2_500_000 && w.saturatedBase <= 350*time.Millisecond &&
+				w.rate*w.saturatedBase.Seconds() >= 2*maxMailPlain && w.freshControl(now) &&
+				w.controlRTT <= w.controlBase+max(45*time.Millisecond, w.controlBase/2) {
+				return w.homePacingCeiling(w.rate * 1.20)
+			}
+			return 0
+		}
+		return w.homePacingCeiling(w.rate * w.discoveryGain(now, 1.30))
 	}
 	gain := 1.25
 	if now.Before(w.controlSlowUntil) || now.Before(w.queueGuardUntil) {
 		gain = 1
 	}
-	return w.homePacingCeiling(w.rate * gain)
+	return w.homePacingCeiling(w.rate * w.discoveryGain(now, gain))
 }
 
 func (p *bulkPacer) ready(n int, rate float64, now time.Time) bool {
@@ -67,4 +78,20 @@ func (p *bulkPacer) admitted(n int) {
 	if !p.started.IsZero() {
 		p.bytes += n
 	}
+}
+
+// Back off excess probe gain before the harder guard trips, but only when
+// both independently observed paths are inflating. Leave the existing guard,
+// full-flight bound and measured healthy upload gain unchanged.
+func (w *deliveryWindow) discoveryGain(now time.Time, gain float64) float64 {
+	if gain <= 1 || w.rate < 2_500_000 || !w.freshControl(now) ||
+		w.last.IsZero() || now.Before(w.last) || now.Sub(w.last) > 750*time.Millisecond {
+		return gain
+	}
+	baseline := max(w.base, w.saturatedBase)
+	if w.controlRTT > w.controlBase+max(45*time.Millisecond, w.controlBase/3) &&
+		w.bulkRTT > baseline+max(80*time.Millisecond, baseline/4) {
+		return min(gain, 1.05)
+	}
+	return gain
 }
