@@ -42,7 +42,7 @@ val Panel = Color(0xFF121216)
 val Background = Color(0xFF07070A)
 val OnAccent = Color(0xFF06101C)
 val Violet = Color(0xFFC499FF)
-val Outline = Color(0xFF555C72)
+val Outline = Color(0xFF747C90)
 
 @Composable fun ItomSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = modifier, enabled = enabled,
