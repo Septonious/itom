@@ -12,6 +12,9 @@ type deliveryMark struct {
 }
 
 type deliveryWindow struct {
+	homeProbe homeProbeState
+	queueGuardSince, queueHealthyAt time.Time
+	queueGuardRecoveries uint64
 	pacer                            bulkPacer
 	bulkFlight                       int
 	totalDelivered                   uint64
@@ -107,6 +110,7 @@ func (w *deliveryWindow) relativeFlightCeiling(now time.Time) int {
 	return max(initialDeliveryWindow, int(w.rate*w.relativeHorizon().Seconds()))
 }
 func (w *deliveryWindow) observeSharedQueue(sample time.Duration, now time.Time) {
+	w.observeQueueRecovery(sample, now)
 	if !w.adaptive || w.saturatedBase == 0 || w.controlBase == 0 || w.rate < 1_500_000 || w.bulkFlight < initialDeliveryWindow*2 {
 		w.queueEvidenceAt = time.Time{}
 		return
@@ -123,7 +127,11 @@ func (w *deliveryWindow) observeSharedQueue(sample time.Duration, now time.Time)
 	if now.Sub(w.queueEvidenceAt) < 100*time.Millisecond {
 		return
 	}
-	if !now.Before(w.queueGuardUntil) { w.relativeGuardActivations++ }
+	if !now.Before(w.queueGuardUntil) {
+		w.relativeGuardActivations++
+		w.queueGuardSince = now
+	}
+	w.queueHealthyAt = time.Time{}
 	w.queueGuardUntil = now.Add(3 * time.Second)
 	w.pacer.guarded = true
 	w.limit = min(w.allowanceAt(now), w.relativeFlightCeiling(now))
@@ -242,7 +250,7 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 	// Grow on delivered bytes while real queued work was flight-limited.
 	// Waiting for a 250 ms estimator interval wastes several fast receipt
 	// rounds at the start of a short transfer. Quiet/light traffic cannot grow it.
-	lowQueue := w.bulkRTT <= w.base+250*time.Millisecond && !now.Before(w.controlSlowUntil) && !now.Before(w.queueGuardUntil)
+	lowQueue := w.lowQueueAt(now)
 	if w.limited {
 		if lowQueue {
 			w.limit = min(maxPendingBytes, w.limit+n)
@@ -268,6 +276,7 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 			w.ratePeak, w.ratePeakAt = rate, now
 		}
 		w.rate = w.ratePeak
+		w.observeHomeRate(sample, now)
 		// Use the minimum bulk path RTT plus a finite queue allowance. A
 		// small setup response can have a much faster FETCH/receipt path than
 		// full DATA. When we blocked queued bytes, probe beyond that baseline
@@ -350,6 +359,8 @@ func (w *deliveryWindow) sent(n int, now time.Time, bulk bool) deliveryMark {
 			w.newBulkEpoch = true
 			w.pacer.guarded = false
 			w.queueEvidenceAt, w.queueGuardUntil = time.Time{}, time.Time{}
+			w.queueGuardSince, w.queueHealthyAt = time.Time{}, time.Time{}
+			w.homeProbe.reset()
 			w.saturatedBase = 0
 			clear(w.saturatedSamples[:])
 			w.saturatedBytes = 0

@@ -923,6 +923,10 @@ type Snapshot struct {
 	InteractiveReceiptMinRTTMS int64  `json:"interactive_receipt_min_rtt_ms"`
 	InteractiveQueueLimited    bool   `json:"interactive_queue_limited"`
 	RelativeQueueGuardActive bool `json:"relative_queue_guard_active"`
+	RelativeQueueGuardRecoveries uint64 `json:"relative_queue_guard_recoveries"`
+	HomePacingCeilingBPS int64 `json:"home_pacing_ceiling_bytes_per_second,omitempty"`
+	HomePacingProbeRaises uint64 `json:"home_pacing_probe_raises"`
+	HomePacingProbeCuts uint64 `json:"home_pacing_probe_cuts"`
 	RelativeQueueEvidenceAtMS int64 `json:"relative_queue_evidence_at_ms,omitempty"`
 	RelativeQueueGuardUntilMS int64 `json:"relative_queue_guard_until_ms,omitempty"`
 	RelativeQueueGuardActivations uint64 `json:"relative_queue_guard_activations"`
@@ -962,6 +966,10 @@ func (s *Session) Snapshot() Snapshot {
 	if !s.delivery.queueEvidenceAt.IsZero() { snapshot.RelativeQueueEvidenceAtMS = s.delivery.queueEvidenceAt.UnixMilli() }
 	if !s.delivery.queueGuardUntil.IsZero() { snapshot.RelativeQueueGuardUntilMS = s.delivery.queueGuardUntil.UnixMilli() }
 	snapshot.RelativeQueueGuardActivations = s.delivery.relativeGuardActivations
+	snapshot.RelativeQueueGuardRecoveries = s.delivery.queueGuardRecoveries
+	if s.delivery.homeBudgetActive() { snapshot.HomePacingCeilingBPS = int64(s.delivery.homeRateCeiling()) }
+	snapshot.HomePacingProbeRaises = s.delivery.homeProbe.raises
+	snapshot.HomePacingProbeCuts = s.delivery.homeProbe.cuts
 	snapshot.BulkDeliveryEpochResets = s.delivery.bulkEpochResets
 	snapshot.IdleControlTails = s.delivery.idleControlTails
 	if s.err != nil {
