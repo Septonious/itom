@@ -51,7 +51,7 @@ func (o *capacityObserver) observe(now time.Time, mail mailstream.MailSnapshot, 
 				newest = max(newest, l.IMAPLatencyAtMS)
 			}
 		}
-		pressure = pressure || l.ControlBackpressure || l.WriterRecovering || l.PeerStoragePressure || l.PeerUnavailable
+		pressure = pressure || l.ControlBackpressure || l.WriterRecovering || l.PeerStoragePressure || l.PeerUnavailable || l.BulkBlocked || l.Failure != ""
 	}
 	sort.Slice(publications, func(i, j int) bool { return publications[i] < publications[j] })
 	var publication int64
@@ -68,6 +68,13 @@ func (o *capacityObserver) observe(now time.Time, mail mailstream.MailSnapshot, 
 		app, appAt = s.InteractiveReceiptRTTMS, s.InteractiveSampleAtMS
 	}
 	out.Fresh = len(commands) >= 2 && app > 0 && out.Ready >= 2 && !mail.GrantChanging
+	out.AppRTT, out.PublicationP95 = app, publication
+	if len(commands) >= 2 {
+		out.CommandP95 = commands[(len(commands)*95+99)/100-1]
+	}
+	if out.Fresh {
+		out.QualityAtMS = min(newest, appAt)
+	}
 	// Timestamp independence matters; a repeated snapshot doesn't train baseline.
 	keep := o.samples[:0]
 	for _, q := range o.samples {
@@ -83,7 +90,9 @@ func (o *capacityObserver) observe(now time.Time, mail mailstream.MailSnapshot, 
 			o.samples = o.samples[len(o.samples)-64:]
 		}
 	}
-	out.Congested = pressure || s.InteractiveQueueLimited
+	out.Severe = pressure || s.InteractiveQueueLimited || out.Ready < 2
+	out.Congested = out.Severe
+	out.BaselineSamples = len(o.samples)
 	if !out.Fresh || len(o.samples) < 5 {
 		out.Healthy = false
 		return out
@@ -100,11 +109,13 @@ func (o *capacityObserver) observe(now time.Time, mail mailstream.MailSnapshot, 
 	sort.Slice(appBase, func(i, j int) bool { return appBase[i] < appBase[j] })
 	cb, ab := cmdBase[len(cmdBase)/5], appBase[len(appBase)/5]
 	cmd := commands[(len(commands)*95+99)/100-1]
+	out.ExcessMS = max(0, cmd-cb, app-ab)
 	out.Congested = out.Congested || cmd > max(cb*2, cb+30) || app > ab+60
 	out.Healthy = !out.Congested && cmd <= max(cb*3/2, cb+15) && app <= ab+30
 	if publication > 0 && len(pubBase) >= 5 {
 		sort.Slice(pubBase, func(i, j int) bool { return pubBase[i] < pubBase[j] })
 		pb := pubBase[len(pubBase)/5]
+		out.ExcessMS = max(out.ExcessMS, publication-pb)
 		out.Congested = out.Congested || publication > max(pb*2, pb+30)
 		out.Healthy = out.Healthy && !out.Congested && publication <= max(pb*3/2, pb+15)
 	}
@@ -112,14 +123,18 @@ func (o *capacityObserver) observe(now time.Time, mail mailstream.MailSnapshot, 
 }
 
 type capacityState struct {
-	session      *mailstream.Session
-	observer     capacityObserver
-	controller   accountpolicy.Controller
-	epoch        uint32
-	transitionAt time.Time
-	lastReason   string
-	lastPeerSeq  uint64
-	local, peer  accountpolicy.Observation
+	session                       *mailstream.Session
+	observer                      capacityObserver
+	controller                    accountpolicy.Controller
+	epoch                         uint32
+	transitionAt                  time.Time
+	lastReason                    string
+	lastPeerSeq                   uint64
+	peerSeq                       uint64
+	peerAgeMS                     int64
+	peerValid                     bool
+	baseline, ceiling, spareCount int
+	local, peer                   accountpolicy.Observation
 }
 
 // Uses a separate ticker from grant ACKs and storage maintenance. No resize
@@ -137,7 +152,7 @@ func (a *sessionAdmission) capacityTick(id string, s *mailstream.Session, mail m
 	snap := s.Snapshot()
 	local := state.observer.observe(now, mail, snap, 0, 0)
 	report, valid := s.PeerCapacity(now)
-	peer := accountpolicy.Observation{Demand: report.Demand, Progress: report.Progress, Healthy: report.Healthy, Congested: report.Congested, Fresh: valid && report.Fresh, Quiet: report.Quiet, Ready: report.Ready, Rate: report.Rate, Queue: report.Queue}
+	peer := accountpolicy.Observation{Demand: report.Demand, Progress: report.Progress, Healthy: report.Healthy, Congested: report.Congested, Fresh: valid && report.Fresh, Quiet: report.Quiet, Ready: report.Ready, Rate: report.Rate, Queue: report.Queue, Severe: report.Severe, BaselineSamples: report.BaselineSamples, QualityAtMS: report.QualityAtMS, AppRTT: report.AppRTT, CommandP95: report.CommandP95, PublicationP95: report.PublicationP95, ExcessMS: report.ExcessMS}
 	if valid && state.epoch != report.Epoch {
 		state.epoch = report.Epoch
 		state.controller = accountpolicy.Controller{}
@@ -146,6 +161,12 @@ func (a *sessionAdmission) capacityTick(id string, s *mailstream.Session, mail m
 		state.lastPeerSeq = 0
 	}
 	state.local, state.peer = local, peer
+	state.peerSeq, state.peerValid = report.Sequence, valid
+	state.peerAgeMS = -1
+	if report.ReceivedAtMS > 0 {
+		state.peerAgeMS = now.UnixMilli() - report.ReceivedAtMS
+	}
+	state.controller.RememberLocal(now, local)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	grant := a.grants[id]
@@ -217,11 +238,14 @@ func (a *sessionAdmission) capacityTick(id string, s *mailstream.Session, mail m
 		spare = append(spare, name)
 	}
 	limit = min(limit, len(grant)+len(spare))
-	if !valid || report.Sequence == state.lastPeerSeq {
-		return accountpolicy.Decision{Target: len(grant), Reason: "WAIT_FRESH_PEER"}, false
+	state.baseline, state.ceiling, state.spareCount = base, limit, len(spare)
+	var d accountpolicy.Decision
+	if !valid || report.Sequence <= state.lastPeerSeq {
+		d = state.controller.NoNewPeer(now, len(grant), limit, !valid)
+	} else {
+		state.lastPeerSeq = report.Sequence
+		d = state.controller.Decide(now, len(grant), base, limit, local, peer, false)
 	}
-	state.lastPeerSeq = report.Sequence
-	d := state.controller.Decide(now, len(grant), base, limit, local, peer, false)
 	if d.Target == len(grant) || d.Target < 2 {
 		return d, false
 	}

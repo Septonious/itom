@@ -7,13 +7,51 @@ import (
 
 // CapacityReport is an authenticated advisory observation, never a grant.
 // Local receipt time bounds freshness without comparing endpoint clocks.
+// QualityAtMS is only an identity within the reporting endpoint's epoch.
 type CapacityReport struct {
-	Sequence                                           uint64
-	ReceivedAtMS                                       int64
-	Demand, Progress, Healthy, Congested, Fresh, Quiet bool
-	Ready                                              int
-	Rate, Queue                                        int64
-	Epoch                                              uint32
+	Sequence                                                   uint64
+	ReceivedAtMS                                               int64
+	Demand, Progress, Healthy, Congested, Fresh, Quiet, Severe bool
+	Ready, BaselineSamples                                     int
+	Rate, Queue                                                int64
+	Epoch                                                      uint32
+	QualityAtMS, AppRTT, CommandP95, PublicationP95, ExcessMS  int64
+}
+
+const capacityReportSize = 36
+
+func encodeCapacityReport(r CapacityReport) []byte {
+	b := make([]byte, capacityReportSize)
+	b[0] = 2
+	b[1] = byte(r.Ready)
+	for i, v := range []bool{r.Demand, r.Progress, r.Healthy, r.Congested, r.Fresh, r.Quiet, r.Severe} {
+		if v {
+			b[2] |= 1 << i
+		}
+	}
+	binary.BigEndian.PutUint32(b[3:7], r.Epoch)
+	binary.BigEndian.PutUint64(b[7:15], uint64(min(r.Rate, 1<<30)))
+	binary.BigEndian.PutUint32(b[15:19], uint32(min(r.Queue, 1<<28)))
+	b[19] = byte(min(64, max(0, r.BaselineSamples)))
+	binary.BigEndian.PutUint64(b[20:28], uint64(max(0, r.QualityAtMS)))
+	for i, v := range []int64{r.AppRTT, r.CommandP95, r.PublicationP95, r.ExcessMS} {
+		binary.BigEndian.PutUint16(b[28+2*i:30+2*i], uint16(min(65535, max(0, v))))
+	}
+	return b
+}
+
+func decodeCapacityReport(b []byte, seq uint64, now time.Time) (*CapacityReport, error) {
+	if seq == 0 || len(b) != capacityReportSize || b[0] != 2 || b[1] > 20 || b[2]&0x80 != 0 || b[19] > 64 {
+		return nil, ErrProtocol
+	}
+	rate := binary.BigEndian.Uint64(b[7:15])
+	queue := binary.BigEndian.Uint32(b[15:19])
+	q := binary.BigEndian.Uint64(b[20:28])
+	if rate > 1<<30 || queue > 1<<28 || q > 1<<63-1 {
+		return nil, ErrProtocol
+	}
+	v := b[2]
+	return &CapacityReport{Sequence: seq, ReceivedAtMS: now.UnixMilli(), Ready: int(b[1]), Demand: v&1 != 0, Progress: v&2 != 0, Healthy: v&4 != 0, Congested: v&8 != 0, Fresh: v&16 != 0, Quiet: v&32 != 0, Severe: v&64 != 0, Epoch: binary.BigEndian.Uint32(b[3:7]), Rate: int64(rate), Queue: int64(queue), BaselineSamples: int(b[19]), QualityAtMS: int64(q), AppRTT: int64(binary.BigEndian.Uint16(b[28:30])), CommandP95: int64(binary.BigEndian.Uint16(b[30:32])), PublicationP95: int64(binary.BigEndian.Uint16(b[32:34])), ExcessMS: int64(binary.BigEndian.Uint16(b[34:36]))}, nil
 }
 
 func (s *Session) ReportCapacity(r CapacityReport) error {
@@ -21,44 +59,33 @@ func (s *Session) ReportCapacity(r CapacityReport) error {
 	if !ok || !l.adaptiveAccounts.Load() || s.server || r.Ready < 0 || r.Ready > 20 || r.Rate < 0 || r.Queue < 0 {
 		return ErrProtocol
 	}
-	b := make([]byte, 22)
-	b[0] = 1
-	b[1] = byte(r.Ready)
-	for i, v := range []bool{r.Demand, r.Progress, r.Healthy, r.Congested, r.Fresh, r.Quiet} {
-		if v {
-			b[2] |= 1 << i
-		}
-	}
-	binary.BigEndian.PutUint32(b[3:7], r.Epoch)
-	binary.BigEndian.PutUint64(b[7:15], uint64(min(r.Rate, 1<<30)))
-	// Queue is bounded by the current sender/receiver protocol limits.
-	binary.BigEndian.PutUint32(b[15:19], uint32(min(r.Queue, 1<<28)))
-	return s.trySend(frame{kind: frameCapacityReport, offset: s.capacitySequence.Add(1), data: b}, true)
+	return s.trySend(frame{kind: frameCapacityReport, offset: s.capacitySequence.Add(1), data: encodeCapacityReport(r)}, true)
 }
 func (s *Session) applyCapacityReport(f frame) error {
 	l, ok := s.link.(*IMAPLink)
-	if !ok || !l.adaptiveAccounts.Load() || !s.server || f.stream != 0 || f.offset == 0 || len(f.data) != 22 || f.data[0] != 1 || f.data[1] > 20 || f.data[2]&0xc0 != 0 || f.data[19] != 0 || f.data[20] != 0 || f.data[21] != 0 {
+	if !ok || !l.adaptiveAccounts.Load() || !s.server || f.stream != 0 {
 		return ErrProtocol
 	}
-	rate := binary.BigEndian.Uint64(f.data[7:15])
-	queue := binary.BigEndian.Uint32(f.data[15:19])
-	if rate > 1<<30 || queue > 1<<28 {
-		return ErrProtocol
+	r, err := decodeCapacityReport(f.data, f.offset, time.Now())
+	if err != nil {
+		return err
 	}
-	v := f.data[2]
-	r := &CapacityReport{Sequence: f.offset, ReceivedAtMS: time.Now().UnixMilli(), Ready: int(f.data[1]), Demand: v&1 != 0, Progress: v&2 != 0, Healthy: v&4 != 0, Congested: v&8 != 0, Fresh: v&16 != 0, Quiet: v&32 != 0, Epoch: binary.BigEndian.Uint32(f.data[3:7]), Rate: int64(rate), Queue: int64(queue)}
 	// The receive loop is the only writer. Late retransmits cannot refresh TTL.
 	if old := s.peerCapacity.Load(); old == nil || r.Sequence > old.Sequence {
 		s.peerCapacity.Store(r)
 	}
 	return nil
 }
+
+// Return the last observation even if expired, for diagnostic attribution.
+// Callers MUST check validity before using it as current evidence.
 func (s *Session) PeerCapacity(now time.Time) (CapacityReport, bool) {
 	r := s.peerCapacity.Load()
-	if r == nil || now.UnixMilli()-r.ReceivedAtMS > 3500 || now.UnixMilli() < r.ReceivedAtMS {
+	if r == nil {
 		return CapacityReport{}, false
 	}
-	return *r, true
+	age := now.UnixMilli() - r.ReceivedAtMS
+	return *r, age >= 0 && age <= 3500
 }
 
 // NegotiatedAccountCeiling is the authenticated accepted maximum, not the current grant.

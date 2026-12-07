@@ -209,9 +209,9 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 			case now := <-ticker.C:
 				if sess := current.Load(); sess != nil {
 					d, changed := admission.capacityTick(p.User.ID, sess, link.Snapshot(), now, &state)
-					if changed || d.Reason != state.lastReason {
+					if changed || d.Reason != state.lastReason || state.peerSeq != 0 {
 						state.lastReason = d.Reason
-						_ = trace.record(map[string]any{"Event": "account_controller", "Revision": TransportRevision, "User": p.User.ID, "Reason": d.Reason, "TargetAccounts": d.Target, "Local": state.local, "Peer": state.peer, "SampledAtMS": now.UnixMilli()})
+						_ = trace.record(map[string]any{"Event": "account_controller", "Revision": TransportRevision, "User": p.User.ID, "Reason": d.Reason, "TargetAccounts": d.Target, "Local": state.local, "Peer": state.peer, "PeerSequence": state.peerSeq, "PeerAgeMS": state.peerAgeMS, "PeerReportValid": state.peerValid, "PeerEpoch": state.epoch, "BaselineAccounts": state.baseline, "EffectiveCeiling": state.ceiling, "EligibleSpareAccounts": state.spareCount, "SampledAtMS": now.UnixMilli()})
 					}
 				}
 			}

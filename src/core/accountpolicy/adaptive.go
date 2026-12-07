@@ -117,9 +117,13 @@ func AdaptiveBaselinesForScope(accounts, users []string, previous map[string][]s
 // Unknown quality is never treated as healthy. Bearer isn't an input.
 type Observation struct {
 	Demand, Progress, Healthy, Congested, Fresh, Quiet bool
-	Ready                                              int
-	Rate                                               int64
-	Queue                                              int64
+	// Severe is a resource/path fault, not merely an increased RTT.
+	Severe                 bool
+	Ready, BaselineSamples int
+	Rate, Queue            int64
+	// QualityAtMS is an endpoint-local observation identity, not a shared clock.
+	QualityAtMS                                  int64
+	AppRTT, CommandP95, PublicationP95, ExcessMS int64
 }
 
 type Decision struct {
@@ -127,17 +131,75 @@ type Decision struct {
 	Reason string
 }
 
+const (
+	recentHealth  = 20 * time.Second
+	trialMinimum  = 3 * time.Second
+	trialDeadline = 8 * time.Second
+)
+
 type Controller struct {
-	healthy, bad                    int
-	quietSince, changedAt, cooldown time.Time
-	trialFrom, trialTarget          int
-	trialAt                         time.Time
-	trialRate, trialQueue           int64
+	healthy, bad                                                   int
+	quietSince, changedAt, cooldown, demandSince                   time.Time
+	localDemandSince                                               time.Time
+	localHealthyAt, peerHealthyAt                                  time.Time
+	localQuality, peerQuality, trialLocalQuality, trialPeerQuality int64
+	decisionLocalQuality, decisionPeerQuality                      int64
+	trialFrom, trialTarget, trialWindows                           int
+	trialAt                                                        time.Time
+	trialRate, trialQueue, trialExcess                             int64
+	trialCautious                                                  bool
 }
 
-// Decide is run by a serialized server owner only after an acknowledged
-// membership change. A trial is evaluated on actual committed readiness.
-// Never deliberately command fewer than two accounts or expand on stale data.
+// RememberLocal runs even if the latest authenticated peer report is reused.
+// A repeated measurement cannot refresh its own healthy history.
+func (p *Controller) RememberLocal(now time.Time, o Observation) {
+	remember(now, o, &p.localQuality, &p.localHealthyAt)
+	if o.Demand && o.Progress && o.Fresh && !o.Severe {
+		if p.localDemandSince.IsZero() {
+			p.localDemandSince = now
+		}
+	} else {
+		p.localDemandSince = time.Time{}
+	}
+}
+
+func remember(now time.Time, o Observation, last *int64, healthyAt *time.Time) {
+	if o.Severe {
+		*healthyAt = time.Time{}
+		return
+	}
+	if !o.Fresh || o.Ready < MinimumAccounts {
+		return
+	}
+	if o.QualityAtMS != 0 && o.QualityAtMS <= *last {
+		return
+	}
+	*last = o.QualityAtMS
+	if o.Healthy && !o.Congested {
+		*healthyAt = now
+	}
+}
+
+func recent(now, at time.Time) bool {
+	return !at.IsZero() && !now.Before(at) && now.Sub(at) <= recentHealth
+}
+
+func (p *Controller) clearTrial() {
+	p.trialFrom, p.trialTarget, p.trialWindows = 0, 0, 0
+	p.trialAt = time.Time{}
+	p.trialLocalQuality, p.trialPeerQuality = 0, 0
+}
+
+func (p *Controller) rollback(now time.Time, ceiling int, reason string) Decision {
+	from := p.trialFrom
+	p.Abort(now)
+	p.changedAt = now
+	return Decision{min(ceiling, max(MinimumAccounts, from)), reason}
+}
+
+// Decide is called only for a new authenticated peer report, never a repeated
+// sequence. The server owns grants; the policy cannot bypass spare eligibility.
+// Bounded exploratory growth is distinct from healthy fast growth.
 func (p *Controller) Decide(now time.Time, current, baseline, ceiling int, local, peer Observation, changing bool) Decision {
 	hold := Decision{current, "HOLD"}
 	if current < MinimumAccounts || ceiling < MinimumAccounts {
@@ -148,20 +210,39 @@ func (p *Controller) Decide(now time.Time, current, baseline, ceiling int, local
 		p.healthy = 0
 		return Decision{current, "TRANSITION"}
 	}
+	p.RememberLocal(now, local)
+	remember(now, peer, &p.peerQuality, &p.peerHealthyAt)
 	demand := local.Demand || peer.Demand
 	progress := local.Progress || peer.Progress
-	fresh := local.Fresh && peer.Fresh && local.Ready >= MinimumAccounts && peer.Ready >= MinimumAccounts
-	healthy := fresh && local.Healthy && peer.Healthy && !local.Congested && !peer.Congested
-	bad := local.Congested || peer.Congested
-	if healthy {
-		p.healthy++
-	} else {
+	fresh := local.Fresh && peer.Fresh && local.Ready >= current && peer.Ready >= current
+	severe := local.Severe || peer.Severe
+	healthy := fresh && local.Healthy && peer.Healthy && !local.Congested && !peer.Congested && !severe
+	bad := local.Congested || peer.Congested || severe
+	independent := (local.QualityAtMS == 0 || local.QualityAtMS > p.decisionLocalQuality) && (peer.QualityAtMS == 0 || peer.QualityAtMS > p.decisionPeerQuality)
+	if independent && fresh {
+		p.decisionLocalQuality, p.decisionPeerQuality = local.QualityAtMS, peer.QualityAtMS
+		if healthy {
+			p.healthy++
+		} else {
+			p.healthy = 0
+		}
+		if bad {
+			p.bad++
+		} else {
+			p.bad = 0
+		}
+	} else if !healthy {
 		p.healthy = 0
 	}
-	if bad {
-		p.bad++
+	if demand && progress && fresh && !severe {
+		if p.demandSince.IsZero() {
+			p.demandSince = now
+			if !p.localDemandSince.IsZero() && p.localDemandSince.Before(now) {
+				p.demandSince = p.localDemandSince
+			}
+		}
 	} else {
-		p.bad = 0
+		p.demandSince = time.Time{}
 	}
 	if !demand && local.Quiet && peer.Quiet && fresh {
 		if p.quietSince.IsZero() {
@@ -172,37 +253,56 @@ func (p *Controller) Decide(now time.Time, current, baseline, ceiling int, local
 	}
 	rate := local.Rate + peer.Rate
 	queue := local.Queue + peer.Queue
+	excess := max(local.ExcessMS, peer.ExcessMS)
+	if current > ceiling {
+		p.Abort(now)
+		p.changedAt = now
+		return Decision{ceiling, "ENTITLEMENT_RECLAIM"}
+	}
 	if p.trialTarget != 0 {
 		if current != p.trialTarget {
-			// Caller only evaluates acknowledged stable membership. A new
-			// user, ceiling, or repair can supersede an expansion trial.
-			// Do not wait forever for a revoked grant.
 			p.Abort(now)
 			return Decision{current, "TRIAL_SUPERSEDED"}
 		}
 		if p.trialAt.IsZero() {
 			p.trialAt = now
+			p.trialLocalQuality, p.trialPeerQuality = local.QualityAtMS, peer.QualityAtMS
 			return Decision{current, "TRIAL_LEARN"}
 		}
-		if now.Sub(p.trialAt) < 3*time.Second {
+		if severe {
+			return p.rollback(now, ceiling, "TRIAL_RESOURCE_ROLLBACK")
+		}
+		// Both endpoints must contribute new observations. Peer sequence alone
+		// is not proof of a new latency sample.
+		if fresh && (local.QualityAtMS == 0 || local.QualityAtMS > p.trialLocalQuality) && (peer.QualityAtMS == 0 || peer.QualityAtMS > p.trialPeerQuality) {
+			p.trialWindows++
+			p.trialLocalQuality, p.trialPeerQuality = local.QualityAtMS, peer.QualityAtMS
+		}
+		if now.Sub(p.trialAt) < trialMinimum {
 			return Decision{current, "TRIAL_LEARN"}
 		}
-		// No demand after a short burst is not proof of failure; return extras
-		// after quiet hysteresis. With continuing demand, retain only progress or
-		// queue relief without a congested observation.
-		failed := p.bad >= 2 || (fresh && demand && p.trialRate > 0 && rate < p.trialRate+p.trialRate/10 && queue >= p.trialQueue*9/10)
-		from := p.trialFrom
-		p.trialFrom, p.trialTarget = 0, 0
-		p.trialAt = time.Time{}
-		if failed {
-			p.cooldown = now.Add(20 * time.Second)
-			p.changedAt = now
-			return Decision{max(baseline, from), "TRIAL_ROLLBACK"}
+		if p.trialWindows < 2 || !fresh {
+			if now.Sub(p.trialAt) >= trialDeadline {
+				return p.rollback(now, ceiling, "TRIAL_EVIDENCE_ROLLBACK")
+			}
+			return Decision{current, "TRIAL_WAIT_QUALITY"}
 		}
-	}
-	if current > ceiling {
+		// A short finished burst is not evidence of additional capacity.
+		// With demand, require measured progress or queue relief and no new
+		// material increase in relative latency. Never retain a failed trial.
+		gain := p.trialRate > 0 && rate >= p.trialRate+p.trialRate/10
+		relief := p.trialQueue > 0 && queue < p.trialQueue*9/10
+		worse := excess > p.trialExcess+30 || (!p.trialCautious && p.bad >= 2)
+		if worse || (demand && (!progress || (!gain && !relief))) {
+			return p.rollback(now, ceiling, "TRIAL_ROLLBACK")
+		}
+		cautious := p.trialCautious
+		p.clearTrial()
 		p.changedAt = now
-		return Decision{ceiling, "ENTITLEMENT_RECLAIM"}
+		if cautious {
+			p.bad = 0
+		}
+		return Decision{current, "TRIAL_RETAINED"}
 	}
 	if p.bad >= 3 && current > baseline && now.Sub(p.changedAt) >= 3*time.Second {
 		p.changedAt = now
@@ -217,29 +317,79 @@ func (p *Controller) Decide(now time.Time, current, baseline, ceiling int, local
 		p.changedAt = now
 		return Decision{min(baseline, current+max(2, current/2)), "RESTORE_BASELINE"}
 	}
-	if demand && progress && healthy && p.healthy >= 2 && current < ceiling && !now.Before(p.cooldown) && now.Sub(p.changedAt) >= 2*time.Second {
-		next := min(ceiling, current+max(2, (current+1)/2))
-		p.trialFrom, p.trialTarget = current, next
-		p.trialAt = time.Time{}
-		p.trialRate, p.trialQueue = rate, queue
-		p.healthy = 0
-		p.changedAt = now
-		return Decision{next, "EXPAND_TRIAL"}
+	if demand && progress && fresh && !severe && current < ceiling && !now.Before(p.cooldown) && now.Sub(p.changedAt) >= 2*time.Second {
+		fast := healthy && p.healthy >= 2
+		// Keep independently observed pre-load health, but never confuse an
+		// unknown baseline with a healthy one. Permit only +2 on a cautious
+		// trial, after sustained demand and with bounded recent evidence.
+		prior := recent(now, p.localHealthyAt) && recent(now, p.peerHealthyAt)
+		unknown := !bad && (local.BaselineSamples < 5 || peer.BaselineSamples < 5)
+		cautious := !p.demandSince.IsZero() && now.Sub(p.demandSince) >= time.Second && (prior || unknown)
+		if fast || cautious {
+			step, reason := 2, "EXPLORE_TRIAL"
+			if fast {
+				step, reason = max(2, (current+1)/2), "EXPAND_TRIAL"
+			}
+			next := min(ceiling, current+step)
+			p.trialFrom, p.trialTarget = current, next
+			p.trialAt = time.Time{}
+			p.trialRate, p.trialQueue, p.trialExcess = rate, queue, excess
+			p.trialCautious = !fast
+			p.healthy = 0
+			p.changedAt = now
+			return Decision{next, reason}
+		}
 	}
-	if demand && !fresh {
+	switch {
+	case demand && !fresh:
 		hold.Reason = "STALE_QUALITY"
-	} else if demand && !progress {
+	case severe:
+		hold.Reason = "RESOURCE_PRESSURE"
+	case demand && !progress:
 		hold.Reason = "NO_PROGRESS"
-	} else if bad {
+	case demand && current >= ceiling:
+		hold.Reason = "CAPACITY_LIMIT"
+	case demand && now.Before(p.cooldown):
+		hold.Reason = "COOLDOWN"
+	case demand && (local.BaselineSamples < 5 || peer.BaselineSamples < 5):
+		hold.Reason = "BASELINE_LEARNING"
+	case bad:
 		hold.Reason = "CONGESTED_HOLD"
+	case demand:
+		hold.Reason = "WAIT_QUALITY"
 	}
 	return hold
 }
 
+// NoNewPeer never grows a grant on missing/repeated reports. A committed
+// trial has a wall-clock deadline even if the peer stops sending entirely.
+func (p *Controller) NoNewPeer(now time.Time, current, ceiling int, expired bool) Decision {
+	reason := "PEER_UNCHANGED"
+	if expired {
+		reason = "PEER_EXPIRED"
+		p.healthy = 0
+		p.demandSince = time.Time{}
+	}
+	if p.trialTarget == 0 {
+		return Decision{current, reason}
+	}
+	if current != p.trialTarget {
+		p.Abort(now)
+		return Decision{current, "TRIAL_SUPERSEDED"}
+	}
+	if p.trialAt.IsZero() {
+		p.trialAt = now
+	}
+	if now.Sub(p.trialAt) >= trialDeadline {
+		return p.rollback(now, ceiling, "TRIAL_EVIDENCE_ROLLBACK")
+	}
+	return Decision{current, reason}
+}
+
 // Rejected/aborted preparation must not hold the controller in a trial forever.
 func (p *Controller) Abort(now time.Time) {
-	p.trialFrom, p.trialTarget = 0, 0
-	p.trialAt = time.Time{}
+	p.clearTrial()
 	p.healthy = 0
 	p.cooldown = now.Add(20 * time.Second)
+	p.demandSince = time.Time{}
 }

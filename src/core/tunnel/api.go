@@ -27,7 +27,7 @@ import (
 	mailstream "itom.local/mailstream"
 )
 
-const TransportRevision = "itom-1-7-0-rc12"
+const TransportRevision = "itom-1-7-0-rc13"
 const pathHost = "path.mailstream.itom.invalid"
 
 type Dial = mailstream.NetworkDialer
@@ -99,6 +99,7 @@ type Client struct {
 	probe       ProbeSnapshot
 	events      []string
 	trace       *traceWriter
+	traceProbes bool
 	rates       map[string]accountRate
 	snapshotMu  sync.Mutex
 	closeOnce   sync.Once
@@ -262,7 +263,7 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 		}
 		return nil, err
 	}
-	client = &Client{session: session, link: link, profile: p, cancel: cancel, trace: trace}
+	client = &Client{session: session, link: link, profile: p, cancel: cancel, trace: trace, traceProbes: o.Diagnostics}
 	progressMu.Lock()
 	observedSession = session
 	stage = "PATH"
@@ -384,10 +385,11 @@ func (c *Client) Close() error {
 	return c.closeErr
 }
 func (c *Client) samplePing(ctx context.Context) (time.Duration, error) {
+	started := time.Now()
 	d, err := c.session.Ping(ctx)
+	ended := time.Now()
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.probe.SampledAtMS = time.Now().UnixMilli()
+	c.probe.SampledAtMS = ended.UnixMilli()
 	if err != nil {
 		c.probe.Failures++
 		c.probe.Failure = failureCode(err)
@@ -395,6 +397,10 @@ func (c *Client) samplePing(ctx context.Context) (time.Duration, error) {
 		c.probe.Samples++
 		c.probe.RTTMillis = d.Milliseconds()
 		c.probe.Failure = ""
+	}
+	c.mu.Unlock()
+	if c.traceProbes && c.trace != nil {
+		_ = c.trace.record(map[string]any{"Event": "client_application_probe", "Revision": TransportRevision, "ProbeScope": "ingress_adaptive_echo", "StartedAtUS": started.UnixMicro(), "SampledAtMS": ended.UnixMilli(), "ElapsedUS": ended.Sub(started).Microseconds(), "RTTUS": d.Microseconds(), "Failure": failureCode(err)})
 	}
 	return d, err
 }

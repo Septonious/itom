@@ -69,7 +69,7 @@ func TestRC12GrowthAndQuietHold(t *testing.T) {
 	}
 	o.Ready = 12
 	o.Rate = 2 << 20
-	for i := 2; i < 7; i++ {
+	for i := 2; i < 10; i++ {
 		d = p.Decide(now.Add(time.Duration(i)*time.Second), 12, 8, 15, o, o, false)
 		if d.Target == 15 {
 			break

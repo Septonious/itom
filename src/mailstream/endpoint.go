@@ -50,7 +50,7 @@ func connectWithController(ctx context.Context, link Link, identity string, psk 
 		for _, a := range carrier.accounts {
 			ids = append(ids, a.config.ID)
 		}
-		readyData = append([]byte{2, byte(ceiling)}, []byte(strings.Join(ids, ","))...)
+		readyData = append([]byte{3, byte(ceiling)}, []byte(strings.Join(ids, ","))...)
 	} else if ceiling != 0 {
 		carrier, ok := link.(*IMAPLink)
 		if !ok || ceiling > len(carrier.accounts) || ceiling < min(3, len(carrier.accounts)) {
@@ -119,7 +119,7 @@ func connectWithController(ctx context.Context, link Link, identity string, psk 
 				}
 				if adaptive {
 					// A legacy peer must not silently negotiate a different policy.
-					if len(f.data) < 3 || f.data[0] != 2 || int(f.data[1]) < 2 || int(f.data[1]) > ceiling {
+					if len(f.data) < 3 || f.data[0] != 3 || int(f.data[1]) < 2 || int(f.data[1]) > ceiling {
 						return nil, ErrProtocol
 					}
 					ceiling = int(f.data[1])
@@ -223,7 +223,7 @@ func Serve(ctx context.Context, link Link, identity string, psk []byte, dial fun
 }
 
 type ServerOptions struct {
-	AdaptiveAccounts bool                // require encrypted controller-v2 capability
+	AdaptiveAccounts bool                // require encrypted controller-v3 capability
 	AccountScope     func(int, []string) // called after authenticated replacement
 	Connected        func(*Session)
 	// Disconnected runs after DATA owners join and live admission is released.
@@ -393,7 +393,7 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 			var scope []string
 			if options.AdaptiveAccounts {
 				carrier, ok := link.(*IMAPLink)
-				if !ok || len(f.data) < 3 || f.data[0] != 2 || options.AccountCeiling == nil || options.InitialAccountGrant == nil || int(f.data[1]) < 2 || int(f.data[1]) > 20 {
+				if !ok || len(f.data) < 3 || f.data[0] != 3 || options.AccountCeiling == nil || options.InitialAccountGrant == nil || int(f.data[1]) < 2 || int(f.data[1]) > 20 {
 					reportFailure("CONTROLLER_CAPABILITY", ErrProtocol)
 					continue
 				}
@@ -512,7 +512,7 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 			release = nextRelease
 			grantData := []byte(strings.Join(grant, ","))
 			if options.AdaptiveAccounts {
-				grantData = append([]byte{2, byte(ceiling)}, grantData...)
+				grantData = append([]byte{3, byte(ceiling)}, grantData...)
 			}
 			plain, _ := (frame{kind: frameReadyAck, data: grantData}).encode()
 			reply, _, err := candidate.cipher.seal(plain)
