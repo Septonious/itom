@@ -1,7 +1,7 @@
 name: ITOM 1.7.0 RC17 native interface rebuild
 on:
   push:
-    branches: [field/itom-v170-rc17]
+    branches: [field/itom-v170-rc17-ui]
     paths: ['.github/workflows/itom-170-rc17.yml']
 permissions:
   contents: read
