@@ -105,7 +105,7 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
 @Composable fun GradientButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, glyph: Glyph? = null) {
     val shape = RoundedCornerShape(16.dp)
     Button(onClick, modifier.heightIn(min = 48.dp).clip(shape).background(Brush.linearGradient(
-        if (enabled) listOf(ActionBlue, Color(0xFF48A9FF), Violet) else listOf(Panel, Panel))),
+        if (enabled) listOf(ActionBlue, Blue, Green) else listOf(Panel, Panel))),
         enabled = enabled, shape = shape, colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = OnAccent, disabledContainerColor = Color.Transparent, disabledContentColor = Muted),
         border = BorderStroke(1.dp, if (enabled) Color.White.copy(alpha = .62f) else Outline), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
         if (glyph != null) { AppIcon(glyph, Modifier.size(18.dp), if (enabled) OnAccent else Muted); Spacer(Modifier.width(8.dp)) }
@@ -129,7 +129,7 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
 @Composable fun ItomTopBar(page: Page, back: () -> Unit, session: SessionSnapshot? = null, onMessages: () -> Unit = {}) {
     val isRoot = page in listOf(Page.HOME, Page.PROFILES, Page.RULES, Page.SETTINGS)
     Row(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-        .fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        .fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 12.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         if (!isRoot) GlyphButton(Glyph.BACK, "Back", back, Blue) else Spacer(Modifier.width(8.dp))
         if (page == Page.HOME) {
             UiLabel("ITOM", fontSize = 28.sp, fontWeight = FontWeight.Medium, letterSpacing = 3.sp,
@@ -145,21 +145,22 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
     }
 }
 
-@Composable fun ItomBottomBar(page: Page, navigate: (Page) -> Unit) {
+@Composable fun ItomBottomBar(page: Page, phase: Phase? = null, navigate: (Page) -> Unit) {
+    val activeTint by animateColorAsState(if (page == Page.HOME && phase != Phase.CONNECTED) Silver else Blue, label = "navigationTint")
     Row(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-        .padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp))
-        .background(Brush.verticalGradient(listOf(Color(0xF51C1D26), Color(0xE50D0D12))))
-        .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .26f), Blue.copy(alpha = .12f), Violet.copy(alpha = .22f))), RoundedCornerShape(26.dp)).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        .padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp))
+        .background(Brush.verticalGradient(listOf(Color(0xF51C2429), Color(0xE50D1215))))
+        .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .26f), Outline.copy(alpha = .25f), Outline.copy(alpha = .12f))), RoundedCornerShape(26.dp)).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         listOf(Page.HOME to Glyph.HOME, Page.PROFILES to Glyph.SERVERS, Page.RULES to Glyph.ROUTES, Page.SETTINGS to Glyph.SETTINGS).forEach { (tab, glyph) ->
             val selected = page.root == tab.root
-            val color by animateColorAsState(if (selected) Blue else Muted, label = "navigationColor")
+            val color by animateColorAsState(if (selected) activeTint else Muted, label = "navigationColor")
             Column(Modifier.weight(1f).clip(RoundedCornerShape(21.dp))
-                .background(Brush.linearGradient(if (selected) listOf(Blue.copy(alpha = .24f), Violet.copy(alpha = .11f)) else listOf(Color.Transparent, Color.Transparent)))
-                .border(1.dp, if (selected) Blue.copy(alpha = .66f) else Color.Transparent, RoundedCornerShape(21.dp))
-                .selectable(selected, role = Role.Tab, onClick = { navigate(tab) }).padding(vertical = 8.dp),
+                .background(Brush.linearGradient(if (selected) listOf(activeTint.copy(alpha = .20f), activeTint.copy(alpha = .08f)) else listOf(Color.Transparent, Color.Transparent)))
+                .border(1.dp, if (selected) activeTint.copy(alpha = .66f) else Color.Transparent, RoundedCornerShape(21.dp))
+                .selectable(selected, role = Role.Tab, onClick = { navigate(tab) }).padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(contentAlignment = Alignment.Center) {
-                    if (selected) Canvas(Modifier.size(26.dp)) { drawCircle(Brush.radialGradient(listOf(Blue.copy(alpha = .2f), Color.Transparent))) }
+                    if (selected) Canvas(Modifier.size(26.dp)) { drawCircle(Brush.radialGradient(listOf(activeTint.copy(alpha = .2f), Color.Transparent))) }
                     AppIcon(glyph, Modifier.size(23.dp), color)
                 }
                 UiLabel(if (tab == Page.HOME) "Home" else tab.title, fontSize = 10.sp, lineHeight = 13.sp, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -177,5 +178,5 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
     val level = if (terminal) org.itom.domain.DiagnosticLevel.ERROR else org.itom.domain.diagnosticLevel(code)
     val color = when (level) { org.itom.domain.DiagnosticLevel.INFO -> Blue; org.itom.domain.DiagnosticLevel.WARNING -> Yellow; org.itom.domain.DiagnosticLevel.ERROR -> Red }
     val label = when (level) { org.itom.domain.DiagnosticLevel.INFO -> "Information"; org.itom.domain.DiagnosticLevel.WARNING -> "Warning"; org.itom.domain.DiagnosticLevel.ERROR -> "Error" }
-    StatusLabel("$label · $code", color)
+    StatusLabel("$label: $code", color)
 }

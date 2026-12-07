@@ -54,11 +54,11 @@ import org.itom.domain.*
         }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = PageInset, vertical = ControlGap), verticalArrangement = Arrangement.spacedBy(SectionGap)) {
-        SmallNote("All profiles · Next connection")
+        SmallNote("Applies to all profiles on next connection")
         InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset) {
             UiLabel("Direct", style = MaterialTheme.typography.titleMedium)
-            RoutingToggle("Russian sites", "GeoSite · .ru · .рф", policy.ruSitesDirect, !busy) { updateOptions(policy.copy(ruSitesDirect = it)) }
-            RoutingToggle("Russian IP addresses", "GeoIP · IPv4 and IPv6", policy.ruIpsDirect, !busy) { updateOptions(policy.copy(ruIpsDirect = it)) }
+            RoutingToggle("Russian sites", "GeoSite, .ru and .рф", policy.ruSitesDirect, !busy) { updateOptions(policy.copy(ruSitesDirect = it)) }
+            RoutingToggle("Russian IP addresses", "GeoIP, IPv4 and IPv6", policy.ruIpsDirect, !busy) { updateOptions(policy.copy(ruIpsDirect = it)) }
             RoutingToggle("Russian applications", "Recognized apps bypass VPN", appPolicy.autoRussian, !busy) { updateApps(it) }
         }
         InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset, onClick = apps) {
@@ -66,7 +66,7 @@ import org.itom.domain.*
                 IconBadge(Glyph.APPS)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     UiLabel("Applications", style = MaterialTheme.typography.titleMedium)
-                    SmallNote("${appPolicy.directPackages.size} direct · ${appPolicy.vpnPackages.size} VPN")
+                    SmallNote("${appPolicy.directPackages.size} direct, ${appPolicy.vpnPackages.size} VPN")
                 }
                 AppIcon(Glyph.NEXT, Modifier.size(18.dp))
             }
@@ -78,20 +78,30 @@ import org.itom.domain.*
         }
         InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset) {
             UiLabel("Custom rules", style = MaterialTheme.typography.titleMedium)
-            SmallNote("Block → VPN → Direct · VPN default")
+            SmallNote("Block → VPN → Direct (VPN default)")
             listOf(RouteAction.BLOCK, RouteAction.VPN, RouteAction.DIRECT).forEach { action ->
-                OutlinedButton(onClick = { draft = policy.rules.entries(action).joinToString("\n"); selected = action }, modifier = Modifier.fillMaxWidth(), enabled = !busy && !updating) {
+                OutlinedButton(onClick = { draft = policy.rules.entries(action).joinToString("\n"); selected = action }, modifier = Modifier.fillMaxWidth(), enabled = !busy && !updating,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
                     UiLabel(routeName(action), color = routeColor(action), modifier = Modifier.weight(1f))
                     UiLabel("${policy.rules.entries(action).size} rules", color = Muted)
                     AppIcon(Glyph.NEXT, Modifier.size(18.dp))
                 }
             }
-            TextButton(onClick = { destination = true }, enabled = !updating) { UiLabel("Check a destination", color = Blue) }
+            OutlinedButton(onClick = { destination = true }, enabled = !updating, modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+                AppIcon(Glyph.SEARCH, Modifier.size(18.dp), Blue)
+                Spacer(Modifier.width(8.dp))
+                UiLabel("Check destination", color = Blue, modifier = Modifier.weight(1f))
+                AppIcon(Glyph.NEXT, Modifier.size(18.dp))
+            }
         }
         InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset) {
-            UiLabel("GeoSite and GeoIP", style = MaterialTheme.typography.titleMedium)
-            SmallNote(updated.ifBlank { "Reading dataset information…" })
-            OutlinedButton(enabled = !busy && !updating, onClick = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ControlGap)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    UiLabel("GeoSite and GeoIP", style = MaterialTheme.typography.titleMedium)
+                    SmallNote(updated.ifBlank { "Reading dataset information…" })
+                }
+                OutlinedButton(enabled = !busy && !updating, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp), onClick = {
                 updating = true
                 scope.launch {
                     try {
@@ -100,7 +110,8 @@ import org.itom.domain.*
                     catch (_: Exception) { onMessage("Update failed. Previous lists retained.") }
                     finally { updating = false }
                 }
-            }) { UiLabel(if (updating) "Updating…" else "Update lists") }
+                }) { UiLabel(if (updating) "Updating…" else "Update lists") }
+            }
             if (updating) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

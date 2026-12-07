@@ -182,7 +182,7 @@ fun errorText(code: String) = when (code) {
     fun back() { page = when (page.root) { "rules" -> Page.RULES; "profiles" -> Page.PROFILES; "settings" -> Page.SETTINGS; else -> Page.HOME } }
     BackHandler(page !in listOf(Page.HOME, Page.PROFILES, Page.RULES, Page.SETTINGS)) { back() }
     ItomTheme {
-      ItomBackdrop {
+      ItomBackdrop(homePhase = session.phase.takeIf { page == Page.HOME }) {
         lockedInvitation?.let { raw ->
             AlertDialog(onDismissRequest = { if (!busy) { lockedInvitation = null; invitationKey = "" } },
                 title = { UiLabel("Unlock invitation") },
@@ -209,7 +209,7 @@ fun errorText(code: String) = when (code) {
             if (page !in listOf(Page.APPS, Page.EDIT_PROFILE)) ItomTopBar(page, ::back, session) { page = Page.MESSAGES }
         }, bottomBar = {
             // Editors own their header, Back handling and save bar.
-            if (page !in listOf(Page.APPS, Page.EDIT_PROFILE, Page.MESSAGES)) ItomBottomBar(page) { page = it }
+            if (page !in listOf(Page.APPS, Page.EDIT_PROFILE, Page.MESSAGES)) ItomBottomBar(page, session.phase) { page = it }
         }) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                 when {

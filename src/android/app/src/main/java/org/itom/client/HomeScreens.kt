@@ -3,6 +3,8 @@ package org.itom.client
 import android.provider.Settings
 import org.json.JSONObject
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicText
@@ -17,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -62,14 +65,14 @@ import kotlin.math.sin
             }
         }
     }
-    val color by animateColorAsState(phaseColor(session.phase), label = "connectionColor")
+    val color by animateColorAsState(phaseColor(session.phase), tween(500), label = "connectionColor")
     // Only the hero receives the remaining height. Essential controls and counters stay on screen.
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 6.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 4.dp)) {
         val availableWidth = maxWidth
         val availableHeight = maxHeight
         val wide = availableWidth >= 540.dp && availableWidth > availableHeight
         val compact = availableHeight < 570.dp || LocalDensity.current.fontScale > 1.2f
-        val gap = if (availableHeight < 420.dp) 4.dp else if (compact) 8.dp else 12.dp
+        val gap = if (availableHeight < 420.dp) 4.dp else if (compact) 6.dp else 9.dp
         if (wide) {
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(.44f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gap)) {
@@ -85,8 +88,7 @@ import kotlin.math.sin
                 ConnectionHero(session, color, angle, toggle, Modifier.weight(1f).fillMaxWidth())
                 Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     UiLabel("Traffic", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Muted)
-                    GlowDot(if (session.phase == Phase.CONNECTED) color else Muted)
-                    UiLabel(if (session.phase == Phase.CONNECTED) "LIVE" else "IDLE", fontSize = 10.sp, color = Muted, letterSpacing = 1.sp)
+                    UiLabel(if (session.phase == Phase.CONNECTED) "LIVE" else "IDLE", fontSize = 10.sp, color = color, letterSpacing = 1.sp)
                 }
                 SpeedCards(session, compact)
                 Vitals(config, session, compact)
@@ -147,13 +149,13 @@ import kotlin.math.sin
             val radius = size.minDimension * .33f
             val glow = size.minDimension * .5f
             // Analytic radial falloff works on minSdk 29 without a full-screen blur layer.
-            val intensity = if (phase == Phase.OFF) .86f else 1f
+            val intensity = if (phase == Phase.OFF || phase == Phase.CONNECTING) .38f else 1f
             drawCircle(Brush.radialGradient(0f to color.copy(alpha = .015f * intensity),
                 .35f to color.copy(alpha = .025f * intensity), .5f to color.copy(alpha = .055f * intensity),
                 .62f to color.copy(alpha = .11f * intensity), .7f to color.copy(alpha = .10f * intensity),
                 .82f to color.copy(alpha = .045f * intensity), .92f to color.copy(alpha = .01f * intensity),
                 1f to Color.Transparent, center = center, radius = glow), glow)
-            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = .23f), Color(0xFF0C0D13)), center, radius), radius * .96f)
+            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = .20f * intensity), Color(0xFF101517)), center, radius), radius * .96f)
             drawCircle(color.copy(alpha = .13f), radius * .89f, style = Stroke(1.dp.toPx()))
             drawCircle(Brush.sweepGradient(listOf(color.copy(alpha = .84f), Color.White.copy(alpha = .86f), color, color.copy(alpha = .74f)), center), radius, style = Stroke(3.5.dp.toPx()))
             drawArc(Color.White.copy(alpha = .56f), 214f, 54f, false,
@@ -180,16 +182,18 @@ import kotlin.math.sin
 
 @Composable private fun SpeedCard(label: String, bps: Long, glyph: Glyph, color: Color, session: SessionSnapshot, down: Boolean, compact: Boolean, modifier: Modifier) {
     val rate = Presentation.rate(bps)
-    InfoCard(modifier, accent = color, contentPadding = if (compact) 12.dp else 16.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            AppIcon(glyph, Modifier.size(17.dp), color)
+    val illumination by animateFloatAsState(if (session.phase == Phase.CONNECTED) 1f else 0f, tween(650), label = "trafficIllumination")
+    val displayColor = lerp(Silver, color, illumination)
+    InfoCard(modifier, accent = color, accentStrength = illumination, contentPadding = if (compact) 10.dp else 13.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AppIcon(glyph, Modifier.size(17.dp), displayColor)
             UiLabel(label, color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            FitText(rate.substringBefore(' '), Modifier.weight(1f), color = color, maxSize = if (compact) 26 else 32)
-            UiLabel(rate.substringAfter(' '), color = Muted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 3.dp))
+            FitText(rate.substringBefore(' '), Modifier.weight(1f), color = displayColor, maxSize = if (compact) 26 else 32)
+            UiLabel(rate.substringAfter(' '), color = Muted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 2.dp))
         }
-        Sparkline(session.history.takeLast(24), down, color, Modifier.fillMaxWidth().height(if (compact) 12.dp else 23.dp))
+        Sparkline(if (session.phase == Phase.CONNECTED) session.history.takeLast(24) else emptyList(), down, displayColor, Modifier.fillMaxWidth().height(if (compact) 12.dp else 21.dp))
     }
 }
 
@@ -199,14 +203,14 @@ import kotlin.math.sin
     val configured = diagnostics.root.field("ConfiguredAccounts")?.toIntOrNull()?.takeIf { it > 0 }
         ?: profile?.accounts?.count { it.enabled } ?: 0
     val sockets = diagnostics.socketCounts(session.phase, session.metrics.activeLines, configured)
-    val color = if (session.metrics.minimumAccountsDegraded) Red else when (sockets.band) { 1 -> Green; 2 -> Yellow; 3 -> Red; else -> Ink }
+    val color = if (session.phase != Phase.CONNECTED) Silver else if (session.metrics.minimumAccountsDegraded) Red else when (sockets.band) { 1 -> Green; 2 -> Yellow; 3 -> Red; else -> Ink }
     val text = buildAnnotatedString {
         withStyle(SpanStyle(color = color)) { append(sockets.active.toString()) }
         append(" / ${sockets.target?.toString() ?: "—"} / ${sockets.maximum?.toString() ?: "—"}")
     }
-    InfoCard(Modifier.fillMaxWidth(), contentPadding = if (compact) 10.dp else 14.dp) {
+    InfoCard(Modifier.fillMaxWidth(), contentPadding = if (compact) 9.dp else 11.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Vital("RTT", Presentation.rtt(session.metrics.rttMs), rttColor(session.metrics.rttMs, session.metrics.networkKind), Modifier.weight(1f))
+            Vital("RTT", Presentation.rtt(session.metrics.rttMs), if (session.phase == Phase.CONNECTED) rttColor(session.metrics.rttMs, session.metrics.networkKind) else Silver, Modifier.weight(1f))
             VerticalDivider(Modifier.height(28.dp), color = Outline)
             Vital("TCP streams", session.metrics.tcp.toString(), Ink, Modifier.weight(1f))
             VerticalDivider(Modifier.height(28.dp), color = Outline)
@@ -270,6 +274,6 @@ import kotlin.math.sin
             }
             UiLabel("↓ ${Presentation.rate(session.metrics.downBps)}", color = Blue)
             UiLabel("↑ ${Presentation.rate(session.metrics.upBps)}", color = Green)
-            SmallNote("RTT ${Presentation.rtt(session.metrics.rttMs)} · TCP ${session.metrics.tcp} · sockets ${Presentation.lanes(session.metrics.activeLines, session.metrics.totalLines, null)}")
+            SmallNote("RTT ${Presentation.rtt(session.metrics.rttMs)}, TCP ${session.metrics.tcp}, sockets ${Presentation.lanes(session.metrics.activeLines, session.metrics.totalLines, null)}")
         }
 }

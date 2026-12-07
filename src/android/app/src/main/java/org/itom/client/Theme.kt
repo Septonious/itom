@@ -1,5 +1,7 @@
 package org.itom.client
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,6 +22,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
@@ -35,25 +38,25 @@ val Blue = Color(0xFF53C8FF)
 val ActionBlue = Color(0xFF85DEFF)
 val Green = Color(0xFF00E5C0)
 val Yellow = Color(0xFFFFC34F)
-val Red = Color(0xFFFF5379)
-val Ink = Color(0xFFF8F9FF)
-val Muted = Color(0xFFB8BDC9)
-val Panel = Color(0xFF121216)
-val Background = Color(0xFF07070A)
+val Red = Color(0xFFFF5555)
+val Ink = Color(0xFFF8FAFB)
+val Muted = Color(0xFFB8C0C6)
+val Panel = Color(0xFF121619)
+val Background = Color(0xFF080A0C)
 val OnAccent = Color(0xFF06101C)
-val Violet = Color(0xFFC499FF)
-val Outline = Color(0xFF747C90)
+val Silver = Color(0xFFD0D5DA)
+val Outline = Color(0xFF78858D)
 
 @Composable fun ItomSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = modifier, enabled = enabled,
         colors = SwitchDefaults.colors(
             checkedThumbColor = Color(0xFF05291D), checkedTrackColor = Green, checkedBorderColor = Green,
-            uncheckedThumbColor = Muted, uncheckedTrackColor = Color(0xFF1C1D25), uncheckedBorderColor = Outline,
+            uncheckedThumbColor = Muted, uncheckedTrackColor = Color(0xFF1C2227), uncheckedBorderColor = Outline,
             disabledCheckedThumbColor = Color(0xFF91C2AC), disabledCheckedTrackColor = Color(0xFF193E36),
-            disabledUncheckedThumbColor = Muted.copy(alpha = .4f), disabledUncheckedTrackColor = Color(0xFF121218)))
+            disabledUncheckedThumbColor = Muted.copy(alpha = .4f), disabledUncheckedTrackColor = Color(0xFF12181B)))
 }
 
-fun phaseColor(p: Phase) = when (p) { Phase.OFF -> Color(0xFF53C8FF); Phase.CONNECTING -> Yellow; Phase.CONNECTED -> Green; Phase.ERROR -> Red }
+fun phaseColor(p: Phase) = when (p) { Phase.OFF, Phase.CONNECTING -> Silver; Phase.CONNECTED -> Green; Phase.ERROR -> Red }
 fun phaseName(p: Phase) = when (p) { Phase.OFF -> "Disconnected"; Phase.CONNECTING -> "Connecting"; Phase.CONNECTED -> "Connected"; Phase.ERROR -> "Disconnected due to an error" }
 fun routeName(action: RouteAction) = when (action) { RouteAction.VPN -> "VPN"; RouteAction.BLOCK -> "Block"; RouteAction.DIRECT -> "Direct" }
 fun routeColor(action: RouteAction) = when (action) { RouteAction.VPN -> Blue; RouteAction.BLOCK -> Red; RouteAction.DIRECT -> Green }
@@ -63,14 +66,14 @@ fun appModeName(mode: AppMode) = when (mode) { AppMode.ALL -> "All applications 
 @Composable fun ItomTheme(content: @Composable () -> Unit) {
     // Keep Android's font scale; the removed in-app multiplier is no longer applied.
     MaterialTheme(
-        colorScheme = darkColorScheme(primary = Blue, onPrimary = OnAccent, secondary = Green, onSecondary = OnAccent, tertiary = Violet, onTertiary = OnAccent,
+        colorScheme = darkColorScheme(primary = Blue, onPrimary = OnAccent, secondary = Green, onSecondary = OnAccent, tertiary = ActionBlue, onTertiary = OnAccent,
             background = Background, surface = Panel, onBackground = Ink, onSurface = Ink,
-            surfaceVariant = Color(0xFF1C1D25), onSurfaceVariant = Muted, outline = Outline,
+            surfaceVariant = Color(0xFF1C2227), onSurfaceVariant = Muted, outline = Outline,
             outlineVariant = Outline.copy(alpha = .6f), surfaceTint = Color.Transparent, error = Red, onError = OnAccent,
             primaryContainer = Color(0xFF123458), onPrimaryContainer = Ink,
             secondaryContainer = Color(0xFF0D3932), onSecondaryContainer = Ink,
             tertiaryContainer = Color(0xFF0D3932), onTertiaryContainer = Ink,
-            inverseSurface = Color(0xFF23242F), inverseOnSurface = Ink, inversePrimary = Blue),
+            inverseSurface = Color(0xFF232B30), inverseOnSurface = Ink, inversePrimary = Blue),
         shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(24.dp)),
         typography = Typography(
             headlineSmall = TextStyle(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium),
@@ -89,16 +92,17 @@ fun appModeName(mode: AppMode) = when (mode) { AppMode.ALL -> "All applications 
     )
 }
 
-@Composable fun ItomBackdrop(content: @Composable BoxScope.() -> Unit) {
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF090A10), Background, Color(0xFF09090D))))) {
+@Composable fun ItomBackdrop(homePhase: Phase? = null, content: @Composable BoxScope.() -> Unit) {
+    val illumination by animateFloatAsState(if (homePhase == null || homePhase == Phase.CONNECTED) 1f else 0f, tween(650), label = "backdropIllumination")
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF101416), Background, Color(0xFF0C1012))))) {
         // Only a static, decorative ambient-light layer is blurred. Controls retain their RC16 geometry.
         // On API 29/30 the analytic gradients remain the fallback.
         Canvas(Modifier.matchParentSize().blur(28.dp)) {
             val r = size.width.coerceAtLeast(1f) * .77f
             val top = Offset(size.width * .92f, size.height * .10f)
             val bottom = Offset(size.width * .10f, size.height * .81f)
-            drawCircle(Brush.radialGradient(listOf(Blue.copy(alpha = .13f), Color.Transparent), center = top, radius = r), r, top)
-            drawCircle(Brush.radialGradient(listOf(Violet.copy(alpha = .09f), Color.Transparent), center = bottom, radius = r), r, bottom)
+            drawCircle(Brush.radialGradient(listOf(Blue.copy(alpha = .13f * illumination), Color.Transparent), center = top, radius = r), r, top)
+            drawCircle(Brush.radialGradient(listOf(Green.copy(alpha = .07f * illumination), Color.Transparent), center = bottom, radius = r), r, bottom)
         }
         content()
     }
@@ -107,10 +111,10 @@ fun appModeName(mode: AppMode) = when (mode) { AppMode.ALL -> "All applications 
 // Shared layout rhythm for every regular screen. Minimum heights, not fixed
 // heights: Android font scaling and the platform touch target are preserved.
 internal val PageInset = 16.dp
-internal val SectionGap = 12.dp
-internal val CardInset = 14.dp
-internal val ControlGap = 8.dp
-internal val OptionMinHeight = 56.dp
+internal val SectionGap = 10.dp
+internal val CardInset = 12.dp
+internal val ControlGap = 6.dp
+internal val OptionMinHeight = 52.dp
 
 @Composable fun PageColumn(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = PageInset, vertical = ControlGap), verticalArrangement = Arrangement.spacedBy(SectionGap), content = content)
@@ -118,15 +122,23 @@ internal val OptionMinHeight = 56.dp
 
 @Composable fun InfoCard(
     modifier: Modifier = Modifier, accent: Color? = null, contentPadding: Dp = CardInset,
-    onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit
+    onClick: (() -> Unit)? = null, accentStrength: Float = 1f,
+    content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(22.dp)
+    // Mix pigment into an opaque slate base rather than fading to black.
+    // The full card retains its accent, matching the existing icon badges.
+    val strength = if (accent == null) 0f else accentStrength.coerceIn(0f, 1f)
+    val hue = accent ?: Silver
     Column(modifier.clip(shape)
         .background(Brush.linearGradient(listOf(
-            accent?.copy(alpha = .20f) ?: Color(0xE51A1C24), Color(0xF2101015), Color(0xDB13131A))))
+            lerp(Color(0xFF1A2024), hue, .27f * strength),
+            lerp(Color(0xFF151B1F), hue, .16f * strength),
+            lerp(Color(0xFF12171A), hue, .10f * strength))))
         .border(1.dp, Brush.linearGradient(listOf(
-            Color.White.copy(alpha = .27f), accent?.copy(alpha = .56f) ?: Blue.copy(alpha = .15f),
-            Outline.copy(alpha = .20f), Violet.copy(alpha = .28f))), shape)
+            lerp(Outline.copy(alpha = .58f), hue.copy(alpha = .72f), strength),
+            lerp(Outline.copy(alpha = .30f), hue.copy(alpha = .46f), strength),
+            lerp(Outline.copy(alpha = .22f), hue.copy(alpha = .32f), strength))), shape)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
         .padding(contentPadding), verticalArrangement = Arrangement.spacedBy(ControlGap), content = content)
 }
