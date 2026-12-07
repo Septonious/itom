@@ -32,8 +32,13 @@ func (o *capacityObserver) observe(now time.Time, mail mailstream.MailSnapshot, 
 	o.last, o.bytes = now, s.BulkDeliveredBytes
 	out.Progress = out.Rate > 0
 	out.Queue = int64(max(0, s.PendingBytes-s.DeliveryFlight))
-	out.Demand = out.Queue >= 512<<10 || s.BulkOutstanding >= 512<<10 && (s.BulkWindowLimited || out.Rate >= 250000)
-	out.Quiet = !out.Demand && out.Rate < 1250 && s.BulkOutstanding == 0 && out.Queue < 8192
+	// Stream credit is consumption accounting, not queued carrier data. A
+	// completed bulk transfer can leave up to a credit batch per live stream
+	// unadvertised. Do not expand for a draining flight or hold borrowed roles
+	// indefinitely on that residual credit. A quiet return is still a normal
+	// authenticated grant transaction; no credit, custody or debt is refunded.
+	out.Demand = out.Queue >= 512<<10 || (s.BulkWindowLimited && out.Queue >= 128<<10 && s.BulkOutstanding >= 512<<10)
+	out.Quiet = !out.Demand && out.Rate < 1250 && s.PendingBytes < 8192 && s.DeliveryFlight < 8192 && s.ReceiveBuffered < 8192
 	var commands, publications []int64
 	var newest int64
 	pressure := false
