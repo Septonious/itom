@@ -174,7 +174,11 @@ func (p *Controller) Decide(now time.Time, current, baseline, ceiling int, local
 	queue := local.Queue + peer.Queue
 	if p.trialTarget != 0 {
 		if current != p.trialTarget {
-			return hold
+			// Caller only evaluates acknowledged stable membership. A new
+			// user, ceiling, or repair can supersede an expansion trial.
+			// Do not wait forever for a revoked grant.
+			p.Abort(now)
+			return Decision{current, "TRIAL_SUPERSEDED"}
 		}
 		if p.trialAt.IsZero() {
 			p.trialAt = now

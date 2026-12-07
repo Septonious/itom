@@ -161,3 +161,5 @@ jobs:
           name: itom-1.7.0-rc12
           path: dist/
           if-no-files-found: error
+
+# Rebuild after controller trial supersession and bearer-generation reset.

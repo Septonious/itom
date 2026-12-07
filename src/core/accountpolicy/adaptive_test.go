@@ -132,3 +132,30 @@ func TestRC12ProfileScope(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
+func TestRC12SupersededTrialAndIdleReturn(t *testing.T) {
+	now := time.Unix(1000, 0)
+	p := Controller{}
+	o := Observation{Fresh: true, Healthy: true, Demand: true, Progress: true, Ready: 8, Rate: 10000, Queue: 100000}
+	p.Decide(now, 8, 8, 15, o, o, false)
+	if d := p.Decide(now.Add(time.Second), 8, 8, 15, o, o, false); d.Target != 12 {
+		t.Fatal(d)
+	}
+	// A new user's reservation supersedes the pending enlargement.
+	if d := p.Decide(now.Add(2*time.Second), 8, 8, 8, o, o, false); d.Target != 8 || d.Reason != "TRIAL_SUPERSEDED" {
+		t.Fatal(d)
+	}
+	o.Demand = false
+	o.Progress = false
+	o.Quiet = true
+	o.Rate = 0
+	o.Queue = 0
+	o.Ready = 12
+	p = Controller{}
+	for i := 0; i <= 30; i++ {
+		d := p.Decide(now.Add(time.Duration(i)*time.Second), 12, 8, 15, o, o, false)
+		if i < 30 && d.Target != 12 || i == 30 && d.Target != 10 {
+			t.Fatal(i, d)
+		}
+	}
+}

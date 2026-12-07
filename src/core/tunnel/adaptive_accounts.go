@@ -141,6 +141,8 @@ func (a *sessionAdmission) capacityTick(id string, s *mailstream.Session, mail m
 	if valid && state.epoch != report.Epoch {
 		state.epoch = report.Epoch
 		state.controller = accountpolicy.Controller{}
+		state.observer = capacityObserver{}
+		local = state.observer.observe(now, mail, snap, 0, 0)
 		state.lastPeerSeq = 0
 	}
 	state.local, state.peer = local, peer
