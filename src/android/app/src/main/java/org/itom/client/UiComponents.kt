@@ -1,6 +1,9 @@
 package org.itom.client
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -76,7 +79,7 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
 }
 
 @Composable fun LeadingIcon(glyph: Glyph, modifier: Modifier = Modifier, color: Color = Blue) {
-    Box(modifier.size(32.dp), contentAlignment = Alignment.Center) { AppIcon(glyph, Modifier.size(21.dp), color) }
+    Box(modifier.size(36.dp).glassSurface(color, 12.dp), contentAlignment = Alignment.Center) { AppIcon(glyph, Modifier.size(21.dp), color) }
 }
 
 @Composable fun StateMark(color: Color, modifier: Modifier = Modifier) {
@@ -90,8 +93,14 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
 }
 
 @Composable fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, glyph: Glyph? = null) {
-    Button(onClick, modifier.heightIn(min = 48.dp), enabled = enabled, shape = RoundedCornerShape(10.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = ActionBlue, contentColor = OnAccent),
+    val shape = RoundedCornerShape(17.dp)
+    val fill = if (enabled) listOf(Color(0xFFB2F1FF), Color(0xFF83B9FF), Color(0xFFC3A9FF))
+        else listOf(Panel, SelectedSurface)
+    Button(onClick, modifier.heightIn(min = 48.dp).clip(shape).background(Brush.horizontalGradient(fill))
+        .border(1.dp, Color.White.copy(alpha = if (enabled) .48f else .10f), shape),
+        enabled = enabled, shape = shape,
+        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = OnAccent,
+            disabledContainerColor = Color.Transparent, disabledContentColor = Muted),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
         if (glyph != null) { AppIcon(glyph, Modifier.size(18.dp), if (enabled) OnAccent else Muted); Spacer(Modifier.width(8.dp)) }
         UiLabel(text, fontWeight = FontWeight.SemiBold)
@@ -103,7 +112,7 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick)
         .heightIn(min = 52.dp).padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        AppIcon(glyph, Modifier.size(22.dp), Muted)
+        LeadingIcon(glyph)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             UiLabel(title, style = MaterialTheme.typography.bodyLarge)
             if (subtitle.isNotBlank()) SmallNote(subtitle, reveal = false)
@@ -114,7 +123,7 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
 
 @Composable fun ItomTopBar(page: Page, back: () -> Unit, session: SessionSnapshot? = null, onMessages: () -> Unit = {}) {
     val isRoot = page in listOf(Page.HOME, Page.PROFILES, Page.RULES, Page.SETTINGS)
-    Column(Modifier.fillMaxWidth().background(Background).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+    Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = if (isRoot) 16.dp else 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!isRoot) GlyphButton(Glyph.BACK, "Back", back, Ink)
             UiLabel(page.title, Modifier.weight(1f), fontSize = if (page == Page.HOME) 23.sp else 20.sp,
@@ -127,20 +136,24 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
                 }
             }
         }
-        HorizontalDivider(color = Separator)
+        HorizontalDivider(color = Blue.copy(alpha = .12f))
     }
 }
 
 @Composable fun ItomBottomBar(page: Page, navigate: (Page) -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Panel).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))) {
-        HorizontalDivider(color = Separator)
-        Row(Modifier.fillMaxWidth().heightIn(min = 58.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+    Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+        .padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Row(Modifier.fillMaxWidth().glassSurface(radius = 25.dp).heightIn(min = 64.dp).padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly) {
             listOf(Page.HOME to Glyph.HOME, Page.PROFILES to Glyph.SERVERS, Page.RULES to Glyph.ROUTES, Page.SETTINGS to Glyph.SETTINGS).forEach { (tab, glyph) ->
                 val selected = page.root == tab.root
-                val color = if (selected) Blue else Muted
+                val color by animateColorAsState(if (selected) Blue else Muted, label = "tabColor")
+                val tint by animateColorAsState(if (selected) Blue.copy(alpha = .20f) else Color.Transparent, label = "tabPill")
                 Column(Modifier.weight(1f).selectable(selected, role = Role.Tab, onClick = { navigate(tab) }).padding(vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    AppIcon(glyph, Modifier.size(22.dp), color)
+                    Box(Modifier.size(52.dp, 28.dp).clip(RoundedCornerShape(15.dp)).background(tint), contentAlignment = Alignment.Center) {
+                        AppIcon(glyph, Modifier.size(22.dp), color)
+                    }
                     UiLabel(if (tab == Page.HOME) "Home" else tab.title, fontSize = 11.sp, lineHeight = 14.sp,
                         color = color, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
                 }
