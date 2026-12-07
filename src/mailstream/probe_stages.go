@@ -94,23 +94,36 @@ func (l *IMAPLink) trackProbe(id SessionID, sequence uint64, f frame) {
 
 // Record only known probes; the small length filter keeps bulk and most
 // application data off this diagnostic lock. Unknown frames are ignored.
-func (l *IMAPLink) probePublication(packet []byte, sample ProbeStage) {
+func (l *IMAPLink) captureProbePublication(packet []byte, sample ProbeStage) (ProbeStage, bool) {
 	if len(packet) > 256 {
-		return
+		return ProbeStage{}, false
 	}
 	kind, id, seq, err := parseHeader(packet)
 	if err != nil || kind != sealed {
-		return
+		return ProbeStage{}, false
 	}
 	t := &l.probeTrace
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	known, ok := t.outgoing[receivedRoute{id, seq}]
+	t.mu.Unlock()
 	if !ok {
-		return
+		return ProbeStage{}, false
 	}
 	sample.Session, sample.Sequence, sample.Token, sample.Kind = id, seq, known.Token, known.Kind
+	return sample, true
+}
+
+func (l *IMAPLink) recordProbePublication(sample ProbeStage) {
+	t := &l.probeTrace
+	t.mu.Lock()
 	t.addLocked(sample)
+	t.mu.Unlock()
+}
+
+func (l *IMAPLink) probePublication(packet []byte, sample ProbeStage) {
+	if captured, ok := l.captureProbePublication(packet, sample); ok {
+		l.recordProbePublication(captured)
+	}
 }
 
 func (l *IMAPLink) probeReceived(id SessionID, seq uint64, f frame) {

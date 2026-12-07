@@ -238,14 +238,23 @@ func (a *mailAccountState) writeInteractiveBatch(works []mailWork) error {
 	started := time.Now()
 	cmd, err := p.startAppend(a.link.controlFolder(true), encoded)
 	literalAt := time.Now()
+	// The publisher reuses its work slice as soon as this function returns.
+	// Capture only value-owned probe metadata before the asynchronous wait.
+	var probeSamples []ProbeStage
+	for _, w := range works {
+		queued := int64(0)
+		if !w.queuedAt.IsZero() {
+			queued = w.queuedAt.UnixMicro()
+		}
+		if sample, ok := a.link.captureProbePublication(w.body, ProbeStage{Account: a.config.ID, Connection: p.path.ID, QueuedUS: queued, TagAcquiredUS: tagAt.UnixMicro(), AppendStartedUS: started.UnixMicro(), LiteralDoneUS: literalAt.UnixMicro(), BatchRecords: len(works)}); ok {
+			probeSamples = append(probeSamples, sample)
+		}
+	}
 	report := func(stage string, ok bool) {
 		at := time.Now().UnixMicro()
-		for _, w := range works {
-			queued := int64(0)
-			if !w.queuedAt.IsZero() {
-				queued = w.queuedAt.UnixMicro()
-			}
-			a.link.probePublication(w.body, ProbeStage{Stage: stage, Account: a.config.ID, Connection: p.path.ID, AtUS: at, QueuedUS: queued, TagAcquiredUS: tagAt.UnixMicro(), AppendStartedUS: started.UnixMicro(), LiteralDoneUS: literalAt.UnixMicro(), BatchRecords: len(works), Success: ok})
+		for _, sample := range probeSamples {
+			sample.Stage, sample.AtUS, sample.Success = stage, at, ok
+			a.link.recordProbePublication(sample)
 		}
 	}
 	if err != nil {

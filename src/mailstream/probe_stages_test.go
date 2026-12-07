@@ -47,3 +47,25 @@ func TestRC11ProbeStageIdentityAndBoundedDrain(t *testing.T) {
 		t.Fatal("drain did not reset")
 	}
 }
+
+func TestRC11ProbeCaptureOwnsMetadataAfterWorkReuse(t *testing.T) {
+	l := &IMAPLink{}
+	id := SessionID{5}
+	l.trackProbe(id, 1, frame{kind: framePing, offset: 77})
+	packet := header(sealed, id, 1)
+	sample, ok := l.captureProbePublication(packet, ProbeStage{Account: "first", QueuedUS: 42, Connection: 6})
+	if !ok {
+		t.Fatal("probe not captured")
+	}
+	copy(packet, header(sealed, id, 2))
+	for n := 0; n < probeIdentityCapacity; n++ {
+		l.trackProbe(id, uint64(n+2), frame{kind: framePong, offset: uint64(n)})
+	}
+	l.DrainProbeStages()
+	sample.Stage, sample.Success = "append_tagged", true
+	l.recordProbePublication(sample)
+	events, drops := l.DrainProbeStages()
+	if drops != 0 || len(events) != 1 || events[0].Sequence != 1 || events[0].Token != 77 || events[0].Kind != "adaptive_ping" || events[0].Account != "first" || events[0].QueuedUS != 42 || events[0].Connection != 6 {
+		t.Fatalf("captured metadata changed: %v drops=%d", events, drops)
+	}
+}
