@@ -106,6 +106,24 @@ class VaultStore(private val context: Context) {
             .put("Diagnostics", v.settings.diagnosticsEnabled)
             .put("SampleAccountRTT", v.settings.diagnosticsEnabled).toString())
     } }
+    /** First configured account, independent of enabled transport subset. */
+    suspend fun messengerRuntime(profileId: String, revision: Long): String = withContext(Dispatchers.IO) { lock.withLock {
+        val v = document ?: throw DomainError("VAULT_UNAVAILABLE")
+        demand(v.revision == revision, "CONFIG_CHANGED")
+        val p = v.profiles.singleOrNull { it.profileId == profileId } ?: throw DomainError("PROFILE_MISSING")
+        demand(profileId !in v.incompleteProfileIds, "PROFILE_INCOMPLETE")
+        val account = p.accounts.firstOrNull() ?: throw DomainError("ACCOUNT_COUNT")
+        val secret = v.credentials.getValue(account.credentialRef)
+        val key = java.util.Base64.getDecoder().decode(v.keys.getValue(p.encryptionKeyRef).pskBase64)
+        try {
+            val server = org.json.JSONArray(); p.serverId.chunked(2).forEach { server.put(it.toInt(16)) }
+            org.json.JSONObject().put("server", server)
+                .put("user", org.json.JSONObject().put("uid",p.userId).put("key",key.joinToString("") { "%02x".format(it.toInt() and 255) }))
+                .put("account", org.json.JSONObject().put("host",account.host).put("dial_ip",p.effectiveIMAPDialIP())
+                    .put("port",account.port).put("tls",if(account.tls=="imaps") "tls" else "starttls")
+                    .put("username",secret.username).put("password",secret.password)).toString()
+        } finally { key.fill(0) }
+    } }
     private fun publish(v: VaultDocument) {
         mutable.value = PublicConfig(profiles = v.profiles, selectedProfileId = v.selectedProfileId, settings = v.settings,
             revision = v.revision, incompleteProfileIds = v.incompleteProfileIds, loading = false)

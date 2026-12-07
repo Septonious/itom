@@ -3,7 +3,6 @@ package mailstream
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	imap "github.com/emersion/go-imap/v2"
@@ -58,7 +57,7 @@ type cleanupJob struct {
 }
 
 func (l *IMAPLink) segmentFolder(id SessionID, out bool, slot uint32) string {
-	return fmt.Sprintf("%s-%02x", l.dataFolder(id, out), slot)
+	return l.dataFolder(id, out) + "-" + string(folderSlots[slot])
 }
 func (l *IMAPLink) Retirements() <-chan Retirement { return l.retirements }
 func (l *IMAPLink) Acknowledge(id SessionID, sequence uint64) error {
@@ -306,7 +305,7 @@ func (a *mailAccountState) configureSegments(p *mailPipe, id SessionID) {
 		proof := &segmentRecord{folder: box.Name, slot: slot, uids: append(imap.UIDSet(nil), p.consumed...), validity: p.validity, bytes: int(p.consumedMIMEBytes.Load()), remote: true, retired: true}
 		// SELECT implicitly leaves the drained mailbox without expunging it. No
 		// storage mutation or reclamation command runs on the delivery reader.
-		parking := a.link.dataFolder(id, false) + "-p"
+		parking := a.link.parkingFolder(id, false)
 		if _, err := p.selectLog(parking, false); err != nil {
 			return err
 		}

@@ -147,15 +147,24 @@ func (a *mailAccountState) openControlsBudget(attempt context.Context, loginBudg
 	// A missing-folder SELECT/STATUS can stall instead of returning NONEXISTENT.
 	// Inventory the two owned control names with LIST first; do not CREATE
 	// existing folders, since some providers stall that redundant mutation too.
-	stage = "control_list"
+	stage = "namespace_owner"
 	a.phase(stage)
 	stop := control.limit(15 * time.Second)
-	folders, listErr := control.client.List("", a.link.folderPrefix()+"-c-*", nil).Collect()
+	err = a.link.bindFolderNamespace(attempt, control, a.config.ServerCreatesControls)
+	stop()
+	if err != nil {
+		return
+	}
+	stage = "control_list"
+	a.phase(stage)
+	stop = control.limit(15 * time.Second)
+	folders, listErr := control.client.List("", a.link.folderPrefix()+"-*", nil).Collect()
 	stop()
 	if listErr != nil {
 		err = listErr
 		return
 	}
+	a.link.observeFolderAliases(folders)
 	control.knownFolders = map[string]bool{}
 	for n, folder := range []string{a.link.controlFolder(false), a.link.controlFolder(true)} {
 		if listedControlFolder(folders, folder) {

@@ -126,7 +126,7 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
     }
 }
 
-@Composable fun ItomTopBar(page: Page, back: () -> Unit, session: SessionSnapshot? = null) {
+@Composable fun ItomTopBar(page: Page, back: () -> Unit, session: SessionSnapshot? = null, onMessages: () -> Unit = {}) {
     val isRoot = page in listOf(Page.HOME, Page.PROFILES, Page.RULES, Page.SETTINGS)
     Row(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         .fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -134,29 +134,13 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
         if (page == Page.HOME) {
             Text("ITOM", fontSize = 28.sp, fontWeight = FontWeight.Medium, letterSpacing = 3.sp,
                 maxLines = 1, modifier = Modifier.padding(end = 12.dp))
-            ServerMessageHeader(session ?: SessionSnapshot(), Modifier.weight(1f))
+            InfoCard(Modifier.weight(1f), onClick = onMessages, contentPadding = 10.dp) {
+                Text("Conversations", color = Ink, style = MaterialTheme.typography.titleMedium)
+                Text("Encrypted messaging", color = Muted, style = MaterialTheme.typography.labelSmall)
+            }
         } else {
             Text(page.title, Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-@Composable private fun ServerMessageHeader(session: SessionSnapshot, modifier: Modifier) {
-    val active = session.phase == Phase.CONNECTING || session.phase == Phase.CONNECTED
-    val message = remember(session.transport, active) {
-        if (active) TransportDiagnostics.parse(session.transport).root.field("ServerMessage").orEmpty() else ""
-    }
-    InfoCard(modifier, contentPadding = 8.dp) {
-        Text("Server message", color = Muted, style = MaterialTheme.typography.labelSmall)
-        val formatted = remember(message) { serverMessageText(message) }
-        Column(Modifier.fillMaxWidth().heightIn(max = 40.dp).verticalScroll(rememberScrollState())) {
-            if (formatted.text.isBlank()) {
-                Text(if (active) "No message from this server." else "Connect to view the message.",
-                    style = MaterialTheme.typography.bodySmall, color = Muted)
-            } else {
-                Text(formatted, style = MaterialTheme.typography.bodySmall, color = Ink)
-            }
         }
     }
 }

@@ -128,6 +128,7 @@ func TestControlCountRecoveredFromRemoteMailboxAfterRestart(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer p.close()
+	seedNamespace(t, p, "control-count-restart")
 	name := (&IMAPLink{identity: "control-count-restart", client: true}).controlFolder(true)
 	if e = p.client.Create(name, nil).Wait(); e != nil {
 		t.Fatal(e)

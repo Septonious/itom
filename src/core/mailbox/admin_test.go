@@ -198,3 +198,25 @@ func TestPurgeRC10SystemFolderNames(t *testing.T) {
 		}
 	}
 }
+
+func TestRC15ProtectedConversationPurge(t *testing.T) {
+	const chat = "ITOM-CHAT-PROTECTED-00000000000000000000000000000001"
+	const owner = "ITOM-OWNER-Ab12"
+	f := &purgeFixture{folders: map[string]Folder{}, messages: map[string]int{}}
+	for _, name := range []string{"INBOX", chat, chat + "/child", owner, "container", "container/" + chat, "ordinary"} {
+		f.folders[name] = Folder{Name: name, Delimiter: '/'}
+		f.messages[name] = 3
+	}
+	report, e := purgeFolders(context.Background(), f)
+	if e != nil || !report.Verified {
+		t.Fatalf("purge %+v %v", report, e)
+	}
+	for _, name := range []string{chat, chat + "/child", owner, "container", "container/" + chat} {
+		if _, ok := f.folders[name]; !ok || f.messages[name] != 3 {
+			t.Fatal("protected folder altered", name)
+		}
+	}
+	if _, ok := f.folders["ordinary"]; ok {
+		t.Fatal("ordinary folder retained")
+	}
+}

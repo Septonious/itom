@@ -33,7 +33,7 @@ import org.itom.domain.*
             Tab(selected = selected == 0, onClick = { selected = 0 }, text = { Text("App settings") })
             Tab(selected = selected == 1, onClick = { selected = 1 }, text = { Text("Server admin") })
         }
-        if (selected == 1 && admin.authorized) AdminScreen(backend, session, onMessage)
+        if (selected == 1 && admin.authorized) AdminScreen(backend, session, onMessage) { navigate(Page.MESSAGES) }
         else PageColumn {
             NavigationRow(Glyph.NETWORK, "VPN networks", "Choose Wi-Fi, mobile, or both") { navigate(Page.NETWORKS) }
             NavigationRow(Glyph.NETWORK, "DNS", "Direct resolvers and IMAP fallback") { navigate(Page.DNS) }

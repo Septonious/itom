@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,7 +26,7 @@ type missingBootstrapSession struct {
 }
 
 func bootstrapControl(name string) bool {
-	return strings.HasSuffix(name, "-c-u") || strings.HasSuffix(name, "-c-d")
+	return bootstrapControlFolder(name)
 }
 
 func (s *missingBootstrapSession) Select(name string, o *imap.SelectOptions) (*imap.SelectData, error) {
@@ -87,6 +86,7 @@ func TestFirstFiveEmptyAccountsBootstrapWithoutMissingFolderSelection(t *testing
 			t.Fatal(err)
 		}
 		if n >= 5 {
+			seedNamespace(t, p, "missingbootstrap")
 			for _, out := range []bool{false, true} {
 				name := (&IMAPLink{identity: "missingbootstrap", client: true}).controlFolder(out)
 				if err = p.client.Create(name, nil).Wait(); err != nil {

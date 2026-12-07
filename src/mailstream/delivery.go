@@ -12,30 +12,31 @@ type deliveryMark struct {
 }
 
 type deliveryWindow struct {
-	pacer                   bulkPacer
-	bulkFlight              int
-	totalDelivered          uint64
-	deliveredAt, firstSent  time.Time
-	rateSampleMax           float64
-	flight                  int
-	limit                   int
-	base                    time.Duration
-	start                   time.Time
-	last                    time.Time
-	acked                   int
-	rate                    float64
-	ratePeak                float64
-	ratePeakAt              time.Time
-	limited                 bool // flight allowance blocked a queued bulk packet since the last rate sample
-	bulkRTT                 time.Duration
-	saturatedBase           time.Duration
-	saturatedSamples        [128]int
-	saturatedBytes          int
-	controlRTT, controlBase time.Duration
-	controlSlowUntil        time.Time
-	controlAt               time.Time
-	horizon                 time.Duration
-	adaptive                bool
+	pacer                            bulkPacer
+	bulkFlight                       int
+	totalDelivered                   uint64
+	deliveredAt, firstSent           time.Time
+	rateSampleMax                    float64
+	flight                           int
+	limit                            int
+	base                             time.Duration
+	start                            time.Time
+	last                             time.Time
+	acked                            int
+	rate                             float64
+	ratePeak                         float64
+	ratePeakAt                       time.Time
+	limited                          bool // flight allowance blocked a queued bulk packet since the last rate sample
+	bulkRTT                          time.Duration
+	saturatedBase                    time.Duration
+	saturatedSamples                 [128]int
+	saturatedBytes                   int
+	controlRTT, controlBase          time.Duration
+	controlSlowUntil                 time.Time
+	controlAt                        time.Time
+	queueEvidenceAt, queueGuardUntil time.Time
+	horizon                          time.Duration
+	adaptive                         bool
 }
 
 const initialDeliveryWindow = 512 << 10
@@ -48,13 +49,21 @@ func (w *deliveryWindow) allowance() int {
 	if w.limit == 0 {
 		return initialDeliveryWindow
 	}
+	limit := w.limit
+	now := w.last
+	if w.controlAt.After(now) {
+		now = w.controlAt
+	}
+	if ceiling := w.relativeFlightCeiling(now); ceiling > 0 {
+		limit = min(limit, ceiling)
+	}
 	// RC5 home-only research arm: use measured saturated DATA receipt
 	// baseline plus a bounded queue budget. This is a ceiling, not a
 	// larger grant, and never applies to an unmeasured/slow bearer.
 	if ceiling := w.homeFlightCeiling(); ceiling > 0 {
-		return min(w.limit, ceiling)
+		return min(limit, ceiling)
 	}
-	return w.limit
+	return limit
 }
 
 func (w *deliveryWindow) deliveryHorizon(now time.Time) time.Duration {
@@ -68,7 +77,44 @@ func (w *deliveryWindow) deliveryHorizon(now time.Time) time.Duration {
 	if now.Before(w.controlSlowUntil) {
 		horizon = min(horizon, 750*time.Millisecond)
 	}
+	if now.Before(w.queueGuardUntil) {
+		horizon = min(horizon, w.relativeHorizon())
+	}
 	return horizon
+}
+
+// RC14 cellular field captures showed queueing at 400–500ms, below the
+// inherited 750ms trigger. Require two time-separated CONTROL samples AND
+// measured full DATA round inflation. This is not an absolute bearer gate.
+func (w *deliveryWindow) relativeHorizon() time.Duration {
+	return max(500*time.Millisecond, min(time.Second, max(w.base, w.saturatedBase)+100*time.Millisecond))
+}
+func (w *deliveryWindow) relativeFlightCeiling(now time.Time) int {
+	if !now.Before(w.queueGuardUntil) || w.rate <= 0 {
+		return 0
+	}
+	return max(initialDeliveryWindow, int(w.rate*w.relativeHorizon().Seconds()))
+}
+func (w *deliveryWindow) observeSharedQueue(sample time.Duration, now time.Time) {
+	if !w.adaptive || w.saturatedBase == 0 || w.controlBase == 0 || w.rate < 1_500_000 || w.bulkFlight < initialDeliveryWindow*2 {
+		return
+	}
+	baseline := max(w.base, w.saturatedBase)
+	if sample <= w.controlBase+max(80*time.Millisecond, w.controlBase/2) || w.bulkRTT <= baseline+max(120*time.Millisecond, baseline/3) {
+		w.queueEvidenceAt = time.Time{}
+		return
+	}
+	if w.queueEvidenceAt.IsZero() || now.Sub(w.queueEvidenceAt) > 2*time.Second || now.Before(w.queueEvidenceAt) {
+		w.queueEvidenceAt = now
+		return
+	}
+	if now.Sub(w.queueEvidenceAt) < 100*time.Millisecond {
+		return
+	}
+	w.queueGuardUntil = now.Add(3 * time.Second)
+	w.pacer.guarded = true
+	w.limit = min(w.allowance(), w.relativeFlightCeiling(now))
+	w.queueEvidenceAt = now
 }
 
 func (w *deliveryWindow) observeInteractive(sample time.Duration, now time.Time) {
@@ -78,6 +124,7 @@ func (w *deliveryWindow) observeInteractive(sample time.Duration, now time.Time)
 		if w.controlBase == 0 || sample < w.controlBase {
 			w.controlBase = sample
 		}
+		w.observeSharedQueue(sample, now)
 		// Small DATA and pings use the independent control carrier. Their
 		// queued receipts expose a shared access-link backlog, unlike a
 		// slow full-body FETCH. Drain bulk before browsing stalls.
@@ -170,7 +217,7 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 	// Grow on delivered bytes while real queued work was flight-limited.
 	// Waiting for a 250 ms estimator interval wastes several fast receipt
 	// rounds at the start of a short transfer. Quiet/light traffic cannot grow it.
-	lowQueue := w.bulkRTT <= w.base+250*time.Millisecond && !now.Before(w.controlSlowUntil)
+	lowQueue := w.bulkRTT <= w.base+250*time.Millisecond && !now.Before(w.controlSlowUntil) && !now.Before(w.queueGuardUntil)
 	if w.limited {
 		if lowQueue {
 			w.limit = min(maxPendingBytes, w.limit+n)
@@ -276,6 +323,7 @@ func (w *deliveryWindow) sent(n int, now time.Time, bulk bool) deliveryMark {
 		w.firstSent = now
 		if w.last.IsZero() || now.Sub(w.last) > max(time.Second, 4*w.base) {
 			w.pacer.guarded = false
+			w.queueEvidenceAt, w.queueGuardUntil = time.Time{}, time.Time{}
 			w.saturatedBase = 0
 			clear(w.saturatedSamples[:])
 			w.saturatedBytes = 0

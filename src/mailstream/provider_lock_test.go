@@ -158,7 +158,7 @@ func TestLoadAndReconnectWithAccountWideDeletionLocks(t *testing.T) {
 	}
 	folderCount := 0
 	fixture.folders.Range(func(key, value any) bool {
-		if !(strings.Contains(key.(string), "-control-") || strings.HasSuffix(key.(string), "-c-u") || strings.HasSuffix(key.(string), "-c-d")) {
+		if !(strings.Contains(key.(string), "-control-") || bootstrapControlFolder(key.(string)) || strings.HasPrefix(key.(string), "ITOM-OWNER-")) {
 			folderCount++
 		}
 		return true

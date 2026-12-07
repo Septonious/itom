@@ -37,13 +37,13 @@ private enum class AdminSection(val label: String, val description: String, val 
     OVERVIEW("Overview", "Server status and live traffic", Glyph.HOME),
     CLIENTS("Clients", "Access and invitations", Glyph.APPS),
     ACCOUNTS("Mail accounts", "Credentials and connectivity", Glyph.MAIL),
-    MESSAGES("Messages", "Global and client notices", Glyph.BELL),
+    MESSAGES("Conversations", "Encrypted client conversations", Glyph.BELL),
     TRANSPORT("Transport", "Mailbox layout and resource limits", Glyph.NETWORK),
     DIAGNOSTICS("Diagnostics", "Full trace export", Glyph.CHART),
     SERVICE("Service", "Start, restart and recovery", Glyph.SETTINGS)
 }
 
-@Composable fun AdminScreen(backend: SessionBackend, session: SessionSnapshot, onMessage: (String) -> Unit) {
+@Composable fun AdminScreen(backend: SessionBackend, session: SessionSnapshot, onMessage: (String) -> Unit, onConversations: () -> Unit = {}) {
     val raw by backend.admin.collectAsStateWithLifecycle()
     val view = remember(raw) { AdminCodec.view(raw) }
     val status = view.status
@@ -172,7 +172,7 @@ private enum class AdminSection(val label: String, val description: String, val 
                     status.traffic?.let { traffic -> item { AdminTraffic(traffic, status.users) } }
                     item { AdminHeading("Access & communication", "Manage who connects and what clients see.") }
                     item { AdminCategoryRow(AdminSection.CLIENTS, AdminSection.ACCOUNTS) { section = it } }
-                    item { NavigationRow(Glyph.BELL, "Server messages", "Global notice and individual client messages") { section = AdminSection.MESSAGES } }
+                    item { NavigationRow(Glyph.BELL, "Conversations", "Encrypted client conversations") { onConversations() } }
                     item { AdminHeading("System", "Observe the server and manage its configuration.") }
                     item { AdminCategoryRow(AdminSection.TRANSPORT, AdminSection.DIAGNOSTICS) { section = it } }
                     item { NavigationRow(Glyph.SETTINGS, "Service control", "Service state and protected recovery actions") { section = AdminSection.SERVICE } }
@@ -227,10 +227,8 @@ private enum class AdminSection(val label: String, val description: String, val 
                     if (output.isNotEmpty()) item { AdminOutput(output) }
                 }
                 AdminSection.MESSAGES -> {
-                    item { AdminHeading("Server messages", "Individual messages override the global notice. Every global save clears all individual messages.") }
-                    item { AdminMessageCard("Global message", status.global_message, "Shown to clients without an individual message", canChange) { value -> change("Update global message", "global_message", "This clears all individual messages. The previous notice and overrides remain protected by the connection rollback trial.") { put("text", value) } } }
-                    items(status.users, key = { it.id }) { user -> AdminMessageCard("${user.name} · ${user.id}", user.message, "Leave empty to use the global message", canChange, status.global_message) { value -> change("Update individual message", "client_message") { put("uid", user.id); put("text", value) } } }
-                    item { SmallNote("Colors: &0–&f · &l bold · &o italic · &n underline · &m strike · &r reset · && literal &") }
+                    item { AdminHeading("Conversations", "Encrypted messages and attachments, independent of the VPN connection.") }
+                    item { GradientButton("Open conversations", onConversations, Modifier.fillMaxWidth(), glyph = Glyph.BELL) }
                 }
                 AdminSection.DIAGNOSTICS -> {
                     item { AdminHeading("Full server trace", "Export the complete available trace with a state snapshot. No separate log viewer is needed.") }

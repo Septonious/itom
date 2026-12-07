@@ -152,6 +152,7 @@ type IMAPLink struct {
 	ctx                 context.Context
 	cancel              context.CancelFunc
 	identity            string
+	folderSessions      map[string]SessionID
 	client              bool
 	mu                  sync.Mutex
 	accounts            []*mailAccountState
@@ -610,6 +611,9 @@ func (l *IMAPLink) Attach(ctx context.Context, id SessionID) error {
 	if id == (SessionID{}) {
 		return ErrProtocol
 	}
+	if err := l.reserveFolderSession(id); err != nil {
+		return err
+	}
 	if !l.client {
 		l.reclaimer.sessionStarted(l)
 	}
@@ -925,6 +929,13 @@ func (a *mailAccountState) attach(id SessionID) error {
 		stopAttemptIO = context.AfterFunc(attempt, p.close)
 	}
 	defer stopAttemptIO()
+	a.phase("session_namespace")
+	err = a.link.bindSessionNamespace(attempt, p, id)
+	if err != nil {
+		a.failedStage("session_namespace", err)
+		p.close()
+		return err
+	}
 	if _, err = p.selectLog(a.link.segmentFolder(id, false, 0), false); err != nil {
 		if life.Err() != nil {
 			p.close()

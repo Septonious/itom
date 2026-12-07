@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
 }
 
 enum class Page(val title: String, val root: String) {
-    HOME("ITOM", "home"), PROFILES("Profiles", "profiles"), RULES("Rules", "rules"), SETTINGS("Settings", "settings"),
+    HOME("ITOM", "home"), MESSAGES("Conversations", "home"), PROFILES("Profiles", "profiles"), RULES("Rules", "rules"), SETTINGS("Settings", "settings"),
     APPS("Applications", "rules"), EDIT_PROFILE("Profile editor", "profiles"), DASHBOARD("Statistics", "home"),
     SOCKS("SOCKS5", "settings"), NETWORKS("VPN networks", "settings"), DNS("DNS", "settings"), NOTIFICATION("Notification", "settings"), DIAGNOSTICS("Diagnostics", "settings")
 }
@@ -183,16 +183,17 @@ fun errorText(code: String) = when (code) {
                 confirmButton = { TextButton(onClick = { operationIssue = null }) { Text("OK") } })
         }
         Scaffold(containerColor = Color.Transparent, contentColor = Ink, contentWindowInsets = WindowInsets.safeDrawing, topBar = {
-            if (page !in listOf(Page.APPS, Page.EDIT_PROFILE)) ItomTopBar(page, ::back, session)
+            if (page !in listOf(Page.APPS, Page.EDIT_PROFILE)) ItomTopBar(page, ::back, session) { page = Page.MESSAGES }
         }, bottomBar = {
             // Editors own their header, Back handling and save bar.
-            if (page !in listOf(Page.APPS, Page.EDIT_PROFILE)) ItomBottomBar(page) { page = it }
+            if (page !in listOf(Page.APPS, Page.EDIT_PROFILE, Page.MESSAGES)) ItomBottomBar(page) { page = it }
         }) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                 when {
                     config.loading -> CircularProgressIndicator(Modifier.padding(24.dp))
                     config.error != null -> PageColumn { Text(errorText(config.error!!)); GradientButton("Retry", { scope.launch { graph.vault.load() } }) }
                     else -> when (page) {
+                        Page.MESSAGES -> ConversationsScreen(graph, config.selected?.profileId, config.revision, session.generation)
                         Page.HOME -> HomeScreen(config, session, { orbit }, { orbit = it }, ::toggle, { page = Page.PROFILES })
                         Page.PROFILES -> ProfilesScreen(config, session, busy, onSelect = { id -> perform { graph.vault.select(id); restartIfActive() } },
                             onEdit = { id -> editingProfileId = id; page = Page.EDIT_PROFILE }, onDelete = { id -> perform {

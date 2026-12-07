@@ -33,13 +33,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 class ItomVpnService : VpnService() {
+    companion object {
+        @Volatile private var liveService: ItomVpnService? = null
+        fun protectMessengerSocket(fd: Int): Boolean = liveService?.protect(fd) ?: true
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycle = Mutex()
     private var running: Job? = null
     private var generation = 0L
     private val backend get() = ((application as ItomApplication).graph.backend as NativeBackend)
     override fun onCreate() {
-        super.onCreate(); backend.service = this
+        super.onCreate(); backend.service = this; liveService = this
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("itom_vpn", "ITOM VPN", NotificationManager.IMPORTANCE_LOW))
     }
@@ -443,6 +447,7 @@ class ItomVpnService : VpnService() {
     }
     override fun onRevoke() { requestStop(generation); super.onRevoke() }
     override fun onDestroy() {
+        if (liveService === this) liveService = null
         backend.service = null
         running?.cancel()
         // The coroutine joins native workers and closes TUN in its finally block.

@@ -24,7 +24,7 @@ type existingCreateStall struct {
 }
 
 func (s existingCreateStall) Create(name string, options *imap.CreateOptions) error {
-	if s.armed.Load() && (strings.Contains(name, "-control-") || strings.HasSuffix(name, "-c-u") || strings.HasSuffix(name, "-c-d")) {
+	if s.armed.Load() && (strings.Contains(name, "-control-") || bootstrapControlFolder(name)) {
 		if _, err := s.Session.Status(name, &imap.StatusOptions{UIDNext: true}); err == nil {
 			s.calls.Add(1)
 			<-s.stop
@@ -49,6 +49,7 @@ func TestExistingControlFoldersStartWithoutRedundantCreate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		seedNamespace(t, p, "existing")
 		for _, out := range []bool{false, true} {
 			if err := p.client.Create((&IMAPLink{identity: "existing", client: true}).controlFolder(out), nil).Wait(); err != nil {
 				t.Fatal(err)
@@ -89,7 +90,7 @@ func (s *recoveringSelection) Login(user, password string) error {
 	return s.Session.Login(user, password)
 }
 func (s *recoveringSelection) Select(name string, options *imap.SelectOptions) (*imap.SelectData, error) {
-	if s.user == "fixture1" && (strings.Contains(name, "-control-") || strings.HasSuffix(name, "-c-u") || strings.HasSuffix(name, "-c-d")) && time.Now().Before(s.until) {
+	if s.user == "fixture1" && (strings.Contains(name, "-control-") || bootstrapControlFolder(name)) && time.Now().Before(s.until) {
 		return nil, &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeUnavailable, Text: "temporary fixture mailbox unavailable"}
 	}
 	return s.Session.Select(name, options)

@@ -30,7 +30,7 @@ func (w *deliveryWindow) pacingRate(now time.Time) float64 {
 		return w.homePacingCeiling(w.rate * 1.30)
 	}
 	gain := 1.25
-	if now.Before(w.controlSlowUntil) {
+	if now.Before(w.controlSlowUntil) || now.Before(w.queueGuardUntil) {
 		gain = 1
 	}
 	return w.homePacingCeiling(w.rate * gain)

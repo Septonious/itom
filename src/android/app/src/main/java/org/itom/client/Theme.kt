@@ -28,18 +28,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.itom.domain.*
 
-val Blue = Color(0xFF25C9FF)
-val ActionBlue = Color(0xFF25C9FF)
+val Blue = Color(0xFF6ACDFF)
+val ActionBlue = Color(0xFF6ACDFF)
 val Green = Color(0xFF37E5B0)
 val Yellow = Color(0xFFFFCF67)
 val Red = Color(0xFFFF6685)
 val Ink = Color(0xFFF3F7FF)
 val Muted = Color(0xFFB0BED2)
-val Panel = Color(0xFF101827)
-val Background = Color(0xFF060A12)
+val Panel = Color(0xFF131B26)
+val Background = Color(0xFF080C12)
 val OnAccent = Color(0xFF04121F)
 val Violet = Color(0xFFB893FF)
-val Outline = Color(0xFF5A708E)
+val Outline = Color(0xFF536478)
 
 @Composable fun ItomSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = modifier, enabled = enabled,

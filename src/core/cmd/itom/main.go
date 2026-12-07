@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"itom.local/core/adminserver"
+	"itom.local/core/chat"
 	"itom.local/core/manager"
 	"itom.local/core/probe"
 	"itom.local/core/relay"
@@ -217,6 +218,7 @@ func run(args []string) error {
 		if e = adminserver.RecoverGuard(*state); e != nil {
 			return errors.New("ADMIN_GUARD_RECOVERY_FAILED")
 		}
+		go chat.RunRosterPublisher(ctx, func() (servercfg.Config, error) { return servercfg.Load(filepath.Join(*state, "server.db")) }, logger)
 		admin := adminserver.New(ctx, *state)
 		defer admin.Close()
 		upstream, e := relay.OpenRoutesWithLog(filepath.Join(*state, "egress.json"), logger)

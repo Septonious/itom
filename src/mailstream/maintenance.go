@@ -297,6 +297,11 @@ func (a *mailAccountState) maintenanceStep(ctx context.Context, p *mailPipe, idl
 		if e != nil {
 			return "", e
 		}
+		legacy, e := p.client.List("", l.legacyFolderPrefix()+"-*", nil).Collect()
+		if e != nil {
+			return "", e
+		}
+		folders = append(folders, legacy...)
 		var owned []string
 		for _, f := range folders {
 			if l.obsoleteFolder(f.Mailbox, id) {

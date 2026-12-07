@@ -51,7 +51,7 @@ func (u *UI) accountMaintenance(cfg servercfg.Config, choice string) error {
 	if err := VerifyCapacityState(u.State); err != nil {
 		return err
 	}
-	fmt.Fprintln(u.Out, "Permanently deletes ALL accessible folders and messages in this account, including non-ITOM mail. INBOX and known system folders (Trash, Spam, SentBox, DraftBox) are emptied in place, never deleted or unsubscribed. Stop all clients using this account. Known-broken legacy folders are skipped untouched. Other accounts are unaffected.")
+	fmt.Fprintln(u.Out, "Permanently deletes ALL accessible folders and messages in this account, including non-ITOM mail. INBOX and known system folders (Trash, Spam, SentBox, DraftBox) are emptied in place, never deleted or unsubscribed. Stop all clients using this account. Protected conversations, namespace ownership markers and protected conversations, namespace ownership markers and known-broken legacy folders are skipped untouched. Other accounts are unaffected.")
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
 	dial := u.adminDial
@@ -91,7 +91,7 @@ func (u *UI) accountMaintenance(cfg servercfg.Config, choice string) error {
 	}
 	fmt.Fprintln(u.Out, "Purging…")
 	report, err := admin.PurgeAll(ctx)
-	labels := map[string]string{"DELETED": "folder deleted", "KEPT_EMPTY": "folder retained and emptied", "NOT_EMPTIED": "purge not confirmed", "UNKNOWN": "outcome not confirmed", "UNSUBSCRIBE_REFUSED": "could not remove subscription", "SKIPPED_PROTECTED": "protected legacy folder retained untouched", "ABSENT_VERIFIED": "absent in final inventory after an ambiguous command"}
+	labels := map[string]string{"DELETED": "folder deleted", "KEPT_EMPTY": "folder retained and emptied", "NOT_EMPTIED": "purge not confirmed", "UNKNOWN": "outcome not confirmed", "UNSUBSCRIBE_REFUSED": "could not remove subscription", "SKIPPED_PROTECTED": "protected folder retained untouched", "ABSENT_VERIFIED": "absent in final inventory after an ambiguous command"}
 	for _, item := range report.Items {
 		fmt.Fprintf(u.Out, "%q — %s", item.Name, labels[item.Outcome])
 		if item.Reason != "" {
@@ -138,7 +138,7 @@ func (u *UI) purgeAllAccounts(cfg servercfg.Config) error {
 	if len(cfg.Accounts) == 0 {
 		return errors.New("no mail accounts")
 	}
-	fmt.Fprintln(u.Out, "FULL PURGE: removes all accessible messages and user folders in ALL configured mail accounts. INBOX and known system folders (Trash, Spam, SentBox, DraftBox) are emptied in place, never deleted or unsubscribed; known-broken legacy folders are skipped untouched. Accounts are processed serially with pauses.")
+	fmt.Fprintln(u.Out, "FULL PURGE: removes all accessible messages and user folders in ALL configured mail accounts. INBOX and known system folders (Trash, Spam, SentBox, DraftBox) are emptied in place, never deleted or unsubscribed; protected conversations, namespace ownership markers and known-broken legacy folders are skipped untouched. Accounts are processed serially with pauses.")
 	var failures []string
 	for i, account := range cfg.Accounts {
 		if i > 0 {
@@ -225,7 +225,7 @@ func (u *UI) purgeAccountRetry(ctx context.Context, cfg mailbox.Config) error {
 				}
 			}
 			if protected > 0 {
-				fmt.Fprintf(u.Out, "%s — %d protected legacy folder(s) remain unverified; not a completely empty account\n", cfg.Username, protected)
+				fmt.Fprintf(u.Out, "%s — %d protected folder(s) remain unverified; not a completely empty account\n", cfg.Username, protected)
 			}
 			return nil
 		}

@@ -23,4 +23,10 @@ class ServerMessageTextTest {
         assertEquals(Color.Unspecified, message.spanStyles[1].item.color)
         assertNull(message.spanStyles[1].item.fontWeight)
     }
+    @Test fun chatRendersUnicodeMarkdownAndColorTogether() {
+        val message = chatMarkdownText("&a**Привет 🌿** `code`")
+        assertEquals("Привет 🌿 code", message.text)
+        assertTrue(message.spanStyles.any { it.item.fontWeight == FontWeight.Bold })
+        assertTrue(message.spanStyles.any { it.item.color == Color(0xFF55FF55.toInt()) })
+    }
 }

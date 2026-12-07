@@ -66,6 +66,7 @@ func testRetentionLifecycle(t *testing.T, clientDebt, serverDebt int, deferHisto
 	}
 	defer probe.close()
 	namespace := &IMAPLink{identity: "retention-life", client: true}
+	seedNamespace(t, probe, "retention-life")
 	oldName := namespace.segmentFolder(SessionID{1}, true, 0)
 	foreign := "personal-mail-keep"
 	for _, name := range []string{oldName, namespace.controlFolder(true), foreign} {
@@ -286,6 +287,7 @@ func TestCleanupRetriesUnknownOutcomeWithoutManualPurge(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer probe.close()
+	seedNamespace(t, probe, "retry-life")
 	folder := (&IMAPLink{identity: "retry-life", client: true}).segmentFolder(SessionID{1}, true, 0)
 	if err = probe.client.Create(folder, nil).Wait(); err != nil {
 		t.Fatal(err)
