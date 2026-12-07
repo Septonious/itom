@@ -30,6 +30,7 @@ func TestInteractiveIdlePublisherPreference(t *testing.T) {
 	send(2, 1)
 	// With empty queues and free tag slots, original round robin is retained.
 	for _, x := range l.accounts {
+		x.controlQueued = 0 // all accepted work has completed in this mock
 		for len(x.interactive) > 0 {
 			<-x.interactive
 		}

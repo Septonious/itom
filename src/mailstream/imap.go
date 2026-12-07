@@ -136,51 +136,52 @@ type mailAccountState struct {
 }
 
 type IMAPLink struct {
-	accountCeiling      atomic.Int32 // authenticated committed grant ceiling for the current generation
-	lastBulk            atomic.Int64
-	lastInteractive     atomic.Int64
-	reclaimer           *ReclamationCoordinator
-	ctx                 context.Context
-	cancel              context.CancelFunc
-	identity            string
-	client              bool
-	mu                  sync.Mutex
-	accounts            []*mailAccountState
-	attached            SessionID
-	grantSession        SessionID
-	grant               map[string]bool
-	stableGrant         map[string]bool
-	healthTarget        map[string]bool
-	grantChanging       bool
-	remoteActive        map[string]bool
-	remoteActiveVersion uint64
-	remoteUnavailable   map[string]bool
-	remoteHealthVersion uint64
-	roundRobin          uint64
-	bulkAccount         uint64
-	bulkBytes           int
-	bulkPackets         int
-	bulkStartupBytes    int
-	feedbackAccount     uint64
-	feedbackPackets     int
-	feedbackAt          time.Time
-	changed             chan struct{}
-	incoming            chan []byte
-	wg                  sync.WaitGroup
-	closeOnce           sync.Once
-	login               chan struct{}
-	retirements         chan Retirement
-	events              []MailEvent
-	eventNext           int
-	receivedRoutes      map[receivedRoute]string
-	routeKeys           [replaySlots]receivedRoute
-	routeNext           int
-	peerSession         SessionID
-	peers               map[string]bool
-	store               *retentionStore
-	closeErr            error
-	handshakes          map[SessionID]time.Time
-	handshakeGeneration uint64
+	accountCeiling       atomic.Int32 // authenticated committed grant ceiling for the current generation
+	lastBulk             atomic.Int64
+	lastInteractive      atomic.Int64
+	lastExtraInteractive atomic.Int64
+	reclaimer            *ReclamationCoordinator
+	ctx                  context.Context
+	cancel               context.CancelFunc
+	identity             string
+	client               bool
+	mu                   sync.Mutex
+	accounts             []*mailAccountState
+	attached             SessionID
+	grantSession         SessionID
+	grant                map[string]bool
+	stableGrant          map[string]bool
+	healthTarget         map[string]bool
+	grantChanging        bool
+	remoteActive         map[string]bool
+	remoteActiveVersion  uint64
+	remoteUnavailable    map[string]bool
+	remoteHealthVersion  uint64
+	roundRobin           uint64
+	bulkAccount          uint64
+	bulkBytes            int
+	bulkPackets          int
+	bulkStartupBytes     int
+	feedbackAccount      uint64
+	feedbackPackets      int
+	feedbackAt           time.Time
+	changed              chan struct{}
+	incoming             chan []byte
+	wg                   sync.WaitGroup
+	closeOnce            sync.Once
+	login                chan struct{}
+	retirements          chan Retirement
+	events               []MailEvent
+	eventNext            int
+	receivedRoutes       map[receivedRoute]string
+	routeKeys            [replaySlots]receivedRoute
+	routeNext            int
+	peerSession          SessionID
+	peers                map[string]bool
+	store                *retentionStore
+	closeErr             error
+	handshakes           map[SessionID]time.Time
+	handshakeGeneration  uint64
 }
 
 func validIdentity(s string) bool {
@@ -310,8 +311,18 @@ func (l *IMAPLink) SendInteractive(ctx context.Context, body []byte) error {
 	// Preserve hedging for an isolated request. A simultaneous TLS/OPEN
 	// burst already uses the whole pool; duplicating every tiny packet
 	// doubles provider command pressure during MULTI startup.
+	var second *mailAccountState
 	if len(l.accounts) > 1 && (last == 0 || now-last >= int64(20*time.Millisecond)) {
-		_, _ = l.send(ctx, body, true, first)
+		second, _ = l.send(ctx, body, true, first)
+	}
+	// Bound opportunistic extra copies independently of unrelated streams.
+	// A busy application must not indefinitely suppress a genuinely idle,
+	// fast path for a tiny request. A failed admission spends the budget too.
+	if len(l.accounts) >= 4 && len(body) <= 1024 {
+		previous := l.lastExtraInteractive.Load()
+		if (previous == 0 || now-previous >= int64(50*time.Millisecond)) && l.lastExtraInteractive.CompareAndSwap(previous, now) {
+			_, _ = l.sendClassPolicy(ctx, body, true, first, false, false, false, second, true)
+		}
 	}
 	return nil
 }
@@ -398,6 +409,12 @@ func (l *IMAPLink) sendClass(ctx context.Context, body []byte, priority bool, ex
 	return l.sendClassMode(ctx, body, priority, exclude, recovery, false, false)
 }
 func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool, exclude *mailAccountState, recovery, feedback, negotiation bool) (*mailAccountState, error) {
+	return l.sendClassPolicy(ctx, body, priority, exclude, recovery, feedback, negotiation, nil, false)
+}
+
+// strictOnly is an optional speculative copy: no fallback to occupied or
+// legacy writers, and both prior routes are excluded under the same grant.
+func (l *IMAPLink) sendClassPolicy(ctx context.Context, body []byte, priority bool, exclude *mailAccountState, recovery, feedback, negotiation bool, excludeSecond *mailAccountState, strictOnly bool) (*mailAccountState, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -464,20 +481,25 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	preferIdle := matched && priority && !feedback && !recovery
 	count := len(l.accounts)
 	scans := count
-	if preferIdle {
-		scans += count
+	if strictOnly {
+		if !preferIdle {
+			return nil, ErrCapacity
+		}
+	} else if preferIdle {
+		scans += 2 * count
 	}
 	for n := 0; n < scans; n++ {
 		index := (start + n) % count
 		if order != nil {
 			index = order[n%count]
 		}
-		idlePass := preferIdle && n < count
+		idlePass := preferIdle && n < 2*count
+		strictIdle := preferIdle && n < count
 		a := l.accounts[index]
 		if !peerAllowed[index] {
 			continue
 		}
-		if a == exclude || !a.mu.TryLock() {
+		if a == exclude || a == excludeSecond || !a.mu.TryLock() {
 			continue
 		}
 		if a.scaleBlocked.Load() && !negotiation {
@@ -511,9 +533,16 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if negotiation {
 			available = available && independent
 		}
-		if !available || idlePass && (!independent || len(a.interactive) != 0 || len(a.controlWriter.interactiveTags) >= cap(a.controlWriter.interactiveTags)) {
+		if !available || idlePass && (!independent || len(a.interactive) != 0 || len(a.controlWriter.interactiveTags) >= cap(a.controlWriter.interactiveTags)) || strictIdle && (a.controlQueued != 0 || len(a.controlWriter.interactiveTags) != 0) {
 			a.mu.Unlock()
 			continue
+		}
+		if strictOnly {
+			p := a.control
+			if p == nil || !freshFastControlReader(p, time.Now()) || a.reclaiming.Load() {
+				a.mu.Unlock()
+				continue
+			}
 		}
 		q := a.bulk
 		if priority {

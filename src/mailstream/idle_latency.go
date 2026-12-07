@@ -127,3 +127,11 @@ func (a *mailAccountState) recoverControlReader(old *mailPipe) (*mailPipe, error
 	a.link.notify()
 	return fresh, nil
 }
+
+// Extra copies are opportunistic and may not spend capacity on an unmeasured
+// or slow path. Empty selected CONTROL FETCH is independent of APPEND service.
+func freshFastControlReader(p *mailPipe, now time.Time) bool {
+	at, sample := p.latencyAt.Load(), p.latency.Load()
+	age := now.Sub(time.Unix(0, at))
+	return at > 0 && sample > 0 && sample <= int64(20*time.Millisecond) && age >= 0 && age <= 5*time.Second
+}

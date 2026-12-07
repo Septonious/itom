@@ -83,6 +83,7 @@ type Session struct {
 	retransmissions     uint64
 	seen                [replaySlots]uint64
 	seenValid           [replaySlots]bool
+	tinyReceiptAt       [replaySlots]time.Time
 	highest             uint64
 	rtt, variation      time.Duration
 	pings               map[uint64]chan struct{}
@@ -332,7 +333,7 @@ func (s *Session) receiptLoop() {
 			if len(batch) == 0 {
 				delay := 2 * time.Millisecond
 				if request.bulk {
-					delay = 8 * time.Millisecond
+					delay = 16 * time.Millisecond
 				}
 				deadline = now.Add(delay)
 				timer.Reset(delay)
@@ -654,8 +655,19 @@ func (s *Session) receiveLoop() {
 				s.seen[seq%replaySlots], s.seenValid[seq%replaySlots] = seq, true
 				s.highest = max(s.highest, seq)
 			}
+			// Physical copies of a tiny DATA record share one authenticated
+			// sequence. Re-acknowledge a genuine later retry, but don't create
+			// a second immediate feedback publication for a near-simultaneous
+			// copy. The retry floor is 750ms; this suppression lasts 250ms.
+			tiny := f.kind == frameData && len(f.data) <= 4096
+			if tiny && duplicate && time.Since(s.tinyReceiptAt[seq%replaySlots]) < 250*time.Millisecond {
+				continue
+			}
 			select {
 			case s.receipts <- receiptRequest{sequence: seq, bulk: f.kind == frameData && len(f.data) > 4096}:
+				if tiny {
+					s.tinyReceiptAt[seq%replaySlots] = time.Now()
+				}
 			case <-s.ctx.Done():
 				return
 			}
