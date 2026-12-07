@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,7 +78,16 @@ import org.itom.domain.*
             RoutingToggle("Malicious sites", "HaGeZi threat list", policy.blockMalware, !busy) { updateOptions(policy.copy(blockMalware = it)) }
         }
         InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset) {
-            UiLabel("Custom rules", style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ControlGap)) {
+                UiLabel("Custom rules", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = { destination = true }, enabled = !updating,
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Check destination" },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
+                    AppIcon(Glyph.SEARCH, Modifier.size(18.dp), Blue)
+                    Spacer(Modifier.width(6.dp))
+                    UiLabel("Check", color = Blue)
+                }
+            }
             SmallNote("Block → VPN → Direct (VPN default)")
             listOf(RouteAction.BLOCK, RouteAction.VPN, RouteAction.DIRECT).forEach { action ->
                 OutlinedButton(onClick = { draft = policy.rules.entries(action).joinToString("\n"); selected = action }, modifier = Modifier.fillMaxWidth(), enabled = !busy && !updating,
@@ -86,13 +96,6 @@ import org.itom.domain.*
                     UiLabel("${policy.rules.entries(action).size} rules", color = Muted)
                     AppIcon(Glyph.NEXT, Modifier.size(18.dp))
                 }
-            }
-            OutlinedButton(onClick = { destination = true }, enabled = !updating, modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-                AppIcon(Glyph.SEARCH, Modifier.size(18.dp), Blue)
-                Spacer(Modifier.width(8.dp))
-                UiLabel("Check destination", color = Blue, modifier = Modifier.weight(1f))
-                AppIcon(Glyph.NEXT, Modifier.size(18.dp))
             }
         }
         InfoCard(Modifier.fillMaxWidth(), contentPadding = CardInset) {

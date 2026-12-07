@@ -148,3 +148,5 @@ jobs:
             screenshots/
             emulator.log
           if-no-files-found: warn
+
+# RC20: compact header action, no separate destination-check row.

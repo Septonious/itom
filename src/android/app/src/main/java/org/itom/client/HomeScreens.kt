@@ -88,7 +88,7 @@ import kotlin.math.sin
                 ConnectionHero(session, color, angle, toggle, Modifier.weight(1f).fillMaxWidth())
                 Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     UiLabel("Traffic", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Muted)
-                    UiLabel(if (session.phase == Phase.CONNECTED) "LIVE" else "IDLE", fontSize = 10.sp, color = color, letterSpacing = 1.sp)
+                    UiLabel(if (session.phase == Phase.CONNECTED) "LIVE" else "IDLE", fontSize = 10.sp, color = if (homeAccentEnabled(session.phase)) color else Silver, letterSpacing = 1.sp)
                 }
                 SpeedCards(session, compact)
                 Vitals(config, session, compact)
