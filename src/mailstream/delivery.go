@@ -35,6 +35,8 @@ type deliveryWindow struct {
 	controlSlowUntil                 time.Time
 	controlAt                        time.Time
 	queueEvidenceAt, queueGuardUntil time.Time
+	newBulkEpoch bool // actual idle-to-bulk publication, not delayed receipt
+	bulkEpochResets, idleControlTails, relativeGuardActivations uint64
 	horizon                          time.Duration
 	adaptive                         bool
 }
@@ -45,14 +47,23 @@ const initialDeliveryWindow = 512 << 10
 // This is a ceiling on measured-rate headroom, never an initial flight grant.
 const maxBulkDeliveryHorizon = 1750 * time.Millisecond
 
+// allowance is the deterministic sample-clock view used by existing model tests.
+// Real dispatch and admission use allowanceAt with the current clock.
 func (w *deliveryWindow) allowance() int {
-	if w.limit == 0 {
-		return initialDeliveryWindow
-	}
+	return w.allowanceAt(maxTimeStamp(w.last, w.controlAt))
+}
+
+func maxTimeStamp(a, b time.Time) time.Time {
+	if b.After(a) { return b }; return a
+}
+
+func (w *deliveryWindow) allowanceAt(now time.Time) int {
+	if w.limit == 0 { return initialDeliveryWindow }
 	limit := w.limit
-	now := w.last
-	if w.controlAt.After(now) {
-		now = w.controlAt
+	// A control-only stall can temporarily protect the next publication, but
+	// does not erase the measured window when no bulk DATA was in flight.
+	if now.Before(w.controlSlowUntil) {
+		limit = min(limit, max(initialDeliveryWindow, int(w.rate*.75)))
 	}
 	if ceiling := w.relativeFlightCeiling(now); ceiling > 0 {
 		limit = min(limit, ceiling)
@@ -97,6 +108,7 @@ func (w *deliveryWindow) relativeFlightCeiling(now time.Time) int {
 }
 func (w *deliveryWindow) observeSharedQueue(sample time.Duration, now time.Time) {
 	if !w.adaptive || w.saturatedBase == 0 || w.controlBase == 0 || w.rate < 1_500_000 || w.bulkFlight < initialDeliveryWindow*2 {
+		w.queueEvidenceAt = time.Time{}
 		return
 	}
 	baseline := max(w.base, w.saturatedBase)
@@ -111,9 +123,10 @@ func (w *deliveryWindow) observeSharedQueue(sample time.Duration, now time.Time)
 	if now.Sub(w.queueEvidenceAt) < 100*time.Millisecond {
 		return
 	}
+	if !now.Before(w.queueGuardUntil) { w.relativeGuardActivations++ }
 	w.queueGuardUntil = now.Add(3 * time.Second)
 	w.pacer.guarded = true
-	w.limit = min(w.allowance(), w.relativeFlightCeiling(now))
+	w.limit = min(w.allowanceAt(now), w.relativeFlightCeiling(now))
 	w.queueEvidenceAt = now
 }
 
@@ -132,11 +145,16 @@ func (w *deliveryWindow) observeInteractive(sample time.Duration, now time.Time)
 			// A control-provider tail alone does not prove that bulk filled
 			// the shared access queue. Keep immediate flight protection below,
 			// but sustain pacing only with bulk-delay evidence or severe delay.
-			if sample >= 2*time.Second || w.bulkRTT > max(w.base, w.saturatedBase)+250*time.Millisecond {
-				w.pacer.guarded = true
-			}
 			w.controlSlowUntil = now.Add(2 * time.Second)
-			w.limit = min(w.allowance(), max(initialDeliveryWindow, int(w.rate*.75)))
+			if w.bulkFlight > 0 {
+				if sample >= 2*time.Second || w.bulkRTT > max(w.base, w.saturatedBase)+250*time.Millisecond {
+					w.pacer.guarded = true
+				}
+				w.limit = min(w.allowanceAt(now), max(initialDeliveryWindow, int(w.rate*.75)))
+			} else {
+				w.idleControlTails++
+			}
+
 		}
 	}
 }
@@ -151,14 +169,21 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 	}
 	// Light probes and an idle opposite direction are not capacity samples.
 	// Restart from a safe flight bound, without dividing bytes by an idle gap.
-	if w.last.IsZero() || now.Sub(w.last) > max(time.Second, 4*w.base) {
+	marked := len(marks) > 0 && !marks[0].sent.IsZero()
+	// Receipt silence alone is not application idle: the carrier may still
+	// own a full flight. Do not repeatedly reset its measured capacity to
+	// 512 KiB during slow callback rounds. Keep the legacy unmarked path for
+	// tests and non-adaptive callers; production marks every first send.
+	if w.last.IsZero() || w.newBulkEpoch || (!marked && now.Sub(w.last) > max(time.Second, 4*w.base)) {
+		w.newBulkEpoch = false
+		w.bulkEpochResets++
 		w.start, w.acked, w.rate = now, 0, 0
 		w.limit = initialDeliveryWindow
 		w.bulkRTT, w.horizon = 0, 0
 		w.rateSampleMax = 0
 		w.ratePeak, w.ratePeakAt = 0, time.Time{}
 	}
-	if len(marks) > 0 && !marks[0].sent.IsZero() {
+	if marked {
 		m := marks[0]
 		if w.limited && w.bulkFlight >= initialDeliveryWindow/2 && sample > 0 {
 			// Weight a full flight by bytes: one fast setup/tail fragment or
@@ -221,7 +246,7 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 	if w.limited {
 		if lowQueue {
 			w.limit = min(maxPendingBytes, w.limit+n)
-		} else if ceiling := int(w.rate * w.deliveryHorizon(now).Seconds()); ceiling > w.allowance() {
+		} else if ceiling := int(w.rate * w.deliveryHorizon(now).Seconds()); ceiling > w.allowanceAt(now) {
 			// Spend already measured headroom on the ACK clock rather than
 			// pausing another estimator interval on every slow receipt round.
 			w.limit = min(maxPendingBytes, min(ceiling, w.limit+n))
@@ -255,13 +280,13 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 			// Slow/compressed callbacks may permit a rate-based probe, never
 			// an unmeasured extra flight. Grow by at most bytes just delivered;
 			// the independent send/delivery clock still bounds the rate sample.
-			target = min(target, w.allowance()+w.acked)
+			target = min(target, w.allowanceAt(now)+w.acked)
 		}
 		if lowQueue {
 			// A partially filled publication or sparse receipt sample is not
 			// congestion. Preserve the byte-clocked allowance until queue delay
 			// provides evidence that it should contract.
-			target = max(target, w.allowance())
+			target = max(target, w.allowanceAt(now))
 		}
 		w.limited = false
 		w.limit = min(maxPendingBytes, max(initialDeliveryWindow, target))
@@ -322,6 +347,7 @@ func (w *deliveryWindow) sent(n int, now time.Time, bulk bool) deliveryMark {
 	if w.bulkFlight == 0 {
 		w.firstSent = now
 		if w.last.IsZero() || now.Sub(w.last) > max(time.Second, 4*w.base) {
+			w.newBulkEpoch = true
 			w.pacer.guarded = false
 			w.queueEvidenceAt, w.queueGuardUntil = time.Time{}, time.Time{}
 			w.saturatedBase = 0
