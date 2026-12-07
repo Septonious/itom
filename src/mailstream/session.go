@@ -223,7 +223,7 @@ func (s *Session) enqueue(ctx context.Context, f frame, priority, wait bool) err
 			return ErrClosed
 		}
 		limit := maxPendingPackets
-		byteLimit := min(maxPendingBytes, 2*s.delivery.allowance())
+		byteLimit := min(maxPendingBytes, 2*s.delivery.allowanceAt(time.Now()))
 		if priority {
 			limit += controlReserve
 			byteLimit = maxPendingBytes + interactiveReserveBytes
@@ -467,7 +467,7 @@ func (s *Session) dispatchLoop() {
 				}
 				continue
 			}
-			if selected.kind == frameData && !selected.priority && selected.attempts == 0 && s.delivery.flight+len(selected.wire) > s.delivery.allowance() {
+			if selected.kind == frameData && !selected.priority && selected.attempts == 0 && s.delivery.flight+len(selected.wire) > s.delivery.allowanceAt(time.Now()) {
 				s.delivery.limited = true
 				s.mu.Unlock()
 				continue
@@ -922,6 +922,12 @@ type Snapshot struct {
 	InteractiveReceiptRTTMS    int64  `json:"interactive_receipt_rtt_ms"`
 	InteractiveReceiptMinRTTMS int64  `json:"interactive_receipt_min_rtt_ms"`
 	InteractiveQueueLimited    bool   `json:"interactive_queue_limited"`
+	RelativeQueueGuardActive bool `json:"relative_queue_guard_active"`
+	RelativeQueueEvidenceAtMS int64 `json:"relative_queue_evidence_at_ms,omitempty"`
+	RelativeQueueGuardUntilMS int64 `json:"relative_queue_guard_until_ms,omitempty"`
+	RelativeQueueGuardActivations uint64 `json:"relative_queue_guard_activations"`
+	BulkDeliveryEpochResets uint64 `json:"bulk_delivery_epoch_resets"`
+	IdleControlTails uint64 `json:"idle_control_tails"`
 	BulkSaturatedMinRTTMS      int64  `json:"bulk_saturated_round_rtt_ms"`
 	BulkDeliveryHorizonMS      int64  `json:"bulk_delivery_horizon_ms"`
 	BulkSmoothedRTTMS          int64  `json:"bulk_receipt_rtt_ms"`
@@ -947,10 +953,17 @@ type Snapshot struct {
 func (s *Session) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snapshot := Snapshot{BulkDeliveredBytes: s.delivery.totalDelivered, InteractiveSampleAtMS: s.delivery.controlAt.UnixMilli(), BulkPacingRateBPS: int64(s.delivery.pacingRate(time.Now())), BulkPacingDeferrals: s.delivery.pacer.deferrals, InteractiveReceiptRTTMS: s.delivery.controlRTT.Milliseconds(), InteractiveReceiptMinRTTMS: s.delivery.controlBase.Milliseconds(), InteractiveQueueLimited: time.Now().Before(s.delivery.controlSlowUntil), BulkSaturatedMinRTTMS: s.delivery.saturatedBase.Milliseconds(), BulkDeliveryHorizonMS: s.delivery.horizon.Milliseconds(), BulkSmoothedRTTMS: s.delivery.bulkRTT.Milliseconds(), BulkReceiptRTTMS: s.delivery.base.Milliseconds(), BulkDeliveryRateBPS: int64(s.delivery.rate), BulkWindowLimited: s.delivery.limited && s.delivery.flight+maxPayload > s.delivery.allowance(), OpenRefusals: s.openRefusals.Load(), OpenWaits: s.openWaits.Load(), Streams: len(s.streams), PendingPackets: len(s.pending), PendingBytes: s.pendingBytes,
+	snapshot := Snapshot{BulkDeliveredBytes: s.delivery.totalDelivered, InteractiveSampleAtMS: s.delivery.controlAt.UnixMilli(), BulkPacingRateBPS: int64(s.delivery.pacingRate(time.Now())), BulkPacingDeferrals: s.delivery.pacer.deferrals, InteractiveReceiptRTTMS: s.delivery.controlRTT.Milliseconds(), InteractiveReceiptMinRTTMS: s.delivery.controlBase.Milliseconds(), InteractiveQueueLimited: time.Now().Before(s.delivery.controlSlowUntil), BulkSaturatedMinRTTMS: s.delivery.saturatedBase.Milliseconds(), BulkDeliveryHorizonMS: s.delivery.horizon.Milliseconds(), BulkSmoothedRTTMS: s.delivery.bulkRTT.Milliseconds(), BulkReceiptRTTMS: s.delivery.base.Milliseconds(), BulkDeliveryRateBPS: int64(s.delivery.rate), BulkWindowLimited: s.delivery.limited && s.delivery.flight+maxPayload > s.delivery.allowanceAt(time.Now()), OpenRefusals: s.openRefusals.Load(), OpenWaits: s.openWaits.Load(), Streams: len(s.streams), PendingPackets: len(s.pending), PendingBytes: s.pendingBytes,
 		DeliveryRTTMS: s.rtt.Milliseconds(), Closed: s.err != nil, BulkOutstanding: s.bulkOutstanding,
 		ReceiveBuffered: s.receiveBuffered.Load(), ReceiptBackpressure: s.receiptRetries.Load(), Retransmissions: s.retransmissions,
-		DeliveryFlight: s.delivery.flight, DeliveryWindow: s.delivery.allowance()}
+		DeliveryFlight: s.delivery.flight, DeliveryWindow: s.delivery.allowanceAt(time.Now())}
+	now := time.Now()
+	snapshot.RelativeQueueGuardActive = now.Before(s.delivery.queueGuardUntil)
+	if !s.delivery.queueEvidenceAt.IsZero() { snapshot.RelativeQueueEvidenceAtMS = s.delivery.queueEvidenceAt.UnixMilli() }
+	if !s.delivery.queueGuardUntil.IsZero() { snapshot.RelativeQueueGuardUntilMS = s.delivery.queueGuardUntil.UnixMilli() }
+	snapshot.RelativeQueueGuardActivations = s.delivery.relativeGuardActivations
+	snapshot.BulkDeliveryEpochResets = s.delivery.bulkEpochResets
+	snapshot.IdleControlTails = s.delivery.idleControlTails
 	if s.err != nil {
 		snapshot.Failure = s.err.Error()
 	}
