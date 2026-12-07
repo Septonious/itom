@@ -66,7 +66,7 @@ class SocksEditor : ViewModel() {
     LaunchedEffect(Unit) { editor.load(graph.vault) }
     LaunchedEffect(editor.saved) { if (editor.saved) { editor.discard(); onSaved() } }
     PageColumn {
-        SmallNote("Local address: 127.0.0.1. SOCKS runs while VPN is connected. Saving restarts an active connection.")
+        SmallNote("Local proxy: 127.0.0.1 (while connected)")
         val d = editor.draft
         if (editor.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (d != null) {
@@ -83,8 +83,8 @@ class SocksEditor : ViewModel() {
                     visualTransformation = if (revealPassword) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = { TextButton(onClick = { revealPassword = !revealPassword }) { UiLabel(if (revealPassword) "Hide" else "Show") } }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
             }
-            SmallNote("Changes apply on the next connection. Credentials are stored in the encrypted app vault.")
-            GradientButton("Save", { editor.save(graph.vault) }, enabled = !editor.busy, modifier = Modifier.fillMaxWidth())
+            SmallNote("Saving restarts an active VPN.")
+            PrimaryButton("Save", { editor.save(graph.vault) }, enabled = !editor.busy, modifier = Modifier.fillMaxWidth())
         }
         editor.error?.let { SmallNote(errorText(it), color = Red) }
     }

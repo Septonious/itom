@@ -165,6 +165,6 @@ object NativeRouting {
         val address = if (Addresses.ip(value) != null) value else ""
         val host = if (address.isEmpty()) Addresses.domain(value) else ""
         val result = JSONObject(Mobile.checkRouting(json(policy).toString(), prepare(context).absolutePath, host, address))
-        return result.getString("Action") + " · " + result.optString("Reason", "default rule")
+        return result.getString("Action") + ", " + result.optString("Reason", "default rule")
     }
 }

@@ -407,11 +407,28 @@ func (u *UI) export() error {
 	if user.ID == "" {
 		return nil
 	}
-	link, e := c.AndroidLink(user.ID)
+	mode, e := u.ask("Export format: 1 compact link (default), 2 encrypted link with separate unlock key")
 	if e != nil {
 		return e
 	}
-	fmt.Fprintln(u.Out, link)
+	switch mode {
+	case "", "1":
+		link, e := c.AndroidLink(user.ID)
+		if e != nil {
+			return e
+		}
+		fmt.Fprintln(u.Out, "Anyone with this link can import the profile. Share privately.")
+		fmt.Fprintln(u.Out, link)
+	case "2":
+		link, key, e := c.AndroidEncryptedLink(user.ID)
+		if e != nil {
+			return e
+		}
+		fmt.Fprintln(u.Out, link)
+		fmt.Fprintln(u.Out, "Unlock key (send separately):", key)
+	default:
+		return errors.New("unknown export format")
+	}
 
 	return nil
 }

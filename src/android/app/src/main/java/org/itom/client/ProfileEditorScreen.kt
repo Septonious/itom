@@ -115,52 +115,50 @@ class ProfileEditorViewModel : ViewModel() {
     BackHandler { requestExit() }
     val draft = state.draft
     val session = state.session
-    Column(Modifier.fillMaxSize().padding(horizontal = PageInset), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().padding(horizontal = PageInset), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             GlyphButton(Glyph.BACK, "Back to profiles", ::requestExit, Blue, !state.saving)
             Column(Modifier.weight(1f)) {
                 UiLabel("Profile editor", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                SmallNote("Server profile settings")
             }
         }
         if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (draft == null || session == null) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 state.error?.let { code ->
                     SmallNote(errorText(code), color = Red)
-                    GradientButton("Retry", { editor.open(graph.vault, profileId, reload = true) })
+                    PrimaryButton("Retry", { editor.open(graph.vault, profileId, reload = true) })
                 }
             }
         } else {
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
                 item(key = "general") {
-                    InfoCard(Modifier.fillMaxWidth()) {
+                    TonalPanel(Modifier.fillMaxWidth()) {
                         UiLabel("Profile", style = MaterialTheme.typography.titleMedium)
                         ProfileField("Name", draft.name, 80, !state.saving) { value -> editor.change { it.copy(name = value) } }
                         ProfileField("User ID", draft.userId, 8, !state.saving, KeyboardType.Ascii) { value -> editor.change { it.copy(userId = value) } }
                         val maximum = draft.accounts.count { it.enabled }
                         val minimum = minOf(2, maximum)
                         val selected = if (draft.maximumAllocatedAccounts == 0) maximum else draft.maximumAllocatedAccounts
-                        UiLabel("Maximum allocated accounts", style = MaterialTheme.typography.bodyMedium)
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        UiLabel("Account limit", style = MaterialTheme.typography.bodyMedium)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { editor.change { it.copy(maximumAllocatedAccounts = selected - 1) } },
                                 enabled = !state.saving && selected > minimum) { UiLabel("−") }
                             UiLabel(selected.toString(), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                             OutlinedButton(onClick = { editor.change { it.copy(maximumAllocatedAccounts = selected + 1) } },
                                 enabled = !state.saving && selected < maximum) { UiLabel("+") }
                         }
-                        SmallNote(if (maximum < 2) "At least two enabled accounts are required to connect." else "Negotiated with the server on each new session. Allowed: ${minimum}–${maximum}.")
+                        SmallNote(if (maximum < 2) "At least two enabled accounts are required to connect." else "Allowed: $minimum–$maximum accounts.")
                         TextButton(onClick = { editor.change { it.copy(maximumAllocatedAccounts = 0) } },
                             enabled = !state.saving && draft.maximumAllocatedAccounts != 0) { UiLabel("Use profile maximum") }
                     }
                 }
                 item(key = "server") {
-                    InfoCard(Modifier.fillMaxWidth()) {
+                    TonalPanel(Modifier.fillMaxWidth()) {
                         UiLabel("Server settings", style = MaterialTheme.typography.titleMedium)
                         ProfileField("Server ID", draft.serverId, 32, !state.saving, help = "32 hexadecimal characters") { value -> editor.change { it.copy(serverId = value) } }
                         ProfileField("Pair ID", draft.pairId, 32, !state.saving, help = "32 hexadecimal characters") { value -> editor.change { it.copy(pairId = value) } }
-                        SecretProfileField("Encryption key · Base64", draft.pskBase64, 128, !state.saving) { value -> editor.change { it.copy(pskBase64 = value) } }
-                        SmallNote("Key: 32 bytes in Base64. Passwords and keys are encrypted at rest.")
+                        SecretProfileField("Encryption key (Base64)", draft.pskBase64, 128, !state.saving) { value -> editor.change { it.copy(pskBase64 = value) } }
                     }
                 }
             }
@@ -168,9 +166,9 @@ class ProfileEditorViewModel : ViewModel() {
                 SmallNote(errorText(code), color = Red)
                 if (code == "PROFILE_EDIT_CONFLICT") TextButton(onClick = { reload = true }) { UiLabel("Reload latest data") }
             }
-            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = ::requestExit, enabled = !state.saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { UiLabel("Cancel") }
-                GradientButton(if (state.saving) "Saving…" else "Save", { editor.save(graph) }, Modifier.weight(1f),
+                PrimaryButton(if (state.saving) "Saving…" else "Save", { editor.save(graph) }, Modifier.weight(1f),
                     enabled = !state.saving && draft != session.initial, glyph = Glyph.CHECK)
             }
         }

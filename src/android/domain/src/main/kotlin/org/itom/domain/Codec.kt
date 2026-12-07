@@ -5,6 +5,11 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 import java.util.Base64
 import java.nio.ByteBuffer
+import java.io.ByteArrayOutputStream
+import java.util.zip.Inflater
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 object Codec {
     val json = Json { ignoreUnknownKeys = false; encodeDefaults = true; isLenient = false; coerceInputValues = false; prettyPrint = true }
@@ -83,27 +88,84 @@ object Codec {
         } catch (e: DomainError) { issue ?: ProfileLint(e.code) }
     }
     const val INVITATION_LINK_PREFIX = "itom://import#"
-    fun invitationText(input: String): String {
+    const val INVITATION_LINK_LIMIT = (INVITATION_LIMIT + 28) * 4 / 3 + 32
+    private const val ENCRYPTED_PREFIX = "e1."
+    private const val COMPACT_PREFIX = "z1."
+    private const val ENCRYPTED_AAD = "itom-invitation-e1"
+
+    fun requiresInvitationKey(input: String): Boolean = input.trim().startsWith(INVITATION_LINK_PREFIX + ENCRYPTED_PREFIX)
+
+    private fun decodeCanonical(encoded: String, maxBytes: Int): ByteArray {
+        demand(encoded.isNotEmpty() && encoded.length <= (maxBytes * 4 + 2) / 3 &&
+            encoded.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }, "INVITATION_FORMAT")
+        val bytes = try { Base64.getUrlDecoder().decode(encoded) } catch (_: IllegalArgumentException) { throw DomainError("INVITATION_FORMAT") }
+        if (bytes.size > maxBytes || Base64.getUrlEncoder().withoutPadding().encodeToString(bytes) != encoded) {
+            bytes.fill(0)
+            throw DomainError("INVITATION_FORMAT")
+        }
+        return bytes
+    }
+
+    // Do not allow concatenated streams, trailing data, dictionary requests or
+    // decompression bombs. The decoded invitation passes the original strict
+    // JSON/credential validation unchanged.
+    private fun inflateInvitation(bytes: ByteArray): ByteArray {
+        val inflater = Inflater()
+        val output = ByteArrayOutputStream()
+        val chunk = ByteArray(4096)
+        try {
+            inflater.setInput(bytes)
+            while (!inflater.finished()) {
+                val n = inflater.inflate(chunk)
+                demand(n > 0 || inflater.finished(), "INVITATION_FORMAT")
+                demand(output.size() + n <= INVITATION_LIMIT, "INPUT_LIMIT")
+                output.write(chunk, 0, n)
+            }
+            demand(inflater.remaining == 0, "INVITATION_FORMAT")
+            return output.toByteArray()
+        } catch (e: DomainError) { throw e }
+        catch (_: Exception) { throw DomainError("INVITATION_FORMAT") }
+        finally { inflater.end(); chunk.fill(0) }
+    }
+
+    private fun unlockInvitation(bytes: ByteArray, unlockKey: String?): ByteArray {
+        if (unlockKey.isNullOrBlank()) throw DomainError("INVITATION_KEY_REQUIRED")
+        val key = try { decodeCanonical(unlockKey.trim(), 32) } catch (_: DomainError) { throw DomainError("INVITATION_KEY_INVALID") }
+        try {
+            demand(key.size == 32 && bytes.size > 28, "INVITATION_KEY_INVALID")
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, bytes, 0, 12))
+            cipher.updateAAD(ENCRYPTED_AAD.toByteArray(Charsets.US_ASCII))
+            return cipher.doFinal(bytes, 12, bytes.size - 12)
+        } catch (_: Exception) { throw DomainError("INVITATION_KEY_INVALID") }
+        finally { key.fill(0) }
+    }
+
+    fun invitationText(input: String, unlockKey: String? = null): String {
         val text = input.trim()
         if (!text.startsWith(INVITATION_LINK_PREFIX)) return input
-        demand(text.length <= INVITATION_LIMIT * 4 / 3 + 32, "INPUT_LIMIT")
+        demand(text.length <= INVITATION_LINK_LIMIT, "INPUT_LIMIT")
         val encoded = text.removePrefix(INVITATION_LINK_PREFIX)
-        demand(encoded.isNotEmpty() && encoded.all { it.isLetterOrDigit() && it.code < 128 || it == '-' || it == '_' }, "INVITATION_FORMAT")
-        val bytes = try { Base64.getUrlDecoder().decode(encoded) } catch (_: IllegalArgumentException) { throw DomainError("INVITATION_FORMAT") }
+        val encrypted = encoded.startsWith(ENCRYPTED_PREFIX)
+        val compressed = encoded.startsWith(COMPACT_PREFIX) || encrypted
+        val payload = if (compressed) encoded.substring(3) else encoded
+        val bytes = decodeCanonical(payload, INVITATION_LIMIT + if (encrypted) 28 else 0)
+        var decrypted: ByteArray? = null
+        var inflated: ByteArray? = null
         try {
-            demand(bytes.size <= INVITATION_LIMIT, "INPUT_LIMIT")
-            demand(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes) == encoded, "INVITATION_FORMAT")
-            return try { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString() }
+            val content = if (encrypted) unlockInvitation(bytes, unlockKey).also { decrypted = it } else bytes
+            val raw = if (compressed) inflateInvitation(content).also { inflated = it } else content
+            return try { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(raw)).toString() }
             catch (_: Exception) { throw DomainError("INVITATION_FORMAT") }
-        } finally { bytes.fill(0) }
+        } finally { inflated?.fill(0); decrypted?.fill(0); bytes.fill(0) }
     }
     fun formatInvitation(text: String): String {
         val raw = invitationText(text)
         preflight(raw, INVITATION_LIMIT)
         return json.encodeToString(JsonElement.serializer(), json.parseToJsonElement(raw))
     }
-    fun invitation(text: String, now: Long): Invitation {
-        val raw = invitationText(text)
+    fun invitation(text: String, now: Long, unlockKey: String? = null): Invitation {
+        val raw = invitationText(text, unlockKey)
         preflight(raw, INVITATION_LIMIT)
         val result = try { json.decodeFromString<Invitation>(raw) } catch (_: Exception) { throw DomainError("INVITATION_FORMAT") }
         Validation.invitation(result, now); return result

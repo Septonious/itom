@@ -13,6 +13,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -32,7 +33,7 @@ class MainActivity : ComponentActivity() {
 }
 
 enum class Page(val title: String, val root: String) {
-    HOME("ITOM", "home"), MESSAGES("Conversations", "home"), PROFILES("Profiles", "profiles"), RULES("Rules", "rules"), SETTINGS("Settings", "settings"),
+    HOME("ITOM", "home"), MESSAGES("Chats", "home"), PROFILES("Profiles", "profiles"), RULES("Rules", "rules"), SETTINGS("Settings", "settings"),
     APPS("Applications", "rules"), EDIT_PROFILE("Profile editor", "profiles"), DASHBOARD("Statistics", "home"),
     SOCKS("SOCKS5", "settings"), NETWORKS("VPN networks", "settings"), DNS("DNS", "settings"), NOTIFICATION("Notification", "settings"), DIAGNOSTICS("Diagnostics", "settings")
 }
@@ -63,6 +64,9 @@ fun errorText(code: String) = when (code) {
     "IMAP_HOST" -> "Enter the IMAP server hostname or IP without a scheme, path or port."
     "CREDENTIAL_FORMAT" -> "Check account usernames and passwords. Both fields are required; line breaks are not allowed."
     "MIXED_PROVIDERS" -> "All accounts must use the same provider."
+    "INVITATION_KEY_INVALID" -> "Incorrect unlock key or damaged invitation."
+    "INVITATION_KEY_REQUIRED" -> "Enter the separate invitation unlock key."
+    "INPUT_LIMIT" -> "The invitation exceeds the size limit."
     "INVITATION_EXPIRED" -> "The invitation has expired."
     "VAULT_UNAVAILABLE" -> "Secure storage is unavailable. Your data is retained; retry after unlocking the device."
     "VAULT_WRITE_FAILED" -> "Saving could not be confirmed. Check available storage and tap Retry to reload."
@@ -123,8 +127,9 @@ fun errorText(code: String) = when (code) {
     }
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var editingProfileId by rememberSaveable { mutableStateOf<String?>(null) }
-    var orbit by rememberSaveable { mutableFloatStateOf(35f) }
     var operationIssue by remember { mutableStateOf<String?>(null) }
+    var lockedInvitation by remember { mutableStateOf<String?>(null) }
+    var invitationKey by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     fun message(text: String) { operationIssue = text }
@@ -177,6 +182,23 @@ fun errorText(code: String) = when (code) {
     BackHandler(page !in listOf(Page.HOME, Page.PROFILES, Page.RULES, Page.SETTINGS)) { back() }
     ItomTheme {
       ItomBackdrop {
+        lockedInvitation?.let { raw ->
+            AlertDialog(onDismissRequest = { if (!busy) { lockedInvitation = null; invitationKey = "" } },
+                title = { UiLabel("Unlock invitation") },
+                text = { OutlinedTextField(invitationKey, { if (it.length <= 64) invitationKey = it },
+                    label = { UiLabel("Unlock key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth()) },
+                confirmButton = { TextButton(enabled = !busy && invitationKey.trim().length == 43, onClick = {
+                    val key = invitationKey
+                    perform {
+                        val invitation = withContext(Dispatchers.Default) { Codec.invitation(raw, System.currentTimeMillis() / 1000, key) }
+                        graph.vault.importInvitation(invitation)
+                        lockedInvitation = null
+                        invitationKey = ""
+                        restartIfActive()
+                    }
+                }) { UiLabel("Import") } },
+                dismissButton = { TextButton(enabled = !busy, onClick = { lockedInvitation = null; invitationKey = "" }) { UiLabel("Cancel") } })
+        }
         operationIssue?.let { issue ->
             AlertDialog(onDismissRequest = { operationIssue = null },
                 title = { UiLabel("ITOM") }, text = { Text(issue) },
@@ -186,15 +208,15 @@ fun errorText(code: String) = when (code) {
             if (page !in listOf(Page.APPS, Page.EDIT_PROFILE)) ItomTopBar(page, ::back, session) { page = Page.MESSAGES }
         }, bottomBar = {
             // Editors own their header, Back handling and save bar.
-            if (page !in listOf(Page.APPS, Page.EDIT_PROFILE, Page.MESSAGES)) ItomBottomBar(page) { page = it }
+            if (page in listOf(Page.HOME, Page.PROFILES, Page.RULES, Page.SETTINGS)) ItomBottomBar(page) { page = it }
         }) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                 when {
                     config.loading -> CircularProgressIndicator(Modifier.padding(24.dp))
-                    config.error != null -> PageColumn { UiLabel(errorText(config.error!!)); GradientButton("Retry", { scope.launch { graph.vault.load() } }) }
+                    config.error != null -> PageColumn { UiLabel(errorText(config.error!!)); PrimaryButton("Retry", { scope.launch { graph.vault.load() } }) }
                     else -> when (page) {
                         Page.MESSAGES -> ConversationsScreen(graph, config.selected?.profileId, config.revision, session.generation)
-                        Page.HOME -> HomeScreen(config, session, { orbit }, { orbit = it }, ::toggle, { page = Page.PROFILES })
+                        Page.HOME -> HomeScreen(config, session, ::toggle, { page = Page.PROFILES })
                         Page.PROFILES -> ProfilesScreen(config, session, busy, onSelect = { id -> perform { graph.vault.select(id); restartIfActive() } },
                             onEdit = { id -> editingProfileId = id; page = Page.EDIT_PROFILE }, onDelete = { id -> perform {
                                 if (graph.backend.snapshot.value.profileId == id) graph.backend.stop()
@@ -205,7 +227,12 @@ fun errorText(code: String) = when (code) {
                                 val clip = context.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip
                                 val raw = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).text?.toString() else null
                                 if (raw.isNullOrBlank()) { message("Clipboard does not contain an ITOM invitation."); return@perform }
-                                if (raw.length > Codec.INVITATION_LIMIT * 4 / 3 + 32) { message("The invitation is too large."); return@perform }
+                                if (raw.length > Codec.INVITATION_LINK_LIMIT) { message("The invitation is too large."); return@perform }
+                                if (Codec.requiresInvitationKey(raw)) {
+                                    invitationKey = ""
+                                    lockedInvitation = raw.trim()
+                                    return@perform
+                                }
                                 val invitation = withContext(Dispatchers.Default) { Codec.invitation(raw.trim(), System.currentTimeMillis() / 1000) }
                                 graph.vault.importInvitation(invitation)
                                 restartIfActive()

@@ -28,10 +28,10 @@ import org.itom.domain.*
         val stale = session.phase == Phase.OFF || line.field(freshKey) == "false"
         return if (stale) "$ms ms (stale)" else "$ms ms"
     }
-    InfoCard(Modifier.fillMaxWidth(), accent = color, contentPadding = 14.dp) {
+    TonalPanel(Modifier.fillMaxWidth(), accent = color, contentPadding = 14.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             UiLabel(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            GlowDot(color)
+            StateMark(color)
         }
         if (line.field("ControlBackpressure") == "true") {
             SmallNote("Mailbox cleanup is catching up; ordinary writes are paused.")

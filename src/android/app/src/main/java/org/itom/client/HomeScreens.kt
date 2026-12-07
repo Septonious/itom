@@ -1,32 +1,23 @@
 package org.itom.client
 
-import android.provider.Settings
-import org.json.JSONObject
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -36,143 +27,62 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.isActive
 import org.itom.domain.*
-import kotlin.math.cos
-import kotlin.math.sin
 
-@Composable fun HomeScreen(config: PublicConfig, session: SessionSnapshot, angle: () -> Float, onAngle: (Float) -> Unit, toggle: () -> Unit, profiles: () -> Unit) {
-    val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val preview = LocalInspectionMode.current
-    val latestAngle by rememberUpdatedState(angle)
-    val latestUpdate by rememberUpdatedState(onAngle)
-    LaunchedEffect(session.phase, lifecycle, preview) {
-        if (session.phase != Phase.CONNECTING || preview) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            val scale = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
-            if (scale <= 0f) return@repeatOnLifecycle
-            var previous = 0L
-            while (isActive) withFrameNanos { now ->
-                if (previous != 0L) latestUpdate(Presentation.orbit(latestAngle(), now - previous, scale))
-                previous = now
-            }
-        }
-    }
+@Composable fun HomeScreen(config: PublicConfig, session: SessionSnapshot, toggle: () -> Unit, profiles: () -> Unit) {
     val color by animateColorAsState(phaseColor(session.phase), label = "connectionColor")
-    // Only the hero receives the remaining height. Essential controls and counters stay on screen.
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 6.dp)) {
-        val availableWidth = maxWidth
-        val availableHeight = maxHeight
-        val wide = availableWidth >= 540.dp && availableWidth > availableHeight
-        val compact = availableHeight < 570.dp || LocalDensity.current.fontScale > 1.2f
-        val gap = if (availableHeight < 420.dp) 4.dp else if (compact) 8.dp else 12.dp
-        if (wide) {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(.44f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gap)) {
-                    ConnectionHero(session, color, angle, toggle, Modifier.weight(1f).fillMaxWidth())
-                }
-                Column(Modifier.weight(.56f), verticalArrangement = Arrangement.spacedBy(gap)) {
-                    SpeedCards(session, true)
-                    Vitals(config, session, true)
-                }
-            }
-        } else {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
-                ConnectionHero(session, color, angle, toggle, Modifier.weight(1f).fillMaxWidth())
-                Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    UiLabel("Traffic", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Muted)
-                    GlowDot(if (session.phase == Phase.CONNECTED) color else Muted)
-                    UiLabel(if (session.phase == Phase.CONNECTED) "LIVE" else "IDLE", fontSize = 10.sp, color = Muted, letterSpacing = 1.sp)
-                }
-                SpeedCards(session, compact)
-                Vitals(config, session, compact)
-            }
-        }
-    }
-}
-
-@Composable private fun ConnectionHero(session: SessionSnapshot, color: Color, angle: () -> Float, toggle: () -> Unit, modifier: Modifier) {
     var showError by remember { mutableStateOf(false) }
+    val profile = config.profiles.find { it.profileId == session.profileId } ?: config.selected
+    val active = session.phase == Phase.CONNECTED || session.phase == Phase.CONNECTING
+    PageColumn {
+        TonalPanel(Modifier.fillMaxWidth(), contentPadding = 16.dp) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    UiLabel(phaseName(session.phase), color = color, fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
+                    if (session.phase == Phase.CONNECTING) SmallNote(startupStatus(session.transport))
+                    else if (session.error != null) TextButton(onClick = { showError = true }, contentPadding = PaddingValues(0.dp)) { UiLabel("View error", color = Red) }
+                    else if (active) SmallNote(profile?.name ?: "VPN")
+                }
+                SignalMark(color, session.phase, Modifier.size(68.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            if (active) OutlinedButton(onClick = toggle, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Ink), border = androidx.compose.foundation.BorderStroke(1.dp, Outline)) {
+                UiLabel(if (session.phase == Phase.CONNECTING) "Cancel" else "Disconnect")
+            } else PrimaryButton(if (session.phase == Phase.ERROR) "Reconnect" else "Connect", toggle, Modifier.fillMaxWidth())
+        }
+        ListSection("Server") {
+            NavigationRow(Glyph.SERVERS, profile?.name ?: "Select a profile", "", profiles)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            UiLabel("Traffic", color = Muted, style = MaterialTheme.typography.titleMedium)
+            SpeedCards(session, true)
+        }
+        Vitals(config, session, true)
+    }
     val errorCode = session.error
-    val hint = when {
-        session.error != null -> "Show disconnection reason"
-        session.phase == Phase.CONNECTING -> startupStatus(session.transport)
-        session.phase == Phase.CONNECTED -> "Tap to disconnect"
-        session.phase == Phase.ERROR -> "Tap to retry"
-        else -> "Tap the circle to connect"
-    }
-    BoxWithConstraints(modifier) {
-        // Capture before entering Row/Column: their DSL scopes hide the outer implicit receiver.
-        val availableWidth = maxWidth
-        val availableHeight = maxHeight
-        val fontScale = LocalDensity.current.fontScale
-        val textBudget = 62.dp * fontScale.coerceAtLeast(1f)
-        val horizontal = availableHeight < textBudget + 88.dp
-        val compactOrbSize = minOf(availableHeight, availableWidth * .35f).coerceAtLeast(0.dp)
-        @Composable fun Label(modifier: Modifier = Modifier) {
-            Column(modifier.then(if (session.error != null) Modifier.heightIn(min = 48.dp)
-                .clickable(role = Role.Button, onClickLabel = "Show disconnection reason", onClick = { showError = true }) else Modifier),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                FitText(phaseName(session.phase), Modifier.fillMaxWidth(), color, maxSize = 24, minSize = 14, align = TextAlign.Center)
-                UiLabel(hint, color = if (session.error != null) Red else Muted,
-                    fontSize = 10.sp, lineHeight = 14.sp, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (horizontal) {
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PowerOrb(session.phase, color, angle, toggle, Modifier.size(compactOrbSize))
-                Label(Modifier.weight(1f))
-            }
-        } else {
-            val ringSize = minOf(availableWidth, (availableHeight - textBudget).coerceAtLeast(48.dp), 340.dp)
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                PowerOrb(session.phase, color, angle, toggle, Modifier.size(ringSize))
-                Label(Modifier.fillMaxWidth())
-            }
-        }
-    }
-    if (showError && errorCode != null) AlertDialog(onDismissRequest = { showError = false }, title = { UiLabel("Disconnection reason") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { DiagnosticCode(errorCode, terminal = true); Text(errorText(errorCode)) } }, confirmButton = { TextButton(onClick = { showError = false }) { UiLabel("OK") } })
+    if (showError && errorCode != null) AlertDialog(onDismissRequest = { showError = false }, title = { UiLabel("Connection error") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { DiagnosticCode(errorCode, terminal = true); Text(errorText(errorCode)) } },
+        confirmButton = { TextButton(onClick = { showError = false }) { UiLabel("Close") } })
 }
 
-@Composable private fun PowerOrb(phase: Phase, color: Color, angle: () -> Float, toggle: () -> Unit, modifier: Modifier) {
-    val action = when (phase) { Phase.CONNECTING -> "Cancel connection"; Phase.CONNECTED -> "Disconnect"; else -> "Connect" }
-    Box(modifier.clip(CircleShape).semantics { contentDescription = action; stateDescription = phaseName(phase) }
-        .clickable(role = Role.Button, onClickLabel = action, onClick = toggle), contentAlignment = Alignment.Center) {
+/** An abstract mail link, the only illustrative element on the dashboard.
+ * Static except for a native progress indicator while connecting. */
+@Composable private fun SignalMark(color: Color, phase: Phase, modifier: Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            val radius = size.minDimension * .33f
-            val glow = size.minDimension * .5f
-            // Analytic radial falloff works on minSdk 29 without a full-screen blur layer.
-            val intensity = if (phase == Phase.OFF) .55f else 1f
-            drawCircle(Brush.radialGradient(0f to color.copy(alpha = .015f * intensity),
-                .35f to color.copy(alpha = .025f * intensity), .5f to color.copy(alpha = .055f * intensity),
-                .62f to color.copy(alpha = .11f * intensity), .7f to color.copy(alpha = .10f * intensity),
-                .82f to color.copy(alpha = .045f * intensity), .92f to color.copy(alpha = .01f * intensity),
-                1f to Color.Transparent, center = center, radius = glow), glow)
-            drawCircle(Brush.radialGradient(listOf(Color(0xFF172F41), Color(0xFF091923)), center, radius), radius * .96f)
-            drawCircle(color.copy(alpha = .13f), radius * .89f, style = Stroke(1.dp.toPx()))
-            drawCircle(Brush.sweepGradient(listOf(color.copy(alpha = .55f), color, color.copy(alpha = .65f), color.copy(alpha = .55f)), center), radius, style = Stroke(3.5.dp.toPx()))
-            drawArc(Color.White.copy(alpha = .2f), 214f, 54f, false,
-                center - Offset(radius, radius), androidx.compose.ui.geometry.Size(radius * 2, radius * 2), style = Stroke(1.dp.toPx()))
-            // Read the angle during drawing: animation invalidates the canvas, not the whole UI tree.
-            val radians = angle() * Math.PI / 180
-            val ball = center + Offset((cos(radians) * radius).toFloat(), (sin(radians) * radius).toFloat())
-            val ballRadius = (radius * .072f).coerceIn(3.dp.toPx(), 8.dp.toPx())
-            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = .28f), color.copy(alpha = .06f), Color.Transparent), ball, ballRadius * 5.5f), ballRadius * 5.5f, ball)
-            drawCircle(Background, ballRadius + 2.5.dp.toPx(), ball)
-            drawCircle(color, ballRadius, ball)
-            drawCircle(Color.White.copy(alpha = .4f), ballRadius * .26f, ball - Offset(ballRadius * .25f, ballRadius * .25f))
+            val r = size.minDimension * .43f
+            drawCircle(color.copy(alpha = .07f), radius = r)
+            drawCircle(color.copy(alpha = .30f), radius = r, style = Stroke(1.dp.toPx()))
+            drawCircle(color.copy(alpha = .13f), radius = r * .79f, style = Stroke(1.dp.toPx()))
         }
-        AppIcon(Glyph.MAIL, Modifier.fillMaxSize(.27f), Color(0xFFB9D0E2))
+        AppIcon(Glyph.MAIL, Modifier.size(28.dp), color)
+        if (phase == Phase.CONNECTING) CircularProgressIndicator(Modifier.fillMaxSize(), color = color, strokeWidth = 2.dp)
     }
 }
 
 @Composable private fun SpeedCards(session: SessionSnapshot, compact: Boolean) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SpeedCard("Download", session.metrics.downBps, Glyph.DOWN, Blue, session, true, compact, Modifier.weight(1f))
         SpeedCard("Upload", session.metrics.upBps, Glyph.UP, Green, session, false, compact, Modifier.weight(1f))
     }
@@ -180,16 +90,16 @@ import kotlin.math.sin
 
 @Composable private fun SpeedCard(label: String, bps: Long, glyph: Glyph, color: Color, session: SessionSnapshot, down: Boolean, compact: Boolean, modifier: Modifier) {
     val rate = Presentation.rate(bps)
-    InfoCard(modifier, contentPadding = if (compact) 12.dp else 16.dp) {
+    TonalPanel(modifier, contentPadding = 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             AppIcon(glyph, Modifier.size(17.dp), color)
             UiLabel(label, color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            FitText(rate.substringBefore(' '), Modifier.weight(1f), maxSize = if (compact) 26 else 32)
-            UiLabel(rate.substringAfter(' '), color = Muted, fontSize = 10.sp, modifier = Modifier.padding(bottom = 3.dp))
+            FitText(rate.substringBefore(' '), Modifier.weight(1f), maxSize = 28)
+            UiLabel(rate.substringAfter(' '), color = Muted, fontSize = 11.sp, modifier = Modifier.padding(bottom = 3.dp))
         }
-        Sparkline(session.history.takeLast(24), down, color, Modifier.fillMaxWidth().height(if (compact) 12.dp else 23.dp))
+        Sparkline(session.history.takeLast(24), down, color, Modifier.fillMaxWidth().height(24.dp))
     }
 }
 
@@ -204,12 +114,12 @@ import kotlin.math.sin
         withStyle(SpanStyle(color = color)) { append(sockets.active.toString()) }
         append(" / ${sockets.target?.toString() ?: "—"} / ${sockets.maximum?.toString() ?: "—"}")
     }
-    InfoCard(Modifier.fillMaxWidth(), contentPadding = if (compact) 10.dp else 14.dp) {
+    TonalPanel(Modifier.fillMaxWidth(), contentPadding = if (compact) 10.dp else 14.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Vital("RTT", Presentation.rtt(session.metrics.rttMs), rttColor(session.metrics.rttMs, session.metrics.networkKind), Modifier.weight(1f))
-            VerticalDivider(Modifier.height(28.dp), color = Outline)
+            VerticalDivider(Modifier.height(28.dp), color = Separator)
             Vital("TCP streams", session.metrics.tcp.toString(), Ink, Modifier.weight(1f))
-            VerticalDivider(Modifier.height(28.dp), color = Outline)
+            VerticalDivider(Modifier.height(28.dp), color = Separator)
             Column(Modifier.weight(1.65f).padding(horizontal = 3.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 UiLabel("IMAP sockets", color = Muted, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 BasicText(text, Modifier.fillMaxWidth().semantics { contentDescription = "${sockets.active} active, ${sockets.target ?: "unknown"} targeted, ${sockets.maximum ?: "unknown"} maximum IMAP sockets" },
@@ -217,7 +127,7 @@ import kotlin.math.sin
                     maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 21.sp, stepSize = 1.sp))
             }
         }
-        if (session.metrics.minimumAccountsDegraded) SmallNote("Recovering account capacity (minimum two required)", color = Red)
+        if (session.metrics.minimumAccountsDegraded) SmallNote("Recovering account capacity", color = Red)
     }
 }
 
@@ -249,7 +159,7 @@ import kotlin.math.sin
 }
 
 @Composable fun TransportChart(session: SessionSnapshot) {
-        InfoCard(Modifier.fillMaxWidth()) {
+        TonalPanel(Modifier.fillMaxWidth()) {
             UiLabel("Throughput", style = MaterialTheme.typography.titleMedium)
             if (session.history.isEmpty()) SmallNote("Data appears after connecting.")
             Canvas(Modifier.fillMaxWidth().height(120.dp)) {
@@ -270,6 +180,6 @@ import kotlin.math.sin
             }
             UiLabel("↓ ${Presentation.rate(session.metrics.downBps)}", color = Blue)
             UiLabel("↑ ${Presentation.rate(session.metrics.upBps)}", color = Green)
-            SmallNote("RTT ${Presentation.rtt(session.metrics.rttMs)} · TCP ${session.metrics.tcp} · sockets ${Presentation.lanes(session.metrics.activeLines, session.metrics.totalLines, null)}")
+            SmallNote("RTT ${Presentation.rtt(session.metrics.rttMs)}, TCP ${session.metrics.tcp}, sockets ${Presentation.lanes(session.metrics.activeLines, session.metrics.totalLines, null)}")
         }
 }

@@ -53,12 +53,12 @@ import org.itom.domain.*
             (it.label.contains(query, true) || it.packageName.contains(query, true)) }
     }
     val canApply = !busy && !loading && error == null && missing.isEmpty()
-    Column(Modifier.fillMaxSize().padding(horizontal = PageInset), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().padding(horizontal = PageInset), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             GlyphButton(Glyph.BACK, "Cancel selection and return to rules", cancel, Blue, !busy)
             Column(Modifier.weight(1f)) {
                 UiLabel("Applications", style = MaterialTheme.typography.headlineSmall)
-                UiLabel("Direct: ${direct.size} · VPN: ${vpn.size}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                UiLabel("Direct: ${direct.size}, VPN: ${vpn.size}", color = Muted, style = MaterialTheme.typography.bodySmall)
             }
             GlyphButton(Glyph.REFRESH, "Refresh applications", { refresh++ }, enabled = !loading && !busy)
         }
@@ -67,12 +67,12 @@ import org.itom.domain.*
             trailingIcon = { if (query.isNotEmpty()) GlyphButton(Glyph.CLOSE, "Clear search", { query = "" }) },
             shape = MaterialTheme.shapes.large, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }))
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
             item(key = "options") {
-                InfoCard(Modifier.fillMaxWidth(), contentPadding = 12.dp) {
+                TonalPanel(Modifier.fillMaxWidth(), contentPadding = 12.dp) {
                     OptionRow("Russian apps direct", policy.autoRussian, { policy = policy.copy(autoRussian = it) }, enabled = !busy)
                     OptionRow("System applications", system, { system = it })
-                    SmallNote("Direct apps bypass VPN and all address rules. VPN apps still follow destination rules.")
+                    SmallNote("Direct apps bypass all VPN rules.")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = !selectedOnly, onClick = { selectedOnly = false }, label = { UiLabel("All") })
                         FilterChip(selected = selectedOnly, onClick = { selectedOnly = true }, label = { UiLabel("Overrides") })
@@ -82,7 +82,7 @@ import org.itom.domain.*
                 }
             }
             if (!loading && error == null && missing.isNotEmpty()) item(key = "missing") {
-                InfoCard(Modifier.fillMaxWidth(), accent = Red) {
+                TonalPanel(Modifier.fillMaxWidth(), accent = Red) {
                     SmallNote("Missing applications: ${missing.size}", color = Red)
                     TextButton(onClick = {
                         policy = policy.copy(directPackages = (direct - missing).sorted(), vpnPackages = (vpn - missing).sorted())
@@ -91,7 +91,7 @@ import org.itom.domain.*
             }
             if (loading) item(key = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (error != null) item(key = "error") {
-                InfoCard(Modifier.fillMaxWidth(), accent = Red) {
+                TonalPanel(Modifier.fillMaxWidth(), accent = Red) {
                     SmallNote(error!!, color = Red)
                     TextButton(onClick = { refresh++ }) { UiLabel("Retry") }
                 }
@@ -100,28 +100,36 @@ import org.itom.domain.*
                 val choice = AppRouting.choice(policy, app.packageName)
                 val group = groups[app.uid].orEmpty()
                 val pinned = AppRouting.groupCaptured(group)
-                InfoCard(Modifier.fillMaxWidth(), contentPadding = 12.dp) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         InstalledAppIcon(app.packageName, catalogSource, refresh)
                         Column(Modifier.weight(1f)) {
                             UiLabel(app.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            UiLabel(app.packageName, color = Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            UiLabel(if (app.packageName in excluded) "Effective: direct" else "Effective: VPN", style = MaterialTheme.typography.labelSmall, color = Blue)
-                            if (group.size > 1) UiLabel("Shared UID · ${group.size}", color = Muted, style = MaterialTheme.typography.labelSmall)
+                            UiLabel(app.packageName, color = Muted, style = MaterialTheme.typography.bodySmall)
+                            if (group.size > 1) UiLabel("Shared UID (${group.size} apps)", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        }
+                        var menu by remember(app.packageName) { mutableStateOf(false) }
+                        Box {
+                            TextButton(onClick = { menu = true }, enabled = !busy) {
+                                UiLabel(when (choice) { AppRouteChoice.AUTO -> "Auto"; AppRouteChoice.DIRECT -> "Direct"; AppRouteChoice.VPN -> "VPN" }, color = if (app.packageName in excluded) Green else Blue)
+                                AppIcon(Glyph.NEXT, Modifier.size(14.dp))
+                            }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                listOf(AppRouteChoice.AUTO to "Auto", AppRouteChoice.DIRECT to "Direct", AppRouteChoice.VPN to "VPN").forEach { (option, title) ->
+                                    DropdownMenuItem(text = { UiLabel(title) }, enabled = !busy && (!pinned || option != AppRouteChoice.DIRECT),
+                                        onClick = { policy = AppRouting.select(policy, app, catalog, option); menu = false },
+                                        leadingIcon = if (choice == option) ({ AppIcon(Glyph.CHECK, Modifier.size(18.dp), Blue) }) else null)
+                                }
+                            }
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        listOf(AppRouteChoice.AUTO to "Auto", AppRouteChoice.DIRECT to "Direct", AppRouteChoice.VPN to "VPN").forEach { (option, title) ->
-                            FilterChip(selected = choice == option, label = { UiLabel(title) }, enabled = !busy && (!pinned || option != AppRouteChoice.DIRECT),
-                                onClick = { policy = AppRouting.select(policy, app, catalog, option) })
-                        }
-                    }
+                    RowDivider()
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = cancel, enabled = !busy, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = MaterialTheme.shapes.medium) { UiLabel("Cancel") }
-            GradientButton(if (busy) "Saving…" else "Save", {
+            PrimaryButton(if (busy) "Saving…" else "Save", {
                 keyboard?.hide()
                 apply(policy, catalog)
             }, Modifier.weight(1.3f), enabled = canApply, glyph = Glyph.CHECK)
@@ -132,6 +140,6 @@ import org.itom.domain.*
 @Composable private fun InstalledAppIcon(packageName: String, source: PackageCatalog, refresh: Int) {
     val bitmap by produceState<ImageBitmap?>(null, packageName, refresh) { value = source.icon(packageName) }
     val icon = bitmap
-    if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(42.dp))
-    else IconBadge(Glyph.APPS, modifier = Modifier.size(42.dp))
+    if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(32.dp))
+    else LeadingIcon(Glyph.APPS, modifier = Modifier.size(32.dp))
 }

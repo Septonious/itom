@@ -1,6 +1,11 @@
 package servercfg
 
 import (
+	"bytes"
+	"compress/zlib"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -70,12 +75,83 @@ func (c Config) androidInvitation(uid string) ([]byte, error) {
 	return body, nil
 }
 
-func (c Config) AndroidLink(uid string) (string, error) {
+// The compact link carries the exact invitation, without whitespace, in a
+// versioned zlib stream. Dictionary backreferences preserve repeated usernames,
+// password strings and other account fields losslessly (including numbering gaps).
+// A bearer link is not confidential: recipients have all the profile secrets.
+const androidInvitationLimit = 128 << 10
+const androidLinkPrefix = "itom://import#"
+const androidEncryptedAAD = "itom-invitation-e1"
+
+func (c Config) androidCompact(uid string) ([]byte, error) {
 	body, err := c.androidInvitation(uid)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(body)
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, body); err != nil {
+		return nil, err
+	}
+	defer clear(compact.Bytes())
+	if compact.Len() > androidInvitationLimit {
+		return nil, ErrConfigSize
+	}
+	var compressed bytes.Buffer
+	writer, err := zlib.NewWriterLevel(&compressed, zlib.BestCompression)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := writer.Write(compact.Bytes()); err != nil {
+		_ = writer.Close()
+		return nil, err
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	if compressed.Len() > androidInvitationLimit {
+		return nil, ErrConfigSize
+	}
+	return compressed.Bytes(), nil
+}
+
+func (c Config) AndroidLink(uid string) (string, error) {
+	body, err := c.androidCompact(uid)
 	if err != nil {
 		return "", err
 	}
-	return "itom://import#" + base64.RawURLEncoding.EncodeToString(body), nil
+	defer clear(body)
+	return androidLinkPrefix + "z1." + base64.RawURLEncoding.EncodeToString(body), nil
+}
+
+// AndroidEncryptedLink compresses before encryption and returns a random key
+// separately. Sharing the key together with the link defeats confidentiality.
+// This is an optional export mode; no password guessing or embedded key.
+func (c Config) AndroidEncryptedLink(uid string) (link, unlockKey string, err error) {
+	body, err := c.androidCompact(uid)
+	if err != nil {
+		return "", "", err
+	}
+	defer clear(body)
+	key := make([]byte, 32)
+	defer clear(key)
+	if _, err = rand.Read(key); err != nil {
+		return "", "", err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err = rand.Read(nonce); err != nil {
+		return "", "", err
+	}
+	sealed := gcm.Seal(nonce, nonce, body, []byte(androidEncryptedAAD))
+	return androidLinkPrefix + "e1." + base64.RawURLEncoding.EncodeToString(sealed), base64.RawURLEncoding.EncodeToString(key), nil
 }
 
 // ExportAndroid remains available for tools; the interactive manager uses a link.
