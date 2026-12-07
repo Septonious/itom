@@ -3,6 +3,9 @@ on:
   push:
     branches: [field/itom-v170-rc20-ui]
     paths: ['.github/workflows/itom-170-rc20-ui.yml']
+concurrency:
+  group: rc20-ui-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -150,3 +153,5 @@ jobs:
           if-no-files-found: warn
 
 # RC20: compact header action, no separate destination-check row.
+
+# RC20: explicit neutral Material 3 container colors and native window background.

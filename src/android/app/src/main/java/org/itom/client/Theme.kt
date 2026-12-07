@@ -74,7 +74,12 @@ fun appModeName(mode: AppMode) = when (mode) { AppMode.ALL -> "All applications 
             primaryContainer = Color(0xFF123458), onPrimaryContainer = Ink,
             secondaryContainer = Color(0xFF0D3932), onSecondaryContainer = Ink,
             tertiaryContainer = Color(0xFF0D3932), onTertiaryContainer = Ink,
-            inverseSurface = Color(0xFF232B30), inverseOnSurface = Ink, inversePrimary = Blue),
+            inverseSurface = Color(0xFF232B30), inverseOnSurface = Ink, inversePrimary = Blue,
+            surfaceDim = Background, surfaceBright = Color(0xFF303A40),
+            surfaceContainerLowest = Background, surfaceContainerLow = Color(0xFF101518),
+            surfaceContainer = Panel, surfaceContainerHigh = Color(0xFF1E262A),
+            surfaceContainerHighest = Color(0xFF293339), scrim = Color.Black,
+            errorContainer = Color(0xFF451D1D), onErrorContainer = Color(0xFFFFCCCC)),
         shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(24.dp)),
         typography = Typography(
             headlineSmall = TextStyle(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium),
