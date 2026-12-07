@@ -7,7 +7,7 @@ import (
 
 func TestPacingOnlyFollowsObservedCongestionUntilBulkIdle(t *testing.T) {
 	now := time.Now()
-	w := deliveryWindow{adaptive: true, rate: 1 << 20, base: 200 * time.Millisecond, saturatedBase: 300 * time.Millisecond, bulkRTT: 2 * time.Second, last: now, limit: 8 << 20, controlBase: 200 * time.Millisecond}
+	w := deliveryWindow{adaptive: true, bulkFlight: 2 << 20, rate: 1 << 20, base: 200 * time.Millisecond, saturatedBase: 300 * time.Millisecond, bulkRTT: 2 * time.Second, last: now, limit: 8 << 20, controlBase: 200 * time.Millisecond}
 	if w.pacingRate(now) != 0 {
 		t.Fatal("slow DATA alone enabled pacing on a quiet shared path")
 	}
@@ -18,8 +18,9 @@ func TestPacingOnlyFollowsObservedCongestionUntilBulkIdle(t *testing.T) {
 	// Preserve the original controller's learned repeat allowance. Only the
 	// pacing decision ends at the existing idle boundary.
 	w.limit = 8 << 20
+	w.bulkFlight = 0
 	w.sent(32<<10, now.Add(5*time.Second), true)
-	if w.pacingRate(now.Add(5*time.Second)) != 0 || w.allowance() != 8<<20 {
+	if w.pacingRate(now.Add(5*time.Second)) != 0 || w.allowanceAt(now.Add(5*time.Second)) != 8<<20 {
 		t.Fatal("new quiet burst inherited pacing or lost its learned allowance")
 	}
 }
