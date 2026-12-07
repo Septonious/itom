@@ -30,7 +30,7 @@ def summarize(data, seconds, down, up):
             "success": p.get("success"),
         }
     probes = data.get("account_samples") or []
-    return {"version": data.get("version"), "success": data.get("success"), "startup_ms": data.get("startup_ms"), "idle_rtt_ms": rtt(data.get("IdleMS") or []), "post_rtt_ms": rtt(data.get("AfterMS") or []), "account_rtt_ms": rtt([s.get("rtt_ms") for s in probes if not s.get("error")]), "account_errors": sum(bool(s.get("error")) for s in probes), "phases": phases}
+    return {"version": (data.get("diagnostics") or {}).get("Revision"), "fixture_label": data.get("version"), "success": data.get("success"), "startup_ms": data.get("startup_ms"), "idle_rtt_ms": rtt(data.get("IdleMS") or []), "post_rtt_ms": rtt(data.get("AfterMS") or []), "account_rtt_ms": rtt([s.get("rtt_ms") for s in probes if not s.get("error")]), "account_errors": sum(bool(s.get("error")) for s in probes), "phases": phases}
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
@@ -49,8 +49,9 @@ def main():
         output(out/"manifest.json",manifest)
         errors = run(provider,worker,out/"run",a.seconds,"minus",1,False,profile=a.profile,upload_mbps=a.up,download_mbps=a.down,diagnostic=True)
         data = json.loads((out/"run"/"result.json").read_text())
-        if data.get("version") != a.revision:
-            errors.append("unexpected transport revision: " + str(data.get("version")))
+        revision = (data.get("diagnostics") or {}).get("Revision")
+        if revision != a.revision:
+            errors.append("unexpected transport revision: " + str(revision))
         output(out/"summary.json",summarize(data,a.seconds,a.down,a.up))
         output(out/"errors.json",errors)
         return bool(errors)

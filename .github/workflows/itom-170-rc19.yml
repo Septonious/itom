@@ -272,3 +272,5 @@ jobs:
           if-no-files-found: warn
 
 # RC19: rerun on the weak-link growth-floor correction.
+
+# RC19: validate worker diagnostic Revision, not the fixture label.
