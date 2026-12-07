@@ -1,6 +1,10 @@
 package org.itom.client
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -15,6 +19,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -27,28 +34,30 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.itom.domain.*
 
-val Blue = Color(0xFF91B7FF)
-val ActionBlue = Color(0xFF91B7FF)
-val Green = Color(0xFF67D6A3)
+val Blue = Color(0xFF82D9FF)
+val ActionBlue = Color(0xFF8DDFFF)
+val Green = Color(0xFF72E9BC)
 val Yellow = Color(0xFFF0C56B)
 val Red = Color(0xFFFF8490)
 val Ink = Color(0xFFF0F2F5)
-val Muted = Color(0xFFA8ADB8)
-val Panel = Color(0xFF191D24)
-val Background = Color(0xFF101217)
+val Muted = Color(0xFFB7C7E0)
+val Panel = Color(0xFF17243B)
+val Background = Color(0xFF0C1426)
 val OnAccent = Color(0xFF101D32)
-val Violet = Color(0xFFC1B2FF)
+val Violet = Color(0xFFC5ACFF)
 val Outline = Color(0xFF777E8D)
 val Separator = Color(0xFF30343D)
-val SelectedSurface = Color(0xFF243247)
+val SelectedSurface = Color(0xFF243B60)
 
 /** Compact visual switch; the entire enclosing row owns the native toggle action. */
 @Composable private fun SwitchMark(checked: Boolean, enabled: Boolean) {
     Box(Modifier.size(44.dp, 44.dp), contentAlignment = Alignment.Center) {
-        val track = if (checked) Blue else Outline
-        Box(Modifier.size(36.dp, 22.dp).clip(RoundedCornerShape(11.dp)).background(track.copy(alpha = if (enabled) 1f else .45f))) {
-            Box(Modifier.align(if (checked) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 3.dp).size(16.dp)
-                .clip(RoundedCornerShape(8.dp)).background(if (checked) OnAccent else Panel))
+        val track by animateColorAsState(if (checked) Blue else Outline.copy(alpha = .55f), label = "switchTrack")
+        val thumb by animateDpAsState(if (checked) 17.dp else 3.dp, label = "switchThumb")
+        Box(Modifier.size(36.dp, 22.dp).clip(RoundedCornerShape(11.dp))
+            .background(track.copy(alpha = if (enabled) 1f else .45f))) {
+            Box(Modifier.align(Alignment.CenterStart).offset(x = thumb).size(16.dp)
+                .clip(RoundedCornerShape(8.dp)).background(if (checked) OnAccent else Ink))
         }
     }
 }
@@ -71,7 +80,7 @@ fun appModeName(mode: AppMode) = when (mode) { AppMode.ALL -> "All applications 
             secondaryContainer = Color(0xFF20352D), onSecondaryContainer = Ink,
             tertiaryContainer = Color(0xFF20352D), onTertiaryContainer = Ink,
             inverseSurface = Color(0xFF303641), inverseOnSurface = Ink, inversePrimary = Blue),
-        shapes = Shapes(small = RoundedCornerShape(6.dp), medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(16.dp)),
+        shapes = Shapes(small = RoundedCornerShape(6.dp), medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(22.dp)),
         typography = Typography(
             headlineSmall = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium),
             titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
@@ -90,7 +99,30 @@ fun appModeName(mode: AppMode) = when (mode) { AppMode.ALL -> "All applications 
 }
 
 @Composable fun ItomBackdrop(content: @Composable BoxScope.() -> Unit) {
-    Box(Modifier.fillMaxSize().background(Background), content = content)
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF101B37), Background, Color(0xFF151B38))))) {
+        // Only the decorative layer is blurred. Text, controls and scrolling remain sharp.
+        // On devices without RenderEffect the radial gradients remain a complete fallback.
+        Canvas(Modifier.matchParentSize().blur(36.dp)) {
+            val r = size.width * .86f
+            val top = Offset(size.width * .08f, size.height * .11f)
+            val bottom = Offset(size.width * .98f, size.height * .73f)
+            drawCircle(Brush.radialGradient(listOf(Color(0xFF2356A0), Color.Transparent), center = top, radius = r), r, top)
+            drawCircle(Brush.radialGradient(listOf(Color(0xFF4F327F), Color.Transparent), center = bottom, radius = r), r, bottom)
+        }
+        content()
+    }
+}
+
+// Shared liquid-glass treatment: translucent pigment, directional rim and specular edge.
+// This is a lightweight native approximation; no screen capture or per-frame backdrop read.
+internal fun Modifier.glassSurface(accent: Color? = null, radius: Dp = 22.dp): Modifier {
+    val shape = RoundedCornerShape(radius)
+    val hue = accent ?: Color(0xFF729CD8)
+    return clip(shape)
+        .background(Brush.linearGradient(listOf(hue.copy(alpha = if (accent == null) .17f else .24f),
+            Color(0xFF17233A).copy(alpha = .87f), Color(0xFF18213B).copy(alpha = .79f))))
+        .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .27f),
+            hue.copy(alpha = .16f), Color.White.copy(alpha = .035f), hue.copy(alpha = .30f))), shape)
 }
 
 internal val PageInset = 16.dp
@@ -109,8 +141,7 @@ internal val OptionMinHeight = 48.dp
     modifier: Modifier = Modifier, accent: Color? = null, contentPadding: Dp = CardInset,
     onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit
 ) {
-    Column(modifier.clip(RoundedCornerShape(12.dp))
-        .background(if (accent != null) SelectedSurface else Panel)
+    Column(modifier.glassSurface(accent)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
         .padding(contentPadding), verticalArrangement = Arrangement.spacedBy(ControlGap), content = content)
 }
@@ -120,7 +151,7 @@ internal val OptionMinHeight = 48.dp
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         UiLabel(title, style = MaterialTheme.typography.titleMedium, color = Muted,
             modifier = Modifier.padding(start = 2.dp))
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Panel).padding(horizontal = 12.dp), content = content)
+        Column(Modifier.fillMaxWidth().glassSurface(radius = 18.dp).padding(horizontal = 12.dp), content = content)
     }
 }
 
