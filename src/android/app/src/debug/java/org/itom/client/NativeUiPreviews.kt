@@ -29,22 +29,47 @@ private fun previewConfig(): PublicConfig {
             Scaffold(containerColor = Color.Transparent, contentColor = Ink, topBar = { ItomTopBar(Page.HOME, {}, session) },
                 bottomBar = { ItomBottomBar(Page.HOME) {} }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-                    HomeScreen(config, session, { 137f }, {}, {}, {})
+                    HomeScreen(config, session, {}, {})
                 }
             }
         }
     }
 }
 
-@Preview(name = "Phone • Connected", widthDp = 393, heightDp = 852, showSystemUi = true)
+@Preview(name = "Phone / Connected", widthDp = 393, heightDp = 852, showSystemUi = true)
 @Composable private fun ConnectedPreview() = PreviewHome(Phase.CONNECTED)
 
-@Preview(name = "Compact • Off", widthDp = 360, heightDp = 640, showSystemUi = true)
-@Preview(name = "Small • Off", widthDp = 320, heightDp = 568, showSystemUi = true)
+@Preview(name = "Compact / Off", widthDp = 360, heightDp = 640, showSystemUi = true)
+@Preview(name = "Small / Off", widthDp = 320, heightDp = 568, showSystemUi = true)
 @Composable private fun OffPreview() = PreviewHome(Phase.OFF)
 
-@Preview(name = "Landscape • Connecting", widthDp = 800, heightDp = 360, showSystemUi = true)
+@Preview(name = "Landscape / Connecting", widthDp = 800, heightDp = 360, showSystemUi = true)
 @Composable private fun ConnectingPreview() = PreviewHome(Phase.CONNECTING)
 
-@Preview(name = "Error • Text 130%", widthDp = 360, heightDp = 740, fontScale = 1.3f, showSystemUi = true)
+@Preview(name = "Error / Text 130%", widthDp = 360, heightDp = 740, fontScale = 1.3f, showSystemUi = true)
 @Composable private fun ErrorPreview() = PreviewHome(Phase.ERROR)
+
+@Preview(name = "VPN networks / Phone", widthDp = 360, heightDp = 740, showSystemUi = true)
+@Composable private fun NetworkPreview() = ItomTheme {
+    ItomBackdrop {
+        Scaffold(containerColor = Color.Transparent, topBar = { ItomTopBar(Page.NETWORKS, {}) }) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) { NetworkScreen(previewConfig(), false) {} }
+        }
+    }
+}
+
+@Preview(name = "Chats / Phone", widthDp = 360, heightDp = 740, showSystemUi = true)
+@Preview(name = "Chats / Wide", widthDp = 840, heightDp = 600)
+@Composable private fun ConversationPreview() = ItomTheme {
+    ItomBackdrop {
+        Scaffold(containerColor = Color.Transparent, topBar = { ItomTopBar(Page.MESSAGES, {}) }) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                ConversationLayout(peers = listOf(ChatPeer("a", "Admin"), ChatPeer("b", "Test client")), selected = "a",
+                    messages = listOf(ChatItem("one", "admin", "Welcome to ITOM.", 1700000000000L, "", "", 0),
+                        ChatItem("two", "client", "Connection is working.", 1700000010000L, "", "", 0)),
+                    admin = false, online = true, busy = false, available = true, draft = "", issue = null, more = false, historical = false,
+                    onChoose = {}, onLeave = {}, onDraft = {}, onOlder = {}, onLatest = {}, onAttachment = {}, onDelete = {}, onPick = {}, onSend = {})
+            }
+        }
+    }
+}

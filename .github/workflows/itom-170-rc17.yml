@@ -174,3 +174,5 @@ jobs:
 # Rebuild after residual-credit and draining-demand correction.
 
 # Rebuild with verified contrast and protected-folder reporting.
+
+# Rebuild after correcting native preview entry points.
