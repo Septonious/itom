@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	md "github.com/Septonious/multidns/core"
@@ -54,6 +55,7 @@ func (c DNSConfig) Validate() error { _, e := c.profile("10000001", make([]byte,
 // authenticated Rev4 UID. Unlike the standalone MultiDNS proxy, it cannot
 // dial arbitrary hosts or ports. ITOM's own session authenticates all records.
 type DNSAuthority struct {
+	queries, txtQueries, responses, refused, writeErrors atomic.Uint64
 	engine *md.Server
 	users  map[uint32]*PacketLanes
 	ctx    context.Context
@@ -123,7 +125,42 @@ func (a *DNSAuthority) Carrier(uid string) *PacketLanes {
 	n, _ := strconv.ParseUint(uid, 10, 32)
 	return a.users[uint32(n)]
 }
-func (a *DNSAuthority) Handler() dns.Handler { return a.engine }
+// DNSAuthorityStats records aggregate DNS outcomes, never names, payloads or credentials.
+type DNSAuthorityStats struct {
+	Queries uint64 `json:"queries"`
+	TXTQueries uint64 `json:"txt_queries"`
+	Responses uint64 `json:"responses"`
+	Refused uint64 `json:"refused"`
+	WriteErrors uint64 `json:"write_errors"`
+}
+func (a *DNSAuthority) Stats() DNSAuthorityStats {
+	return DNSAuthorityStats{Queries: a.queries.Load(), TXTQueries: a.txtQueries.Load(), Responses: a.responses.Load(), Refused: a.refused.Load(), WriteErrors: a.writeErrors.Load()}
+}
+type countedDNSWriter struct {
+	dns.ResponseWriter
+	a *DNSAuthority
+}
+func (w countedDNSWriter) WriteMsg(m *dns.Msg) error {
+	err := w.ResponseWriter.WriteMsg(m)
+	if err != nil {
+		w.a.writeErrors.Add(1)
+	} else {
+		w.a.responses.Add(1)
+		if m.Rcode == dns.RcodeRefused {
+			w.a.refused.Add(1)
+		}
+	}
+	return err
+}
+func (a *DNSAuthority) Handler() dns.Handler {
+	return dns.HandlerFunc(func(w dns.ResponseWriter, m *dns.Msg) {
+		a.queries.Add(1)
+		if m != nil && len(m.Question) == 1 && m.Question[0].Qtype == dns.TypeTXT {
+			a.txtQueries.Add(1)
+		}
+		a.engine.ServeDNS(countedDNSWriter{ResponseWriter: w, a: a}, m)
+	})
+}
 func (a *DNSAuthority) Close() {
 	a.once.Do(func() {
 		a.cancel()
