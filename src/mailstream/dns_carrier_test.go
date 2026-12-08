@@ -213,6 +213,51 @@ func TestHybridPublicationPolicy(t *testing.T) {
 	}
 }
 
+type probePolicyAux struct {
+	err error
+	calls int
+	class AuxiliaryClass
+}
+func (a *probePolicyAux) TrySend(_ context.Context, _ []byte, class AuxiliaryClass) error {
+	a.calls++
+	a.class = class
+	return a.err
+}
+func (a *probePolicyAux) Receive() <-chan []byte { return nil }
+func (a *probePolicyAux) Status() AuxiliaryStatus { return AuxiliaryStatus{} }
+func (a *probePolicyAux) Close() error { return nil }
+
+func TestHybridApplicationProbePolicy(t *testing.T) {
+	ctx := context.Background()
+	a := &probePolicyAux{}
+	l := &IMAPLink{}
+	l.auxiliary.carrier = a
+	mailCalls := 0
+	mail := func() error { mailCalls++; return nil }
+	for _, kind := range []byte{framePing, framePong} {
+		a.calls, mailCalls = 0, 0
+		a.err = nil
+		if err := l.sendHybrid(ctx, nil, kind, true, true, mail); err != nil || a.calls != 1 || a.class != AuxiliaryInteractive || mailCalls != 0 {
+			t.Fatalf("fresh application echo did not use interactive policy: %v", err)
+		}
+		a.calls, mailCalls = 0, 0
+		a.err = ErrCapacity
+		if err := l.sendHybrid(ctx, nil, kind, true, true, mail); err != nil || a.calls != 1 || mailCalls != 1 {
+			t.Fatalf("application echo failed IMAP fallback: %v", err)
+		}
+		a.calls, mailCalls = 0, 0
+		if err := l.sendHybrid(ctx, nil, kind, true, false, mail); err != nil || a.calls != 0 || mailCalls != 1 {
+			t.Fatalf("application echo retry did not prefer IMAP: %v", err)
+		}
+	}
+	for _, kind := range []byte{frameAccountPing, frameAccountPong} {
+		a.calls, mailCalls = 0, 0
+		if err := l.sendHybrid(ctx, nil, kind, true, true, mail); err != nil || a.calls != 0 || mailCalls != 1 {
+			t.Fatalf("account probe left its physical mail path: %v", err)
+		}
+	}
+}
+
 func TestAuthenticatedDNSGrant(t *testing.T) {
 	cfg := &DNSConfig{Domain: "t.example.invalid", Resolvers: []string{"192.0.2.1", "192.0.2.2"}}
 	raw, err := encodeDNSGrant([]byte("a,b"), cfg)
@@ -308,12 +353,18 @@ func TestHybridRealCarrierFailure(t *testing.T) {
 		}
 	}
 	waitCondition(t, ctx, func() bool { return authority.Carrier("10000001").Status().DataLimitBPS > 0 })
+	if rtt, err := session.Ping(ctx); err != nil || rtt <= 0 {
+		t.Fatalf("hybrid application echo: %v %v", rtt, err)
+	}
 	roundtrip("hybrid before outage")
 	// Actual DNS sockets are stopped; the application stream must stay alive.
 	for _, s := range servers {
 		_ = s.Shutdown()
 	}
 	roundtrip("same stream after DNS outage")
+	if rtt, err := session.Ping(ctx); err != nil || rtt <= 0 {
+		t.Fatalf("application echo after DNS outage: %v %v", rtt, err)
+	}
 	waitCondition(t, ctx, func() bool { return authority.Carrier("10000001").Status().DataLimitBPS == 0 })
 	if session.Err() != nil {
 		t.Fatal(session.Err())
