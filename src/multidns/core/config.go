@@ -32,6 +32,8 @@ type ResolverSettings struct {
 	RXWorkers int `json:"rx_workers,omitempty"`
 }
 type Profile struct {
+	// Embedded is an owner-local operational policy, not profile or wire data.
+	Embedded bool `json:"-"`
 	ProtocolVersion  int                         `json:"protocol_version,omitempty"`
 	LoadedRTTLimitMS int                         `json:"loaded_rtt_limit_ms,omitempty"`
 	ResolverSettings map[string]ResolverSettings `json:"resolver_settings,omitempty"`
