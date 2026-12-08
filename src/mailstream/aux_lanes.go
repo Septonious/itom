@@ -75,6 +75,9 @@ func (p *PacketLanes) Status() AuxiliaryStatus {
 	now := time.Now()
 	p.refreshBudgetLocked(now)
 	s := p.status
+	s.FeedbackLanesOpen = p.laneCount(AuxiliaryFeedback)
+	s.InteractiveLanesOpen = p.laneCount(AuxiliaryInteractive)
+	s.BulkLanesOpen = p.laneCount(AuxiliaryBulk)
 	s.CapacityBPS = p.budget.capacity
 	s.FeedbackNowBPS, s.FeedbackMeanBPS = p.budget.feedbackNow, p.budget.feedbackMean
 	s.TotalLimitBPS, s.FeedbackReserveBPS, s.DataLimitBPS = p.budget.totalRate, p.budget.reserve, p.budget.dataRate
