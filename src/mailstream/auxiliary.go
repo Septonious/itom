@@ -19,6 +19,20 @@ const (
 
 // AuxiliaryStatus contains only non-secret local carrier observations.
 type AuxiliaryStatus struct {
+	EngineGeneration int `json:"engine_generation"`
+	FailureReason string `json:"failure_reason,omitempty"`
+	WireQueries uint64 `json:"wire_queries"`
+	WireReplies uint64 `json:"wire_replies"`
+	Timeouts uint64 `json:"timeouts"`
+	DNSErrors uint64 `json:"dns_errors"`
+	InvalidReplies uint64 `json:"invalid_replies"`
+	SocketErrors uint64 `json:"socket_errors"`
+	Retries uint64 `json:"retries"`
+	ProbeFloorMillis int64 `json:"probe_floor_ms"`
+	ReadRTTMillis int64 `json:"read_rtt_ms"`
+	FeedbackLanesOpen int `json:"feedback_lanes_open"`
+	InteractiveLanesOpen int `json:"interactive_lanes_open"`
+	BulkLanesOpen int `json:"bulk_lanes_open"`
 	Configured             bool   `json:"configured"`
 	State                  string `json:"state"` // off, connecting, ready, degraded, failed
 	Healthy                int    `json:"healthy"`
