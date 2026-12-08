@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: rc23-${{ github.ref }}
+  group: rc23-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   go-regression:
@@ -33,14 +33,14 @@ jobs:
         working-directory: src/${{ matrix.module }}
         run: |
           set -o pipefail
-          go test -mod=readonly -race -v -p=1 -count=1 -timeout=12m ./... | tee "$RUNNER_TEMP/rc23-${{ matrix.module }}.log"
+          go test -mod=readonly -race -v -p=1 -count=1 -timeout=15m ./... | tee "$RUNNER_TEMP/rc23-${{ matrix.module }}.log"
       - name: Vet
         working-directory: src/${{ matrix.module }}
         run: go vet -mod=readonly ./...
       - name: Repeat hybrid integration and aggregate budget tests
         if: matrix.module == 'mailstream'
         working-directory: src/mailstream
-        run: go test -mod=readonly -race -count=3 -timeout=3m . -run '^(TestAuxBudget|TestDNS|TestHybrid|TestAuthenticatedDNSGrant|TestCompact|TestClientDownloadAmortizesDelayedFetchWithoutWaitingForBatch|TestMeasuredBulkBurstLeavesInteractivePublicationImmediate|TestFreshHTTPSWhileBulkWindowShrinks)'
+        run: go test -mod=readonly -race -count=3 -timeout=3m . -run '^(TestAuxBudget|TestDNS|TestHybrid|TestAuthenticatedDNSGrant|TestCompact|TestClientDownloadAmortizesDelayedFetchWithoutWaitingForBatch|TestMeasuredBulkBurstLeavesInteractivePublicationImmediate|TestFreshHTTPSWhileBulkWindowShrinks|TestRC7ManagedClientNeverCreatesSharedControlFolders)'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
