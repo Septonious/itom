@@ -203,7 +203,7 @@ func (c *Client) recordStart(addr string) {
 	defer c.adaptiveMu.Unlock()
 	h := c.health[addr]
 	if h == nil {
-		h = &ResolverHealth{Endpoint: addr, Healthy: true}
+		h = &ResolverHealth{Endpoint: addr, Healthy: !c.Profile.Embedded}
 		c.health[addr] = h
 	}
 	h.InFlight++
@@ -255,7 +255,12 @@ func (c *Client) recordEnd(addr string, elapsed time.Duration, size int, op byte
 			path.retryAt = time.Now().Add(time.Duration(min(100, max(25, h.RTTMS/2)) * float64(time.Millisecond)))
 		}
 		quiet := max(150*time.Millisecond, time.Duration(3*h.RTTMS*float64(time.Millisecond)))
-		if h.Failures >= 3 && time.Since(path.lastSuccess) >= quiet && time.Since(path.failureSince) >= min(quiet, 150*time.Millisecond) {
+		failureAge := min(quiet, 150*time.Millisecond)
+		if c.Profile.Embedded {
+			quiet = max(quiet, 2*time.Second)
+			failureAge = time.Second
+		}
+		if h.Failures >= 3 && time.Since(path.lastSuccess) >= quiet && time.Since(path.failureSince) >= failureAge {
 			if h.Healthy {
 				h.HealthDowns++
 			}
@@ -450,7 +455,11 @@ func (c *Client) testLatency(ctx context.Context, emit func(ResolverHealth), ski
 	pool := c.Profile.ResolverPool()
 	jobs := make(chan string)
 	var wg sync.WaitGroup
-	for range min(16, len(pool)) {
+	workers := 16
+	if c.Profile.Embedded {
+		workers = 4
+	}
+	for range min(workers, len(pool)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -524,7 +533,11 @@ loop:
 		if skipActive {
 			c.adaptiveMu.Lock()
 			h, p := c.health[addr], c.paths[addr]
-			recent := h != nil && h.Healthy && p != nil && time.Since(p.lastSuccess) < 3*time.Second && !(p.preferTCP && !time.Now().Before(p.udpProbeAt))
+			fresh := 3 * time.Second
+			if c.Profile.Embedded {
+				fresh = 10 * time.Second
+			}
+			recent := h != nil && h.Healthy && p != nil && time.Since(p.lastSuccess) < fresh && !(p.preferTCP && !time.Now().Before(p.udpProbeAt))
 			c.adaptiveMu.Unlock()
 			if recent {
 				continue
@@ -586,7 +599,11 @@ func (c *Client) regroup() bool {
 	return true
 }
 func (c *Client) maintain() {
-	ticker := time.NewTicker(2 * time.Second)
+	interval := 2 * time.Second
+	if c.Profile.Embedded {
+		interval = 10 * time.Second
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
