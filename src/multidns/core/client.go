@@ -159,7 +159,11 @@ func NewClientContext(parent context.Context, p Profile, protector Protector) (*
 	c.groups = append([]Group(nil), p.Groups...)
 	c.health = map[string]*ResolverHealth{}
 	if p.Automatic {
-		ctx, cancel := context.WithTimeout(c.ctx, 15*time.Second)
+		startupTimeout := 15 * time.Second
+		if p.Embedded {
+			startupTimeout = max(startupTimeout, time.Duration(len(p.ResolverPool()))*800*time.Millisecond)
+		}
+		ctx, cancel := context.WithTimeout(c.ctx, startupTimeout)
 		c.TestLatency(ctx, nil)
 		cancel()
 		if err := c.ctx.Err(); err != nil {
@@ -434,6 +438,7 @@ var errReadPending = errors.New("download chunk not ready")
 func (c *Client) rpcACK(ctx context.Context, f frame, base int, ack func() uint32, waitOnce ...bool) ([]byte, error) {
 	delay := 20 * time.Millisecond
 	idleWaits := 0
+	consecutiveErrors := 0
 	group := base
 	for {
 		select {
@@ -453,6 +458,7 @@ func (c *Client) rpcACK(ctx context.Context, f frame, base int, ack func() uint3
 		answer, e := c.race(ctx, f, group)
 		f.Retry = false
 		if e == nil {
+			consecutiveErrors = 0
 			switch answer.Data[0] {
 			case statusOK:
 				return answer.Data[1:], nil
@@ -492,6 +498,10 @@ func (c *Client) rpcACK(ctx context.Context, f frame, base int, ack func() uint3
 			f.Retry = true
 			group = c.chooseGroup(group+1, f.Bulk, f.Op)
 			delay = time.Millisecond
+			if c.Profile.Embedded {
+				consecutiveErrors++
+				delay = time.Duration(50<<min(4, consecutiveErrors-1)) * time.Millisecond
+			}
 		}
 		timer := time.NewTimer(delay)
 		select {
