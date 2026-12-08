@@ -19,6 +19,7 @@ type pendingDNS struct {
 	err      error
 }
 type resolverSocket struct {
+	owner *Client
 	serial  chan struct{}
 	conn    net.Conn
 	mu      sync.Mutex
@@ -85,7 +86,7 @@ func (c *Client) socket(ctx context.Context, addr, network string) (*resolverSoc
 		_ = udp.SetReadBuffer(1 << 20)
 		_ = udp.SetWriteBuffer(1 << 20)
 	}
-	s := &resolverSocket{conn: conn, network: network, pending: map[uint16]*pendingDNS{}, done: make(chan struct{}), write: make(chan struct{}, 1)}
+	s := &resolverSocket{owner: c, conn: conn, network: network, pending: map[uint16]*pendingDNS{}, done: make(chan struct{}), write: make(chan struct{}, 1)}
 	if network == "tcp" {
 		s.serial = make(chan struct{}, 1)
 	}
@@ -107,7 +108,7 @@ func (c *Client) socket(ctx context.Context, addr, network string) (*resolverSoc
 	c.adaptiveMu.Lock()
 	h := c.health[addr]
 	if h == nil {
-		h = &ResolverHealth{Endpoint: addr, Healthy: true}
+		h = &ResolverHealth{Endpoint: addr, Healthy: !c.Profile.Embedded}
 		c.health[addr] = h
 	}
 	h.Connections++
@@ -154,10 +155,16 @@ func (s *resolverSocket) readLoop() {
 		var e error
 		if s.network == "tcp" {
 			m, e = tcp.ReadMsg()
+			if e == nil && s.owner != nil {
+				s.owner.wireReplies.Add(1)
+			}
 		} else {
 			var n int
 			n, e = s.conn.Read(buffer)
 			if e == nil {
+				if s.owner != nil {
+					s.owner.wireReplies.Add(1)
+				}
 				m = new(dns.Msg)
 				if m.Unpack(buffer[:n]) != nil {
 					continue
@@ -293,6 +300,9 @@ func (c *Client) exchangeDNSTracked(ctx context.Context, m *dns.Msg, addr, netwo
 	sent = true
 	_ = s.conn.SetWriteDeadline(deadline)
 	e = (&dns.Conn{Conn: s.conn}).WriteMsg(m)
+	if e == nil {
+		c.wireQueries.Add(1)
+	}
 	<-s.write
 	if e != nil {
 		s.closeWithError(e)
