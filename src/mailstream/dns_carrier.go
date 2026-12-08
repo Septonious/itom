@@ -35,7 +35,7 @@ func (c DNSConfig) profile(uid string, key []byte) (md.Profile, error) {
 	if len(key) != 32 || len(c.Resolvers) < 1 || len(c.Resolvers) > 100 {
 		return md.Profile{}, ErrProtocol
 	}
-	p := md.Profile{ProtocolVersion: 4, Domain: c.Domain, ClientID: uid, Adaptive: true, Automatic: true, GroupSize: 1, GroupCount: len(c.Resolvers), Window: 8, TimeoutMS: 800, DefaultAction: "tunnel"}
+	p := md.Profile{Embedded: true, ProtocolVersion: 4, Domain: c.Domain, ClientID: uid, Adaptive: true, Automatic: true, GroupSize: 1, GroupCount: len(c.Resolvers), Window: 8, TimeoutMS: 800, DefaultAction: "tunnel"}
 	for _, addr := range c.Resolvers {
 		p.Groups = append(p.Groups, md.Group{Resolvers: []string{addr}})
 	}
@@ -162,7 +162,7 @@ func (c *DNSCarrier) Close() error {
 
 func healthyPaths(snapshot []md.ResolverHealth, total, dataLimit, readLimit, uploadBytes, downloadBytes int) AuxiliaryStatus {
 	status := AuxiliaryStatus{Configured: true, Total: total, State: "degraded"}
-	var delays []float64
+	var delays, probeFloors, readDelays []float64
 	var txSlots, txRate, rxSlots, rxRate float64
 	for _, h := range snapshot {
 		if !h.Healthy || h.RTTMS <= 0 {
@@ -170,6 +170,12 @@ func healthyPaths(snapshot []md.ResolverHealth, total, dataLimit, readLimit, upl
 		}
 		status.Healthy++
 		delays = append(delays, h.RTTMS)
+		if h.ProbeFloorMS > 0 {
+			probeFloors = append(probeFloors, h.ProbeFloorMS)
+		}
+		if h.RXRTTMS > 0 {
+			readDelays = append(readDelays, h.RXRTTMS)
+		}
 		// Respect known window and RTT limits; conservative efficiency
 		// allowance covers idle polls, incomplete payloads and redundancy.
 		tx := float64(max(0, h.TXCapacity))
@@ -191,6 +197,14 @@ func healthyPaths(snapshot []md.ResolverHealth, total, dataLimit, readLimit, upl
 		slices.Sort(delays)
 		status.RTTMillis = max(1, int64(delays[len(delays)/2]))
 	}
+	if len(probeFloors) > 0 {
+		slices.Sort(probeFloors)
+		status.ProbeFloorMillis = max(1, int64(probeFloors[len(probeFloors)/2]))
+	}
+	if len(readDelays) > 0 {
+		slices.Sort(readDelays)
+		status.ReadRTTMillis = max(1, int64(readDelays[len(readDelays)/2]))
+	}
 	if txSlots > float64(dataLimit) {
 		txRate *= float64(dataLimit) / txSlots
 	}
@@ -209,60 +223,101 @@ func healthyPaths(snapshot []md.ResolverHealth, total, dataLimit, readLimit, upl
 
 func engineQuality(engine *md.Client, total int) AuxiliaryStatus {
 	data, reads, up, down := engine.EmbeddedCapacityLimits()
-	return healthyPaths(engine.HealthSnapshot(), total, data, reads, up, down)
+	quality := healthyPaths(engine.HealthSnapshot(), total, data, reads, up, down)
+	stats := engine.Stats()
+	quality.WireQueries, quality.WireReplies = stats.WireQueries, stats.WireReplies
+	quality.Timeouts, quality.DNSErrors = stats.Timeouts, stats.DNSErrors
+	quality.InvalidReplies, quality.SocketErrors, quality.Retries = stats.InvalidReplies, stats.SocketErrors, stats.Retries
+	return quality
 }
 func (c *DNSCarrier) supervise() {
 	total := len(c.profile.ResolverPool())
 	retrying := false
+	generation := 0
+	last := AuxiliaryStatus{Configured: true, Total: total}
 	for c.ctx.Err() == nil {
-		c.SetStatus(AuxiliaryStatus{State: "connecting", Total: total})
+		generation++
+		last = AuxiliaryStatus{Configured: true, State: "connecting", Total: total, EngineGeneration: generation}
+		c.SetStatus(last)
 		engine, err := md.NewClientContext(c.ctx, c.profile, c.protector)
 		if err == nil {
-			initial := engineQuality(engine, total)
-			if initial.Healthy < (total+1)/2 {
+			last = engineQuality(engine, total)
+			last.EngineGeneration = generation
+			if last.Healthy < (total+1)/2 {
 				err = ErrCapacity
+				last.FailureReason = "insufficient_verified_resolvers"
 			} else {
 				ctx, cancel := context.WithTimeout(c.ctx, 4*time.Second)
 				err = engine.Probe(ctx)
 				cancel()
+				last = engineQuality(engine, total)
+				last.EngineGeneration = generation
+				if err != nil {
+					last.FailureReason = "authenticated_session_probe_failed"
+				}
 			}
 			if err == nil {
-				c.SetStatus(initial)
-				c.runEngine(engine, total)
+				// Stateless verification and the session echo are not yet a usable lane.
+				last.State = "connecting"
+				c.SetStatus(last)
+				last = c.runEngine(engine, total, generation)
 				c.Disconnect()
 				engine.Close()
-				// Each established generation gets one recovery attempt, not a
-				// single retry budget shared across the lifetime of the VPN.
 				retrying = true
-				continue
+			} else {
+				engine.Close()
+				if retrying {
+					break
+				}
+				retrying = true
 			}
-			engine.Close()
+		} else {
+			last.FailureReason = "resolver_discovery_failed"
+			if retrying {
+				break
+			}
+			retrying = true
 		}
-		if retrying {
-			break
+		last.State = "connecting"
+		c.SetStatus(last)
+		// Avoid starting a second discovery burst immediately after an outage.
+		timer := time.NewTimer(time.Second)
+		select {
+		case <-timer.C:
+		case <-c.ctx.Done():
+			timer.Stop()
+			return
 		}
-		retrying = true
 	}
 	if c.ctx.Err() == nil {
-		c.SetStatus(AuxiliaryStatus{State: "failed", Total: total})
+		last.State = "failed"
+		last.CapacityBPS, last.RXCapacityBPS = 0, 0
+		c.SetStatus(last)
 	}
 }
-func (c *DNSCarrier) runEngine(engine *md.Client, total int) {
+func (c *DNSCarrier) runEngine(engine *md.Client, total, generation int) AuxiliaryStatus {
 	ctx, cancel := context.WithCancel(c.ctx)
 	defer cancel()
 	var workers sync.WaitGroup
 	var opening [auxiliaryLaneCount]bool
 	var mu sync.Mutex
+	nextLane, openingCount := 0, 0
 	open := func() {
 		mu.Lock()
 		defer mu.Unlock()
-		for n := 0; n < auxiliaryLaneCount; n++ {
+		for range auxiliaryLaneCount {
+			if openingCount >= 2 {
+				break
+			}
+			n := nextLane
+			nextLane = (nextLane + 1) % auxiliaryLaneCount
 			if opening[n] || c.HasLane(n) {
 				continue
 			}
 			opening[n] = true
+			openingCount++
 			workers.Go(func() {
-				defer func() { mu.Lock(); opening[n] = false; mu.Unlock() }()
+				defer func() { mu.Lock(); opening[n] = false; openingCount--; mu.Unlock() }()
 				attempt, stop := context.WithTimeout(ctx, 4*time.Second)
 				defer stop()
 				dial := engine.DialContext
@@ -283,13 +338,14 @@ func (c *DNSCarrier) runEngine(engine *md.Client, total int) {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	var absent time.Time
-	nextOpen := time.Now().Add(time.Second)
+	nextOpen := time.Now().Add(250 * time.Millisecond)
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return c.Status()
 		case now := <-ticker.C:
 			quality := engineQuality(engine, total)
+			quality.EngineGeneration = generation
 			feedback := false
 			for n := 0; n < feedbackLanes; n++ {
 				feedback = feedback || c.HasLane(n)
@@ -299,8 +355,14 @@ func (c *DNSCarrier) runEngine(engine *md.Client, total int) {
 					absent = now
 				}
 				quality.State = "connecting"
-				if now.Sub(absent) >= 5*time.Second {
-					return
+				if quality.Healthy == 0 {
+					quality.FailureReason = "no_verified_resolvers"
+				} else {
+					quality.FailureReason = "no_feedback_lane"
+				}
+				if now.Sub(absent) >= 8*time.Second {
+					c.SetStatus(quality)
+					return quality
 				}
 			} else {
 				absent = time.Time{}
@@ -308,7 +370,7 @@ func (c *DNSCarrier) runEngine(engine *md.Client, total int) {
 			c.SetStatus(quality)
 			if !now.Before(nextOpen) {
 				open()
-				nextOpen = now.Add(time.Second)
+				nextOpen = now.Add(250 * time.Millisecond)
 			}
 		}
 	}
