@@ -57,7 +57,7 @@ func (c *DNSCarrier) WaitReady(ctx context.Context) error {
 		if s.State == "failed" || s.State == "off" {
 			return ErrClosed
 		}
-		if (s.State == "ready" || s.State == "degraded") && c.HasLane(0) {
+		if (s.State == "ready" || s.State == "degraded") && s.FeedbackLanesOpen > 0 {
 			return nil
 		}
 		select {
