@@ -130,7 +130,7 @@ func (l *IMAPLink) auxConfigured() bool { return l.auxiliary.get() != nil }
 // account/storage negotiation. Keep them on their existing dedicated path.
 func auxiliaryEligible(kind byte) bool {
 	switch kind {
-	case frameData, frameOpen, frameOpenOK, frameWindow, frameReceipt, frameReset, frameFIN:
+	case frameData, frameOpen, frameOpenOK, frameWindow, frameReceipt, frameReset, frameFIN, framePing, framePong:
 		return true
 	default:
 		return false
@@ -149,7 +149,7 @@ func carrierResult(ctx context.Context, mailErr, dnsErr error) error {
 	return ErrCapacity
 }
 
-// sendHybrid makes feedback redundant by default. A fresh interactive DATA
+// sendHybrid makes feedback redundant by default. A fresh interactive DATA or application echo
 // packet uses DNS only if its bounded admission succeeds. A retry or rejected
 // DNS admission falls back immediately to IMAP. Bulk remains IMAP-first; if
 // mail has no route, a healthy DNS carrier may carry it without opening a
@@ -158,7 +158,9 @@ func (l *IMAPLink) sendHybrid(ctx context.Context, wire []byte, kind byte, prior
 	if !l.auxConfigured() || !auxiliaryEligible(kind) {
 		return mail()
 	}
-	if kind != frameData {
+	// Application echo follows the same admitted interactive route as DATA.
+	// Physical account PING/PONG are deliberately not eligible.
+	if kind != frameData && kind != framePing && kind != framePong {
 		dnsErr := l.tryAuxiliary(ctx, wire, AuxiliaryFeedback)
 		return carrierResult(ctx, mail(), dnsErr)
 	}
