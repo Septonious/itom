@@ -138,6 +138,16 @@ func connectWithController(ctx context.Context, link Link, identity string, psk 
 					ceiling = int(f.data[1])
 					link.(*IMAPLink).accountCeiling.Store(int32(ceiling))
 					f.data = f.data[2:]
+					accounts, dnsConfig, decodeErr := decodeDNSGrant(f.data)
+					if decodeErr != nil {
+						return nil, decodeErr
+					}
+					f.data = accounts
+					if hook := link.(*IMAPLink).dnsStartup; hook != nil {
+						stage("DNS")
+						hook(ctx, dnsConfig)
+					}
+					link.(*IMAPLink).releaseBootstrap()
 				}
 				if ceiling != 0 && len(f.data) == 0 {
 					return nil, ErrProtocol
@@ -234,6 +244,7 @@ func Serve(ctx context.Context, link Link, identity string, psk []byte, dial fun
 }
 
 type ServerOptions struct {
+	DNS              *DNSConfig          // authenticated server-owned settings
 	AdaptiveAccounts bool                // require encrypted startup capability v4
 	AccountScope     func(int, []string) // called after authenticated replacement
 	Connected        func(*Session)
@@ -508,6 +519,13 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 			}
 			grantData := []byte(strings.Join(grant, ","))
 			if options.AdaptiveAccounts {
+				grantData, err = encodeDNSGrant(grantData, options.DNS)
+				if err != nil {
+					if nextRelease != nil {
+						nextRelease()
+					}
+					return err
+				}
 				grantData = append([]byte{4, byte(ceiling)}, grantData...)
 			}
 			plain, _ := (frame{kind: frameReadyAck, data: grantData}).encode()

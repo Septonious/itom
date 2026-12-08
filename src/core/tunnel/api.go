@@ -27,7 +27,7 @@ import (
 	mailstream "itom.local/mailstream"
 )
 
-const TransportRevision = "itom-1-7-0-rc22"
+const TransportRevision = "itom-1-7-0-rc23"
 const pathHost = "path.mailstream.itom.invalid"
 
 type Dial = mailstream.NetworkDialer
@@ -39,6 +39,7 @@ type Stats struct {
 	RTTMillis                    int64
 }
 type ClientOptions struct {
+	DNSProtector interface{ Protect(int) bool }
 	// FrontendDiagnostics supplies only cumulative, credential-free native counters.
 	FrontendDiagnostics func() any
 	Diagnostics         bool
@@ -52,6 +53,7 @@ type StartupProgress struct {
 	SelectedLines, TotalLines        int
 }
 type ClientSnapshot struct {
+	DNS mailstream.AuxiliaryStatus `json:"DNS"`
 	Stats
 	ServerMessage            string
 	ServerMessageRevision    uint64
@@ -92,6 +94,7 @@ type ProbeSnapshot struct {
 type Client struct {
 	session     *mailstream.Session
 	link        *mailstream.IMAPLink
+	dnsOnly     *mailstream.DNSCarrier
 	profile     servercfg.Profile
 	cancel      context.CancelFunc
 	workers     sync.WaitGroup
@@ -133,7 +136,7 @@ func profileConfigHash(p servercfg.Profile) string {
 	return hex.EncodeToString(digest[:])
 }
 func profileAccounts(p servercfg.Profile, d Dial, roots *tls.Config) ([]mailstream.MailAccount, []byte, error) {
-	if p.Schema != 1 || p.Kind != "itom-imap-probe" || !p.User.Enabled || len(p.Accounts) < 2 {
+	if p.Schema != 1 || p.Kind != "itom-imap-probe" || !p.User.Enabled || (len(p.Accounts) < 2 && !(len(p.Accounts) == 0 && p.DNS != nil)) {
 		return nil, nil, servercfg.ErrConfig
 	}
 	if err := (servercfg.Config{Schema: 1, Server: p.Server, Provider: p.Provider, Users: []servercfg.User{p.User}, Accounts: p.Accounts, Transport: p.Transport}).Validate(); err != nil {
@@ -142,10 +145,13 @@ func profileAccounts(p servercfg.Profile, d Dial, roots *tls.Config) ([]mailstre
 	if p.MaximumAllocatedAccounts < 0 || p.MaximumAllocatedAccounts > len(p.Accounts) || p.MaximumAllocatedAccounts != 0 && p.MaximumAllocatedAccounts < 2 {
 		return nil, nil, servercfg.ErrConfig
 	}
+	if p.DNS != nil && p.DNS.Validate() != nil {
+		return nil, nil, servercfg.ErrConfig
+	}
 	limits := p.Transport.Effective()
 	// Each peer bootstraps on one control socket. An admitted pair adds
 	// six sockets, giving four real lines per account at each endpoint.
-	if limits.AccountSessions < 2*limits.Participants+6 || limits.EndpointConnections < (limits.Participants+3)*len(p.Accounts) {
+	if len(p.Accounts) > 0 && (limits.AccountSessions < 2*limits.Participants+6 || limits.EndpointConnections < (limits.Participants+3)*len(p.Accounts)) {
 		return nil, nil, errors.New("MAILSTREAM_SOCKET_BUDGET")
 	}
 	if roots != nil && roots.InsecureSkipVerify {
@@ -220,9 +226,14 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 	}
 	defer clear(key)
 	life, cancel := context.WithCancel(ctx)
+	if len(accounts) == 0 {
+		stage = "DNS"
+		report("", nil)
+		return startDNSOnly(life, cancel, p, key, identity, trace, o)
+	}
 	stage = "STORAGE"
 	report("", nil)
-	link, err := mailstream.NewStoredIMAPLink(life, identity, accounts, true, dir)
+	link, err := mailstream.NewStagedStoredIMAPLink(life, identity, accounts, dir)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -254,6 +265,22 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 		}
 	}()
 	defer func() { stopStatus(); <-statusDone }()
+	link.SetDNSStartup(func(handshake context.Context, cfg *mailstream.DNSConfig) {
+		if cfg == nil {
+			return
+		}
+		carrier, e := mailstream.NewDNSCarrier(life, *cfg, p.User.ID, key, o.DNSProtector, true)
+		if e != nil {
+			return
+		}
+		if e = link.SetAuxiliary(carrier); e != nil {
+			carrier.Close()
+			return
+		}
+		wait, finish := context.WithTimeout(handshake, 1500*time.Millisecond)
+		defer finish()
+		_ = carrier.WaitReady(wait)
+	})
 	session, err := mailstream.ConnectAdaptiveWithProgress(startup, link, identity, key, p.MaximumAllocatedAccounts, func(next string) {
 		progressMu.Lock()
 		stage = next
@@ -380,7 +407,12 @@ func (c *Client) Close() error {
 	c.closeOnce.Do(func() {
 		c.cancel()
 		sessionErr := c.session.Close()
-		linkErr := c.link.Close()
+		var linkErr error
+		if c.link != nil {
+			linkErr = c.link.Close()
+		} else if c.dnsOnly != nil {
+			linkErr = c.dnsOnly.Close()
+		}
 		c.workers.Wait()
 		c.closeErr = errors.Join(sessionErr, linkErr)
 		// Closing the ledger does not prove that provider folders are absent.
@@ -422,10 +454,21 @@ func (c *Client) Failure() string {
 func (c *Client) Snapshot() ClientSnapshot {
 	c.snapshotMu.Lock()
 	defer c.snapshotMu.Unlock()
+	if c.link == nil {
+		s := ClientSnapshot{Stats: Stats{TCP: len(c.session.ActiveStreams())}, SampledAtMS: time.Now().UnixMilli(), DNS: mailstream.AuxiliaryStatus{State: "off"}}
+		if c.dnsOnly != nil {
+			s.DNS = c.dnsOnly.Status()
+		}
+		c.mu.Lock()
+		s.RTTMillis = c.probe.RTTMillis
+		s.NetworkType = c.networkType
+		c.mu.Unlock()
+		return s
+	}
 	mail := c.link.Snapshot()
 	streams := c.session.ActiveStreams()
 	capacity := mailstream.ConnectionsPerAccount * mail.AllocatedAccounts
-	s := ClientSnapshot{Stats: Stats{TotalLines: capacity, TCP: len(streams)}, TransportStreams: len(streams), SampledAtMS: time.Now().UnixMilli(), ConfiguredAccounts: len(c.profile.Accounts), MaximumAllocatedAccounts: c.session.NegotiatedAccountCeiling(), AllocatedAccounts: mail.AllocatedAccounts, AssignedSocketCapacity: capacity, GrantNegotiated: mail.GrantNegotiated}
+	s := ClientSnapshot{DNS: c.link.AuxiliaryStatus(), Stats: Stats{TotalLines: capacity, TCP: len(streams)}, TransportStreams: len(streams), SampledAtMS: time.Now().UnixMilli(), ConfiguredAccounts: len(c.profile.Accounts), MaximumAllocatedAccounts: c.session.NegotiatedAccountCeiling(), AllocatedAccounts: mail.AllocatedAccounts, AssignedSocketCapacity: capacity, GrantNegotiated: mail.GrantNegotiated}
 	for _, line := range mail.Lines {
 		account := line.Account
 		for _, a := range c.profile.Accounts {
@@ -474,7 +517,12 @@ func (c *Client) Snapshot() ClientSnapshot {
 	return s
 }
 func (c *Client) Diagnostics() string {
-	raw, _ := json.Marshal(map[string]any{"Revision": TransportRevision, "Client": c.Snapshot(), "Session": c.session.Snapshot(), "Mail": c.link.Snapshot(), "Events": c.link.Events(), "Probe": c.Probe()})
+	data := map[string]any{"Revision": TransportRevision, "Client": c.Snapshot(), "Session": c.session.Snapshot(), "Probe": c.Probe()}
+	if c.link != nil {
+		data["Mail"] = c.link.Snapshot()
+		data["Events"] = c.link.Events()
+	}
+	raw, _ := json.Marshal(data)
 	return string(raw)
 }
 func (c *Client) RecordNetworkEvent(code string, _ int64) {

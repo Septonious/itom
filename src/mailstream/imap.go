@@ -144,6 +144,10 @@ type mailAccountState struct {
 }
 
 type IMAPLink struct {
+	dnsStartup          func(context.Context, *DNSConfig)
+	bootstrapRelease    chan struct{}
+	bootstrapOnce       sync.Once
+	auxiliary           auxBinding
 	adaptiveAccounts    atomic.Bool  // encrypted controller capability for this generation
 	accountCeiling      atomic.Int32 // authenticated committed grant ceiling for the current generation
 	lastBulk            atomic.Int64
@@ -212,7 +216,7 @@ func NewIMAPLink(ctx context.Context, identity string, accounts []MailAccount, c
 	return newIMAPLink(ctx, identity, accounts, client, nil)
 }
 
-func newIMAPLink(ctx context.Context, identity string, accounts []MailAccount, client bool, store *retentionStore) (*IMAPLink, error) {
+func newIMAPLink(ctx context.Context, identity string, accounts []MailAccount, client bool, store *retentionStore, staged ...bool) (*IMAPLink, error) {
 	if !validIdentity(identity) || len(accounts) == 0 || len(accounts) > 20 {
 		return nil, ErrProtocol
 	}
@@ -232,6 +236,9 @@ func newIMAPLink(ctx context.Context, identity string, accounts []MailAccount, c
 	lifetime, cancel := context.WithCancel(ctx)
 	l := &IMAPLink{ctx: lifetime, cancel: cancel, identity: identity, client: client, changed: make(chan struct{}), incoming: make(chan []byte, 512), login: make(chan struct{}, 4), bootstrapLogin: make(chan struct{}, 2)}
 	l.store = store
+	if client && len(staged) > 0 && staged[0] {
+		l.bootstrapRelease = make(chan struct{})
+	}
 	l.reclaimer = accounts[0].Reclamation
 	if l.reclaimer == nil {
 		l.reclaimer = NewReclamationCoordinator()
@@ -259,11 +266,34 @@ func newIMAPLink(ctx context.Context, identity string, accounts []MailAccount, c
 		}
 		l.accounts = append(l.accounts, a)
 	}
-	for _, a := range l.accounts {
+	for n, a := range l.accounts {
 		l.wg.Add(1)
-		go func() { defer l.wg.Done(); defer close(a.stopped); a.run() }()
+		go func() {
+			defer l.wg.Done()
+			defer close(a.stopped)
+			if n > 0 && l.bootstrapRelease != nil {
+				select {
+				case <-l.ctx.Done():
+					return
+				case <-l.bootstrapRelease:
+				}
+			}
+			a.run()
+		}()
 		l.wg.Add(1)
 		go func() { defer l.wg.Done(); a.publishInteractive() }()
+	}
+	if l.bootstrapRelease != nil {
+		l.wg.Go(func() {
+			timer := time.NewTimer(3 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-l.ctx.Done():
+			case <-l.bootstrapRelease:
+			case <-timer.C:
+				l.releaseBootstrap()
+			}
+		})
 	}
 	l.wg.Add(1)
 	go func() { defer l.wg.Done(); l.collectSegments() }()
@@ -282,6 +312,7 @@ func (l *IMAPLink) notify() {
 func (l *IMAPLink) Close() error {
 	l.closeOnce.Do(func() {
 		l.cancel()
+		l.closeAuxiliary()
 		l.wg.Wait()
 		for _, a := range l.accounts {
 			a.attachMu.Lock()
@@ -342,7 +373,9 @@ func (l *IMAPLink) SendNegotiation(ctx context.Context, body []byte) error {
 
 func (l *IMAPLink) send(ctx context.Context, body []byte, priority bool, exclude *mailAccountState) (*mailAccountState, error) {
 	kind, _, seq, err := parseHeader(body)
-	recovery := err == nil && len(body) <= 1024 && (kind == hello || kind == accept || kind == sealed && seq == 0)
+	// The authenticated initial grant may contain up to 100 resolver IPs.
+	// Keep the larger bounded exception restricted to handshake sequence zero.
+	recovery := err == nil && (len(body) <= 1024 && (kind == hello || kind == accept) || kind == sealed && seq == 0 && len(body) <= 10<<10)
 	return l.sendClass(ctx, body, priority, exclude, recovery)
 }
 func (l *IMAPLink) SendHousekeeping(ctx context.Context, body []byte) error {
@@ -2376,13 +2409,13 @@ func decodeMail(raw []byte) ([][]byte, error) {
 			return nil, ErrProtocol
 		}
 	}
-	if bytes.HasPrefix(body, []byte("ITM3")) {
+	if bytes.HasPrefix(body, []byte(wireMagic)) {
 		if _, _, _, err = parseHeader(body); err != nil {
 			return nil, err
 		}
 		return [][]byte{body}, nil
 	}
-	if len(body) < 6 || !bytes.Equal(body[:4], []byte("ITB3")) {
+	if len(body) < 6 || !bytes.Equal(body[:4], []byte("ITB4")) {
 		return nil, ErrProtocol
 	}
 	n := int(binary.BigEndian.Uint16(body[4:6]))
@@ -2421,7 +2454,7 @@ func packMail(packets [][]byte) []byte {
 		size += len(packet)
 	}
 	body := make([]byte, 0, size)
-	body = append(body, 'I', 'T', 'B', '3', 0, byte(len(packets)))
+	body = append(body, 'I', 'T', 'B', '4', 0, byte(len(packets)))
 	for _, packet := range packets {
 		body = binary.BigEndian.AppendUint32(body, uint32(len(packet)))
 		body = append(body, packet...)

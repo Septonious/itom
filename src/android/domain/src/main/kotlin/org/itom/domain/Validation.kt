@@ -24,7 +24,11 @@ object Validation {
             p.mailboxNamespace.split('/').none { it.isEmpty() || it == "." || it == ".." }, "FOLDER_NAMESPACE")
         demand(p.transportProfile in setOf("balanced-lab-v1", "imap-tcp-v1"), "TRANSPORT_PROFILE")
         demand(validDialIP(p.imapDialIP), "IMAP_DIAL_IP_INVALID")
-        demand(p.accounts.isNotEmpty() && p.accounts.any { it.enabled }, "ACCOUNT_COUNT")
+        demand(p.accounts.any { it.enabled } || (p.accounts.isEmpty() && p.dnsTransport != null), "ACCOUNT_COUNT")
+        p.dnsTransport?.let { dns ->
+            demand(Addresses.domain(dns.domain).length <= 100 && dns.resolvers.size in 1..100 && dns.resolvers.distinct().size == dns.resolvers.size, "DNS_TRANSPORT")
+            demand(dns.resolvers.all { Addresses.ip(it) != null }, "DNS_TRANSPORT")
+        }
         demand(p.maximumAllocatedAccounts == 0 || p.maximumAllocatedAccounts in p.profileAccountMinimum..p.profileAccountMaximum, "MAXIMUM_ALLOCATED_ACCOUNTS")
         val resources = p.transportResources
         demand(resources.layout in setOf("auto", "mixed", "split") && resources.dataShards in setOf(1, 2, 4) &&
@@ -32,7 +36,7 @@ object Validation {
             resources.endpointConnections in 2..4096 && resources.loginParallelism in 1..32 &&
             (resources.bootstrapAccount.isEmpty() || p.accounts.any { it.id == resources.bootstrapAccount && it.enabled }), "TRANSPORT_RESOURCES")
         demand(p.accounts.map { it.id }.distinct().size == p.accounts.size, "DUPLICATE_ACCOUNT")
-        demand(p.accounts.map { it.host.lowercase() }.distinct().size == 1, "MIXED_PROVIDERS")
+        demand(p.accounts.map { it.host.lowercase() }.distinct().size <= 1, "MIXED_PROVIDERS")
         demand(p.accounts.map { it.credentialRef }.distinct().size == p.accounts.size, "DUPLICATE_CREDENTIAL_REF")
         p.accounts.forEach {
             demand(it.id.matches(Regex("[A-Za-z0-9_-]{1,64}")), "ACCOUNT_ID")

@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -48,11 +49,51 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 	if err = c.Validate(); err != nil {
 		return err
 	}
-	if len(c.Accounts) < 2 {
+	if len(c.Accounts) < 2 && !(len(c.Accounts) == 0 && c.DNS != nil) {
 		return servercfg.ErrConfig
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	var authority *mailstream.DNSAuthority
+	if c.DNS != nil {
+		keys := map[string][]byte{}
+		for _, u := range c.Users {
+			if u.Enabled {
+				key, e := hex.DecodeString(u.Key)
+				if e != nil {
+					return e
+				}
+				keys[u.ID] = key
+			}
+		}
+		authority, err = mailstream.NewDNSAuthority(ctx, c.DNS.DNSConfig, keys, len(c.Accounts) > 0)
+		for _, key := range keys {
+			clear(key)
+		}
+		if err == nil {
+			var stopDNS func()
+			stopDNS, err = authority.Listen(ctx, c.DNS.Listen, func(e error) {
+				if log != nil {
+					log("event=dns_listener_failure")
+				}
+			})
+			if err == nil {
+				defer stopDNS()
+				defer authority.Close()
+			} else {
+				authority.Close()
+				authority = nil
+			}
+		}
+		if err != nil {
+			if len(c.Accounts) == 0 {
+				return err
+			}
+			if log != nil {
+				log("event=dns_start_failure mail=available")
+			}
+		}
+	}
 	traffic := map[string]*trafficCounters{}
 	for _, u := range c.Users {
 		if u.Enabled {
@@ -70,8 +111,10 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 	// An admitted pair adds six sockets: DATA read and two APPEND owners each.
 	// Before admission neither endpoint opens a writer, so a refused identity
 	// stays within the configured provider budget while receiving BUSY.
-	slots := min(limits.Participants, (limits.AccountSessions-2*limits.Participants)/6,
-		(limits.EndpointConnections/len(c.Accounts)-limits.Participants)/3)
+	slots := limits.Participants
+	if len(c.Accounts) > 0 {
+		slots = min(limits.Participants, (limits.AccountSessions-2*limits.Participants)/6, (limits.EndpointConnections/len(c.Accounts)-limits.Participants)/3)
+	}
 	if slots < 1 {
 		return errors.New("MAILSTREAM_SOCKET_BUDGET")
 	}
@@ -86,9 +129,13 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 			continue
 		}
 		active++
-		p := servercfg.Profile{Schema: 1, Kind: "itom-imap-probe", Server: c.Server, Provider: c.Provider, User: u, Accounts: c.Accounts, Transport: c.TransportForUsers()}
+		p := servercfg.Profile{DNS: c.DNSProfile(), Schema: 1, Kind: "itom-imap-probe", Server: c.Server, Provider: c.Provider, User: u, Accounts: c.Accounts, Transport: c.TransportForUsers()}
 		go func() {
-			done <- serveProfile(ctx, p, trace, traffic[u.ID], admission, reclaimer, log, managed, upstream)
+			var aux *mailstream.PacketLanes
+			if authority != nil {
+				aux = authority.Carrier(u.ID)
+			}
+			done <- serveProfile(ctx, p, trace, traffic[u.ID], admission, reclaimer, log, managed, upstream, aux)
 		}()
 	}
 	if active == 0 {
@@ -103,25 +150,12 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 	}
 	return result
 }
-func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *sessionAdmission, reclaimer *mailstream.ReclamationCoordinator, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream ExitRoute) (result error) {
+func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *sessionAdmission, reclaimer *mailstream.ReclamationCoordinator, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream ExitRoute, aux *mailstream.PacketLanes) (result error) {
 	accounts, key, err := profileAccounts(p, &net.Dialer{Timeout: 15 * time.Second}, nil)
 	if err != nil {
 		return err
 	}
 	defer clear(key)
-	for i := range accounts {
-		accounts[i].Reclamation = reclaimer
-	}
-	identity := profileIdentity(p)
-	link, err := mailstream.NewStoredIMAPLink(ctx, identity, accounts, false, filepath.Dir(trace.path))
-	if err != nil {
-		return err
-	}
-	defer func() {
-		closeErr := link.Close()
-		result = errors.Join(result, closeErr)
-		_ = trace.record(map[string]any{"Event": "server_link_closed", "Revision": TransportRevision, "User": p.User.ID, "StorageCleanup": "UNVERIFIED_RETENTION_PRESERVED", "Failure": failureCode(closeErr), "SampledAtMS": time.Now().UnixMilli()})
-	}()
 	var current atomic.Pointer[mailstream.Session]
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
@@ -159,6 +193,32 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 		}
 		return traffic.wrap(conn), nil
 	}
+	if len(accounts) == 0 {
+		if aux == nil {
+			return servercfg.ErrConfig
+		}
+		link := &mailstream.AuxiliaryLink{Carrier: aux}
+		return mailstream.ServeWithOptions(ctx, link, profileIdentity(p), key, dial, mailstream.ServerOptions{IdleTimeout: 30 * time.Second})
+	}
+	for i := range accounts {
+		accounts[i].Reclamation = reclaimer
+	}
+	identity := profileIdentity(p)
+	link, err := mailstream.NewStoredIMAPLink(ctx, identity, accounts, false, filepath.Dir(trace.path))
+	if err != nil {
+		return err
+	}
+	if aux != nil {
+		if err := link.SetAuxiliary(aux); err != nil {
+			link.Close()
+			return err
+		}
+	}
+	defer func() {
+		closeErr := link.Close()
+		result = errors.Join(result, closeErr)
+		_ = trace.record(map[string]any{"Event": "server_link_closed", "Revision": TransportRevision, "User": p.User.ID, "StorageCleanup": "UNVERIFIED_RETENTION_PRESERVED", "Failure": failureCode(closeErr), "SampledAtMS": time.Now().UnixMilli()})
+	}()
 	monitor, stop := context.WithCancel(ctx)
 	defer stop()
 	joined := make(chan struct{})
@@ -218,7 +278,7 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 		}
 	}()
 	defer func() { stop(); <-capacityDone }()
-	return mailstream.ServeWithOptions(ctx, link, identity, key, dial, mailstream.ServerOptions{AdaptiveAccounts: true, Admit: func() (func(), error) {
+	return mailstream.ServeWithOptions(ctx, link, identity, key, dial, mailstream.ServerOptions{DNS: p.DNS, AdaptiveAccounts: true, Admit: func() (func(), error) {
 		return admission.acquirePreferred(p.User.ID, initialGrantPreference(admission.accounts, link.Snapshot().Lines))
 	}, AccountCeiling: func(ceiling int) { admission.setCeiling(p.User.ID, ceiling) }, AccountScope: func(ceiling int, ids []string) { admission.setScope(p.User.ID, ceiling, ids) }, Disconnected: func(s *mailstream.Session) {
 		current.CompareAndSwap(s, nil)

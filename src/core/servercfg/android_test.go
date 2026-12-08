@@ -16,6 +16,7 @@ import (
 
 	"itom.local/core/mailbox"
 	"itom.local/core/wire"
+	"itom.local/mailstream"
 )
 
 func testRC17Config() Config {
@@ -126,5 +127,34 @@ func TestRC17CompactAndEncryptedInvitations(t *testing.T) {
 		if e := os.WriteFile(path, fixture, 0600); e != nil {
 			t.Fatal(e)
 		}
+	}
+}
+
+func TestServerOwnedDNSInvitation(t *testing.T) {
+	c := testRC17Config()
+	c.DNS = &DNSTransport{DNSConfig: mailstream.DNSConfig{Domain: "t.example.invalid", Resolvers: []string{"192.0.2.10", "192.0.2.11"}}, Listen: "192.0.2.20:53"}
+	for _, accounts := range [][]Account{c.Accounts, nil} {
+		c.Accounts = accounts
+		body, e := c.androidInvitation(c.Users[0].ID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var inv struct {
+			Profile struct {
+				DNS *mailstream.DNSConfig `json:"dns_transport"`
+			} `json:"profile"`
+		}
+		if e = json.Unmarshal(body, &inv); e != nil || !reflect.DeepEqual(inv.Profile.DNS, c.DNSProfile()) {
+			t.Fatal("missing DNS settings", e)
+		}
+		if bytes.Contains(body, []byte(c.DNS.Listen)) {
+			t.Fatal("private bind leaked into profile")
+		}
+	}
+	c.Accounts = testRC17Config().Accounts
+	c.DNS = nil
+	body, e := c.androidInvitation(c.Users[0].ID)
+	if e != nil || bytes.Contains(body, []byte("dns_transport")) {
+		t.Fatal("optional DNS", e)
 	}
 }

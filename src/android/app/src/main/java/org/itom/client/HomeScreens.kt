@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -53,8 +54,28 @@ import kotlin.math.sin
     val preview = LocalInspectionMode.current
     val latestAngle by rememberUpdatedState(angle)
     val latestUpdate by rememberUpdatedState(onAngle)
-    LaunchedEffect(session.phase, lifecycle, preview) {
-        if (session.phase != Phase.CONNECTING || preview) return@LaunchedEffect
+    val dns = remember(session.transport) { runCatching { JSONObject(session.transport).optJSONObject("DNS") }.getOrNull() }
+    val sameProfile = session.profileId == config.selectedProfileId
+    val dnsConfigured = if (sameProfile && dns != null) dns.optBoolean("configured") else config.selected?.dnsTransport != null
+    val dnsState = if (sameProfile) dns?.optString("state").orEmpty() else ""
+    val dnsColor = when {
+        session.phase == Phase.OFF -> Muted
+        dnsState == "failed" -> Red
+        dnsState == "ready" -> Green
+        dnsState == "degraded" -> Yellow
+        session.phase == Phase.ERROR -> Red
+        else -> Blue
+    }
+    val mailColor = when {
+        config.selected?.accounts?.isEmpty() == true || session.phase == Phase.OFF -> Muted
+        session.metrics.activeLines >= 8 && !session.metrics.minimumAccountsDegraded -> Green
+        session.phase == Phase.CONNECTING -> Blue
+        session.metrics.activeLines > 0 -> Yellow
+        else -> Red
+    }
+    val orbiting = dnsConfigured && session.phase in setOf(Phase.CONNECTING, Phase.CONNECTED) && dnsState != "failed"
+    LaunchedEffect(orbiting, lifecycle, preview) {
+        if (!orbiting || preview) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val scale = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
             if (scale <= 0f) return@repeatOnLifecycle
@@ -76,7 +97,7 @@ import kotlin.math.sin
         if (wide) {
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(.44f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gap)) {
-                    ConnectionHero(session, color, angle, toggle, Modifier.weight(1f).fillMaxWidth())
+                    ConnectionHero(session, color, mailColor, dnsConfigured, dnsColor, angle, toggle, Modifier.weight(1f).fillMaxWidth())
                 }
                 Column(Modifier.weight(.56f), verticalArrangement = Arrangement.spacedBy(gap)) {
                     SpeedCards(session, true)
@@ -85,7 +106,7 @@ import kotlin.math.sin
             }
         } else {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
-                ConnectionHero(session, color, angle, toggle, Modifier.weight(1f).fillMaxWidth())
+                ConnectionHero(session, color, mailColor, dnsConfigured, dnsColor, angle, toggle, Modifier.weight(1f).fillMaxWidth())
                 Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     UiLabel("Traffic", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Muted)
                     UiLabel(if (session.phase == Phase.CONNECTED) "LIVE" else "IDLE", fontSize = 10.sp, color = if (homeAccentEnabled(session.phase)) color else Silver, letterSpacing = 1.sp)
@@ -97,7 +118,7 @@ import kotlin.math.sin
     }
 }
 
-@Composable private fun ConnectionHero(session: SessionSnapshot, color: Color, angle: () -> Float, toggle: () -> Unit, modifier: Modifier) {
+@Composable private fun ConnectionHero(session: SessionSnapshot, color: Color, mailColor: Color, dnsConfigured: Boolean, dnsColor: Color, angle: () -> Float, toggle: () -> Unit, modifier: Modifier) {
     var showError by remember { mutableStateOf(false) }
     val errorCode = session.error
     val hint = when {
@@ -126,13 +147,13 @@ import kotlin.math.sin
         }
         if (horizontal) {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PowerOrb(session.phase, color, angle, toggle, Modifier.size(compactOrbSize))
+                PowerOrb(session.phase, color, mailColor, dnsConfigured, dnsColor, angle, toggle, Modifier.size(compactOrbSize))
                 Label(Modifier.weight(1f))
             }
         } else {
             val ringSize = minOf(availableWidth, (availableHeight - textBudget).coerceAtLeast(48.dp), 340.dp)
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                PowerOrb(session.phase, color, angle, toggle, Modifier.size(ringSize))
+                PowerOrb(session.phase, color, mailColor, dnsConfigured, dnsColor, angle, toggle, Modifier.size(ringSize))
                 Label(Modifier.fillMaxWidth())
             }
         }
@@ -141,7 +162,7 @@ import kotlin.math.sin
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { DiagnosticCode(errorCode, terminal = true); Text(errorText(errorCode)) } }, confirmButton = { TextButton(onClick = { showError = false }) { UiLabel("OK") } })
 }
 
-@Composable private fun PowerOrb(phase: Phase, color: Color, angle: () -> Float, toggle: () -> Unit, modifier: Modifier) {
+@Composable private fun PowerOrb(phase: Phase, color: Color, mailColor: Color, dnsConfigured: Boolean, dnsColor: Color, angle: () -> Float, toggle: () -> Unit, modifier: Modifier) {
     val action = when (phase) { Phase.CONNECTING -> "Cancel connection"; Phase.CONNECTED -> "Disconnect"; else -> "Connect" }
     Box(modifier.clip(CircleShape).semantics { contentDescription = action; stateDescription = phaseName(phase) }
         .clickable(role = Role.Button, onClickLabel = action, onClick = toggle), contentAlignment = Alignment.Center) {
@@ -161,15 +182,23 @@ import kotlin.math.sin
             drawArc(Color.White.copy(alpha = .56f), 214f, 54f, false,
                 center - Offset(radius, radius), androidx.compose.ui.geometry.Size(radius * 2, radius * 2), style = Stroke(1.dp.toPx()))
             // Read the angle during drawing: animation invalidates the canvas, not the whole UI tree.
+            if (dnsConfigured) {
             val radians = angle() * Math.PI / 180
             val ball = center + Offset((cos(radians) * radius).toFloat(), (sin(radians) * radius).toFloat())
-            val ballRadius = (radius * .072f).coerceIn(3.dp.toPx(), 8.dp.toPx())
-            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = .28f), color.copy(alpha = .06f), Color.Transparent), ball, ballRadius * 5.5f), ballRadius * 5.5f, ball)
+            val ballRadius = (radius * .10f).coerceIn(5.dp.toPx(), 11.dp.toPx())
+            drawCircle(Brush.radialGradient(listOf(dnsColor.copy(alpha = .36f), dnsColor.copy(alpha = .08f), Color.Transparent), ball, ballRadius * 5.5f), ballRadius * 5.5f, ball)
             drawCircle(Background, ballRadius + 2.5.dp.toPx(), ball)
-            drawCircle(color, ballRadius, ball)
-            drawCircle(Color.White.copy(alpha = .4f), ballRadius * .26f, ball - Offset(ballRadius * .25f, ballRadius * .25f))
+            drawCircle(dnsColor, ballRadius, ball)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = android.graphics.Color.rgb(245,245,245)
+                textSize = ballRadius * 1.30f
+                textAlign = android.graphics.Paint.Align.CENTER
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }
+            drawContext.canvas.nativeCanvas.drawText("D", ball.x, ball.y - (paint.ascent() + paint.descent()) / 2f, paint)
+            }
         }
-        AppIcon(Glyph.MAIL, Modifier.fillMaxSize(.27f), Ink)
+        AppIcon(Glyph.MAIL, Modifier.fillMaxSize(.27f), mailColor)
     }
 }
 

@@ -18,7 +18,9 @@ func (w *deliveryWindow) pacingRate(now time.Time) float64 {
 		return w.resumeAt(now).rate
 	}
 	if w.newBulkEpoch {
-		if w.resumeValid(now) { return w.resume.rate }
+		if w.resumeValid(now) {
+			return w.resume.rate
+		}
 		return 0
 	}
 	// Keep the qualified startup and slow-provider behavior. Smooth publication
@@ -26,6 +28,12 @@ func (w *deliveryWindow) pacingRate(now time.Time) float64 {
 	// that burst smooth until idle; cycling it off mid-transfer refills the queue.
 	if !w.adaptive || w.rate <= 0 || w.saturatedBase == 0 {
 		return 0
+	}
+	// A recent control tail can precede the next publication. If an
+	// independently measured DATA round is also inflated, bound that first
+	// burst without turning an idle provider-only tail into a persistent guard.
+	if now.Before(w.controlSlowUntil) && (w.controlRTT >= 2*time.Second || w.bulkRTT > max(w.base, w.saturatedBase)+250*time.Millisecond) {
+		return w.homePacingCeiling(w.rate)
 	}
 	if !w.pacer.guarded {
 		// Once multiple MIME containers fit in a measured flight, a burst

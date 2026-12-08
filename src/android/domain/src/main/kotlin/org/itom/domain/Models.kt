@@ -22,6 +22,9 @@ data class TransportResources(
     @SerialName("bootstrap_account") val bootstrapAccount: String = "",
 )
 @Serializable
+data class DNSTransport(val domain: String, val resolvers: List<String>)
+
+@Serializable
 data class ServerProfile(
     @SerialName("schema_version") val schemaVersion: Int = 2,
     @SerialName("profile_id") val profileId: String, val name: String,
@@ -33,6 +36,7 @@ data class ServerProfile(
     @SerialName("transport_resources") val transportResources: TransportResources = TransportResources(),
     @SerialName("imap_dial_ip") val imapDialIP: String = "",
     @SerialName("maximum_allocated_accounts") val maximumAllocatedAccounts: Int = 0,
+    @SerialName("dns_transport") val dnsTransport: DNSTransport? = null,
 ) {
     // Legacy invitations stored the pin per account. A conflicting set of
     // legacy pins must fall back to DNS rather than splitting the profile.

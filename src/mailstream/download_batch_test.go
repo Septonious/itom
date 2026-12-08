@@ -26,7 +26,7 @@ func (s *downloadBatchObserver) Select(folder string, opts *imap.SelectOptions) 
 	return d, e
 }
 func (s *downloadBatchObserver) Fetch(w *imapserver.FetchWriter, set imap.NumSet, opts *imap.FetchOptions) error {
-	if (strings.Contains(s.selected, "-s2c-") || len(s.selected) == 55 && s.selected[50:53] == "-d-") && opts != nil && len(opts.BodySection) > 0 {
+	if (strings.Contains(s.selected, "-s2c-") || len(s.selected) == 55 && s.selected[50:53] == "-d-" || len(s.selected) == 16 && s.selected[4:8] == "-DD-" && s.selected[14] == '-') && opts != nil && len(opts.BodySection) > 0 {
 		s.calls.Add(1)
 		if seq, ok := set.(imap.SeqSet); ok {
 			var rows int32
@@ -67,6 +67,14 @@ func TestClientDownloadAmortizesDelayedFetchWithoutWaitingForBatch(t *testing.T)
 		t.Fatal(e)
 	}
 	defer p.close()
+	// Claim the same authenticated namespace as a real peer before creating
+	// DATA folders; attachment must not adopt orphaned compact aliases.
+	if e = link.bindFolderNamespace(ctx, p, false); e != nil {
+		t.Fatal(e)
+	}
+	if e = link.bindSessionNamespace(ctx, p, id); e != nil {
+		t.Fatal(e)
+	}
 	folder := link.segmentFolder(id, false, 0)
 	if e = p.client.Create(folder, nil).Wait(); e != nil {
 		t.Fatal(e)
@@ -101,7 +109,7 @@ func TestClientDownloadAmortizesDelayedFetchWithoutWaitingForBatch(t *testing.T)
 	for n := uint64(1); n <= 48; n++ {
 		readPacket(n)
 	}
-	if calls.Load() > 2 || largest.Load() <= 8 {
+	if calls.Load() == 0 || calls.Load() > 2 || largest.Load() <= 8 {
 		t.Fatalf("download still pays a slow FETCH for each tiny batch: calls=%d largest=%d", calls.Load(), largest.Load())
 	}
 	appendPacket(49)

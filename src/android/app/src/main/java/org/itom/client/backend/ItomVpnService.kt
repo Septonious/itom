@@ -311,7 +311,9 @@ class ItomVpnService : VpnService() {
                 if (underlyingAvailable && !rebinding) demand(stats.optString("Error").isEmpty(), "TRANSPORT_FAILED")
                 val active = if (underlyingAvailable) stats.getInt("ActiveLines") else 0
                 val degraded = stats.optBoolean("MinimumAccountsDegraded", false)
-                if (active >= 8 && !degraded) {
+                val dnsState = stats.optJSONObject("DNS")?.optString("state")
+                val dnsReady = underlyingAvailable && dnsState in setOf("ready", "degraded")
+                if ((active >= 8 && !degraded) || dnsReady) {
                     lastHealthy = now
                     if (backend.machine.connected(g, now, interfaceUp = true)) backend.recordStartup(g, snapshot, StartupOutcome.CONNECTED)
                 } else if (underlyingAvailable && now - lastHealthy > 90_000 && softRebindAttempts.get() >= 2) {
@@ -324,7 +326,7 @@ class ItomVpnService : VpnService() {
                 if (rebinding || !underlyingAvailable) {
                     exitLookup?.cancel(); exitLookup = null; exitRequested = false
                     backend.machine.exitIdentity(g, profileId, null)
-                } else if (active > 0 && backend.snapshot.value.phase == Phase.CONNECTED && !exitRequested && stats.optLong("RTTMillis", 0) in 1L..700L) {
+                } else if ((active > 0 || dnsReady) && backend.snapshot.value.phase == Phase.CONNECTED && !exitRequested && stats.optLong("RTTMillis", 0) in 1L..700L) {
                     exitRequested = true
                     exitLookup = scope.launch {
                         val identity = try {
@@ -340,7 +342,7 @@ class ItomVpnService : VpnService() {
                 val elapsed = (now - previous).coerceAtLeast(1)
                 val acceptedMetrics = backend.machine.sample(g, Metrics((down - previousDown).coerceAtLeast(0) * 8000 / elapsed,
                     (up - previousUp).coerceAtLeast(0) * 8000 / elapsed,
-                    stats.optInt("RTTMillis").takeIf { active > 0 && it > 0 },
+                    stats.optInt("RTTMillis").takeIf { (active > 0 || dnsReady) && it > 0 },
                     stats.getInt("TCP"), active, stats.getInt("TotalLines"), kindOf(physical?.let { capabilities[it] }), degraded), stats.toString(), now)
                 if (!acceptedMetrics && backend.snapshot.value.generation == g) networkEvent("invalid_metrics_sample", selectedUnderlying.get())
                 previous = now; previousDown = down; previousUp = up

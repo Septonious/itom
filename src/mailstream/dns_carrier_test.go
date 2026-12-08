@@ -1,0 +1,347 @@
+package mailstream
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/miekg/dns"
+)
+
+func localDNSFixture(t *testing.T, ctx context.Context, n int) (DNSConfig, *DNSAuthority, []*dns.Server, []byte) {
+	t.Helper()
+	cfg := DNSConfig{Domain: "t.test"}
+	packets := make([]net.PacketConn, n)
+	for i := range packets {
+		pc, e := net.ListenPacket("udp", "127.0.0.1:0")
+		if e != nil {
+			t.Fatal(e)
+		}
+		packets[i] = pc
+		cfg.Resolvers = append(cfg.Resolvers, pc.LocalAddr().String())
+		t.Cleanup(func() { pc.Close() })
+	}
+	key := bytes.Repeat([]byte{7}, 32)
+	a, e := NewDNSAuthority(ctx, cfg, map[string][]byte{"10000001": key}, false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(a.Close)
+	servers := make([]*dns.Server, n)
+	for i, pc := range packets {
+		ready := make(chan struct{})
+		s := &dns.Server{PacketConn: pc, Handler: a.Handler(), UDPSize: 4096, NotifyStartedFunc: func() { close(ready) }}
+		servers[i] = s
+		go s.ActivateAndServe()
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			t.Fatal("dns startup")
+		}
+		t.Cleanup(func() { _ = s.Shutdown() })
+	}
+	return cfg, a, servers, key
+}
+
+func waitCondition(t *testing.T, ctx context.Context, f func() bool) {
+	t.Helper()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for !f() {
+		select {
+		case <-ctx.Done():
+			t.Fatal("condition timeout", ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func TestDNSOnlyRealRev4RoundTrip(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	cfg, authority, _, key := localDNSFixture(t, ctx, 4)
+	client, e := NewDNSCarrier(ctx, cfg, "10000001", key, nil, false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer client.Close()
+	server := &AuxiliaryLink{Carrier: authority.Carrier("10000001")}
+	ready := make(chan *Session, 1)
+	ended := make(chan error, 1)
+	go func() {
+		ended <- Serve(ctx, server, "local-dns-test", key, func(ctx context.Context, network, target string) (net.Conn, error) {
+			if target != "echo.test:1" {
+				return nil, ErrProtocol
+			}
+			x, y := net.Pipe()
+			go func() { defer y.Close(); _, _ = io.Copy(y, y) }()
+			return x, nil
+		}, func(s *Session) { ready <- s })
+	}()
+	s, e := Connect(ctx, &AuxiliaryLink{Carrier: client}, "local-dns-test", key)
+	if e != nil {
+		t.Fatal("Noise over real DNS", e, client.Status())
+	}
+	defer s.Close()
+	var peer *Session
+	select {
+	case peer = <-ready:
+	case <-ctx.Done():
+		t.Fatal("server readiness")
+	}
+	// DNS-only bootstrap must work before data capacity is known. The
+	// established session then supplies the authenticated RX observation.
+	waitCondition(t, ctx, func() bool { return authority.Carrier("10000001").Status().DataLimitBPS > 0 })
+	conn, e := s.OpenTCP(ctx, "echo.test:1")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+	payload := bytes.Repeat([]byte{4, 5, 6, 7}, 4096)
+	done := make(chan error, 1)
+	go func() {
+		n, e := conn.Write(payload)
+		if e == nil && n != len(payload) {
+			e = io.ErrShortWrite
+		}
+		done <- e
+	}()
+	out := make([]byte, len(payload))
+	if _, e = io.ReadFull(conn, out); e != nil {
+		t.Fatal(e)
+	}
+	if e = <-done; e != nil || !bytes.Equal(out, payload) {
+		t.Fatal("duplex corrupted", e)
+	}
+	t.Logf("actual Rev4 UDP/TXT + Noise data path verified %d bytes; state=%+v", len(payload), client.Status())
+	if peer.Err() != nil {
+		t.Fatal(peer.Err())
+	}
+	if _, e = authority.dial(10000001, "tcp", "127.0.0.1:22"); !errors.Is(e, ErrProtocol) {
+		t.Fatal("unrestricted service dial", e)
+	}
+	if _, e = authority.dial(10000002, "tcp", "itom.carrier.invalid:1"); !errors.Is(e, ErrProtocol) {
+		t.Fatal("wrong user dial", e)
+	}
+}
+
+func TestDNSLaneFeedbackReservationAndFailure(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p := NewPacketLanes(ctx, true)
+	defer p.Close()
+	a, b := net.Pipe()
+	defer b.Close()
+	if e := p.Bind(0, a); e != nil {
+		t.Fatal(e)
+	}
+	x, y := net.Pipe()
+	defer y.Close()
+	if e := p.Bind(feedbackLanes, x); e != nil {
+		t.Fatal(e)
+	}
+	p.SetStatus(AuxiliaryStatus{State: "degraded", Healthy: 1, Total: 4, CapacityBPS: 250000})
+	wire := append(header(sealed, SessionID{1}, 1), make([]byte, 17)...)
+	if e := p.TrySend(ctx, wire, AuxiliaryInteractive); !errors.Is(e, ErrCapacity) {
+		t.Fatal("data admitted during poor conditions", e)
+	}
+	if e := p.TrySend(ctx, wire, AuxiliaryFeedback); e != nil {
+		t.Fatal("feedback blocked", e)
+	}
+	p.SetStatus(AuxiliaryStatus{State: "failed", Total: 4})
+	p.Disconnect()
+	if e := p.TrySend(ctx, wire, AuxiliaryFeedback); !errors.Is(e, ErrCapacity) {
+		t.Fatal("failed carrier admitted traffic", e)
+	}
+	select {
+	case _, ok := <-p.Receive():
+		if !ok {
+			t.Fatal("DNS outage closed shared receive channel")
+		}
+	default:
+	}
+}
+
+func TestHybridPublicationPolicy(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	aux := NewPacketLanes(ctx, true)
+	defer aux.Close()
+	for _, i := range []int{0, feedbackLanes} {
+		a, b := net.Pipe()
+		defer b.Close()
+		if e := aux.Bind(i, a); e != nil {
+			t.Fatal(e)
+		}
+	}
+	l := &IMAPLink{ctx: ctx}
+	l.auxiliary.carrier = aux
+	wire := append(header(sealed, SessionID{1}, 1), make([]byte, 17)...)
+	calls := 0
+	mail := func() error { calls++; return nil }
+	aux.SetStatus(AuxiliaryStatus{State: "ready", Healthy: 4, Total: 4, CapacityBPS: 2000000})
+	if e := l.sendHybrid(ctx, wire, frameReceipt, true, true, mail); e != nil || calls != 1 {
+		t.Fatal("feedback not duplicated", e, calls)
+	}
+	// Feedback might still be queued; wait for its owner to take it.
+	wait, stop := context.WithTimeout(ctx, time.Second)
+	defer stop()
+	waitCondition(t, wait, func() bool {
+		aux.mu.Lock()
+		defer aux.mu.Unlock()
+		aux.refreshBudgetLocked(time.Now())
+		return len(aux.queues[AuxiliaryFeedback]) == 0 && aux.budget.tokens >= float64(recordCharge(wire))
+	})
+	if e := l.sendHybrid(ctx, wire, frameData, true, true, mail); e != nil || calls != 1 {
+		t.Fatal("fresh data not DNS-first", e, calls)
+	}
+	if e := l.sendHybrid(ctx, wire, frameData, true, false, mail); e != nil || calls != 2 {
+		t.Fatal("retry did not prefer IMAP", e, calls)
+	}
+	aux.SetStatus(AuxiliaryStatus{State: "failed", Total: 4})
+	if e := l.sendHybrid(ctx, wire, frameReceipt, true, true, mail); e != nil || calls != 3 {
+		t.Fatal("IMAP fallback", e, calls)
+	}
+	if e := l.sendHybrid(ctx, wire, frameData, true, true, mail); e != nil || calls != 4 {
+		t.Fatal("DATA fallback", e, calls)
+	}
+}
+
+func TestAuthenticatedDNSGrant(t *testing.T) {
+	cfg := &DNSConfig{Domain: "t.example.invalid", Resolvers: []string{"192.0.2.1", "192.0.2.2"}}
+	raw, err := encodeDNSGrant([]byte("a,b"), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, got, err := decodeDNSGrant(raw)
+	if err != nil || string(ids) != "a,b" || got == nil || got.Domain != cfg.Domain || len(got.Resolvers) != 2 {
+		t.Fatal("grant round trip", err)
+	}
+	_, got, err = decodeDNSGrant([]byte("a,b"))
+	if err != nil || got != nil {
+		t.Fatal("disabled config", err)
+	}
+	for _, raw := range [][]byte{[]byte("a,b\x00"), []byte("a,b\x00{}"), []byte("a,b\x00{}{}")} {
+		if _, _, e := decodeDNSGrant(raw); e == nil {
+			t.Fatal("invalid DNS config accepted")
+		}
+	}
+}
+
+func TestHybridRealCarrierFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	cfg, authority, servers, key := localDNSFixture(t, ctx, 4)
+	accounts, _ := applicationMailServerAccounts(t, true, false, nil, nil, 2)
+	server, e := NewIMAPLink(ctx, "hybrid-real", accounts, false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer server.Close()
+	client, e := NewStagedStoredIMAPLink(ctx, "hybrid-real", accounts, t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer client.Close()
+	if e = server.SetAuxiliary(authority.Carrier("10000001")); e != nil {
+		t.Fatal(e)
+	}
+	var carrier *DNSCarrier
+	var hookErr error
+	client.SetDNSStartup(func(startup context.Context, c *DNSConfig) {
+		if c == nil || c.Domain != cfg.Domain || !slices.Equal(c.Resolvers, cfg.Resolvers) {
+			hookErr = ErrProtocol
+			return
+		}
+		carrier, hookErr = NewDNSCarrier(ctx, *c, "10000001", key, nil, true)
+		if hookErr != nil {
+			return
+		}
+		hookErr = client.SetAuxiliary(carrier)
+		if hookErr != nil {
+			carrier.Close()
+			return
+		}
+		hookErr = carrier.WaitReady(startup)
+	})
+	ids := []string{accounts[0].ID, accounts[1].ID}
+	ready := make(chan *Session, 1)
+	go ServeWithOptions(ctx, server, "hybrid-real", key, func(ctx context.Context, network, target string) (net.Conn, error) {
+		a, b := net.Pipe()
+		go func() { defer b.Close(); _, _ = io.Copy(b, b) }()
+		return a, nil
+	}, ServerOptions{AdaptiveAccounts: true, AccountCeiling: func(int) {}, DNS: &cfg, InitialAccountGrant: func() []string { return ids }, Connected: func(s *Session) { ready <- s }})
+	session, e := ConnectAdaptive(ctx, client, "hybrid-real", key, 2)
+	if e != nil {
+		t.Fatal("startup", e, hookErr, client.Snapshot())
+	}
+	defer session.Close()
+	if hookErr != nil || carrier == nil {
+		t.Fatal("DNS startup hook", hookErr)
+	}
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	conn, e := session.OpenTCP(ctx, "echo.test:1")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer conn.Close()
+	roundtrip := func(label string) {
+		t.Helper()
+		want := []byte(label)
+		conn.SetDeadline(time.Now().Add(8 * time.Second))
+		if _, e := conn.Write(want); e != nil {
+			t.Fatal(e)
+		}
+		got := make([]byte, len(want))
+		if _, e := io.ReadFull(conn, got); e != nil || !bytes.Equal(got, want) {
+			t.Fatal("echo", e, got)
+		}
+	}
+	waitCondition(t, ctx, func() bool { return authority.Carrier("10000001").Status().DataLimitBPS > 0 })
+	roundtrip("hybrid before outage")
+	// Actual DNS sockets are stopped; the application stream must stay alive.
+	for _, s := range servers {
+		_ = s.Shutdown()
+	}
+	roundtrip("same stream after DNS outage")
+	waitCondition(t, ctx, func() bool { return authority.Carrier("10000001").Status().DataLimitBPS == 0 })
+	if session.Err() != nil {
+		t.Fatal(session.Err())
+	}
+	t.Log("real TLS IMAP and Rev4 DNS used one authenticated session; existing stream survived DNS socket shutdown")
+}
+
+func TestDNSInsufficientRecoveryLatchesOff(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cfg, _, servers, key := localDNSFixture(t, ctx, 4)
+	for _, s := range servers[1:] {
+		if e := s.Shutdown(); e != nil {
+			t.Fatal(e)
+		}
+	}
+	carrier, e := NewDNSCarrier(ctx, cfg, "10000001", key, nil, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer carrier.Close()
+	waitCondition(t, ctx, func() bool { return carrier.Status().State == "failed" })
+	if carrier.HasLane(0) {
+		t.Fatal("insufficient recovery retained a feedback lane")
+	}
+	wire := append(header(sealed, SessionID{1}, 1), make([]byte, 17)...)
+	if e = carrier.TrySend(ctx, wire, AuxiliaryFeedback); !errors.Is(e, ErrCapacity) {
+		t.Fatal("latched carrier accepted packet", e)
+	}
+	t.Log("one of four real resolver endpoints survived: carrier latched off after retry")
+}

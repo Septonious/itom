@@ -35,6 +35,16 @@ type retentionStore struct {
 }
 
 func NewStoredIMAPLink(ctx context.Context, identity string, accounts []MailAccount, client bool, dir string) (*IMAPLink, error) {
+	return newStoredLink(ctx, identity, accounts, client, dir, false)
+}
+
+// NewStagedStoredIMAPLink prefers account one for authenticated discovery.
+// A bounded escape opens the other controls if that account stalls.
+func NewStagedStoredIMAPLink(ctx context.Context, identity string, accounts []MailAccount, dir string) (*IMAPLink, error) {
+	return newStoredLink(ctx, identity, accounts, true, dir, true)
+}
+
+func newStoredLink(ctx context.Context, identity string, accounts []MailAccount, client bool, dir string, staged bool) (*IMAPLink, error) {
 	if !validIdentity(identity) || dir == "" {
 		return nil, ErrProtocol
 	}
@@ -42,7 +52,7 @@ func NewStoredIMAPLink(ctx context.Context, identity string, accounts []MailAcco
 	if err != nil {
 		return nil, err
 	}
-	link, err := newIMAPLink(ctx, identity, accounts, client, store)
+	link, err := newIMAPLink(ctx, identity, accounts, client, store, staged)
 	if err != nil {
 		store.close()
 		return nil, err

@@ -21,7 +21,7 @@ func (c Config) androidInvitation(uid string) ([]byte, error) {
 	if e := c.Validate(); e != nil {
 		return nil, e
 	}
-	if len(c.Accounts) == 0 {
+	if len(c.Accounts) == 0 && c.DNS == nil {
 		return nil, ErrConfig
 	}
 	var u User
@@ -64,6 +64,9 @@ func (c Config) androidInvitation(uid string) ([]byte, error) {
 	pair := sha256.Sum256([]byte(id + "/" + u.ID))
 	profile := map[string]any{"schema_version": 2, "profile_id": profileID, "name": u.Name, "server_id": id, "user_id": u.ID, "provider_id": provider, "encryption_key_ref": keyref, "mailbox_namespace": namespace, "accounts": accounts, "transport_profile": "imap-tcp-v1"}
 	profile["transport_resources"] = c.TransportForUsers()
+	if c.DNS != nil {
+		profile["dns_transport"] = c.DNSProfile()
+	}
 	invitation := map[string]any{"schema_version": 2, "wire_version": 2, "profile": profile, "pair_id": hex.EncodeToString(pair[:16]), "psk_base64": base64.StdEncoding.EncodeToString(key), "credentials": credentials, "expires_unix_seconds": time.Now().Add(30 * 24 * time.Hour).Unix()}
 	body, e := json.MarshalIndent(invitation, "", "  ")
 	if e != nil {

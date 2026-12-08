@@ -12,6 +12,7 @@ import (
 )
 
 const (
+	wireMagic  = "ITM4"
 	maxPayload = 64 << 10
 	maxWire    = maxPayload + 128
 	headerSize = 29
@@ -32,7 +33,7 @@ type SessionID [16]byte
 
 func header(kind byte, id SessionID, sequence uint64) []byte {
 	b := make([]byte, headerSize)
-	copy(b, "ITM3")
+	copy(b, wireMagic)
 	b[4] = kind
 	copy(b[5:21], id[:])
 	binary.BigEndian.PutUint64(b[21:], sequence)
@@ -41,7 +42,7 @@ func header(kind byte, id SessionID, sequence uint64) []byte {
 
 func parseHeader(b []byte) (byte, SessionID, uint64, error) {
 	var id SessionID
-	if len(b) < headerSize || len(b) > maxWire || !bytes.Equal(b[:4], []byte("ITM3")) {
+	if len(b) < headerSize || len(b) > maxWire || !bytes.Equal(b[:4], []byte(wireMagic)) {
 		return 0, id, 0, ErrProtocol
 	}
 	copy(id[:], b[5:21])
@@ -60,7 +61,7 @@ func newHandshake(psk []byte, identity string, id SessionID, client bool) (*hand
 	if len(psk) != 32 || len(identity) == 0 || len(identity) > 64 || id == (SessionID{}) {
 		return nil, ErrProtocol
 	}
-	prologue := append([]byte("ITOM-mailstream-v3\x00"+identity+"\x00"), id[:]...)
+	prologue := append([]byte("ITOM-mailstream-v4\x00"+identity+"\x00"), id[:]...)
 	s, err := noise.NewHandshakeState(noise.Config{CipherSuite: noise.NewCipherSuite(noise.DH25519, noise.CipherChaChaPoly, noise.HashSHA256), Pattern: noise.HandshakeNN, Initiator: client, PresharedKey: psk, PresharedKeyPlacement: 0, Prologue: prologue})
 	if err != nil {
 		return nil, ErrAuth
@@ -188,6 +189,7 @@ const (
 	frameGrantAck
 	frameAccountHealth
 	frameCapacityReport
+	frameDNSCapacity
 )
 
 type frame struct {
@@ -197,20 +199,134 @@ type frame struct {
 	data   []byte
 }
 
+// Frames use five kind bits and two presence bits. Zero fields are omitted;
+// nonzero stream identifiers and offsets are canonical unsigned varints.
+// The last flag is reserved for a kind-specific compact payload. Encryption,
+// the outer sequence, and the session identifier are unchanged in strength.
+const (
+	frameKindMask     = 31
+	frameHasStream    = 1 << 5
+	frameHasOffset    = 1 << 6
+	frameCompact      = 1 << 7
+	maxReceiptEntries = 32
+)
+
+func takeVarint(b []byte) (uint64, []byte, bool) {
+	v, n := binary.Uvarint(b)
+	if n <= 0 || n > 1 && b[n-1] == 0 {
+		return 0, nil, false
+	}
+	return v, b[n:], true
+}
+
 func (f frame) encode() ([]byte, error) {
-	if f.kind < frameReady || f.kind > frameCapacityReport || len(f.data) > maxPayload-13 {
+	if f.kind < frameReady || f.kind > frameDNSCapacity || len(f.data) > maxPayload-13 {
 		return nil, ErrProtocol
 	}
-	b := make([]byte, 13+len(f.data))
-	b[0] = f.kind
-	binary.BigEndian.PutUint32(b[1:], f.stream)
-	binary.BigEndian.PutUint64(b[5:], f.offset)
-	copy(b[13:], f.data)
+	tag := f.kind
+	body := f.data
+	switch f.kind {
+	case frameReceipt:
+		if f.stream != 0 || f.offset != 0 {
+			return nil, ErrProtocol
+		}
+		compact, ranges, err := encodeReceipt(body)
+		if err != nil {
+			return nil, err
+		}
+		body = compact
+		if ranges {
+			tag |= frameCompact
+		}
+	case frameWindow:
+		if len(body) != 4 {
+			return nil, ErrProtocol
+		}
+		// Both normal window values fit without a payload byte. Other valid
+		// values retain an explicit varint; decodeFrame restores the old API.
+		switch binary.BigEndian.Uint32(body) {
+		case initialStreamWindow:
+			body = nil
+		case streamWindow:
+			body = nil
+			tag |= frameCompact
+		default:
+			body = binary.AppendUvarint(nil, uint64(binary.BigEndian.Uint32(body)))
+		}
+	}
+	b := make([]byte, 1, 13+len(body))
+	if f.stream != 0 {
+		tag |= frameHasStream
+		b = binary.AppendUvarint(b, uint64(f.stream))
+	}
+	if f.offset != 0 {
+		tag |= frameHasOffset
+		b = binary.AppendUvarint(b, f.offset)
+	}
+	b[0] = tag
+	b = append(b, body...)
+	if len(b) > maxPayload {
+		return nil, ErrCapacity
+	}
 	return b, nil
 }
+
 func decodeFrame(b []byte) (frame, error) {
-	if len(b) < 13 || b[0] < frameReady || b[0] > frameCapacityReport {
+	if len(b) == 0 || len(b) > maxPayload {
 		return frame{}, ErrProtocol
 	}
-	return frame{kind: b[0], stream: binary.BigEndian.Uint32(b[1:]), offset: binary.BigEndian.Uint64(b[5:]), data: b[13:]}, nil
+	tag := b[0]
+	f := frame{kind: tag & frameKindMask}
+	if f.kind < frameReady || f.kind > frameDNSCapacity {
+		return frame{}, ErrProtocol
+	}
+	b = b[1:]
+	if tag&frameHasStream != 0 {
+		v, rest, ok := takeVarint(b)
+		if !ok || v == 0 || v > math.MaxUint32 {
+			return frame{}, ErrProtocol
+		}
+		f.stream, b = uint32(v), rest
+	}
+	if tag&frameHasOffset != 0 {
+		v, rest, ok := takeVarint(b)
+		if !ok || v == 0 {
+			return frame{}, ErrProtocol
+		}
+		f.offset, b = v, rest
+	}
+	switch f.kind {
+	case frameReceipt:
+		if f.stream != 0 || f.offset != 0 {
+			return frame{}, ErrProtocol
+		}
+		var err error
+		b, err = decodeReceipt(b, tag&frameCompact != 0)
+		if err != nil {
+			return frame{}, err
+		}
+	case frameWindow:
+		var v uint64
+		if tag&frameCompact != 0 {
+			if len(b) != 0 {
+				return frame{}, ErrProtocol
+			}
+			v = streamWindow
+		} else if len(b) == 0 {
+			v = initialStreamWindow
+		} else {
+			value, rest, ok := takeVarint(b)
+			if !ok || len(rest) != 0 || value > math.MaxUint32 || value == initialStreamWindow || value == streamWindow {
+				return frame{}, ErrProtocol
+			}
+			v = value
+		}
+		b = binary.BigEndian.AppendUint32(nil, uint32(v))
+	default:
+		if tag&frameCompact != 0 {
+			return frame{}, ErrProtocol
+		}
+	}
+	f.data = b
+	return f, nil
 }

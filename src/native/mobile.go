@@ -200,7 +200,7 @@ func New(raw, dir string, host Host) (*Client, error) {
 		cancel()
 		return nil, e
 	}
-	initial, e := tunnel.StartClientWithOptions(ctx, cfg.Profile, filepath.Join(dir, "transport"), tunnel.NetworkDial(c.dialer), tunnel.ClientOptions{Diagnostics: cfg.Diagnostics, SampleAccountRTT: cfg.SampleAccountRTT, Progress: progress, FrontendDiagnostics: func() any { return c.trafficSnapshot() }})
+	initial, e := tunnel.StartClientWithOptions(ctx, cfg.Profile, filepath.Join(dir, "transport"), tunnel.NetworkDial(c.dialer), tunnel.ClientOptions{DNSProtector:host, Diagnostics: cfg.Diagnostics, SampleAccountRTT: cfg.SampleAccountRTT, Progress: progress, FrontendDiagnostics: func() any { return c.trafficSnapshot() }})
 	if e != nil {
 		c.Close()
 		return nil, e
@@ -208,7 +208,7 @@ func New(raw, dir string, host Host) (*Client, error) {
 	c.swapPool(initial)
 	c.expectedLines = initial.Stats().TotalLines
 	c.startTransport = func(life context.Context, _ []string) (transportPool, error) {
-		fresh, err := tunnel.StartClientWithOptions(life, cfg.Profile, filepath.Join(dir, "transport"), tunnel.NetworkDial(c.dialer), tunnel.ClientOptions{Diagnostics: cfg.Diagnostics, SampleAccountRTT: cfg.SampleAccountRTT, FrontendDiagnostics: func() any { return c.trafficSnapshot() }})
+		fresh, err := tunnel.StartClientWithOptions(life, cfg.Profile, filepath.Join(dir, "transport"), tunnel.NetworkDial(c.dialer), tunnel.ClientOptions{DNSProtector:host, Diagnostics: cfg.Diagnostics, SampleAccountRTT: cfg.SampleAccountRTT, FrontendDiagnostics: func() any { return c.trafficSnapshot() }})
 		if err != nil { return nil, err }; return fresh, nil
 	}
 	sc := socks.DefaultConfig()

@@ -48,7 +48,8 @@ type pendingPacket struct {
 }
 
 type Session struct {
-	startupVerified     bool // receive-loop owned; latch after first two-path proof
+	publicationMu       sync.Mutex // publication and receipt accounting must be ordered
+	startupVerified     bool       // receive-loop owned; latch after first two-path proof
 	capacitySequence    atomic.Uint64
 	peerCapacity        atomic.Pointer[CapacityReport]
 	grantUpdateMu       sync.Mutex
@@ -107,7 +108,15 @@ func newSession(parent context.Context, link Link, cipher *cipherPair, server bo
 	// Sequence zero was the authenticated READY/READY_ACK. It must never
 	// enter the application engine as a replayed session transition.
 	s.seen[0], s.seenValid[0] = 0, true
+	if server {
+		if a, ok := sessionAuxiliary(link).(interface{ beginPeerSession(SessionID) }); ok {
+			a.beginPeerSession(cipher.id)
+		}
+	}
 	if !server {
+		if sessionAuxiliary(link) != nil {
+			s.wg.Go(s.reportDNSCapacity)
+		}
 		s.grantRequests = make(chan grantRequest, 1)
 		s.wg.Add(1)
 		go func() { defer s.wg.Done(); s.grantWorker() }()
@@ -280,7 +289,7 @@ func (s *Session) receiptLoop() {
 		<-timer.C
 	}
 	defer timer.Stop()
-	batch := make([]uint64, 0, 32)
+	batch := make([]uint64, 0, maxReceiptEntries)
 	var deadline time.Time
 	var wire []byte
 	flush := func() error {
@@ -292,8 +301,10 @@ func (s *Session) receiptLoop() {
 			for n, seq := range batch {
 				binary.BigEndian.PutUint64(body[n*8:], seq)
 			}
-			plain, _ := (frame{kind: frameReceipt, data: body}).encode()
-			var err error
+			plain, err := (frame{kind: frameReceipt, data: body}).encode()
+			if err != nil {
+				return err
+			}
 			wire, _, err = s.cipher.seal(plain)
 			if err != nil {
 				return err
@@ -302,13 +313,19 @@ func (s *Session) receiptLoop() {
 		// Local queue pressure is not packet loss. Keep this bounded,
 		// immutable receipt until a writer accepts it instead of forcing
 		// the peer to retransmit already delivered application data.
+		mail := func() error {
+			if feedback, ok := s.link.(interface {
+				SendFeedback(context.Context, []byte) error
+			}); ok {
+				return feedback.SendFeedback(s.ctx, wire)
+			}
+			return s.link.Send(s.ctx, wire, true)
+		}
 		var err error
-		if feedback, ok := s.link.(interface {
-			SendFeedback(context.Context, []byte) error
-		}); ok {
-			err = feedback.SendFeedback(s.ctx, wire)
+		if carrier, ok := s.link.(*IMAPLink); ok {
+			err = carrier.sendHybrid(s.ctx, wire, frameReceipt, true, true, mail)
 		} else {
-			err = s.link.Send(s.ctx, wire, true)
+			err = mail()
 		}
 		if errors.Is(err, ErrCapacity) {
 			s.receiptRetries.Add(1)
@@ -346,7 +363,7 @@ func (s *Session) receiptLoop() {
 				timer.Reset(max(0, time.Until(deadline)))
 			}
 			batch = append(batch, request.sequence)
-			if len(batch) == 32 {
+			if len(batch) == maxReceiptEntries {
 				if !timer.Stop() {
 					select {
 					case <-timer.C:
@@ -487,27 +504,46 @@ func (s *Session) dispatchLoop() {
 			}
 			wire, priority := selected.wire, selected.priority
 			s.mu.Unlock()
-			var err error
+			s.publicationMu.Lock()
 			started := time.Now()
-			maintenance, storage := s.link.(interface {
-				SendHousekeeping(context.Context, []byte) error
-			})
-			if storage && (storageControl(selected.kind)) {
-				err = maintenance.SendHousekeeping(s.ctx, wire)
-			} else if path, ok := s.link.(interface {
-				SendNegotiation(context.Context, []byte) error
-			}); ok && negotiation {
-				err = path.SendNegotiation(s.ctx, wire)
-			} else if feedback, ok := s.link.(interface {
-				SendFeedback(context.Context, []byte) error
-			}); ok && selected.kind == frameWindow {
-				err = feedback.SendFeedback(s.ctx, wire)
-			} else if interactive && hasFast {
-				err = fast.SendInteractive(s.ctx, wire)
+			mail := func() error {
+				maintenance, storage := s.link.(interface {
+					SendHousekeeping(context.Context, []byte) error
+				})
+				if storage && storageControl(selected.kind) {
+					return maintenance.SendHousekeeping(s.ctx, wire)
+				}
+				if path, ok := s.link.(interface {
+					SendNegotiation(context.Context, []byte) error
+				}); ok && negotiation {
+					return path.SendNegotiation(s.ctx, wire)
+				}
+				if feedback, ok := s.link.(interface {
+					SendFeedback(context.Context, []byte) error
+				}); ok && selected.kind == frameWindow {
+					return feedback.SendFeedback(s.ctx, wire)
+				}
+				if interactive && hasFast {
+					return fast.SendInteractive(s.ctx, wire)
+				}
+				if aux, ok := s.link.(*AuxiliaryLink); ok {
+					if selected.kind != frameData {
+						return aux.SendFeedback(s.ctx, wire)
+					}
+					if priority {
+						return aux.Carrier.TrySend(s.ctx, wire, AuxiliaryInteractive)
+					}
+				}
+				return s.link.Send(s.ctx, wire, priority)
+			}
+			var err error
+			if carrier, ok := s.link.(*IMAPLink); ok {
+				err = carrier.sendHybrid(s.ctx, wire, selected.kind, priority, selected.attempts == 0, mail)
 			} else {
-				err = s.link.Send(s.ctx, wire, priority)
+				err = mail()
 			}
 			if errors.Is(err, ErrCapacity) {
+				s.publicationMu.Unlock()
 				if hasFast && priority && !interactive {
 					controlBlocked = true
 					continue
@@ -515,6 +551,7 @@ func (s *Session) dispatchLoop() {
 				break
 			}
 			if err != nil {
+				s.publicationMu.Unlock()
 				s.fail(err)
 				return
 			}
@@ -538,6 +575,7 @@ func (s *Session) dispatchLoop() {
 				p.attempts++
 			}
 			s.mu.Unlock()
+			s.publicationMu.Unlock()
 			sent++
 		}
 	}
@@ -575,6 +613,12 @@ func (s *Session) receiveLoop() {
 				s.highest = seq
 				s.lastInbound.Store(time.Now().UnixNano())
 			}
+			if f.kind == frameDNSCapacity {
+				// Advisory, authenticated, latest-only. Not reliable DATA and
+				// no receipt is required: a newer report supersedes this one.
+				s.acceptDNSCapacity(f, seq)
+				continue
+			}
 			if f.kind == frameAccountPing || f.kind == frameAccountPong {
 				s.handleAccountProbe(f, seq)
 				continue
@@ -584,6 +628,7 @@ func (s *Session) receiveLoop() {
 					s.fail(ErrProtocol)
 					return
 				}
+				s.publicationMu.Lock()
 				var acknowledged []uint64
 				var creditErr error
 				s.mu.Lock()
@@ -626,6 +671,7 @@ func (s *Session) receiveLoop() {
 				s.notifyLocked()
 				s.mu.Unlock()
 				if creditErr != nil {
+					s.publicationMu.Unlock()
 					s.fail(creditErr)
 					return
 				}
@@ -633,17 +679,20 @@ func (s *Session) receiveLoop() {
 					AcknowledgeBatch(SessionID, []uint64) error
 				}); ok {
 					if err := batchStorage.AcknowledgeBatch(s.cipher.id, acknowledged); err != nil {
+						s.publicationMu.Unlock()
 						s.fail(err)
 						return
 					}
 				} else if storage, ok := s.link.(StorageLink); ok {
 					for _, id := range acknowledged {
 						if err := storage.Acknowledge(s.cipher.id, id); err != nil {
+							s.publicationMu.Unlock()
 							s.fail(err)
 							return
 						}
 					}
 				}
+				s.publicationMu.Unlock()
 				continue
 			}
 			// ACK traffic has its own nonces and can overtake an old DATA
@@ -915,45 +964,45 @@ func (s *Session) Ping(ctx context.Context) (time.Duration, error) {
 }
 
 type Snapshot struct {
-	BulkDeliveredBytes         uint64 `json:"bulk_delivered_bytes"`
-	InteractiveSampleAtMS      int64  `json:"interactive_sample_at_ms,omitempty"`
-	BulkPacingRateBPS          int64  `json:"bulk_pacing_bytes_per_second"`
-	BulkPacingDeferrals        uint64 `json:"bulk_pacing_deferrals"`
-	InteractiveReceiptRTTMS    int64  `json:"interactive_receipt_rtt_ms"`
-	InteractiveReceiptMinRTTMS int64  `json:"interactive_receipt_min_rtt_ms"`
-	InteractiveQueueLimited    bool   `json:"interactive_queue_limited"`
-	RelativeQueueGuardActive bool `json:"relative_queue_guard_active"`
-	RelativeQueueGuardRecoveries uint64 `json:"relative_queue_guard_recoveries"`
-	HomePacingCeilingBPS int64 `json:"home_pacing_ceiling_bytes_per_second,omitempty"`
-	HomePacingProbeRaises uint64 `json:"home_pacing_probe_raises"`
-	HomePacingProbeCuts uint64 `json:"home_pacing_probe_cuts"`
-	WarmRestarts uint64 `json:"warm_restarts"`
-	WarmRestartsAccepted uint64 `json:"warm_restarts_accepted"`
-	RelativeQueueEvidenceAtMS int64 `json:"relative_queue_evidence_at_ms,omitempty"`
-	RelativeQueueGuardUntilMS int64 `json:"relative_queue_guard_until_ms,omitempty"`
+	BulkDeliveredBytes            uint64 `json:"bulk_delivered_bytes"`
+	InteractiveSampleAtMS         int64  `json:"interactive_sample_at_ms,omitempty"`
+	BulkPacingRateBPS             int64  `json:"bulk_pacing_bytes_per_second"`
+	BulkPacingDeferrals           uint64 `json:"bulk_pacing_deferrals"`
+	InteractiveReceiptRTTMS       int64  `json:"interactive_receipt_rtt_ms"`
+	InteractiveReceiptMinRTTMS    int64  `json:"interactive_receipt_min_rtt_ms"`
+	InteractiveQueueLimited       bool   `json:"interactive_queue_limited"`
+	RelativeQueueGuardActive      bool   `json:"relative_queue_guard_active"`
+	RelativeQueueGuardRecoveries  uint64 `json:"relative_queue_guard_recoveries"`
+	HomePacingCeilingBPS          int64  `json:"home_pacing_ceiling_bytes_per_second,omitempty"`
+	HomePacingProbeRaises         uint64 `json:"home_pacing_probe_raises"`
+	HomePacingProbeCuts           uint64 `json:"home_pacing_probe_cuts"`
+	WarmRestarts                  uint64 `json:"warm_restarts"`
+	WarmRestartsAccepted          uint64 `json:"warm_restarts_accepted"`
+	RelativeQueueEvidenceAtMS     int64  `json:"relative_queue_evidence_at_ms,omitempty"`
+	RelativeQueueGuardUntilMS     int64  `json:"relative_queue_guard_until_ms,omitempty"`
 	RelativeQueueGuardActivations uint64 `json:"relative_queue_guard_activations"`
-	BulkDeliveryEpochResets uint64 `json:"bulk_delivery_epoch_resets"`
-	IdleControlTails uint64 `json:"idle_control_tails"`
-	BulkSaturatedMinRTTMS      int64  `json:"bulk_saturated_round_rtt_ms"`
-	BulkDeliveryHorizonMS      int64  `json:"bulk_delivery_horizon_ms"`
-	BulkSmoothedRTTMS          int64  `json:"bulk_receipt_rtt_ms"`
-	BulkReceiptRTTMS           int64  `json:"bulk_receipt_min_rtt_ms"`
-	BulkDeliveryRateBPS        int64  `json:"bulk_delivery_bytes_per_second"`
-	BulkWindowLimited          bool   `json:"bulk_window_limited"`
-	OpenRefusals               uint64 `json:"open_refusals"`
-	OpenWaits                  uint64 `json:"open_capacity_waits"`
-	Streams                    int    `json:"streams"`
-	PendingPackets             int    `json:"pending_packets"`
-	PendingBytes               int    `json:"pending_bytes"`
-	DeliveryRTTMS              int64  `json:"delivery_rtt_ms"`
-	Closed                     bool   `json:"closed"`
-	Failure                    string `json:"failure,omitempty"`
-	ReceiptBackpressure        uint64 `json:"receipt_backpressure"`
-	Retransmissions            uint64 `json:"retransmissions"`
-	BulkOutstanding            uint64 `json:"bulk_outstanding_bytes"`
-	ReceiveBuffered            int64  `json:"receive_buffered_bytes"`
-	DeliveryFlight             int    `json:"delivery_flight_bytes"`
-	DeliveryWindow             int    `json:"delivery_window_bytes"`
+	BulkDeliveryEpochResets       uint64 `json:"bulk_delivery_epoch_resets"`
+	IdleControlTails              uint64 `json:"idle_control_tails"`
+	BulkSaturatedMinRTTMS         int64  `json:"bulk_saturated_round_rtt_ms"`
+	BulkDeliveryHorizonMS         int64  `json:"bulk_delivery_horizon_ms"`
+	BulkSmoothedRTTMS             int64  `json:"bulk_receipt_rtt_ms"`
+	BulkReceiptRTTMS              int64  `json:"bulk_receipt_min_rtt_ms"`
+	BulkDeliveryRateBPS           int64  `json:"bulk_delivery_bytes_per_second"`
+	BulkWindowLimited             bool   `json:"bulk_window_limited"`
+	OpenRefusals                  uint64 `json:"open_refusals"`
+	OpenWaits                     uint64 `json:"open_capacity_waits"`
+	Streams                       int    `json:"streams"`
+	PendingPackets                int    `json:"pending_packets"`
+	PendingBytes                  int    `json:"pending_bytes"`
+	DeliveryRTTMS                 int64  `json:"delivery_rtt_ms"`
+	Closed                        bool   `json:"closed"`
+	Failure                       string `json:"failure,omitempty"`
+	ReceiptBackpressure           uint64 `json:"receipt_backpressure"`
+	Retransmissions               uint64 `json:"retransmissions"`
+	BulkOutstanding               uint64 `json:"bulk_outstanding_bytes"`
+	ReceiveBuffered               int64  `json:"receive_buffered_bytes"`
+	DeliveryFlight                int    `json:"delivery_flight_bytes"`
+	DeliveryWindow                int    `json:"delivery_window_bytes"`
 }
 
 func (s *Session) Snapshot() Snapshot {
@@ -965,11 +1014,17 @@ func (s *Session) Snapshot() Snapshot {
 		DeliveryFlight: s.delivery.flight, DeliveryWindow: s.delivery.publicationAllowanceAt(time.Now())}
 	now := time.Now()
 	snapshot.RelativeQueueGuardActive = now.Before(s.delivery.queueGuardUntil)
-	if !s.delivery.queueEvidenceAt.IsZero() { snapshot.RelativeQueueEvidenceAtMS = s.delivery.queueEvidenceAt.UnixMilli() }
-	if !s.delivery.queueGuardUntil.IsZero() { snapshot.RelativeQueueGuardUntilMS = s.delivery.queueGuardUntil.UnixMilli() }
+	if !s.delivery.queueEvidenceAt.IsZero() {
+		snapshot.RelativeQueueEvidenceAtMS = s.delivery.queueEvidenceAt.UnixMilli()
+	}
+	if !s.delivery.queueGuardUntil.IsZero() {
+		snapshot.RelativeQueueGuardUntilMS = s.delivery.queueGuardUntil.UnixMilli()
+	}
 	snapshot.RelativeQueueGuardActivations = s.delivery.relativeGuardActivations
 	snapshot.RelativeQueueGuardRecoveries = s.delivery.queueGuardRecoveries
-	if s.delivery.homeBudgetActive() { snapshot.HomePacingCeilingBPS = int64(s.delivery.homeRateCeiling()) }
+	if s.delivery.homeBudgetActive() {
+		snapshot.HomePacingCeilingBPS = int64(s.delivery.homeRateCeiling())
+	}
 	snapshot.HomePacingProbeRaises = s.delivery.homeProbe.raises
 	snapshot.HomePacingProbeCuts = s.delivery.homeProbe.cuts
 	snapshot.WarmRestarts = s.delivery.warmRestarts

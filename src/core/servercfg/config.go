@@ -11,7 +11,9 @@ import (
 	"io"
 	"itom.local/core/mailbox"
 	"itom.local/core/wire"
+	"itom.local/mailstream"
 	"math/big"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -46,7 +48,41 @@ type UserIdentity struct {
 	Up   string `json:"up"`
 	Down string `json:"down"`
 }
+type DNSTransport struct {
+	mailstream.DNSConfig
+	Listen string `json:"listen"`
+}
+
+func (d DNSTransport) Validate() error {
+	if _, err := netip.ParseAddrPort(d.Listen); err != nil {
+		return ErrConfig
+	}
+	return validateDNSProfile(&d.DNSConfig)
+}
+
+func validateDNSProfile(p *mailstream.DNSConfig) error {
+	if p == nil {
+		return nil
+	}
+	for _, r := range p.Resolvers {
+		if _, e := netip.ParseAddr(r); e != nil {
+			return ErrConfig
+		}
+	}
+	return p.Validate()
+}
+
+func (c Config) DNSProfile() *mailstream.DNSConfig {
+	if c.DNS == nil {
+		return nil
+	}
+	p := c.DNS.DNSConfig
+	p.Resolvers = append([]string(nil), p.Resolvers...)
+	return &p
+}
+
 type Config struct {
+	DNS              *DNSTransport     `json:"dns_transport,omitempty"`
 	AccountNamespace string            `json:"account_namespace,omitempty"`
 	Transport        Transport         `json:"transport,omitempty"`
 	ClientNotices    map[string]string `json:"client_messages,omitempty"`
@@ -61,14 +97,15 @@ type Config struct {
 	RetiredUsers     []UserIdentity    `json:"retired_users,omitempty"`
 }
 type Profile struct {
-	MaximumAllocatedAccounts int       `json:"maximum_allocated_accounts,omitempty"`
-	Transport                Transport `json:"transport,omitempty"`
-	Schema                   int       `json:"schema"`
-	Kind                     string    `json:"kind"`
-	Server                   wire.ID   `json:"server"`
-	Provider                 string    `json:"provider"`
-	User                     User      `json:"user"`
-	Accounts                 []Account `json:"accounts"`
+	DNS                      *mailstream.DNSConfig `json:"dns_transport,omitempty"`
+	MaximumAllocatedAccounts int                   `json:"maximum_allocated_accounts,omitempty"`
+	Transport                Transport             `json:"transport,omitempty"`
+	Schema                   int                   `json:"schema"`
+	Kind                     string                `json:"kind"`
+	Server                   wire.ID               `json:"server"`
+	Provider                 string                `json:"provider"`
+	User                     User                  `json:"user"`
+	Accounts                 []Account             `json:"accounts"`
 }
 
 func clean(s string, n int) bool {
@@ -86,6 +123,11 @@ func accountID(s string) bool {
 	return true
 }
 func (c Config) Validate() error {
+	if c.DNS != nil {
+		if err := c.DNS.Validate(); err != nil {
+			return ErrConfig
+		}
+	}
 	if err := c.Transport.Validate(); err != nil {
 		return err
 	}
@@ -344,7 +386,7 @@ func (c Config) Export(uid, path string) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
-	if len(c.Accounts) == 0 {
+	if len(c.Accounts) == 0 && c.DNS == nil {
 		return ErrConfig
 	}
 	var u User
@@ -356,7 +398,7 @@ func (c Config) Export(uid, path string) error {
 	if u.ID == "" {
 		return ErrConfig
 	}
-	p := Profile{Schema: 1, Kind: "itom-imap-probe", Server: c.Server, Provider: c.Provider, User: u, Accounts: c.Accounts, Transport: c.TransportForUsers()}
+	p := Profile{DNS: c.DNSProfile(), Schema: 1, Kind: "itom-imap-probe", Server: c.Server, Provider: c.Provider, User: u, Accounts: c.Accounts, Transport: c.TransportForUsers()}
 	b, e := json.MarshalIndent(p, "", "  ")
 	if e != nil {
 		return e
@@ -405,7 +447,7 @@ func ReadProfile(path string) (Profile, error) {
 		return p, ErrConfig
 	}
 	c := Config{Schema: 1, Server: p.Server, Provider: p.Provider, Users: []User{p.User}, Accounts: p.Accounts, Transport: p.Transport}
-	if len(p.Accounts) == 0 {
+	if validateDNSProfile(p.DNS) != nil || len(p.Accounts) == 0 && p.DNS == nil {
 		return p, ErrConfig
 	}
 	return p, c.Validate()
