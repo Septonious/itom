@@ -73,6 +73,7 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 		if err == nil {
 			var stopDNS func()
 			stopDNS, err = authority.Listen(ctx, c.DNS.Listen, func(e error) {
+				trace.event("dns_listener_failure")
 				if log != nil {
 					log("event=dns_listener_failure")
 				}
@@ -80,12 +81,26 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 			if err == nil {
 				defer stopDNS()
 				defer authority.Close()
+				trace.event("dns_listener_started")
+				go func(a *mailstream.DNSAuthority) {
+					ticker := time.NewTicker(time.Second)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-ctx.Done():
+							return
+						case now := <-ticker.C:
+							_ = trace.record(map[string]any{"Event": "dns_authority_snapshot", "Revision": TransportRevision, "SampledAtMS": now.UnixMilli(), "DNS": a.Stats()})
+						}
+					}
+				}(authority)
 			} else {
 				authority.Close()
 				authority = nil
 			}
 		}
 		if err != nil {
+			trace.event("dns_start_failure")
 			if len(c.Accounts) == 0 {
 				return err
 			}
