@@ -40,7 +40,7 @@ jobs:
       - name: Repeat hybrid integration and aggregate budget tests
         if: matrix.module == 'mailstream'
         working-directory: src/mailstream
-        run: go test -mod=readonly -race -count=3 -timeout=3m . -run '^(TestAuxBudget|TestDNS|TestHybrid|TestAuthenticatedDNSGrant|TestCompact|TestClientDownloadAmortizesDelayedFetchWithoutWaitingForBatch|TestMeasuredBulkBurstLeavesInteractivePublicationImmediate)'
+        run: go test -mod=readonly -race -count=3 -timeout=3m . -run '^(TestAuxBudget|TestDNS|TestHybrid|TestAuthenticatedDNSGrant|TestCompact|TestClientDownloadAmortizesDelayedFetchWithoutWaitingForBatch|TestMeasuredBulkBurstLeavesInteractivePublicationImmediate|TestFreshHTTPSWhileBulkWindowShrinks)'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -90,7 +90,67 @@ jobs:
           manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
           test -x "$manager"
           export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
-          "$manager" --sdk_root="$sdk" --channel=3 'platforms;android-29' 'platforms;android-37.0' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          install_package() {
+            local package="$1"
+            for attempt in 1 2 3; do
+              if "$manager" --sdk_root="$sdk" --channel=3 --install "$package"; then
+                return 0
+              fi
+              echo "SDK package $package failed (attempt $attempt)" >&2
+              sleep "$((attempt * 3))"
+            done
+            return 1
+          }
+          test -f "$sdk/platforms/android-29/android.jar" || install_package 'platforms;android-29'
+          test -f "$sdk/platforms/android-37.0/android.jar" || install_package 'platforms;android-37.0'
+          test -x "$sdk/build-tools/36.0.0/apksigner" || install_package 'build-tools;36.0.0'
+          ndk="$sdk/ndk/28.2.13676358"
+          if ! test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; then
+            if ! install_package 'ndk;28.2.13676358'; then
+              echo "SDK manager NDK installation failed; verifying official archive"
+              curl -fL --retry 5 --retry-all-errors --connect-timeout 20 \
+                https://dl.google.com/android/repository/repository2-3.xml -o "$RUNNER_TEMP/android-repository.xml"
+              python3 - "$RUNNER_TEMP/android-repository.xml" "$RUNNER_TEMP/ndk-metadata" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          def local(e): return e.tag.rsplit('}', 1)[-1]
+          for p in root.iter():
+              if local(p) != 'remotePackage' or p.get('path') != 'ndk;28.2.13676358':
+                  continue
+              for a in p.iter():
+                  if local(a) != 'archive':
+                      continue
+                  host = next((e.text for e in a if local(e) == 'host-os'), '')
+                  if host != 'linux':
+                      continue
+                  c = next(e for e in a if local(e) == 'complete')
+                  url = next(e.text for e in c if local(e) == 'url')
+                  checksum = next(e.text for e in c if local(e) == 'checksum')
+                  if url != 'android-ndk-r28c-linux.zip' or len(checksum) not in (40, 64):
+                      continue
+                  open(sys.argv[2], 'w').write(checksum + '\n')
+                  sys.exit(0)
+          sys.exit('Pinned NDK archive metadata not found')
+          PY
+              zip="$RUNNER_TEMP/android-ndk-r28c-linux.zip"
+              curl -fL --retry 5 --retry-all-errors --connect-timeout 20 \
+                https://dl.google.com/android/repository/android-ndk-r28c-linux.zip -o "$zip"
+              digest="$(cat "$RUNNER_TEMP/ndk-metadata")"
+              if [[ ${#digest} == 40 ]]; then
+                printf '%s  %s\n' "$digest" "$zip" | sha1sum -c
+              else
+                printf '%s  %s\n' "$digest" "$zip" | sha256sum -c
+              fi
+              unzip -q "$zip" -d "$RUNNER_TEMP"
+              mkdir -p "$sdk/ndk"
+              test ! -e "$ndk" || mv "$ndk" "$RUNNER_TEMP/ndk-incomplete"
+              mv "$RUNNER_TEMP/android-ndk-r28c" "$ndk"
+            fi
+          fi
+          test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          grep -E '^Pkg.Revision[[:space:]]*=[[:space:]]*28\.2\.13676358$' "$ndk/source.properties"
+          test -f "$sdk/platforms/android-29/android.jar"
+          test -f "$sdk/platforms/android-37.0/android.jar"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$sdk/ndk/28.2.13676358" >> "$GITHUB_ENV"

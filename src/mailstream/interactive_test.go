@@ -26,7 +26,7 @@ type delayedBulkLink struct {
 
 func (l *delayedBulkLink) Send(ctx context.Context, wire []byte, priority bool) error {
 	if priority || !l.hold.Load() {
-		return l.IMAPLink.Send(ctx, wire, true)
+		return l.IMAPLink.Send(ctx, wire, priority)
 	}
 	select {
 	case l.data <- bytes.Clone(wire):
@@ -105,11 +105,32 @@ func TestFreshHTTPSWhileBulkWindowShrinks(t *testing.T) {
 	transport.ForceAttemptHTTP2 = false
 	transport.DialContext = func(ctx context.Context, _, address string) (net.Conn, error) { return session.OpenTCP(ctx, address) }
 	defer func() { cancel(); transport.CloseIdleConnections(); origin.Close() }()
-	gate.hold.Store(true)
-	go gate.forward(ctx)
+	// RC22 protects every genuinely new bulk epoch at the initial flight
+	// bound. Establish a real measured DATA epoch before injecting a larger
+	// existing window; otherwise the fixture cannot create the flight it
+	// is intended to shrink.
+	warm, err := http.NewRequestWithContext(ctx, http.MethodPost, origin.URL, bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := (&http.Client{Transport: transport}).Do(warm)
+	if err != nil {
+		t.Fatal("warm bulk transfer:", err)
+	}
+	body, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil || string(body) != "uploaded" {
+		t.Fatalf("warm bulk integrity: %q %v", body, err)
+	}
 	session.mu.Lock()
+	measured := session.delivery.totalDelivered > 0 && !session.delivery.newBulkEpoch && !session.delivery.needsBulkEpoch(time.Now())
 	session.delivery.limit = 2 << 20
 	session.mu.Unlock()
+	if !measured {
+		t.Fatal("warm transfer did not establish a measured bulk epoch")
+	}
+	gate.hold.Store(true)
+	go gate.forward(ctx)
 	results := make(chan error, 8)
 	for range 8 {
 		go func() {
