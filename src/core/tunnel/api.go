@@ -27,7 +27,7 @@ import (
 	mailstream "itom.local/mailstream"
 )
 
-const TransportRevision = "itom-1-7-0-rc32"
+const TransportRevision = "itom-1-7-0-rc33"
 const pathHost = "path.mailstream.itom.invalid"
 
 type Dial = mailstream.NetworkDialer
@@ -80,6 +80,7 @@ type LineDiagnostic struct {
 	ActiveLines, TotalLines         int
 	RTTMillis, IMAPLatencyMillis    int64
 	RTTFresh, IMAPLatencyFresh      bool
+	PathRTT AccountPathRTT
 	UploadBytes, DownloadBytes      uint64
 	TCPStreams                      int
 	UpBps, DownBps                  uint64
@@ -104,6 +105,8 @@ type Client struct {
 	mu          sync.Mutex
 	probe       ProbeSnapshot
 	exitProbe ExitProbeSnapshot
+	latestPathToken uint64
+	accountPathRTT map[string]*accountRTTHistory
 	events      []string
 	trace       *traceWriter
 	traceProbes bool
@@ -358,11 +361,7 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 	owned = true
 	client.workers.Add(1)
 	go client.accountController(life)
-	client.workers.Go(func(){client.runExitProbe(life)})
-	if o.Diagnostics && o.SampleAccountRTT {
-		client.workers.Add(1)
-		go client.sampleAccountRTT(life)
-	}
+	client.workers.Go(func(){client.runMailPathProbes(life)})
 	client.workers.Add(1)
 	go func() {
 		defer client.workers.Done()
@@ -491,6 +490,8 @@ func (c *Client) samplePing(ctx context.Context) (time.Duration, error) {
 func (c *Client) Ping(ctx context.Context) (time.Duration, error) { return c.samplePing(ctx) }
 func (c *Client) Probe() ProbeSnapshot                            { c.mu.Lock(); defer c.mu.Unlock(); return c.probe }
 func (c *Client) Stats() Stats                                    { return c.Snapshot().Stats }
+// Cheap UI update: no account, resolver, storage or JSON snapshot.
+func (c *Client) LiveRTT() int64 {c.mu.Lock();defer c.mu.Unlock();return c.exitRTTLocked(time.Now())}
 func (c *Client) Failure() string {
 	if err:=c.session.Err();err!=nil {
 		return "MAILSTREAM_STOPPED_"+failureCode(err)
@@ -557,7 +558,14 @@ func (c *Client) Snapshot() ClientSnapshot {
 	s.MinimumAccountsDegraded = s.GrantNegotiated && s.UsableAccounts < 2
 	s.TargetSocketCapacity = c.session.TargetActiveAccounts(s.AllocatedAccounts) * mailstream.ConnectionsPerAccount
 	c.mu.Lock()
-	c.sampleAccountRates(s.Lines, time.Now())
+	now:=time.Now()
+	c.sampleAccountRates(s.Lines, now)
+	for i:=range s.Lines {
+		line:=&s.Lines[i]
+		if line.TotalLines>0 && line.Ready {
+			if h:=c.accountPathRTT[line.AccountID];h!=nil {line.PathRTT=h.snapshot(now)}
+		} else {delete(c.accountPathRTT,line.AccountID)}
+	}
 	s.RTTMillis = c.exitRTTLocked(time.Now())
 	s.IngressProbe=c.probe
 	s.ExitProbe=c.exitProbe
