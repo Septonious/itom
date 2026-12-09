@@ -108,8 +108,8 @@ func (m *DNSProbeMonitor) pause(d time.Duration) bool {
 	}
 }
 
-func (m *DNSProbeMonitor) pauseFeedback(d time.Duration) bool {
-	timer:=time.NewTimer(d)
+func (m *DNSProbeMonitor) pauseFeedback(timer *time.Timer,d time.Duration) bool {
+	timer.Reset(d)
 	defer timer.Stop()
 	select {
 	case <-m.ctx.Done():return false
@@ -125,6 +125,11 @@ func (m *DNSProbeMonitor) run() {
 	var samples, failures uint64
 	var lastRTT, sampledAt int64
 	var s AuxiliaryStatus
+	// One timer belongs to the single feedback loop; no per-exchange
+	// allocation or extra goroutine for the active/idle poll delay.
+	pollTimer:=time.NewTimer(time.Hour)
+	pollTimer.Stop()
+	defer pollTimer.Stop()
 	defer func(){
 		if m.ctx.Err() != nil {
 			s.State = "off"
@@ -222,7 +227,7 @@ func (m *DNSProbeMonitor) run() {
 				if m.session!=nil && err==nil {
 					interval:=150*time.Millisecond
 					if m.session.dnsFeedbackActive() && m.session.dnsFeedbackFresh() {interval=10*time.Millisecond}
-					if !m.pauseFeedback(interval) {break}
+					if !m.pauseFeedback(pollTimer,interval) {break}
 				} else if m.session!=nil && consecutive==1 && m.session.dnsFeedbackFresh() {
 					// Isolated loss backs off without scheduling a burst or retrying
 					// the failed logical records. The physical ceiling is unchanged.
