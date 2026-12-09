@@ -18,7 +18,31 @@ const (
 )
 
 // AuxiliaryStatus contains only non-secret local carrier observations.
+type ResolverDiagnostic struct {
+ Endpoint string `json:"endpoint"`
+ Healthy bool `json:"healthy"`
+ RTTMS float64 `json:"rtt_ms"`
+ MinRTTMS float64 `json:"min_rtt_ms"`
+ VarianceMS float64 `json:"variance_ms"`
+ LossPercent float64 `json:"loss_percent"`
+ Transport string `json:"transport"`
+ Queries uint64 `json:"queries"`
+ Replies uint64 `json:"replies"`
+ Timeouts uint64 `json:"timeouts"`
+ Errors uint64 `json:"errors"`
+ InFlight int `json:"in_flight"`
+ Queued int `json:"queued"`
+ Capacity int `json:"capacity"`
+ CheckedAtMS int64 `json:"checked_at_ms"`
+ QueryRate float64 `json:"query_rate"`
+ ReplyRate float64 `json:"reply_rate"`
+}
 type AuxiliaryStatus struct {
+ Resolvers []ResolverDiagnostic `json:"resolvers,omitempty"`
+ WireUploadBPS int64 `json:"wire_upload_bps"`
+ WireDownloadBPS int64 `json:"wire_download_bps"`
+ ActualWireQPS float64 `json:"actual_wire_qps"`
+ RateSampledAtMS int64 `json:"rate_sampled_at_ms"`
 	FeedbackAdmissible bool `json:"feedback_admissible"`
 	LastExchangeError string `json:"last_exchange_error,omitempty"`
 	WireTxBytes uint64 `json:"wire_tx_bytes"`
