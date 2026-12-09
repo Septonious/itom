@@ -325,7 +325,13 @@ func healthyPaths(snapshot []md.ResolverHealth, total, dataLimit, readLimit, upl
 
 func engineQuality(engine *md.Client, total int) AuxiliaryStatus {
 	data, reads, up, down := engine.EmbeddedCapacityLimits()
-	quality := healthyPaths(engine.HealthSnapshot(), total, data, reads, up, down)
+	paths:=engine.HealthSnapshot()
+ quality := healthyPaths(paths, total, data, reads, up, down)
+ quality.Resolvers=make([]ResolverDiagnostic,0,len(paths))
+ for _,h:=range paths {
+  quality.Resolvers=append(quality.Resolvers,ResolverDiagnostic{Endpoint:h.Endpoint,Healthy:h.Healthy,RTTMS:h.RTTMS,MinRTTMS:h.MinRTTMS,VarianceMS:h.RTTVarianceMS,LossPercent:h.RecentLossPercent,Transport:h.Transport,Queries:h.Queries,Replies:h.Replies,Timeouts:h.Timeouts,Errors:h.DNSErrors+h.InvalidReplies+h.SocketErrors,InFlight:h.WireInFlight,Queued:h.Queued,Capacity:h.Capacity,CheckedAtMS:h.Checked.UnixMilli()})
+ }
+ quality.RateSampledAtMS=time.Now().UnixMilli()
 	stats := engine.Stats()
 	applyDNSStats(&quality, stats)
 	if stats.WireQPSLimit > 0 {
@@ -587,4 +593,27 @@ func (a *DNSAuthority) allowDNSDiagnostic(uid uint32) bool {
 	defer a.feedbackMu.Unlock()
 	for _,s:=range a.feedbackSessions {if s!=nil && s.ctx.Err()==nil {return false}}
 	return true
+}
+
+
+// Reuse existing detached health snapshots, not another DNS probe or query.
+// Deltas are scoped to one engine generation and a measured interval.
+func addDNSRates(current *AuxiliaryStatus, previous AuxiliaryStatus) {
+ dt:=current.RateSampledAtMS-previous.RateSampledAtMS
+ if dt<=0 || previous.RateSampledAtMS<=0 {return}
+ delta:=func(a,b uint64) uint64 {if a<b {return 0};return a-b}
+ current.WireUploadBPS=int64(delta(current.WireTxBytes,previous.WireTxBytes))*8000/dt
+ current.WireDownloadBPS=int64(delta(current.WireRxBytes,previous.WireRxBytes))*8000/dt
+ current.ActualWireQPS=float64(delta(current.WireQueries,previous.WireQueries))*1000/float64(dt)
+ // HealthSnapshot sorts by endpoint. Merge two sorted slices, no maps.
+ j:=0
+ for i:=range current.Resolvers {
+  h:=&current.Resolvers[i]
+  for j<len(previous.Resolvers) && previous.Resolvers[j].Endpoint<h.Endpoint {j++}
+  if j<len(previous.Resolvers) && previous.Resolvers[j].Endpoint==h.Endpoint {
+   p:=previous.Resolvers[j]
+   h.QueryRate=float64(delta(h.Queries,p.Queries))*1000/float64(dt)
+   h.ReplyRate=float64(delta(h.Replies,p.Replies))*1000/float64(dt)
+  }
+ }
 }
