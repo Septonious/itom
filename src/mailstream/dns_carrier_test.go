@@ -30,7 +30,9 @@ func localDNSFixture(t *testing.T, ctx context.Context, n int, probeOnly ...bool
 	keys := map[string][]byte{"10000001": key}
 	var a *DNSAuthority
 	var e error
-	if len(probeOnly) > 0 && probeOnly[0] {
+	if len(probeOnly)>1 && probeOnly[1] {
+		a,e=NewDNSFeedbackAuthority(ctx,cfg,keys)
+	} else if len(probeOnly) > 0 && probeOnly[0] {
 		a, e = NewDNSProbeAuthority(ctx, cfg, keys)
 	} else {
 		a, e = NewDNSAuthority(ctx, cfg, keys, false)
