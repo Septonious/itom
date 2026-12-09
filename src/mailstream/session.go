@@ -52,6 +52,8 @@ type pendingPacket struct {
 
 type Session struct {
 	feedbackEnabled atomic.Bool
+	feedbackParallel atomic.Bool
+	feedbackParallelOffered atomic.Uint64
 	feedbackSeen atomic.Int64
 	feedbackActivity atomic.Int64
 	feedbackLeaseMS atomic.Int64
@@ -339,7 +341,7 @@ func (s *Session) receiptLoop() {
 				return err
 			}
 			dnsPlain=plain
-			if s.offerDNSFeedback(frameReceipt,dnsSeq,dnsPlain,wire) {
+			if !s.feedbackParallel.Load() && s.offerDNSFeedback(frameReceipt,dnsSeq,dnsPlain,wire) {
 				wire,dnsPlain=nil,nil
 				batch=batch[:0]
 				return nil
@@ -370,6 +372,7 @@ func (s *Session) receiptLoop() {
 		if err != nil {
 			return err
 		}
+		if s.feedbackParallel.Load() {s.offerDNSFeedback(frameReceipt,dnsSeq,dnsPlain,wire)}
 		wire,dnsPlain=nil,nil
 		batch = batch[:0]
 		return nil
@@ -581,7 +584,8 @@ func (s *Session) dispatchLoop() {
 			}
 			var err error
 			var lease time.Duration
-			if selected.attempts==0 && len(selected.feedbackPlain)>0 {lease=s.offerDNSFeedbackLease(selected.kind,next.sequence,selected.feedbackPlain,wire)}
+			parallel:=s.feedbackParallel.Load()
+			if !parallel && selected.attempts==0 && len(selected.feedbackPlain)>0 {lease=s.offerDNSFeedbackLease(selected.kind,next.sequence,selected.feedbackPlain,wire)}
 			dnsFirst:=lease>0
 			if !dnsFirst {
 				if selected.dnsFirst {s.cancelDNSFeedback(next.sequence)}
@@ -599,6 +603,9 @@ func (s *Session) dispatchLoop() {
 				s.publicationMu.Unlock()
 				s.fail(err)
 				return
+			}
+			if parallel && selected.attempts==0 && len(selected.feedbackPlain)>0 {
+				s.offerDNSFeedback(selected.kind,next.sequence,selected.feedbackPlain,wire)
 			}
 			if selected.dnsFirst && !dnsFirst {s.feedbackFallback.Add(1)}
 			if observer, ok := s.link.(interface {
@@ -755,7 +762,7 @@ func (s *Session) receiveLoop() {
 					}
 				}
 				s.publicationMu.Unlock()
-				if fromDNS {s.queueDNSReceiptConfirmation(seq)}
+				if fromDNS && !s.feedbackParallel.Load() {s.queueDNSReceiptConfirmation(seq)}
 				continue
 			}
 			// ACK traffic has its own nonces and can overtake an old DATA
