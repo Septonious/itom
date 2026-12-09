@@ -33,7 +33,7 @@ func (l *IMAPLink) rc35InteractiveOrder(start int, allowed [20]bool, excluded *m
      measured++
     }
     service=max(service,5*time.Millisecond)
-    cost=service+time.Duration(len(a.interactive)+len(p.interactiveTags))*max(10*time.Millisecond,service/2)
+    cost=service+time.Duration(len(a.interactive)+p.rc35WriterUsed())*max(10*time.Millisecond,service/2)
     // Feedback owns a reserved opportunity. Do not repeatedly choose a
     // writer with queued feedback over another equally ready path.
     if len(a.feedbackQueue)>0 {cost+=max(5*time.Millisecond,service/4)}

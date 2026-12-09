@@ -122,6 +122,7 @@ type mailAccountState struct {
 	dataMIMEBytes, controlMIMEBytes                            atomic.Uint64
 	appendLatency                                              atomic.Int64
 	interactiveQueueUS, interactiveTagUS, interactiveAppendUS  atomic.Int64
+ actorControlStarts,actorControlOverlaps atomic.Uint64
 	controlServiceMean, controlServiceJitter, controlServiceAt atomic.Int64
 	controlReconnects                                          atomic.Uint64
 	retired                                                    atomic.Uint64
@@ -575,7 +576,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if negotiation {
 			available = available && independent
 		}
-		if !available || idlePass && (!independent || !rc35UrgentWriterAvailable(len(a.interactive),len(a.controlWriter.interactiveTags),cap(a.controlWriter.interactiveTags),emptyPass)) {
+		if !available || idlePass && (!independent || !rc35UrgentWriterAvailable(len(a.interactive),a.controlWriter.rc35WriterUsed(),cap(a.controlWriter.interactiveTags),emptyPass)) {
 			a.mu.Unlock()
 			continue
 		}
@@ -1654,6 +1655,12 @@ func (a *mailAccountState) run() {
 			a.link.note("append", a.config.ID, packet, generation, work.control)
 		}
 		appendStarted := time.Now()
+        actorControl:=work.control
+        if actorControl {
+            target.actorControlActive.Add(1)
+            a.actorControlStarts.Add(1)
+            if len(target.interactiveTags)>0 {a.actorControlOverlaps.Add(1)}
+        }
 		cmd, startErr := target.startAppend(folder, encoded)
 		if work.control {
 			lastControlWrite = time.Now()
@@ -1662,6 +1669,7 @@ func (a *mailAccountState) run() {
 			lastBulkWrite = lastWrite
 		}
 		if startErr != nil {
+            if actorControl {target.actorControlActive.Add(-1)}
 			if a.parking.Load() {
 				continue
 			}
@@ -1672,6 +1680,7 @@ func (a *mailAccountState) run() {
 		go func() {
 			defer appendWait.Done()
 			result, err := cmd.Wait()
+            if actorControl {target.actorControlActive.Add(-1)}
 			if err == nil {
 				if segment == nil {
 					a.controlAppended(result, len(encoded))
@@ -1720,6 +1729,8 @@ type MailSnapshot struct {
 	Lines             []MailAccountSnapshot `json:"lines"`
 }
 type MailAccountSnapshot struct {
+ RC35ActorControlStarts uint64 `json:"rc35_actor_control_starts,omitempty"`
+ RC35ActorControlOverlaps uint64 `json:"rc35_actor_control_overlaps,omitempty"`
 	Paths                      []RolePath `json:"paths,omitempty"`
 	ControlMessageReservations uint64     `json:"control_message_reservations"`
 	ControlMessageLimit        int        `json:"control_message_limit"`
@@ -1855,6 +1866,8 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 		line.DataMIMEBytes, line.ControlMIMEBytes = a.dataMIMEBytes.Load(), a.controlMIMEBytes.Load()
 		line.AppendCompletionMS = time.Duration(a.appendLatency.Load()).Milliseconds()
 		line.InteractiveQueueUS = a.interactiveQueueUS.Load()
+        line.RC35ActorControlStarts=a.actorControlStarts.Load()
+        line.RC35ActorControlOverlaps=a.actorControlOverlaps.Load()
 		line.InteractiveTagUS = a.interactiveTagUS.Load()
 		line.InteractiveAppendUS = a.interactiveAppendUS.Load()
 		line.QueuedMIMEBytes = a.queuedBytes
@@ -1943,6 +1956,7 @@ type mailPipe struct {
 	slot                uint32
 	interactiveMu       sync.Mutex
 	interactiveTags     chan struct{}
+ actorControlActive atomic.Int32
 	interactiveWait     sync.WaitGroup
 	fetchBatch          uint32 // immutable after attachment; zero preserves the eight-container default
 	client              *imapclient.Client
