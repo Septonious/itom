@@ -259,7 +259,7 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 	defer func() {
 		if !owned {
 			cancel()
-			link.Close()
+			if closeErr:=link.Close();closeErr!=nil {err=errors.Join(err,mailstream.ErrStorage,closeErr)}
 		}
 	}()
 	startup, stop := context.WithTimeout(life, 45*time.Second)
