@@ -58,14 +58,14 @@ import kotlin.math.sin
     val sameProfile = session.profileId == config.selectedProfileId
     val dnsConfigured = if (sameProfile && dns != null) dns.optBoolean("configured") else config.selected?.dnsTransport != null
     val dnsState = if (sameProfile) dns?.optString("state").orEmpty() else ""
-    val dnsProbeLabel = if (sameProfile && session.phase == Phase.CONNECTED && dns != null && dns.optString("mode") == "coexistence") {
+    val dnsProbeLabel = if (sameProfile && session.phase == Phase.CONNECTED && dns != null && dns.optString("mode") in setOf("coexistence", "feedback")) {
         val rtt = dns.optLong("probe_rtt_ms", 0L)
         when {
-            dnsState == "failed" -> "DNS probe: failed"
-            dnsState == "connecting" -> "DNS probe: connecting"
-            dns.optString("failure_reason").isNotEmpty() -> "DNS probe: unavailable"
-            rtt > 0L -> "DNS probe: $rtt ms (test only)"
-            else -> "DNS probe: measuring"
+            dnsState == "failed" -> "DNS: failed"
+            dnsState == "connecting" -> "DNS: connecting"
+            dns.optString("failure_reason").isNotEmpty() -> "DNS: unavailable"
+            rtt > 0L -> "DNS: $rtt ms"
+            else -> "DNS: measuring"
         }
     } else null
     val dnsColor = when {
@@ -132,11 +132,11 @@ import kotlin.math.sin
     var showError by remember { mutableStateOf(false) }
     val errorCode = session.error
     val hint = when {
-        session.error != null -> "Show disconnection reason"
+        session.error != null -> "Error details"
         session.phase == Phase.CONNECTING -> startupStatus(session.transport)
         session.phase == Phase.CONNECTED -> "Tap to disconnect"
         session.phase == Phase.ERROR -> "Tap to retry"
-        else -> "Tap the circle to connect"
+        else -> "Tap to connect"
     }
     BoxWithConstraints(modifier) {
         // Capture before entering Row/Column: their DSL scopes hide the outer implicit receiver.
@@ -148,7 +148,7 @@ import kotlin.math.sin
         val compactOrbSize = minOf(availableHeight, availableWidth * .35f).coerceAtLeast(0.dp)
         @Composable fun Label(modifier: Modifier = Modifier) {
             Column(modifier.then(if (session.error != null) Modifier.heightIn(min = 48.dp)
-                .clickable(role = Role.Button, onClickLabel = "Show disconnection reason", onClick = { showError = true }) else Modifier),
+                .clickable(role = Role.Button, onClickLabel = "Error details", onClick = { showError = true }) else Modifier),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 FitText(phaseName(session.phase), Modifier.fillMaxWidth(), color, maxSize = 24, minSize = 14, align = TextAlign.Center)
                 UiLabel(hint, color = if (session.error != null) Red else Muted,
