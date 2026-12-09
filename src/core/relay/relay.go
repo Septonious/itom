@@ -540,7 +540,7 @@ func serveConn(ctx context.Context, c *tls.Conn, dial targetDial, m *Metrics) {
 	done := make(chan struct{})
 	go func() {
 		_, e := io.Copy(upload, link)
-		if e != nil {
+		if e != nil || string(b)==RTTTarget {
 			_ = out.Close()
 		} else if half, ok := out.(interface{ CloseWrite() error }); ok {
 			_ = half.CloseWrite()
