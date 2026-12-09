@@ -79,7 +79,7 @@ import org.itom.domain.*
     }
 }
 
-@Composable fun DiagnosticsScreen(config: PublicConfig, session: SessionSnapshot, diagnostics: String, onDiagnosticsChanged: (Boolean) -> Unit, onMessage: (String) -> Unit) {
+@Composable fun DiagnosticsScreen(config: PublicConfig, session: SessionSnapshot, vault: VaultStore, diagnostics: String, onDiagnosticsChanged: (Boolean) -> Unit, onMessage: (String) -> Unit) {
     val context = LocalContext.current; val scope = rememberCoroutineScope()
     val observation = remember(diagnostics, session) { TransportDiagnostics.withLiveSample(diagnostics, session) }
     fun currentReport(): String {
@@ -113,6 +113,7 @@ import org.itom.domain.*
             OptionRow("Logs and tracing", config.settings.diagnosticsEnabled, onDiagnosticsChanged,
                 subtitle = if (config.settings.diagnosticsEnabled) "Recording transport events" else "Last connection saved")
         }
+        DNSDiagnosticPanel(config, session, vault, onMessage)
         StatusLabel(phaseName(session.phase), phaseColor(session.phase))
         val view = remember(observation) { TransportDiagnostics.parse(observation) }
         val assignedLines = remember(observation) { view.assignedLines }
