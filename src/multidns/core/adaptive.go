@@ -325,7 +325,13 @@ func (c *Client) chooseGroup(base int, bulk bool, operation ...byte) int {
 	if !c.Profile.Adaptive {
 		return base % n
 	}
-	weights := make([]float64, n)
+	// Normal feedback needs only the cheapest healthy path. Do not allocate
+	// weights or compute bulk goodput estimates for a control exchange.
+	var weights []float64
+	var localWeights [100]float64
+	if bulk {
+		if n<=len(localWeights) {weights=localWeights[:n]} else {weights=make([]float64,n)}
+	}
 	best := -1
 	bestCost := math.MaxFloat64
 	sum := 0.0
@@ -359,6 +365,7 @@ func (c *Client) chooseGroup(base int, bulk bool, operation ...byte) int {
 			}
 			candidate := rtt * (1 + float64(pending)/float64(capacity))
 			cost = math.Min(cost, candidate)
+			if !bulk {continue}
 			if throughput == 0 {
 				capacity := float64(chunkSize)
 				if len(operation) > 0 && operation[0] == opWrite {
@@ -372,8 +379,7 @@ func (c *Client) chooseGroup(base int, bulk bool, operation ...byte) int {
 			bestCost = cost
 			best = i
 		}
-		weights[i] = rate
-		sum += rate
+		if bulk {weights[i]=rate;sum+=rate}
 	}
 	if best < 0 {
 		return base % n
