@@ -370,3 +370,5 @@ func (s *Session) DNSFeedbackStats() DNSFeedbackStats {
 	return DNSFeedbackStats{Offered:s.feedbackOffered.Load(),Received:s.feedbackReceived.Load(),
 		Dropped:s.feedbackDropped.Load(),Confirmed:s.feedbackConfirmed.Load(),MailFallback:s.feedbackFallback.Load(),MailAvoided:s.feedbackMailAvoided.Load(),Bypassed:s.feedbackBypassed.Load(),Expired:s.feedbackExpired.Load(),LeaseMS:s.feedbackLeaseMS.Load(),Parallel:s.feedbackParallel.Load(),ParallelOffered:s.feedbackParallelOffered.Load(),FailedBatches:s.feedbackFailedBatch.Load(),LocalReceivePressure:s.feedbackLocalPressure.Load()}
 }
+
+func (s *Session) hasQueuedDNSFeedback() bool {s.feedbackMu.Lock();defer s.feedbackMu.Unlock();return len(s.feedbackConfirmations)+len(s.feedbackQueue)>0}
