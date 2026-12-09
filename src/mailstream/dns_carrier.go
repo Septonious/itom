@@ -61,7 +61,7 @@ type DNSAuthority struct {
 	parallelFeedback bool
 	feedbackMu sync.Mutex
 	feedbackSessions map[uint32]*Session
-	lastAdmission,lastResponse time.Time
+	requestNext,responseNext time.Time
 	wireTxBytes,wireRxBytes atomic.Uint64
 	limited atomic.Uint64
 	requestLimited,responseLimited,invalidSize atomic.Uint64
@@ -532,15 +532,24 @@ func (c *DNSCarrier) runEngine(engine *md.Client, total, generation int, previou
 	}
 }
 
+// GCRA permits three tightly spaced datagrams without mistaking resolver
+// jitter for excess sustained load. Independent request and response budgets
+// remain 48/s aggregate; at 608 estimated wire bytes per packet the one-second
+// envelope (48+3 in each direction) is below 500 kbit/s of admitted traffic.
+const feedbackAuthorityInterval = time.Second / 48
+const feedbackAuthorityBurst = 3
+
+func admitFeedbackWire(now time.Time, next *time.Time) bool {
+	if now.Before(next.Add(-time.Duration(feedbackAuthorityBurst-1)*feedbackAuthorityInterval)) {return false}
+	if next.Before(now) {*next=now}
+	*next=next.Add(feedbackAuthorityInterval)
+	return true
+}
+
 func (a *DNSAuthority) admitFeedbackRequest() bool {
 	a.feedbackMu.Lock()
 	defer a.feedbackMu.Unlock()
-	now:=time.Now()
-	if now.Sub(a.lastAdmission)<time.Second/48 {
-		return false
-	}
-	a.lastAdmission=now
-	return true
+	return admitFeedbackWire(time.Now(),&a.requestNext)
 }
 func (a *DNSAuthority) BindFeedbackSession(uid string,s *Session) {
 	if !a.feedbackOnly || s==nil { return }
@@ -576,5 +585,5 @@ func (a *DNSAuthority) exchangeFeedback(uid uint32,data []byte)([]byte,error) {
 }
 
 func (a *DNSAuthority) admitFeedbackResponse() bool {
- a.feedbackMu.Lock();defer a.feedbackMu.Unlock();now:=time.Now();if now.Sub(a.lastResponse)<time.Second/48 {return false};a.lastResponse=now;return true
+ a.feedbackMu.Lock();defer a.feedbackMu.Unlock();return admitFeedbackWire(time.Now(),&a.responseNext)
 }
