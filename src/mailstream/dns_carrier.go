@@ -56,6 +56,11 @@ func (c DNSConfig) Validate() error { _, e := c.profile("10000001", make([]byte,
 // authenticated Rev4 UID. Unlike the standalone MultiDNS proxy, it cannot
 // dial arbitrary hosts or ports. ITOM's own session authenticates all records.
 type DNSAuthority struct {
+	feedbackOnly bool
+	feedbackMu sync.Mutex
+	feedbackSessions map[uint32]*Session
+	lastAdmission time.Time
+	limited atomic.Uint64
 	queries, txtQueries, responses, refused, writeErrors atomic.Uint64
 	engine *md.Server
 	users  map[uint32]*PacketLanes
@@ -66,21 +71,25 @@ type DNSAuthority struct {
 }
 
 func NewDNSAuthority(parent context.Context, config DNSConfig, keys map[string][]byte, hybrid bool) (*DNSAuthority, error) {
-	return newDNSAuthority(parent, config, keys, hybrid, false)
+	return newDNSAuthority(parent, config, keys, hybrid, false, false)
 }
 
 // Probe-only authority registers the usual per-user credentials but exposes
 // no byte stream or packet lane. Only existing authenticated diagnostics work.
 func NewDNSProbeAuthority(parent context.Context, config DNSConfig, keys map[string][]byte) (*DNSAuthority, error) {
-	return newDNSAuthority(parent, config, keys, false, true)
+	return newDNSAuthority(parent, config, keys, false, true, false)
 }
 
-func newDNSAuthority(parent context.Context, config DNSConfig, keys map[string][]byte, hybrid, probesOnly bool) (*DNSAuthority, error) {
+func NewDNSFeedbackAuthority(parent context.Context, config DNSConfig, keys map[string][]byte) (*DNSAuthority,error) {
+	return newDNSAuthority(parent,config,keys,false,true,true)
+}
+
+func newDNSAuthority(parent context.Context, config DNSConfig, keys map[string][]byte, hybrid, probesOnly, feedbackOnly bool) (*DNSAuthority, error) {
 	if len(keys) == 0 || len(keys) > 10 {
 		return nil, ErrProtocol
 	}
 	ctx, cancel := context.WithCancel(parent)
-	a := &DNSAuthority{ctx: ctx, cancel: cancel, users: map[uint32]*PacketLanes{}}
+	a := &DNSAuthority{ctx:ctx,cancel:cancel,users:map[uint32]*PacketLanes{},feedbackOnly:feedbackOnly,feedbackSessions:map[uint32]*Session{}}
 	registry := map[string]string{}
 	domain := ""
 	for uid, key := range keys {
@@ -111,7 +120,11 @@ func newDNSAuthority(parent context.Context, config DNSConfig, keys map[string][
 		a.Close()
 		return nil, e
 	}
-	a.engine, e = md.NewRestrictedServer(domain, string(raw), a.dial)
+	if feedbackOnly {
+		a.engine,e = md.NewRestrictedFeedbackServer(domain,string(raw),a.exchangeFeedback)
+	} else {
+		a.engine,e = md.NewRestrictedServer(domain,string(raw),a.dial)
+	}
 	if e != nil {
 		a.Close()
 		return nil, e
@@ -141,6 +154,7 @@ func (a *DNSAuthority) Carrier(uid string) *PacketLanes {
 }
 // DNSAuthorityStats records aggregate DNS outcomes, never names, payloads or credentials.
 type DNSAuthorityStats struct {
+	Limited uint64 `json:"limited"`
 	Queries uint64 `json:"queries"`
 	TXTQueries uint64 `json:"txt_queries"`
 	Responses uint64 `json:"responses"`
@@ -148,13 +162,20 @@ type DNSAuthorityStats struct {
 	WriteErrors uint64 `json:"write_errors"`
 }
 func (a *DNSAuthority) Stats() DNSAuthorityStats {
-	return DNSAuthorityStats{Queries: a.queries.Load(), TXTQueries: a.txtQueries.Load(), Responses: a.responses.Load(), Refused: a.refused.Load(), WriteErrors: a.writeErrors.Load()}
+	return DNSAuthorityStats{Limited:a.limited.Load(),Queries: a.queries.Load(), TXTQueries: a.txtQueries.Load(), Responses: a.responses.Load(), Refused: a.refused.Load(), WriteErrors: a.writeErrors.Load()}
 }
 type countedDNSWriter struct {
 	dns.ResponseWriter
 	a *DNSAuthority
 }
 func (w countedDNSWriter) WriteMsg(m *dns.Msg) error {
+	if w.a.feedbackOnly {
+		m.Truncate(512)
+		if m.Len() > 512 {
+			w.a.limited.Add(1)
+			return ErrCapacity
+		}
+	}
 	err := w.ResponseWriter.WriteMsg(m)
 	if err != nil {
 		w.a.writeErrors.Add(1)
@@ -171,6 +192,19 @@ func (a *DNSAuthority) Handler() dns.Handler {
 		a.queries.Add(1)
 		if m != nil && len(m.Question) == 1 && m.Question[0].Qtype == dns.TypeTXT {
 			a.txtQueries.Add(1)
+		}
+		if a.feedbackOnly {
+			// Aggregate authority protection, including all users and all
+			// ordinary DNS requests on this listener. Excess ingress cannot
+			// be controlled here, but it does not produce further replies.
+			if _, ok := w.RemoteAddr().(*net.UDPAddr); !ok || m == nil || m.Len() > 512 || !a.admitFeedbackRequest() {
+				a.limited.Add(1)
+				return
+			}
+			m = m.Copy()
+			if opt := m.IsEdns0(); opt != nil {
+				opt.SetUDPSize(512)
+			}
 		}
 		a.engine.ServeDNS(countedDNSWriter{ResponseWriter: w, a: a}, m)
 	})
@@ -488,4 +522,43 @@ func (c *DNSCarrier) runEngine(engine *md.Client, total, generation int, previou
 			}
 		}
 	}
+}
+
+func (a *DNSAuthority) admitFeedbackRequest() bool {
+	a.feedbackMu.Lock()
+	defer a.feedbackMu.Unlock()
+	now:=time.Now()
+	if now.Sub(a.lastAdmission)<time.Second/48 {
+		return false
+	}
+	a.lastAdmission=now
+	return true
+}
+func (a *DNSAuthority) BindFeedbackSession(uid string,s *Session) {
+	if !a.feedbackOnly || s==nil { return }
+	n,e:=strconv.ParseUint(uid,10,32)
+	if e!=nil {return}
+	a.feedbackMu.Lock()
+	a.feedbackSessions[uint32(n)]=s
+	a.feedbackMu.Unlock()
+}
+func (a *DNSAuthority) UnbindFeedbackSession(uid string,s *Session) {
+	if !a.feedbackOnly {return}
+	n,e:=strconv.ParseUint(uid,10,32)
+	if e!=nil {return}
+	a.feedbackMu.Lock()
+	if a.feedbackSessions[uint32(n)]==s {
+		delete(a.feedbackSessions,uint32(n))
+	}
+	a.feedbackMu.Unlock()
+}
+func (a *DNSAuthority) exchangeFeedback(uid uint32,data []byte)([]byte,error) {
+	if len(data)<16 || len(data)>16+feedbackCompactMax {return nil,ErrProtocol}
+	a.feedbackMu.Lock()
+	s:=a.feedbackSessions[uid]
+	a.feedbackMu.Unlock()
+	if s==nil || s.ctx.Err()!=nil || SessionID(data[:16])!=s.cipher.id {return nil,ErrAuth}
+	if err:=s.acceptDNSFeedback(data[16:]);err!=nil {return nil,err}
+	s.feedbackEnabled.Store(true)
+	return s.takeDNSFeedback(feedbackCompactMax),nil
 }
