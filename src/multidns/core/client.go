@@ -283,7 +283,7 @@ func (c *Client) race(ctx context.Context, f frame, group int) (frame, error) {
 	if c.Profile.Adaptive && f.Op != opRead && f.Op != opWrite {
 		targets, hedgeDelay = c.controlTargets(targets)
 	}
-	if f.Op == opFeedbackExchange && len(targets) > 1 {
+	if (f.Op == opFeedbackExchange || f.Op == opDNSDiagnostic) && len(targets) > 1 {
 		targets = targets[:1]
 		hedgeDelay = 0
 	}
