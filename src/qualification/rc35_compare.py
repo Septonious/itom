@@ -173,7 +173,7 @@ def main():
     parser.add_argument("--dns-rtt", type=int, default=6)
     parser.add_argument("--service-ms", type=int, choices=[0,40,120])
     parser.add_argument("--bulk-profile", choices=["legacy","bulk512","bulk1024"], default="legacy")
-    parser.add_argument("--controller", choices=["legacy","receipt-clocked","service-aware","service-batch"], default="legacy")
+    parser.add_argument("--controller", choices=["legacy","receipt-clocked","service-aware","service-batch","service-empty-first"], default="legacy")
     parser.add_argument("--tag-ms", type=int, default=0)
     parser.add_argument("--duration", type=int, default=15)
     parser.add_argument("--repeats", type=int, default=3)
@@ -198,9 +198,10 @@ def main():
         provider, worker = (Path(bins)/n for n in ("provider","worker"))
         for name,path in (("provider",provider),("worker",worker)):
             enabled = []
-            if a.controller in ("receipt-clocked","service-aware","service-batch"): enabled.append("itom_rc35_controller")
-            if a.controller in ("service-aware","service-batch"): enabled.append("itom_rc35_service_tail")
-            if a.controller == "service-batch": enabled.append("itom_rc35_ack_batch")
+            if a.controller != "legacy": enabled.append("itom_rc35_controller")
+            if a.controller in ("service-aware","service-batch","service-empty-first"): enabled.append("itom_rc35_service_tail")
+            if a.controller in ("service-batch","service-empty-first"): enabled.append("itom_rc35_ack_batch")
+            if a.controller == "service-empty-first": enabled.append("itom_rc35_empty_first")
             if a.bulk_profile == "bulk512": enabled.append("itom_rc35_bulk512")
             if a.bulk_profile == "bulk1024": enabled.append("itom_rc35_bulk1024")
             tags = ["-tags="+",".join(enabled)] if enabled else []

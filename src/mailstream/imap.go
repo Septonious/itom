@@ -520,15 +520,21 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	preferIdle := matched && priority && !feedback && !recovery
 	count := len(l.accounts)
 	scans := count
+	// An unused tag does not imply immediate publication: some providers
+	// serialize APPEND commands on the same connection. For small urgent
+	// work, first look for a completely empty independent writer.
+	emptyFirst := rc35EmptyFirstEnabled && preferIdle && !negotiation && len(body) <= 4096+13+headerSize+16
 	if preferIdle {
 		scans += count
+		if emptyFirst {scans += count}
 	}
 	for n := 0; n < scans; n++ {
 		index := (start + n) % count
 		if order != nil {
 			index = order[n%count]
 		}
-		idlePass := preferIdle && n < count
+		idlePass := preferIdle && n < scans-count
+		emptyPass := emptyFirst && n<count
 		a := l.accounts[index]
 		if !peerAllowed[index] {
 			continue
@@ -567,7 +573,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if negotiation {
 			available = available && independent
 		}
-		if !available || idlePass && (!independent || len(a.interactive) != 0 || len(a.controlWriter.interactiveTags) >= cap(a.controlWriter.interactiveTags)) {
+		if !available || idlePass && (!independent || !rc35UrgentWriterAvailable(len(a.interactive),len(a.controlWriter.interactiveTags),cap(a.controlWriter.interactiveTags),emptyPass)) {
 			a.mu.Unlock()
 			continue
 		}
