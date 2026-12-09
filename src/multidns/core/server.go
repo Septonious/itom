@@ -39,6 +39,7 @@ type serverStream struct {
 }
 type Server struct {
 	feedbackExchange func(uint32, []byte) ([]byte, error)
+	dnsDiagnosticAllowed func(uint32) bool // configured before listener starts
 	// restrictedDial is immutable after construction and receives the authenticated Rev4 UID.
 	restrictedDial func(uint32, string, string) (net.Conn, error)
 	rev4           *rev4ServerState
@@ -114,6 +115,10 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, m *dns.Msg) {
 func (s *Server) handle(f frame) []byte { return s.handlePeer(f, 0) }
 
 func (s *Server) handlePeer(f frame, uid uint32) []byte {
+	if f.Op==opDNSDiagnostic {
+		if s.feedbackExchange==nil || s.dnsDiagnosticAllowed==nil || uid==0 || !s.dnsDiagnosticAllowed(uid) {return []byte{statusError}}
+		return dnsDiagnosticReply(f.Data)
+	}
 	if s.feedbackExchange!=nil && f.Op!=opFeedbackExchange && f.Op!=opProbe {
 		return []byte{statusError}
 	}
