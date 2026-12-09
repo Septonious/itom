@@ -90,4 +90,23 @@ Same-revision legacy-controller ideal duplex was 188/143 Mbps, 93.0 ms; tagged-d
 
 [Implementation](https://github.com/Septonious/itom/commit/a0cef5ad34d531568b2b267ddbeca15c8b04168b) adds a separate opt-in build tag, `itom_rc35_service_tail`, alongside `itom_rc35_controller`. It samples fresh paired local command/publication service from ready accounts in the stable grant without waiting on account locks. A fast direct command and slow tagged publication disparity is not proof of uncongested network or early visibility; it is only a hypothesis for a bounded experiment. While active, normal pacing can be suspended, but growth requires actual receipts and flight is capped at two bulk publication envelopes per sampled account. Stall and large matched-inflation guards remain. Default controller, geometry, authentication, and release gates are unchanged.
 
-[Stage H CI](https://github.com/Septonious/itom/actions/runs/48401741943) includes both geometries and all six fixture cases, with regression tests. Provider class counters distinguish compact upload/download/control folders for telemetry only and preserve the existing fixture stress policy. Results pending.
+[Stage H CI](https://github.com/Septonious/itom/actions/runs/48401741943) includes both geometries and all six fixture cases, with regression tests. Provider class counters distinguish compact upload/download/control folders for telemetry only and preserve the existing fixture stress policy. All 14 jobs completed, including both repeated regression configurations. One-repeat duplex screen:
+
+| Fixture | 256 KiB DL/UL Mbps | Median ms | 512 KiB DL/UL Mbps | Median ms |
+|---|---:|---:|---:|---:|
+| Ideal | 212/209 | 75.1 | 180/134 | 78.9 |
+| 40 ms service, DNS off | 169/131 | 157.1 | 147/134 | 158.2 |
+| Healthy DNS | 217/208 | 118.3 | 210/165 | 147.6 |
+| Slow DNS | 154/146 | 157.6 | 140/111 | 152.9 |
+| DNS outage | 147/118 | 149.2 | 167/128 | 148.6 |
+| 40 ms service + 140 ms tag delay | 68/57 | 124.4 | 89/83 | 191.1 |
+
+The 512 KiB tag-tail sequential phases pass the minimum screen at 130.2/138.7 Mbps and 123.9/126.4 ms. Its duplex 10-second post-ramp minima are 121.6/131.7 Mbps; full-phase throughput and RTT fail. 256 KiB duplex tag-tail completed with 68.1/57.2 Mbps and 124.4 ms. Larger bundles trade performance on ideal and slow-tag paths and remain fixture-only.
+
+Per-class telemetry for 512 KiB tag-tail duplex: 658 DATA-download APPENDs (267,399,289 MIME bytes), 524 DATA-upload APPENDs (248,980,202 bytes), 2,875 control APPENDs (976,295 bytes). Mean tagged service approximately 183/189/181 ms respectively; control visibility approximately 40.5 ms. This confirms service separation in the *fixture*, not the field provider. The control publication volume motivates the next ablation. No promotion.
+
+## Stage I: bulk-only receipt aggregation
+
+[Implementation](https://github.com/Septonious/itom/commit/90a36019d10a99974257dcbb2d921fdadb4ccf07) adds opt-in `itom_rc35_ack_batch` on top of H. Only a new bulk-only mail receipt batch may use a longer timer, bounded at 40 ms and conditioned on fresh local tagged-service disparity. Existing 128-entry limit, immediate interactive deadline preemption, fresh DNS feedback, authentication, and immutable admitted ciphertext remain unchanged. The qualification summary exports selected numerical RC35 diagnostics to identify actual activation.
+
+[Stage I CI](https://github.com/Septonious/itom/actions/runs/48402557263): pending. Do not select a release profile from single-repeat results.
