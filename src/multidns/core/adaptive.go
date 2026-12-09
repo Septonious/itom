@@ -538,6 +538,9 @@ loop:
 			if c.Profile.Embedded {
 				fresh = 10 * time.Second
 			}
+			if c.Profile.EmbeddedWireQPS > 0 {
+				fresh = 30 * time.Second
+			}
 			recent := h != nil && h.Healthy && p != nil && time.Since(p.lastSuccess) < fresh && !(p.preferTCP && !time.Now().Before(p.udpProbeAt))
 			c.adaptiveMu.Unlock()
 			if recent {
@@ -604,6 +607,9 @@ func (c *Client) maintain() {
 	if c.Profile.Embedded {
 		interval = 10 * time.Second
 	}
+	if c.Profile.EmbeddedWireQPS > 0 {
+		interval = 30 * time.Second
+	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -611,7 +617,11 @@ func (c *Client) maintain() {
 		case <-c.ctx.Done():
 			return
 		case <-ticker.C:
-			ctx, cancel := context.WithTimeout(c.ctx, 12*time.Second)
+			duration := 12 * time.Second
+			if c.Profile.EmbeddedWireQPS > 0 {
+				duration = 45 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(c.ctx, duration)
 			c.testLatency(ctx, nil, true)
 			cancel()
 			if c.Profile.Automatic {
