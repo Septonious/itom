@@ -59,6 +59,8 @@ type Session struct {
 	feedbackLeaseMS atomic.Int64
 	feedbackBypassed atomic.Uint64
 	feedbackExpired atomic.Uint64
+	feedbackFailedBatch atomic.Uint64
+	feedbackLocalPressure atomic.Uint64
 	feedbackLimit atomic.Int32
 	feedbackMu sync.Mutex
 	feedbackQueue, feedbackConfirmations []dnsFeedbackCopy
