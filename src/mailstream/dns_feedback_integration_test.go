@@ -51,6 +51,7 @@ func testHybridFeedbackMode(t *testing.T,parallel,recoverDNS bool) {
 	ids := []string{accounts[0].ID, accounts[1].ID}
 	ready := make(chan *Session, 1)
 	go ServeWithOptions(ctx, server, "coexistence", key, func(ctx context.Context, network, target string) (net.Conn, error) {
+        if network=="tcp" && target==pathProbeTarget {return fixturePathEcho(ctx,1),nil}
 		a, b := net.Pipe()
 		go func() { defer b.Close(); _, _ = io.Copy(b, b) }()
 		return a, nil
@@ -95,11 +96,12 @@ func testHybridFeedbackMode(t *testing.T,parallel,recoverDNS bool) {
 			t.Fatalf("%s echo: %v", label, err)
 		}
 		if rtt, err := session.Ping(ctx); err != nil || rtt <= 0 {
-			t.Fatalf("%s IMAP RTT: %v %v", label, rtt, err)
+			t.Fatalf("%s authenticated ingress control echo: %v %v", label, rtt, err)
 		}
 	}
 	// The production startup order: verify the primary application path first.
 	echo("before DNS", 16384)
+	fixtureMailPathRTT(t,ctx,session,"")
 	if authority.Stats().TXTQueries != 0 {
 		t.Fatal("DNS started before primary path verification")
 	}
@@ -131,6 +133,8 @@ func testHybridFeedbackMode(t *testing.T,parallel,recoverDNS bool) {
 		if delivered() {break}
 	}
 	waitCondition(t,ctx,delivered)
+	fixtureMailPathRTT(t,ctx,session,"")
+	fixtureMailPathRTT(t,ctx,session,ids[0])
 	if parallel && (session.DNSFeedbackStats().MailAvoided!=0 || peer.DNSFeedbackStats().MailAvoided!=0 || session.DNSFeedbackStats().MailFallback!=0 || peer.DNSFeedbackStats().MailFallback!=0) {t.Fatal("parallel mode created speculative mail suppression or fallback debt")}
 	if authority.Stats().WireTxBytes==0 || monitor.Status().WireTxBytes==0 || monitor.Status().WireQPSLimit!=feedbackWireQPS {
 		t.Fatal("wire budget telemetry missing")
@@ -141,6 +145,7 @@ func testHybridFeedbackMode(t *testing.T,parallel,recoverDNS bool) {
 	}
 	waitCondition(t, ctx, func() bool { return monitor.Status().ProbeFailures > beforeOutage.ProbeFailures })
 	echo("after complete DNS outage", 4096)
+	fixtureMailPathRTT(t,ctx,session,"")
 	if session.Err() != nil {
 		t.Fatal(session.Err())
 	}
@@ -172,6 +177,7 @@ func testHybridFeedbackMode(t *testing.T,parallel,recoverDNS bool) {
 			if session.DNSFeedbackStats().MailAvoided>c0 && peer.DNSFeedbackStats().MailAvoided>p0 {break}
 		}
 		waitCondition(t,ctx,func()bool{return session.DNSFeedbackStats().MailAvoided>c0 && peer.DNSFeedbackStats().MailAvoided>p0})
+		fixtureMailPathRTT(t,ctx,session,"")
 		if session.Err()!=nil || peer.Err()!=nil {t.Fatal("session failed after recovery",session.Err(),peer.Err())}
 	}
 	t.Logf("feedback mode parallel=%t recovery=%t verified through DNS outage; DNS=%+v",parallel,recoverDNS,monitor.Status())
