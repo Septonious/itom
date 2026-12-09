@@ -19,6 +19,8 @@ import (
 
 type Protector interface{ Protect(fd int) bool }
 type Stats struct {
+	WireTxBytes uint64 `json:"wire_tx_bytes"`
+	WireRxBytes uint64 `json:"wire_rx_bytes"`
 	WireAttempts uint64 `json:"wire_attempts"`
 	WireQPSLimit int `json:"wire_qps_limit"`
 	AuthControlRTTMS int64 `json:"auth_control_rtt_ms"`
@@ -62,6 +64,7 @@ type ResolverDiscoveryError struct { Snapshot Stats }
 func (e *ResolverDiscoveryError) Error() string { return "no healthy resolvers passed startup checks" }
 
 type Client struct {
+	wireTxBytes,wireRxBytes atomic.Uint64
 	wirePacer wirePacer
 	wireRate atomic.Int32
 	authControlRTTUS, authReadRTTUS atomic.Int64
@@ -229,7 +232,7 @@ func (c *Client) Stats() Stats {
 	if v := c.lastSocketError.Load(); v != nil {
 		lastError = *v
 	}
-	return Stats{WireAttempts: c.wireAttempts.Load(), WireQPSLimit: c.WireQPSLimit(), AuthControlRTTMS: c.authControlRTTUS.Load()/1000, AuthReadRTTMS: c.authReadRTTUS.Load()/1000, LocalPacingCancels: c.localPacingCancels.Load(), AuthenticatedAgeMS: age, LastSocketError: lastError, WireQueries: c.wireQueries.Load(), WireReplies: c.wireReplies.Load(), SessionSeconds: time.Since(c.started).Seconds(), DataBudget: cap(c.dataSlots), DataInFlight: len(c.dataSlots), ReadInFlight: len(c.readSlots), ActiveUploads: c.activeUploads.Load(), UploadPayloadBytes: c.uploadSize, LoadedRTTLimitMS: c.Profile.LoadedRTTLimitMS, TransportVersion: c.transportVersion(), PeerUploadWindow: c.peerUploadWindow.Load(), Hedges: c.hedges.Load(), DataHedges: c.dataHedges.Load(), ControlHedges: c.controlHedges.Load(), Exchanges: c.exchanges.Load(), Timeouts: c.timeouts.Load(), DNSErrors: c.dnsErrors.Load(), InvalidReplies: c.invalidReplies.Load(), SocketErrors: c.socketErrors.Load(), NetworkChanges: c.networkChanges.Load(), Queries: c.queries.Load(), Replies: c.replies.Load(), Retries: c.retries.Load(), Waits: c.waits.Load(), Uploaded: c.uploaded.Load(), Downloaded: c.downloaded.Load(), Streams: c.streams.Load()}
+	return Stats{WireTxBytes:c.wireTxBytes.Load(),WireRxBytes:c.wireRxBytes.Load(),WireAttempts: c.wireAttempts.Load(), WireQPSLimit: c.WireQPSLimit(), AuthControlRTTMS: c.authControlRTTUS.Load()/1000, AuthReadRTTMS: c.authReadRTTUS.Load()/1000, LocalPacingCancels: c.localPacingCancels.Load(), AuthenticatedAgeMS: age, LastSocketError: lastError, WireQueries: c.wireQueries.Load(), WireReplies: c.wireReplies.Load(), SessionSeconds: time.Since(c.started).Seconds(), DataBudget: cap(c.dataSlots), DataInFlight: len(c.dataSlots), ReadInFlight: len(c.readSlots), ActiveUploads: c.activeUploads.Load(), UploadPayloadBytes: c.uploadSize, LoadedRTTLimitMS: c.Profile.LoadedRTTLimitMS, TransportVersion: c.transportVersion(), PeerUploadWindow: c.peerUploadWindow.Load(), Hedges: c.hedges.Load(), DataHedges: c.dataHedges.Load(), ControlHedges: c.controlHedges.Load(), Exchanges: c.exchanges.Load(), Timeouts: c.timeouts.Load(), DNSErrors: c.dnsErrors.Load(), InvalidReplies: c.invalidReplies.Load(), SocketErrors: c.socketErrors.Load(), NetworkChanges: c.networkChanges.Load(), Queries: c.queries.Load(), Replies: c.replies.Load(), Retries: c.retries.Load(), Waits: c.waits.Load(), Uploaded: c.uploaded.Load(), Downloaded: c.downloaded.Load(), Streams: c.streams.Load()}
 }
 func (c *Client) StatsJSON() string {
 	c.adaptiveMu.Lock()
