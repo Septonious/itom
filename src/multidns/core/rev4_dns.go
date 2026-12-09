@@ -101,7 +101,11 @@ func capacityQuery(p Profile, op byte, size int) (*dns.Msg, error) {
 	if p.ProtocolVersion != 4 {
 		return query(frame{Op: op, Data: make([]byte, size)}, p)
 	}
-	return rev4DNSQuery(p.Domain, rev4DataLabel, make([]byte, wire.Overhead+rev4RPCHeader+size))
+	header := rev4RPCHeader
+	if op == opFeedbackExchange {
+		header = 1
+	}
+	return rev4DNSQuery(p.Domain, rev4DataLabel, make([]byte, wire.Overhead+header+size))
 }
 func capacityResponse(q *dns.Msg, p Profile, size int) *dns.Msg {
 	if p.ProtocolVersion != 4 {
@@ -111,6 +115,9 @@ func capacityResponse(q *dns.Msg, p Profile, size int) *dns.Msg {
 }
 
 func encodeRev4RPC(f frame) []byte {
+	if f.Op == opFeedbackExchange {
+		return append([]byte{f.Op}, f.Data...)
+	}
 	b := make([]byte, rev4RPCHeader+len(f.Data))
 	b[0] = f.Op
 	binary.BigEndian.PutUint32(b[1:5], f.Stream)
@@ -120,11 +127,17 @@ func encodeRev4RPC(f frame) []byte {
 	return b
 }
 func decodeRev4RPC(b []byte, session uint64, packetSeq uint32) (frame, error) {
+	if len(b) > 0 && b[0] == opFeedbackExchange {
+		if len(b) < 1+feedbackSessionBytes || len(b) > 1+feedbackSessionBytes+MaxFeedbackRecord {
+			return frame{}, errRev4Packet
+		}
+		return frame{Op:opFeedbackExchange, Session:session, Nonce:uint64(packetSeq), Data:b[1:]},nil
+	}
 	if len(b) < rev4RPCHeader {
 		return frame{}, errRev4Packet
 	}
 	f := frame{Op: b[0], Session: session, Stream: binary.BigEndian.Uint32(b[1:5]), Seq: binary.BigEndian.Uint32(b[5:9]), Ack: binary.BigEndian.Uint32(b[9:13]), Nonce: uint64(packetSeq), Data: b[13:]}
-	if f.Op != opProbe && f.Op != opTune && f.Op != opFeedbackExchange && (f.Op < opOpen || f.Op > opFlush || f.Stream == 0) {
+	if f.Op != opProbe && f.Op != opTune && (f.Op < opOpen || f.Op > opFlush || f.Stream == 0) {
 		return frame{}, errRev4Packet
 	}
 	return f, nil
