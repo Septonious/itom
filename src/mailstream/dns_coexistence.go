@@ -9,9 +9,9 @@ import (
 	md "github.com/Septonious/multidns/core"
 )
 
-// DNSProbeMonitor deliberately does not implement Auxiliary. The coexistence
-// experiment cannot accidentally publish a logical ITOM record, consume IMAP
-// credits, or participate in application delivery feedback.
+// DNSProbeMonitor owns a bounded independent DNS exchange loop. Feedback mode
+// participates only in the session's compact logical control queues, never
+// in application DATA, byte-stream lanes, or physical mail credits.
 type DNSProbeMonitor struct {
 	session *Session
 	ctx context.Context
@@ -46,6 +46,7 @@ func newDNSMonitor(parent context.Context,config DNSConfig,uid string,key []byte
 	if session!=nil {
 		p.FeedbackOnly=true
 		p.EmbeddedWireQPS=24
+		session.feedbackLimit.Store(int32(md.FeedbackRecordLimit(p)))
 		mode="feedback"
 	}
 	ctx, cancel := context.WithCancel(parent)
@@ -93,6 +94,17 @@ func (m *DNSProbeMonitor) pause(d time.Duration) bool {
 	}
 }
 
+func (m *DNSProbeMonitor) pauseFeedback(d time.Duration) bool {
+	timer:=time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-m.ctx.Done():return false
+	case <-m.session.ctx.Done():return false
+	case <-m.session.feedbackWake:return true
+	case <-timer.C:return true
+	}
+}
+
 func (m *DNSProbeMonitor) run() {
 	total := len(m.profile.ResolverPool())
 	var previous *AuxiliaryGenerationSummary
@@ -119,6 +131,7 @@ func (m *DNSProbeMonitor) run() {
 			s.FailureReason = "resolver_discovery_failed"
 		} else {
 			consecutive := 0
+			var guard hybridDNSGuard
 			for m.ctx.Err() == nil {
 				started := time.Now()
 				ctx, cancel := context.WithTimeout(m.ctx, coexistenceProbeTimeout)
@@ -135,6 +148,12 @@ func (m *DNSProbeMonitor) run() {
 				cancel()
 				elapsed := time.Since(started)
 				s = engineQuality(engine,total)
+				if m.session!=nil {
+					if limit:=guard.observe(time.Now(),s);limit>0 && limit<s.WireQPSLimit {
+						engine.LowerWireQPSLimit(limit)
+						s=engineQuality(engine,total)
+					}
+				}
 				s.EngineGeneration = generation
 				s.PreviousGeneration = previous
 				sampledAt = time.Now().UnixMilli()
@@ -157,14 +176,18 @@ func (m *DNSProbeMonitor) run() {
 				s.ProbeSamples, s.ProbeFailures = samples, failures
 				s.ProbeRTTMillis, s.ProbeSampledAtMS = lastRTT, sampledAt
 				m.publish(s)
-				interval:=coexistenceProbeInterval
-				if m.session!=nil && err==nil {interval=125*time.Millisecond}
-				if consecutive >= 3 || !m.pause(interval) {
-					break
-				}
+				if consecutive>=3 {break}
+				if m.session!=nil && err==nil {
+					interval:=150*time.Millisecond
+					if m.session.dnsFeedbackActive() {interval=10*time.Millisecond}
+					if !m.pauseFeedback(interval) {break}
+				} else if !m.pause(coexistenceProbeInterval) {break}
 			}
 			engine.Close()
-			if m.session!=nil {m.session.feedbackEnabled.Store(false)}
+			if m.session!=nil {
+				m.session.feedbackEnabled.Store(false)
+				if s.WireQPSLimit>0 {m.profile.EmbeddedWireQPS=min(m.profile.EmbeddedWireQPS,s.WireQPSLimit)}
+			}
 		}
 		if m.ctx.Err() != nil {
 			return
