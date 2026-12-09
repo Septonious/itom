@@ -567,7 +567,12 @@ func (l *IMAPLink) idleMaintenance(a *mailAccountState) {
 	a.mu.Lock()
 	a.maintenance.cancel = cancel
 	if !a.maintenance.lastIdle.IsZero() && time.Since(a.maintenance.lastIdle) >= 30*time.Second {
+		// Consume the completed-sweep timestamp exactly once. Leaving it
+		// expired resets the cursor before every subsequent maintenance turn,
+		// so a second idle sweep can LIST forever without collecting mail.
+		a.maintenance.lastIdle = time.Time{}
 		a.maintenance.inventoried = false
+		a.maintenance.folders = nil
 		a.maintenance.folderIndex = 0
 	}
 	a.mu.Unlock()
