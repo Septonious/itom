@@ -178,11 +178,12 @@ func (s *Session) offerDNSFeedbackLease(kind byte,seq uint64,plain,wire []byte) 
 	}
 	if len(s.feedbackConfirmations)+len(s.feedbackQueue)>=feedbackQueueSize {s.feedbackBypassed.Add(1);return 0}
 	if _,ok:=appendDNSFeedback(planned,r,limit);!ok {s.feedbackBypassed.Add(1);return 0}
-	if kind==frameReceipt {
+	if kind==frameReceipt && !s.feedbackParallel.Load() {
 		s.feedbackReceipts[seq]=dnsReceiptFallback{wire:wire,deadline:now.Add(lease)}
 	}
 	s.feedbackQueue=append(s.feedbackQueue,dnsFeedbackCopy{record:r,at:now,deadline:now.Add(lease)})
 	s.feedbackOffered.Add(1)
+	if s.feedbackParallel.Load(){s.feedbackParallelOffered.Add(1)}
 	s.signalDNSFeedback()
 	return lease
 }
@@ -318,8 +319,10 @@ type DNSFeedbackStats struct {
 	Bypassed uint64 `json:"bypassed"`
 	Expired uint64 `json:"expired"`
 	LeaseMS int64 `json:"lease_ms"`
+	Parallel bool `json:"parallel"`
+	ParallelOffered uint64 `json:"parallel_offered"`
 }
 func (s *Session) DNSFeedbackStats() DNSFeedbackStats {
 	return DNSFeedbackStats{Offered:s.feedbackOffered.Load(),Received:s.feedbackReceived.Load(),
-		Dropped:s.feedbackDropped.Load(),Confirmed:s.feedbackConfirmed.Load(),MailFallback:s.feedbackFallback.Load(),MailAvoided:s.feedbackMailAvoided.Load(),Bypassed:s.feedbackBypassed.Load(),Expired:s.feedbackExpired.Load(),LeaseMS:s.feedbackLeaseMS.Load()}
+		Dropped:s.feedbackDropped.Load(),Confirmed:s.feedbackConfirmed.Load(),MailFallback:s.feedbackFallback.Load(),MailAvoided:s.feedbackMailAvoided.Load(),Bypassed:s.feedbackBypassed.Load(),Expired:s.feedbackExpired.Load(),LeaseMS:s.feedbackLeaseMS.Load(),Parallel:s.feedbackParallel.Load(),ParallelOffered:s.feedbackParallelOffered.Load()}
 }
