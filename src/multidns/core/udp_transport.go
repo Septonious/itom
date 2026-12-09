@@ -165,6 +165,7 @@ func (s *resolverSocket) readLoop() {
 			if e == nil {
 				if s.owner != nil {
 					s.owner.wireReplies.Add(1)
+					if s.owner.Profile.FeedbackOnly {s.owner.wireRxBytes.Add(uint64(n+96))}
 					if s.owner.Profile.FeedbackOnly && n > 512 {
 						continue
 					}
@@ -340,6 +341,7 @@ func (c *Client) exchangeDNSMeasured(ctx context.Context, m *dns.Msg, addr, netw
 	e = (&dns.Conn{Conn: s.conn}).WriteMsg(m)
 	if e == nil {
 		c.wireQueries.Add(1)
+		if c.Profile.FeedbackOnly {c.wireTxBytes.Add(uint64(m.Len()+96))}
 	}
 	<-s.write
 	if e != nil {
