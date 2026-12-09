@@ -56,6 +56,11 @@ type Stats struct {
 	Downloaded uint64 `json:"downloaded"`
 	Streams    int64  `json:"streams"`
 }
+// ResolverDiscoveryError retains transport counters even when discovery
+// cannot return a usable Client. No addresses or credentials are included.
+type ResolverDiscoveryError struct { Snapshot Stats }
+func (e *ResolverDiscoveryError) Error() string { return "no healthy resolvers passed startup checks" }
+
 type Client struct {
 	wirePacer wirePacer
 	wireRate atomic.Int32
@@ -188,7 +193,7 @@ func NewClientContext(parent context.Context, p Profile, protector Protector) (*
 		}
 		if !c.regroup() {
 			c.Close()
-			return nil, fmt.Errorf("no healthy resolvers passed startup checks")
+			return nil, &ResolverDiscoveryError{Snapshot: c.Stats()}
 		}
 	}
 	if p.Adaptive || p.Automatic {
@@ -436,7 +441,7 @@ func (c *Client) race(ctx context.Context, f frame, group int) (frame, error) {
 				}
 			}
 			// A tiny WAIT is not evidence that this path can carry large replies.
-			if attempt.fallback && f.Op == opRead && (err != nil || size > 0) {
+			if attempt.fallback && f.Op == opRead && !errors.Is(err, errLocalDNSPacing) && (err != nil || size > 0) {
 				c.recordTCPFallback(addr, err, raceCtx.Err() != nil)
 			}
 			if err != nil && raceCtx.Err() == nil {
