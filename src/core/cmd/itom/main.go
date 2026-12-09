@@ -36,10 +36,11 @@ func run(args []string) error {
 	if command == "install" && filepath.Base(os.Args[0]) != "itom-exit" {
 		return manager.Install()
 	}
-	if command == "update-from-tmp" && filepath.Base(os.Args[0]) != "itom-exit" {
+	if command == "update-from-tmp" {
 		if len(args) != 0 {
 			return errors.New("update-from-tmp takes no arguments")
 		}
+		if filepath.Base(os.Args[0]) == "itom-exit" {return manager.InstallLatestExitUpload(os.Stdout)}
 		return manager.InstallLatestUpload(os.Stdout)
 	}
 	exitOnly := filepath.Base(os.Args[0]) == "itom-exit"
