@@ -38,8 +38,7 @@ import (
 type performanceClient interface {
 	Close() error
 	Diagnostics() string
-	PingAccount(context.Context, string) (time.Duration, error)
-	Stats() tunnel.Stats
+		Stats() tunnel.Stats
 	Open(context.Context, wire.Connect) (socks.Stream, netip.AddrPort, error)
 }
 
@@ -123,6 +122,8 @@ type accountSample struct {
 	SinceMS int64   `json:"since_ms"`
 	RTTMS   float64 `json:"rtt_ms"`
 	Error   string  `json:"error,omitempty"`
+ Scope byte `json:"scope"`
+ Token uint64 `json:"token"`
 }
 
 type result struct {
@@ -141,7 +142,12 @@ type result struct {
 	Provider                     any
 	Diagnostics                  json.RawMessage `json:"diagnostics,omitempty"`
 	Light                        []lightPhase    `json:"light,omitempty"`
-	AccountSamples               []accountSample `json:"account_samples,omitempty"`
+	AccountSamples []accountSample `json:"account_samples,omitempty"`
+ AdaptiveSamples []accountSample `json:"adaptive_samples,omitempty"`
+ PathProbeCapture string `json:"path_probe_capture,omitempty"`
+ PathProbeDropped uint64 `json:"path_probe_dropped"`
+ PathProbeSkippedAdaptive uint64 `json:"path_probe_skipped_adaptive"`
+ PathProbeSkippedPinned uint64 `json:"path_probe_skipped_pinned"`
 	Targets                      map[string]bool `json:"targets"`
 }
 
@@ -177,7 +183,7 @@ func run() (err error) {
 	activeGrant := flag.Int("active-grant", 0, "number of provisioned accounts in the fixed qualification grant; zero uses all")
 	productionGrant := flag.Bool("production-grant", false, "exercise production grant negotiation with the complete profile")
 	encryptedExit := flag.Bool("encrypted-exit", false, "use authenticated TLS foreign-exit fixture")
-	accountProbes := flag.Bool("account-probes", false, "rotate real same-mailbox request/reply probes throughout the workload")
+	accountProbes := flag.Bool("account-probes", false, "capture the existing production adaptive and same-account mail-to-exit probes")
 	flag.Parse()
 	if *lightCycles < 0 || *lightCycles > 5 {
 		return errors.New("invalid light workload cycle count")
@@ -454,41 +460,32 @@ func run() (err error) {
 		}
 	}
 	r.StartupMS = time.Since(started).Milliseconds()
-	var probePhase atomic.Value
-	probePhase.Store("idle")
+	// Read the actual production scheduler, rather than issuing a competing
+	// stream of legacy RU-only probes. Existing TLS echo remains independent.
+	var phaseMarks []pathPhaseMark
+	probePhase := func(name string) {
+		phaseMarks=append(phaseMarks,pathPhaseMark{name,time.Now().UnixMicro()})
+	}
+	probePhase("idle")
+	var capture pathCaptureClient
 	if *accountProbes {
-		stopScheduling := make(chan struct{})
-		var done sync.WaitGroup
-		done.Add(1)
-		go func() {
-			defer done.Done()
-			for ordinal := 0; ; ordinal++ {
-				select {
-				case <-stopScheduling:
-					return
-				case <-ctx.Done():
-					return
-				default:
-				}
-				account := r.Granted[ordinal%len(r.Granted)]
-				phase := probePhase.Load().(string)
-				begin := time.Now()
-				bounded, cancelProbe := context.WithTimeout(ctx, *probeTimeout)
-				elapsed, e := client.PingAccount(bounded, account)
-				cancelProbe()
-				sample := accountSample{Account: account, Phase: phase, SinceMS: begin.Sub(started).Milliseconds(), RTTMS: float64(elapsed) / float64(time.Millisecond)}
-				if e != nil {
-					sample.Error = e.Error()
-				}
-				r.AccountSamples = append(r.AccountSamples, sample)
-				select {
-				case <-stopScheduling:
-					return
-				case <-time.After(25 * time.Millisecond):
-				}
+		var ok bool
+		capture,ok=client.(pathCaptureClient)
+		if !ok || !capture.BeginPathProbeCapture() {return errors.New("production mail-to-exit probe capture unavailable")}
+		defer func(){
+			// No extra probes are sent. Permit the existing bounded two-second
+			// deadlines to complete; attribute by launch time, not completion.
+			cutoff:=time.Now().UnixMicro()
+			if ctx.Err()==nil {
+				timer:=time.NewTimer(2250*time.Millisecond)
+				select {case <-ctx.Done():case <-timer.C:}
+				timer.Stop()
 			}
+			if e:=collectPathEvidence(capture.EndPathProbeCapture(),phaseMarks,cutoff,started,&r);e!=nil {
+				err=errors.Join(err,e);r.Success=false
+			}
+			if r.Success {r.Targets=targets(r)}
 		}()
-		defer func() { close(stopScheduling); done.Wait() }()
 	}
 	open := func(call context.Context, port uint16) (net.Conn, error) {
 		stream, _, e := client.Open(call, wire.Connect{Host: "127.0.0.1", Port: port})
@@ -547,7 +544,7 @@ func run() (err error) {
 			return e
 		}
 		r.IdleMS = append(r.IdleMS, ms)
-		time.Sleep(40 * time.Millisecond)
+		time.Sleep(250 * time.Millisecond)
 	}
 	if *lightCycles > 0 {
 		dial := func(ctx context.Context) (net.Conn, error) {
@@ -562,7 +559,7 @@ func run() (err error) {
 			}
 			return t, nil
 		}
-		if err = lightWorkload(ctx, *lightCycles, dial, ping, func(s string) { r.Stage = s; probePhase.Store(s) }, &r.Light); err != nil {
+		if err = lightWorkload(ctx, *lightCycles, dial, ping, func(s string) { r.Stage = s; probePhase(s) }, &r.Light); err != nil {
 			return err
 		}
 	}
@@ -580,7 +577,7 @@ func run() (err error) {
 			name = "duplex"
 		}
 		r.Stage = name
-		probePhase.Store(name)
+		probePhase(name)
 		if e := mark(); e != nil {
 			return e
 		}
@@ -714,7 +711,7 @@ func run() (err error) {
 		}
 		finished := make(chan time.Time, 1)
 		go func() { wg.Wait(); finished <- time.Now() }()
-		tick := time.NewTicker(500 * time.Millisecond)
+		tick := time.NewTicker(250 * time.Millisecond)
 		defer tick.Stop()
 		for {
 			select {
@@ -805,7 +802,7 @@ func run() (err error) {
 		}
 	}
 	r.Stage = "post_load"
-	probePhase.Store("post_load")
+	probePhase("post_load")
 	// A pre-existing chat stream alone cannot prove that new browser/TLS
 	// connections still work after the speedtest resets its bulk streams.
 	freshTransport := transport.Clone()
@@ -823,6 +820,7 @@ func run() (err error) {
 		return err
 	}
 	for i := 0; i < *postProbes; i++ {
+		if i>0 {time.Sleep(250*time.Millisecond)}
 		ms, e := ping()
 		if e != nil {
 			return e
