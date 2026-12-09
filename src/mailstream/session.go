@@ -38,6 +38,8 @@ const (
 )
 
 type pendingPacket struct {
+	feedbackPlain []byte
+	dnsFirst bool
 	deliveryMark deliveryMark
 	wire         []byte
 	priority     bool
@@ -50,8 +52,14 @@ type pendingPacket struct {
 type Session struct {
 	feedbackEnabled atomic.Bool
 	feedbackSeen atomic.Int64
-	feedbackCopies chan dnsFeedbackCopy
-	feedbackOffered, feedbackReceived, feedbackDropped atomic.Uint64
+	feedbackActivity atomic.Int64
+	feedbackLimit atomic.Int32
+	feedbackMu sync.Mutex
+	feedbackQueue, feedbackConfirmations []dnsFeedbackCopy
+	feedbackReceipts map[uint64]dnsReceiptFallback
+	feedbackInput chan []dnsFeedbackRecord
+	feedbackWake chan struct{}
+	feedbackOffered, feedbackReceived, feedbackDropped, feedbackConfirmed, feedbackFallback atomic.Uint64
 	publicationMu       sync.Mutex // publication and receipt accounting must be ordered
 	startupVerified     bool       // receive-loop owned; latch after first two-path proof
 	capacitySequence    atomic.Uint64
@@ -106,7 +114,10 @@ func newSession(parent context.Context, link Link, cipher *cipherPair, server bo
 		dial = publicDial
 	}
 	s := &Session{ctx: ctx, cancel: cancel, link: link, cipher: cipher, server: server, dial: dial, streams: map[uint32]*Stream{}, nextStream: 1, pending: map[uint64]*pendingPacket{}, changed: make(chan struct{}), wake: make(chan struct{}, 1), input: make(chan []byte, 512), receipts: make(chan receiptRequest, 1024), pings: map[uint64]chan struct{}{}}
-	s.feedbackCopies = make(chan dnsFeedbackCopy, feedbackCopyQueueSize)
+	s.feedbackReceipts=make(map[uint64]dnsReceiptFallback)
+	s.feedbackInput=make(chan []dnsFeedbackRecord,16)
+	s.feedbackWake=make(chan struct{},1)
+	s.feedbackLimit.Store(feedbackCompactMax)
 	s.delivery.adaptive = true // Both directions use compression-safe bulk feedback.
 	s.closedStreams = map[uint32]*terminalStream{}
 	s.lastInbound.Store(time.Now().UnixNano())
@@ -261,7 +272,9 @@ func (s *Session) enqueue(ctx context.Context, f frame, priority, wait bool) err
 		if room {
 			wire, seq, err := s.cipher.seal(plain)
 			if err == nil {
-				s.pending[seq] = &pendingPacket{wire: wire, priority: priority, kind: f.kind, stream: f.stream}
+				packet:=&pendingPacket{wire:wire,priority:priority,kind:f.kind,stream:f.stream}
+				if validDNSFeedback(f) {packet.feedbackPlain=plain}
+				s.pending[seq]=packet
 				s.pendingBytes += len(wire)
 				s.notifyLocked()
 			}
@@ -296,7 +309,14 @@ func (s *Session) receiptLoop() {
 	defer timer.Stop()
 	batch := make([]uint64, 0, maxReceiptEntries)
 	var deadline time.Time
-	var wire []byte
+	var wire, dnsPlain []byte
+	var dnsSeq uint64
+	fallbackTick:=time.NewTicker(10*time.Millisecond)
+	defer fallbackTick.Stop()
+	mailReceipt:=func(body []byte)error {
+		if feedback,ok:=s.link.(interface{SendFeedback(context.Context,[]byte)error});ok{return feedback.SendFeedback(s.ctx,body)}
+		return s.link.Send(s.ctx,body,true)
+	}
 	flush := func() error {
 		if len(batch) == 0 {
 			return nil
@@ -310,9 +330,15 @@ func (s *Session) receiptLoop() {
 			if err != nil {
 				return err
 			}
-			wire, _, err = s.cipher.seal(plain)
+			wire, dnsSeq, err = s.cipher.seal(plain)
 			if err != nil {
 				return err
+			}
+			dnsPlain=plain
+			if s.offerDNSFeedback(frameReceipt,dnsSeq,dnsPlain,wire) {
+				wire,dnsPlain=nil,nil
+				batch=batch[:0]
+				return nil
 			}
 		}
 		// Local queue pressure is not packet loss. Keep this bounded,
@@ -340,8 +366,7 @@ func (s *Session) receiptLoop() {
 		if err != nil {
 			return err
 		}
-		s.offerDNSFeedback(frameReceipt,wire)
-		wire = nil
+		wire,dnsPlain=nil,nil
 		batch = batch[:0]
 		return nil
 	}
@@ -353,6 +378,8 @@ func (s *Session) receiptLoop() {
 		select {
 		case <-s.ctx.Done():
 			return
+		case <-fallbackTick.C:
+			if err:=s.flushDNSReceiptFallbacks(mailReceipt);err!=nil{s.fail(err);return}
 		case request := <-input:
 			now := time.Now()
 			if len(batch) == 0 {
@@ -430,7 +457,9 @@ func (s *Session) dispatchLoop() {
 		s.mu.Lock()
 		rto := min(8*time.Second, max(750*time.Millisecond, 2*s.rtt+4*s.variation))
 		for seq, p := range s.pending {
-			if p.sent.IsZero() || now.Sub(p.sent) >= retryAfter(p, rto) {
+			delay:=retryAfter(p,rto)
+			if p.dnsFirst {delay=feedbackFallbackDelay}
+			if p.sent.IsZero() || now.Sub(p.sent) >= delay {
 				batch = append(batch, candidate{seq, p})
 			}
 		}
@@ -483,7 +512,7 @@ func (s *Session) dispatchLoop() {
 			interactive := selected.priority && selected.attempts == 0 &&
 				(selected.kind == frameData || selected.kind == frameOpen || selected.kind == frameOpenOK || selected.kind == framePing || selected.kind == framePong)
 			negotiation := negotiationControl(selected.kind)
-			if controlBlocked && !interactive && !negotiation {
+			if controlBlocked && !interactive && !negotiation && !(selected.attempts==0 && len(selected.feedbackPlain)>0 && s.dnsFeedbackFresh()) {
 				s.mu.Unlock()
 				if !selected.priority {
 					break
@@ -543,10 +572,9 @@ func (s *Session) dispatchLoop() {
 				return s.link.Send(s.ctx, wire, priority)
 			}
 			var err error
-			if carrier, ok := s.link.(*IMAPLink); ok {
-				err = carrier.sendHybrid(s.ctx, wire, selected.kind, priority, selected.attempts == 0, mail)
-			} else {
-				err = mail()
+			dnsFirst:=selected.attempts==0 && len(selected.feedbackPlain)>0 && s.offerDNSFeedback(selected.kind,next.sequence,selected.feedbackPlain,wire)
+			if !dnsFirst {
+				if carrier,ok:=s.link.(*IMAPLink);ok {err=carrier.sendHybrid(s.ctx,wire,selected.kind,priority,selected.attempts==0,mail)} else {err=mail()}
 			}
 			if errors.Is(err, ErrCapacity) {
 				s.publicationMu.Unlock()
@@ -561,12 +589,10 @@ func (s *Session) dispatchLoop() {
 				s.fail(err)
 				return
 			}
-			if selected.attempts == 0 {
-				s.offerDNSFeedback(selected.kind, wire)
-			}
+			if selected.dnsFirst && !dnsFirst {s.feedbackFallback.Add(1)}
 			if observer, ok := s.link.(interface {
 				TrackStream(SessionID, uint64, uint32)
-			}); ok {
+			}); ok && !dnsFirst {
 				observer.TrackStream(s.cipher.id, next.sequence, selected.stream)
 			}
 			s.mu.Lock()
@@ -581,6 +607,7 @@ func (s *Session) dispatchLoop() {
 					s.retransmissions++
 				}
 				p.sent = started
+				p.dnsFirst=dnsFirst
 				p.attempts++
 			}
 			s.mu.Unlock()
@@ -591,15 +618,28 @@ func (s *Session) dispatchLoop() {
 }
 
 func (s *Session) receiveLoop() {
+	var dnsBatch []dnsFeedbackRecord
 	for {
-		select {
-		case <-s.ctx.Done():
-			return
-		case wire := <-s.input:
-			plain, seq, err := s.cipher.open(wire)
-			if err != nil {
-				continue
-			} // unrelated/unauthenticated mail is not a peer failure
+		var plain,wire []byte
+		var seq uint64
+		var err error
+		fromDNS:=false
+		if len(dnsBatch)==0 {
+			select {
+			case <-s.ctx.Done():return
+			case dnsBatch=<-s.feedbackInput:
+			case wire=<-s.input:
+				plain,seq,err=s.cipher.open(wire)
+				if err!=nil {continue}
+			}
+		}
+		if len(dnsBatch)>0 {
+			r:=dnsBatch[0]
+			dnsBatch=dnsBatch[1:]
+			if len(r.plain)==0 {s.confirmDNSReceipt(r.seq);continue}
+			plain,seq,fromDNS=r.plain,r.seq,true
+		}
+		{
 			f, err := decodeFrame(plain)
 			if err != nil {
 				s.fail(err)
@@ -613,7 +653,7 @@ func (s *Session) receiveLoop() {
 					}
 					continue
 				}
-			} else if confirmed, ok := s.link.(interface{ ConfirmPeer([]byte) }); ok {
+			} else if confirmed, ok := s.link.(interface{ ConfirmPeer([]byte) }); ok && !fromDNS {
 				confirmed.ConfirmPeer(wire)
 			}
 			// Replayed ciphertext cannot prolong an abandoned server session's
@@ -702,6 +742,7 @@ func (s *Session) receiveLoop() {
 					}
 				}
 				s.publicationMu.Unlock()
+				if fromDNS {s.queueDNSReceiptConfirmation(seq)}
 				continue
 			}
 			// ACK traffic has its own nonces and can overtake an old DATA
