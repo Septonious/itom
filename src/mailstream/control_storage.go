@@ -41,6 +41,8 @@ type retentionMaintenance struct {
 	inventoried                                    bool
 	boundaryOut                                    uidWatermark
 	failure                                        string
+	proofDeferred, proofRejected uint64
+	proofExpectedValidity, proofReceivedValidity uint32
 	emptiedFolders, controlMessages                uint64
 }
 
@@ -212,16 +214,19 @@ func (l *IMAPLink) applyMaintenance(id SessionID, f frame) error {
 		m.remoteStartOut = start
 	case frameControlCollected:
 		mark := readWatermark(f.data[len(f.data)-8:])
+		m.proofExpectedValidity,m.proofReceivedValidity=m.initialOut.Validity,mark.Validity
 		if mark.Validity==0 {return ErrProtocol}
 		if m.initialOut.Validity==0 {
 			// A grant can expand before this account's outgoing inventory
 			// is initialized. Do not acknowledge or refund unverified proof.
+			m.proofDeferred++
 			m.failure="CONTROL_PROOF_INVENTORY_PENDING"
 			return ErrCapacity
 		}
 		if mark.Validity!=m.initialOut.Validity {
 			// An obsolete-generation proof is not evidence of deletion in
 			// the current mailbox. Retain all debt; never mutate the ledger.
+			m.proofRejected++
 			m.failure="CONTROL_PROOF_UIDVALIDITY_MISMATCH"
 			return nil
 		}
