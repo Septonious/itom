@@ -319,12 +319,12 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 	grant := dnsGrant
 	dnsGrantMu.Unlock()
 	if grant != nil {
-		monitor, e := mailstream.NewDNSProbeMonitor(life, *grant, p.User.ID, key, o.DNSProtector)
+		monitor, e := mailstream.NewDNSFeedbackMonitor(life, *grant, p.User.ID, key, o.DNSProtector,session)
 		if e == nil {
 			client.dnsMonitor = monitor
-			trace.event("dns_coexistence_started")
+			trace.event("dns_feedback_started")
 		} else {
-			trace.event("dns_coexistence_start_failure")
+			trace.event("dns_feedback_start_failure")
 		}
 	}
 	recordRuntime := func() {
@@ -454,6 +454,7 @@ func (c *Client) samplePing(ctx context.Context) (time.Duration, error) {
 	c.mu.Unlock()
 	if c.traceProbes && c.trace != nil {
 		carrier := "imap"
+		if c.dnsMonitor!=nil {carrier="imap_with_dns_feedback"}
 		if c.link == nil {
 			carrier = "dns"
 		}
