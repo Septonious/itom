@@ -760,6 +760,11 @@ func (s *Session) receiveLoop() {
                 if rc35ServiceTailEnabled && s.delivery.rc35!=nil {
                     c:=s.delivery.rc35
                     now:=time.Now()
+                    if rc35DiscoverySimplexEnabled {
+                        if l,ok:=s.link.(*IMAPLink);ok {
+                            if inbound:=l.lastInboundBulk.Load();inbound>0 {c.reverseBulkAt=time.Unix(0,inbound)}
+                        }
+                    }
                     if c.provider.at.IsZero()||now.Sub(c.provider.at)>=250*time.Millisecond {
                         if l,ok:=s.link.(*IMAPLink);ok {c.provider=l.rc35ProviderSample(s.cipher.id,now)}
                     }
@@ -1111,6 +1116,7 @@ type Snapshot struct {
  RC35PaceRaises uint64 `json:"rc35_pace_raises,omitempty"`
  RC35StartupHints uint64 `json:"rc35_startup_hints,omitempty"`
  RC35DiscoveryFastSteps uint64 `json:"rc35_discovery_fast_steps,omitempty"`
+ RC35DiscoveryDuplexBlocks uint64 `json:"rc35_discovery_duplex_blocks,omitempty"`
  RC35FastStartupHints uint64 `json:"rc35_fast_startup_hints,omitempty"`
 	DNSFeedback DNSFeedbackStats `json:"dns_feedback"`
 	BulkDeliveredBytes            uint64 `json:"bulk_delivered_bytes"`
@@ -1170,6 +1176,7 @@ func (s *Session) Snapshot() Snapshot {
   snapshot.RC35PaceRaises=c.raises
   snapshot.RC35StartupHints=c.startupHints
   snapshot.RC35DiscoveryFastSteps=c.discoveryFastSteps
+  snapshot.RC35DiscoveryDuplexBlocks=c.discoveryDuplexBlocks
   snapshot.RC35FastStartupHints=c.fastStartupHints
  }
  snapshot.RelativeQueueGuardActive = now.Before(s.delivery.queueGuardUntil)

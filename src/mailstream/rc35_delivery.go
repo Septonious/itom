@@ -87,6 +87,9 @@ type rc35DeliveryController struct {
  discoveryEpoch time.Time
  discoveryFastSteps uint64
  discoveryEpochCuts uint64
+ reverseBulkAt time.Time
+ discoveryDuplexBlocked bool
+ discoveryDuplexBlocks uint64
 }
 
 func rc35Lane(dns bool) int {if dns {return 1}; return 0}
@@ -109,6 +112,7 @@ func (c *rc35DeliveryController) begin(now time.Time) {
  c.start,c.progress=now,now
  c.discoveryEpoch=now
  c.discoveryEpochCuts=c.cuts
+ c.discoveryDuplexBlocked=false
  c.step,c.evidenceAt,c.healthyAt=time.Time{},time.Time{},time.Time{}
  c.acked,c.rateBound=0,0
  c.demand,c.pacingLimited,c.valid,c.draining=false,false,false,false
