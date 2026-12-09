@@ -8,7 +8,7 @@ import (
  "itom.local/mailstream"
 )
 
-const mainProbeTick=100*time.Millisecond
+const mainProbeTick=250*time.Millisecond
 const accountGroupTick=250*time.Millisecond
 const accountWindow=3*time.Second
 
@@ -66,8 +66,7 @@ func nextProbeGroup(accounts []string,last string) []string {
 
 func (c *Client) runMailPathProbes(ctx context.Context) {
  fast:=time.NewTicker(mainProbeTick)
- groups:=time.NewTicker(accountGroupTick)
- defer fast.Stop();defer groups.Stop()
+ defer fast.Stop()
  last:=""
  var storage [20]string
  results:=c.session.PathProbeResults()
@@ -81,9 +80,7 @@ func (c *Client) runMailPathProbes(ctx context.Context) {
   case <-fast.C:
    now:=time.Now()
    c.session.ExpirePathProbes(now)
-   _=c.session.StartPathProbe("",now)
-  case <-groups.C:
-   now:=time.Now()
+   if err:=c.session.StartPathProbe("",now);err!=nil {c.notePathProbeSkip("")}
    active:=c.session.PathProbeAccounts(storage[:0])
    slices.Sort(active)
    selected:=nextProbeGroup(active,last)
@@ -91,13 +88,14 @@ func (c *Client) runMailPathProbes(ctx context.Context) {
    for _,account:=range selected {
     // At most one outstanding pinned probe per account; skip rather than
     // building a queue on a mailbox that is already slow.
-    _=c.session.StartPathProbe(account,now)
+    if err:=c.session.StartPathProbe(account,now);err!=nil {c.notePathProbeSkip(account)}
    }
   }
  }
 }
 func (c *Client) recordPathRTT(r mailstream.PathProbeResult) {
  c.mu.Lock()
+ if capture:=c.pathCapture;capture!=nil {capture.add(r)}
  if r.Account=="" {
   p:=&c.exitProbe
   if r.Err!=nil {p.Failures++} else {p.Samples++}
