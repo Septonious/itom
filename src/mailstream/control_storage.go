@@ -63,6 +63,9 @@ func (a *mailAccountState) beginEpoch(id SessionID) {
 	m.boundaryOut = uidWatermark{}
 	m.remoteRead = uidWatermark{}
 	m.remoteStartOut = uidWatermark{}
+	// Prior-epoch acknowledgement publication cannot establish a current
+	// control inventory. Keep audited watermarks, but renew publication.
+	m.ackSent = uidWatermark{}
 	m.recoveryReady = false
 	m.recoverySent = false
 	m.recovered = false
@@ -118,6 +121,7 @@ func (l *IMAPLink) maintenanceFrames(id SessionID) []frame {
 			m.pressureSent, m.advertisedPressure = true, pressure
 		}
 		if l.client {
+			if m.initialOut.Validity==0 {a.mu.Unlock();continue}
 			cursor := a.control.cursor.Load()
 			fresh := m.reportEpoch != id
 			delta := cursor - m.reportUID
@@ -130,7 +134,9 @@ func (l *IMAPLink) maintenanceFrames(id SessionID) []frame {
 				m.lastReport = time.Now()
 			}
 		} else {
-			if m.clearedIn.Validity != 0 && m.clearedIn != m.ackSent {
+			if m.clearedIn.Validity != 0 && m.clearedIn != m.ackSent &&
+				m.remoteStartOut.Validity==m.clearedIn.Validity && a.control.validity==m.clearedIn.Validity &&
+				covers(m.remoteRead,m.clearedIn) {
 				frames = append(frames, frame{kind: frameControlCollected, data: putWatermark([]byte(a.config.ID), m.clearedIn)})
 				m.ackSent = m.clearedIn
 			}
@@ -206,15 +212,27 @@ func (l *IMAPLink) applyMaintenance(id SessionID, f frame) error {
 		m.remoteStartOut = start
 	case frameControlCollected:
 		mark := readWatermark(f.data[len(f.data)-8:])
-		if mark.Validity != m.initialOut.Validity {
-			return ErrProtocol
+		if mark.Validity==0 {return ErrProtocol}
+		if m.initialOut.Validity==0 {
+			// A grant can expand before this account's outgoing inventory
+			// is initialized. Do not acknowledge or refund unverified proof.
+			m.failure="CONTROL_PROOF_INVENTORY_PENDING"
+			return ErrCapacity
 		}
-		if m.deleted.Validity != 0 && mark.UID < m.deleted.UID {
+		if mark.Validity!=m.initialOut.Validity {
+			// An obsolete-generation proof is not evidence of deletion in
+			// the current mailbox. Retain all debt; never mutate the ledger.
+			m.failure="CONTROL_PROOF_UIDVALIDITY_MISMATCH"
+			return nil
+		}
+		if m.deleted.Validity == mark.Validity && mark.UID < m.deleted.UID {
 			return nil
 		}
 		if err := a.refundControlLocked(mark); err != nil {
+			m.failure="CONTROL_PROOF_REFUND_FAILED"
 			return err
 		}
+		if m.failure=="CONTROL_PROOF_UIDVALIDITY_MISMATCH" || m.failure=="CONTROL_PROOF_INVENTORY_PENDING" {m.failure=""}
 	case frameStorageRecovered:
 		if !m.recovered {
 			if err := a.refundLocked(a.recovered); err != nil {
