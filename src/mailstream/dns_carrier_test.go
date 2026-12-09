@@ -364,7 +364,7 @@ func TestHybridRealCarrierFailure(t *testing.T) {
 	idleStart := time.Now()
 	time.Sleep(6 * time.Second)
 	after := carrier.Status()
-	limit := uint64(time.Since(idleStart).Seconds()*float64(hybridDNSWireQPS)) + 2
+	limit := uint64(time.Since(idleStart).Seconds()*float64(hybridDNSWireQPS)) + 10 // allow the 250ms status snapshot lag
 	if after.EngineGeneration != before.EngineGeneration || after.State != "ready" || after.WireAttempts < before.WireAttempts || after.WireAttempts-before.WireAttempts > limit {
 		t.Fatalf("idle hybrid pacing or readiness regression: before=%+v after=%+v limit=%d", before, after, limit)
 	}
@@ -389,6 +389,11 @@ func TestHybridRealCarrierFailure(t *testing.T) {
 		t.Fatalf("application echo after DNS outage: %v %v", rtt, err)
 	}
 	waitCondition(t, ctx, func() bool { return authority.Carrier("10000001").Status().DataLimitBPS == 0 })
+	waitCondition(t, ctx, func() bool { return carrier.Status().State == "failed" })
+	failed := carrier.Status()
+	if failed.PreviousGeneration == nil || failed.PreviousGeneration.WireReplies == 0 || failed.WireQPSLimit > hybridDNSWireQPS {
+		t.Fatalf("lost previous DNS failure diagnostics: %+v", failed)
+	}
 	if session.Err() != nil {
 		t.Fatal(session.Err())
 	}
