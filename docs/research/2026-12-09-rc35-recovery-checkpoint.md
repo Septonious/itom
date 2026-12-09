@@ -109,4 +109,14 @@ Per-class telemetry for 512 KiB tag-tail duplex: 658 DATA-download APPENDs (267,
 
 [Implementation](https://github.com/Septonious/itom/commit/90a36019d10a99974257dcbb2d921fdadb4ccf07) adds opt-in `itom_rc35_ack_batch` on top of H. Only a new bulk-only mail receipt batch may use a longer timer, bounded at 40 ms and conditioned on fresh local tagged-service disparity. Existing 128-entry limit, immediate interactive deadline preemption, fresh DNS feedback, authentication, and immutable admitted ciphertext remain unchanged. The qualification summary exports selected numerical RC35 diagnostics to identify actual activation.
 
-[Stage I CI](https://github.com/Septonious/itom/actions/runs/48402557263): pending. Do not select a release profile from single-repeat results.
+[Stage I CI](https://github.com/Septonious/itom/actions/runs/48402557263): all ten jobs completed. Tag-tail 512 KiB sequential DL/UL 127.0/185.4 Mbps at 117.5/121.2 ms median. Duplex 101.3/104.9 Mbps at 178.8 ms (P95 329.8 ms), sustained 10-second minima 131.9/161.4 Mbps. Throughput crosses the development minimum but latency fails. Standard geometry tag-tail duplex 59.6/46.4 at 112.8 ms. Standard ideal duplex 185.1/142.7 at 91.0 ms; 512 KiB ideal duplex 179.0/137.6 at 81.8 ms. Do not select a release profile from single-repeat results.
+
+Grant provenance: the production fixture starts with an authenticated eight-account grant, not a constant eight-account load configuration. The existing adaptive policy may borrow eligible exclusive spares, and the new diagnostic sample counts confirm up to 15 ready eligible accounts in certain runs. No new experimental code changes account admission or grants. Comparative claims are for the existing adaptive-grant fixture; fixed-eight throughput remains to be measured independently.
+
+## Stage J: upper envelope sensitivity
+
+[Implementation](https://github.com/Septonious/itom/commit/7df209cdb5a12a2240886e5f666c9c1396cd03c6) adds opt-in `itom_rc35_bulk1024` (1 MiB/128 packets, 32 APPENDs per segment, matched handshake), preserving the nominal plaintext segment ceiling and independent control limits. [CI](https://github.com/Septonious/itom/actions/runs/48402998852): both comparison jobs complete; focused job pending at recording. Tag-tail sequential 172.5/191.4 Mbps, 116.4/156.5 ms; duplex 106.9/91.8 Mbps, 189.2 ms (P95 515.3 ms). Ideal duplex 217.1/177.1 Mbps, 74.6 ms. Reject 1 MiB as a release candidate: no improvement across the critical combined throughput/latency objectives.
+
+## Stage K: prefer empty independent interactive writers
+
+[Implementation](https://github.com/Septonious/itom/commit/322e7273f7af6749ce9a0bf1195bfa8d0cf17505) adds opt-in `itom_rc35_empty_first` to Stage I. A completely empty tag set with no queued interactive work is tried before a merely free tag, followed by existing bounded fallback. Some providers serialize publication on a socket despite multiple local tag slots; this ablation does not assume pipelined visibility. No extra connections, grant changes, or queue capacity increases. [Stage K CI](https://github.com/Septonious/itom/actions/runs/48403542641): pending.
