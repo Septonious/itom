@@ -3,6 +3,7 @@ package mailstream
 import (
 	"encoding/binary"
 	"errors"
+	"math/bits"
 	"time"
 )
 
@@ -58,13 +59,20 @@ func validDNSFeedback(f frame) bool {
 // A record is one byte length, canonical varint sequence, and the original
 // compact frame plaintext. The envelope MAC covers the entire batch and
 // session binding. There are no inner tags or per-frame session headers.
+func feedbackEncodedSize(r dnsFeedbackRecord) int {
+	if r.seq==0 {return 0}
+	size:=(bits.Len64(r.seq)+6)/7+len(r.plain)
+	if size>255 {return 0}
+	return size+1
+}
+
 func appendDNSFeedback(dst []byte,r dnsFeedbackRecord,limit int) ([]byte,bool) {
-	if r.seq==0 {return dst,false}
-	n:=binary.AppendUvarint(nil,r.seq)
-	size:=len(n)+len(r.plain)
-	if size>255 || len(dst)+1+size>limit {return dst,false}
-	dst=append(dst,byte(size))
-	dst=append(dst,n...)
+	size:=feedbackEncodedSize(r)
+	if size==0 || len(dst)+size>limit {return dst,false}
+	var n [10]byte
+	length:=binary.PutUvarint(n[:],r.seq)
+	dst=append(dst,byte(size-1))
+	dst=append(dst,n[:length]...)
 	return append(dst,r.plain...),true
 }
 
@@ -154,7 +162,8 @@ func (s *Session) offerDNSFeedbackLease(kind byte,seq uint64,plain,wire []byte) 
 	if err!=nil || f.kind!=kind || !validDNSFeedback(f) {return 0}
 	r:=dnsFeedbackRecord{seq:seq,plain:plain}
 	limit:=int(s.feedbackLimit.Load())
-	if _,ok:=appendDNSFeedback(nil,r,limit);!ok {s.feedbackDropped.Add(1);return 0}
+	size:=feedbackEncodedSize(r)
+	if size==0 || size>limit {s.feedbackDropped.Add(1);return 0}
 	s.feedbackMu.Lock()
 	defer s.feedbackMu.Unlock()
 	if len(s.feedbackQueue)>=feedbackQueueSize ||
@@ -174,15 +183,15 @@ func (s *Session) offerDNSFeedbackLease(kind byte,seq uint64,plain,wire []byte) 
 	s.feedbackConfirmations=prune(s.feedbackConfirmations)
 	s.feedbackQueue=prune(s.feedbackQueue)
 	// Only admit work that fits the next bounded batch. No queue debt.
-	var planned []byte
-	for _,q:=range s.feedbackConfirmations {
-		if next,ok:=appendDNSFeedback(planned,q.record,limit);ok {planned=next} else {s.feedbackBypassed.Add(1);return 0}
+	planned:=size
+	for _,queue:=range [][]dnsFeedbackCopy{s.feedbackConfirmations,s.feedbackQueue} {
+		for _,q:=range queue {
+			n:=feedbackEncodedSize(q.record)
+			if n==0 {s.feedbackBypassed.Add(1);return 0}
+			planned+=n
+		}
 	}
-	for _,q:=range s.feedbackQueue {
-		if next,ok:=appendDNSFeedback(planned,q.record,limit);ok {planned=next} else {s.feedbackBypassed.Add(1);return 0}
-	}
-	if len(s.feedbackConfirmations)+len(s.feedbackQueue)>=feedbackQueueSize {s.feedbackBypassed.Add(1);return 0}
-	if _,ok:=appendDNSFeedback(planned,r,limit);!ok {s.feedbackBypassed.Add(1);return 0}
+	if len(s.feedbackConfirmations)+len(s.feedbackQueue)>=feedbackQueueSize || planned>limit {s.feedbackBypassed.Add(1);return 0}
 	if kind==frameReceipt && !s.feedbackParallel.Load() {
 		s.feedbackReceipts[seq]=dnsReceiptFallback{wire:wire,deadline:now.Add(lease)}
 	}
@@ -232,7 +241,7 @@ func (s *Session) takeDNSFeedback(limit int) []byte {
 				s.feedbackDropped.Add(1)
 				continue
 			}
-			if _,ok:=appendDNSFeedback(nil,c.record,limit);!ok {
+			if size:=feedbackEncodedSize(c.record);size==0 || size>limit {
 				s.feedbackDropped.Add(1)
 				continue
 			}
