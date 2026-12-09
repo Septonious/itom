@@ -338,7 +338,7 @@ class ItomVpnService : VpnService() {
                 if (rebinding || !underlyingAvailable) {
                     exitLookup?.cancel(); exitLookup = null; exitRequested = false
                     backend.machine.exitIdentity(g, profileId, null)
-                } else if ((active > 0 || dnsReady) && backend.snapshot.value.phase == Phase.CONNECTED && !exitRequested && stats.optLong("RTTMillis", 0) in 1L..700L) {
+                } else if ((active > 0 || dnsReady) && backend.snapshot.value.phase == Phase.CONNECTED && !exitRequested && stats.optLong("RTTMillis", 0) > 0L) {
                     exitRequested = true
                     exitLookup = scope.launch {
                         val identity = try {
