@@ -175,6 +175,12 @@ func (a *DNSAuthority) Close() {
 // supervisor is independent of IMAP. A complete failure permits one fresh
 // engine generation; failure to recover at least half the configured pool
 // latches the DNS carrier off until a new connection is created.
+// Conservative diagnostic ceiling, across the entire hybrid client rather than per resolver.
+const hybridDNSWireQPS = 32
+
+const hybridDNSSilence = 1200 * time.Millisecond
+const hybridDNSOutage = 4 * time.Second
+
 type DNSCarrier struct {
 	*PacketLanes
 	profile   md.Profile
@@ -187,6 +193,9 @@ func NewDNSCarrier(parent context.Context, config DNSConfig, uid string, key []b
 	p, e := config.profile(uid, key)
 	if e != nil {
 		return nil, e
+	}
+	if hybrid {
+		p.EmbeddedWireQPS = hybridDNSWireQPS
 	}
 	c := &DNSCarrier{PacketLanes: NewPacketLanes(parent, hybrid), profile: p, protector: protector}
 	c.wg.Go(c.supervise)
@@ -265,6 +274,14 @@ func engineQuality(engine *md.Client, total int) AuxiliaryStatus {
 	quality.WireQueries, quality.WireReplies = stats.WireQueries, stats.WireReplies
 	quality.Timeouts, quality.DNSErrors = stats.Timeouts, stats.DNSErrors
 	quality.InvalidReplies, quality.SocketErrors, quality.Retries = stats.InvalidReplies, stats.SocketErrors, stats.Retries
+	quality.WireAttempts, quality.WireQPSLimit = stats.WireAttempts, stats.WireQPSLimit
+	quality.LocalPacingCancels, quality.AuthenticatedAgeMS, quality.LastSocketError = stats.LocalPacingCancels, stats.AuthenticatedAgeMS, stats.LastSocketError
+	if stats.WireQPSLimit > 0 {
+		// These are optimistic directional upper bounds, not measured goodput.
+		// All reads, writes and control operations share the one query ledger.
+		quality.CapacityBPS = min(quality.CapacityBPS, int64(stats.WireQPSLimit)*int64(up)*8)
+		quality.RXCapacityBPS = min(quality.RXCapacityBPS, int64(stats.WireQPSLimit)*int64(down)*8)
+	}
 	return quality
 }
 func (c *DNSCarrier) supervise() {
@@ -272,14 +289,16 @@ func (c *DNSCarrier) supervise() {
 	retrying := false
 	generation := 0
 	last := AuxiliaryStatus{Configured: true, Total: total}
+	var previous *AuxiliaryGenerationSummary
 	for c.ctx.Err() == nil {
 		generation++
-		last = AuxiliaryStatus{Configured: true, State: "connecting", Total: total, EngineGeneration: generation}
+		last = AuxiliaryStatus{Configured: true, State: "connecting", Total: total, EngineGeneration: generation, WireQPSLimit: c.profile.EmbeddedWireQPS, PreviousGeneration: previous}
 		c.SetStatus(last)
 		engine, err := md.NewClientContext(c.ctx, c.profile, c.protector)
 		if err == nil {
 			last = engineQuality(engine, total)
 			last.EngineGeneration = generation
+			last.PreviousGeneration = previous
 			if last.Healthy < (total+1)/2 {
 				err = ErrCapacity
 				last.FailureReason = "insufficient_verified_resolvers"
@@ -289,6 +308,7 @@ func (c *DNSCarrier) supervise() {
 				cancel()
 				last = engineQuality(engine, total)
 				last.EngineGeneration = generation
+			last.PreviousGeneration = previous
 				if err != nil {
 					last.FailureReason = "authenticated_session_probe_failed"
 				}
@@ -297,7 +317,7 @@ func (c *DNSCarrier) supervise() {
 				// Stateless verification and the session echo are not yet a usable lane.
 				last.State = "connecting"
 				c.SetStatus(last)
-				last = c.runEngine(engine, total, generation)
+				last = c.runEngine(engine, total, generation, previous)
 				c.Disconnect()
 				engine.Close()
 				retrying = true
@@ -317,8 +337,17 @@ func (c *DNSCarrier) supervise() {
 		}
 		last.State = "connecting"
 		c.SetStatus(last)
-		// Avoid starting a second discovery burst immediately after an outage.
-		timer := time.NewTimer(time.Second)
+		previous = &AuxiliaryGenerationSummary{Generation: generation, FailureReason: last.FailureReason, WireAttempts: last.WireAttempts, WireQueries: last.WireQueries, WireReplies: last.WireReplies, Timeouts: last.Timeouts, SocketErrors: last.SocketErrors, InvalidReplies: last.InvalidReplies, LastSocketError: last.LastSocketError}
+		// Pause after an established outage rather than continuing to issue DNS
+		// requests at an unhealthy path. Preserve the existing single retry.
+		cooldown := time.Second
+		if c.profile.EmbeddedWireQPS > 0 {
+			cooldown = 3 * time.Second
+			if last.FailureReason == "authenticated_progress_lost" || last.FailureReason == "no_feedback_lane" || last.FailureReason == "no_verified_resolvers" {
+				cooldown = 10 * time.Second
+			}
+		}
+		timer := time.NewTimer(cooldown)
 		select {
 		case <-timer.C:
 		case <-c.ctx.Done():
@@ -332,7 +361,7 @@ func (c *DNSCarrier) supervise() {
 		c.SetStatus(last)
 	}
 }
-func (c *DNSCarrier) runEngine(engine *md.Client, total, generation int) AuxiliaryStatus {
+func (c *DNSCarrier) runEngine(engine *md.Client, total, generation int, previous *AuxiliaryGenerationSummary) AuxiliaryStatus {
 	ctx, cancel := context.WithCancel(c.ctx)
 	defer cancel()
 	var workers sync.WaitGroup
@@ -348,6 +377,11 @@ func (c *DNSCarrier) runEngine(engine *md.Client, total, generation int) Auxilia
 			}
 			n := nextLane
 			nextLane = (nextLane + 1) % auxiliaryLaneCount
+			// One active lane per class is sufficient for the low-rate hybrid
+			// baseline. Retain all lanes in DNS-only mode.
+			if c.profile.EmbeddedWireQPS > 0 && n != 0 && n != feedbackLanes && n != feedbackLanes+interactiveLanes {
+				continue
+			}
 			if opening[n] || c.HasLane(n) {
 				continue
 			}
@@ -383,6 +417,18 @@ func (c *DNSCarrier) runEngine(engine *md.Client, total, generation int) Auxilia
 		case now := <-ticker.C:
 			quality := engineQuality(engine, total)
 			quality.EngineGeneration = generation
+			quality.PreviousGeneration = previous
+			if c.profile.EmbeddedWireQPS > 0 && quality.AuthenticatedAgeMS >= hybridDNSSilence.Milliseconds() {
+				quality.State = "connecting"
+				quality.FailureReason = "authenticated_progress_lost"
+				quality.CapacityBPS, quality.RXCapacityBPS = 0, 0
+				c.SetStatus(quality)
+				if quality.AuthenticatedAgeMS >= hybridDNSOutage.Milliseconds() {
+					return quality
+				}
+				// Do not open more lanes during a period of missing responses.
+				continue
+			}
 			feedback := false
 			for n := 0; n < feedbackLanes; n++ {
 				feedback = feedback || c.HasLane(n)
