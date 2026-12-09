@@ -252,7 +252,7 @@ import kotlin.math.sin
     }
     InfoCard(Modifier.fillMaxWidth(), contentPadding = if (compact) 9.dp else 11.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Vital("Ingress RTT", Presentation.rtt(session.metrics.rttMs), rttTint, Modifier.weight(1f))
+            Vital("Exit RTT", Presentation.rtt(session.metrics.rttMs), rttTint, Modifier.weight(1f))
             VerticalDivider(Modifier.height(28.dp), color = Outline)
             Vital("TCP streams", session.metrics.tcp.toString(), Ink, Modifier.weight(1f))
             VerticalDivider(Modifier.height(28.dp), color = Outline)
