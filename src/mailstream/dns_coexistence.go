@@ -30,7 +30,8 @@ const coexistenceProbeTimeout = 1500 * time.Millisecond
 // A fresh engine uses the original physical ceiling. Retry no more often than
 // once per ten seconds; no retry is allowed after session or monitor closure.
 const feedbackRediscoveryInterval = 10 * time.Second
-const feedbackWireQPS = 24
+const feedbackWireQPS = md.EmbeddedMaxQueryRate
+const feedbackDiagnosticInterval = 500 * time.Millisecond
 
 func dnsMonitorCanRetry(feedback bool, generation int) bool {
 	return feedback || generation < 2
@@ -50,7 +51,7 @@ func newDNSMonitor(parent context.Context,config DNSConfig,uid string,key []byte
 	if err != nil {
 		return nil, err
 	}
-	// Retain the RC25 aggregate safety ceiling, not a capacity promise.
+	// Non-feedback diagnostic mode retains its original safety ceiling.
 	p.EmbeddedWireQPS = hybridDNSWireQPS
 	mode:="coexistence"
 	if session!=nil {
@@ -146,6 +147,9 @@ func (m *DNSProbeMonitor) run() {
 		} else {
 			consecutive,good := 0,0
 			stableState:="connecting"
+			var lastQuality time.Time
+			var lastAdmissible bool
+			lastPublishedState:="connecting"
 			for m.ctx.Err() == nil {
 				started := time.Now()
 				localPressure:=false
@@ -154,14 +158,13 @@ func (m *DNSProbeMonitor) run() {
 					err = engine.Probe(ctx)
 				} else {
 					if m.session.ctx.Err()!=nil {cancel();engine.Close();return}
-					record:=m.session.takeDNSFeedback(md.FeedbackRecordLimit(m.profile))
+					record:=m.session.takeDNSFeedback(int(m.session.feedbackLimit.Load()))
 					var reply []byte
 					hint:=byte(max(0,min(24,m.session.feedbackLeaseMS.Load()/10)))
 					if hint<12 {hint=0}
 					reply,err=engine.ExchangeFeedback(ctx,[16]byte(m.session.cipher.id),hint,record)
 					if err==nil {
-						stats:=engine.Stats()
-						lease:=feedbackLeaseForRate(stats.WireQPSLimit,time.Duration(max(1,stats.AuthControlRTTMS))*time.Millisecond)
+						lease:=feedbackLeaseForRate(engine.WireQPSLimit(),time.Duration(max(1,engine.AuthenticatedControlRTTMS()))*time.Millisecond)
 						if lease==0 {m.session.feedbackLeaseMS.Store(-1)} else {m.session.feedbackLeaseMS.Store((lease.Milliseconds()+9)/10*10)}
 						m.session.noteDNSFeedback()
 						err=m.session.acceptDNSFeedback(reply)
@@ -179,7 +182,12 @@ func (m *DNSProbeMonitor) run() {
 				}
 				cancel()
 				elapsed := time.Since(started)
-				s = engineQuality(engine,total)
+				// HealthSnapshot scans and allocates for the entire resolver pool.
+				// Control delivery uses atomic timing above, never this snapshot.
+				refresh:=m.session==nil || lastQuality.IsZero() || time.Since(lastQuality)>=feedbackDiagnosticInterval || err!=nil
+				if refresh {s=engineQuality(engine,total);lastQuality=time.Now()}
+				s.AuthControlRTTMS=engine.AuthenticatedControlRTTMS()
+				s.LastExchangeError=""
 				// The embedded engine already applies its physical pacing ceiling.
 				// Do not irreversibly cut that ceiling in response to transient loss.
 				s.EngineGeneration = generation
@@ -207,7 +215,9 @@ func (m *DNSProbeMonitor) run() {
 				if m.session!=nil {s.FeedbackAdmissible=m.session.dnsFeedbackFresh()}
 				s.ProbeSamples, s.ProbeFailures = samples, failures
 				s.ProbeRTTMillis, s.ProbeSampledAtMS = lastRTT, sampledAt
-				m.publish(s)
+				if refresh || s.State!=lastPublishedState || s.FeedbackAdmissible!=lastAdmissible || localPressure {
+					m.publish(s);lastPublishedState=s.State;lastAdmissible=s.FeedbackAdmissible
+				}
 				if consecutive>=3 {break}
 				if m.session!=nil && err==nil {
 					interval:=150*time.Millisecond
