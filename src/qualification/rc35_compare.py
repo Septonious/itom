@@ -182,7 +182,7 @@ def main():
     parser.add_argument("--dns-rtt", type=int, default=6)
     parser.add_argument("--service-ms", type=int, choices=[0,40,120])
     parser.add_argument("--bulk-profile", choices=["legacy","bulk512","bulk1024"], default="legacy")
-    parser.add_argument("--controller", choices=["legacy","receipt-clocked","service-aware","service-batch","service-empty-first","service-startup","service-feedback-order"], default="legacy")
+    parser.add_argument("--controller", choices=["legacy","receipt-clocked","service-aware","service-batch","service-empty-first","service-startup","service-feedback-order","service-background"], default="legacy")
     parser.add_argument("--tag-ms", type=int, default=0)
     parser.add_argument("--account-ceiling", type=int, choices=[0,8], default=0)
     parser.add_argument("--duration", type=int, default=15)
@@ -209,11 +209,12 @@ def main():
         for name,path in (("provider",provider),("worker",worker)):
             enabled = []
             if a.controller != "legacy": enabled.append("itom_rc35_controller")
-            if a.controller in ("service-aware","service-batch","service-empty-first","service-startup","service-feedback-order"): enabled.append("itom_rc35_service_tail")
-            if a.controller in ("service-batch","service-empty-first","service-startup","service-feedback-order"): enabled.append("itom_rc35_ack_batch")
-            if a.controller in ("service-empty-first","service-startup","service-feedback-order"): enabled.append("itom_rc35_empty_first")
-            if a.controller in ("service-startup","service-feedback-order"): enabled.append("itom_rc35_startup")
+            if a.controller in ("service-aware","service-batch","service-empty-first","service-startup","service-feedback-order","service-background"): enabled.append("itom_rc35_service_tail")
+            if a.controller in ("service-batch","service-empty-first","service-startup","service-feedback-order","service-background"): enabled.append("itom_rc35_ack_batch")
+            if a.controller in ("service-empty-first","service-startup","service-feedback-order","service-background"): enabled.append("itom_rc35_empty_first")
+            if a.controller in ("service-startup","service-feedback-order","service-background"): enabled.append("itom_rc35_startup")
             if a.controller == "service-feedback-order": enabled.append("itom_rc35_feedback_order")
+            if a.controller == "service-background": enabled.append("itom_rc35_background_receipts")
             if a.bulk_profile == "bulk512": enabled.append("itom_rc35_bulk512")
             if a.bulk_profile == "bulk1024": enabled.append("itom_rc35_bulk1024")
             tags = ["-tags="+",".join(enabled)] if enabled else []

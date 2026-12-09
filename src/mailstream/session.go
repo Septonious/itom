@@ -318,6 +318,7 @@ func (s *Session) enqueue(ctx context.Context, f frame, priority, wait bool) err
 type receiptRequest struct {
 	sequence uint64
 	bulk     bool
+    background bool // receipt of an already-applied, noninteractive control frame
 }
 
 // Keep exact receipt identities; a duplicate does not consume another slot.
@@ -412,9 +413,15 @@ func (s *Session) receiptLoop() {
 			if err:=s.flushDNSReceiptFallbacks(mailReceipt);err!=nil{s.fail(err);return}
 		case request := <-input:
 			now := time.Now()
+            deferable:=request.bulk
+            if rc35BackgroundReceiptsEnabled && request.background && !s.dnsFeedbackFresh() {
+                s.mu.Lock()
+                if c:=s.delivery.rc35;c!=nil && c.provider.tail(now) {deferable=true}
+                s.mu.Unlock()
+            }
 			if len(batch) == 0 {
 				delay := 2 * time.Millisecond
-				if request.bulk {
+				if deferable {
 					delay = 8 * time.Millisecond
 					if s.dnsFeedbackFresh() {delay=12*time.Millisecond} else if rc35AckBatchEnabled {
                         s.mu.Lock()
@@ -424,8 +431,8 @@ func (s *Session) receiptLoop() {
 				}
 				deadline = now.Add(delay)
 				timer.Reset(delay)
-			} else if !request.bulk {
-				// Interactive/control receipts preempt a bulk-only batch.
+			} else if !deferable {
+				// Urgent receipts always preempt a deferable batch.
 				// Sparse batches that do not fit DNS retain the ordinary mail path.
 				deadline = minTime(deadline, now.Add(2*time.Millisecond))
 				timer.Reset(max(0, time.Until(deadline)))
@@ -829,7 +836,7 @@ func (s *Session) receiveLoop() {
 				if carrier, ok := s.link.(*IMAPLink); ok { carrier.lastInboundBulk.Store(time.Now().UnixNano()) }
 			}
 			select {
-			case s.receipts <- receiptRequest{sequence: seq, bulk: bulkReceipt}:
+			case s.receipts <- receiptRequest{sequence: seq, bulk: bulkReceipt, background: rc35BackgroundReceipt(f.kind)}:
 			case <-s.ctx.Done():
 				return
 			}
