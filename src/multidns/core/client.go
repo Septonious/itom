@@ -67,6 +67,7 @@ type Client struct {
 	wireTxBytes,wireRxBytes atomic.Uint64
 	wirePacer wirePacer
 	wireRate atomic.Int32
+	feedbackRecordLimit int // immutable after validated construction
 	authControlRTTUS, authReadRTTUS atomic.Int64
 	wireAttempts, localPacingCancels atomic.Uint64
 	lastSocketError atomic.Pointer[string]
@@ -140,7 +141,7 @@ func NewClientContext(parent context.Context, p Profile, protector Protector) (*
 		return nil, e
 	}
 	if p.FeedbackOnly {
-		p.EmbeddedWireQPS = min(24, max(1,p.EmbeddedWireQPS))
+		p.EmbeddedWireQPS = min(EmbeddedMaxQueryRate, max(1,p.EmbeddedWireQPS))
 	}
 	ctx, cancel := context.WithCancel(parent)
 	globalBudget, readBudget, dataBudget := 128, 96, 120
@@ -152,6 +153,7 @@ func NewClientContext(parent context.Context, p Profile, protector Protector) (*
 	}
 	c := &Client{started: time.Now(), Profile: p, dialer: &net.Dialer{Timeout: 10 * time.Second}, ctx: ctx, cancel: cancel, slots: make(chan struct{}, globalBudget), names: map[string]nameEntry{}, sockets: map[string]*resolverSocket{}}
 	c.wireRate.Store(int32(max(0, p.EmbeddedWireQPS)))
+	if p.FeedbackOnly { c.feedbackRecordLimit = FeedbackRecordLimit(p) }
 	// Idle download polls must leave capacity for uploads and control requests.
 	c.readSlots = make(chan struct{}, readBudget)
 	c.dataSlots = make(chan struct{}, dataBudget)
@@ -1007,6 +1009,9 @@ func (s *Conn) notifyActivity() {
 }
 
 func (c *Client) WireQPSLimit() int { return int(c.wireRate.Load()) }
+
+// Cheap hot-path timing access: avoid full diagnostics snapshots per record.
+func (c *Client) AuthenticatedControlRTTMS() int64 { return c.authControlRTTUS.Load()/1000 }
 
 // Only reduce the owner's configured ceiling. Never increase it as a
 // reaction to loss or an outage; the carrier may elect to stop entirely.
