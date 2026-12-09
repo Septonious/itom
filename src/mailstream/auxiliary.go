@@ -19,6 +19,11 @@ const (
 
 // AuxiliaryStatus contains only non-secret local carrier observations.
 type AuxiliaryStatus struct {
+	Mode string `json:"mode,omitempty"`
+	ProbeRTTMillis int64 `json:"probe_rtt_ms,omitempty"`
+	ProbeSampledAtMS int64 `json:"probe_sampled_at_ms,omitempty"`
+	ProbeSamples uint64 `json:"probe_samples,omitempty"`
+	ProbeFailures uint64 `json:"probe_failures,omitempty"`
 	WireAttempts uint64 `json:"wire_attempts"`
 	WireQPSLimit int `json:"wire_qps_limit"`
 	AuthControlRTTMS int64 `json:"auth_control_rtt_ms"`
