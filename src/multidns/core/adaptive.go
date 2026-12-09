@@ -467,7 +467,7 @@ func (c *Client) testLatency(ctx context.Context, emit func(ResolverHealth), ski
 			for addr := range jobs {
 				generation := c.networkChanges.Load()
 				h := c.measure(ctx, addr)
-				if ctx.Err() != nil {
+				if ctx.Err() != nil || h.Checked.IsZero() {
 					continue
 				}
 				c.adaptiveMu.Lock()
