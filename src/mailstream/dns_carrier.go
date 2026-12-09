@@ -275,6 +275,7 @@ func engineQuality(engine *md.Client, total int) AuxiliaryStatus {
 	quality.Timeouts, quality.DNSErrors = stats.Timeouts, stats.DNSErrors
 	quality.InvalidReplies, quality.SocketErrors, quality.Retries = stats.InvalidReplies, stats.SocketErrors, stats.Retries
 	quality.WireAttempts, quality.WireQPSLimit = stats.WireAttempts, stats.WireQPSLimit
+	quality.AuthControlRTTMS, quality.AuthReadRTTMS = stats.AuthControlRTTMS, stats.AuthReadRTTMS
 	quality.LocalPacingCancels, quality.AuthenticatedAgeMS, quality.LastSocketError = stats.LocalPacingCancels, stats.AuthenticatedAgeMS, stats.LastSocketError
 	if stats.WireQPSLimit > 0 {
 		// These are optimistic directional upper bounds, not measured goodput.
@@ -290,11 +291,12 @@ func (c *DNSCarrier) supervise() {
 	generation := 0
 	last := AuxiliaryStatus{Configured: true, Total: total}
 	var previous *AuxiliaryGenerationSummary
+	profile := c.profile
 	for c.ctx.Err() == nil {
 		generation++
-		last = AuxiliaryStatus{Configured: true, State: "connecting", Total: total, EngineGeneration: generation, WireQPSLimit: c.profile.EmbeddedWireQPS, PreviousGeneration: previous}
+		last = AuxiliaryStatus{Configured: true, State: "connecting", Total: total, EngineGeneration: generation, WireQPSLimit: profile.EmbeddedWireQPS, PreviousGeneration: previous}
 		c.SetStatus(last)
-		engine, err := md.NewClientContext(c.ctx, c.profile, c.protector)
+		engine, err := md.NewClientContext(c.ctx, profile, c.protector)
 		if err == nil {
 			last = engineQuality(engine, total)
 			last.EngineGeneration = generation
@@ -307,8 +309,8 @@ func (c *DNSCarrier) supervise() {
 				err = engine.Probe(ctx)
 				cancel()
 				last = engineQuality(engine, total)
-				last.EngineGeneration = generation
-			last.PreviousGeneration = previous
+					last.EngineGeneration = generation
+				last.PreviousGeneration = previous
 				if err != nil {
 					last.FailureReason = "authenticated_session_probe_failed"
 				}
@@ -338,6 +340,9 @@ func (c *DNSCarrier) supervise() {
 		last.State = "connecting"
 		c.SetStatus(last)
 		previous = &AuxiliaryGenerationSummary{Generation: generation, FailureReason: last.FailureReason, WireAttempts: last.WireAttempts, WireQueries: last.WireQueries, WireReplies: last.WireReplies, Timeouts: last.Timeouts, SocketErrors: last.SocketErrors, InvalidReplies: last.InvalidReplies, LastSocketError: last.LastSocketError}
+		if profile.EmbeddedWireQPS > 0 && last.WireQPSLimit > 0 {
+			profile.EmbeddedWireQPS = min(profile.EmbeddedWireQPS, last.WireQPSLimit)
+		}
 		// Pause after an established outage rather than continuing to issue DNS
 		// requests at an unhealthy path. Preserve the existing single retry.
 		cooldown := time.Second
@@ -409,6 +414,7 @@ func (c *DNSCarrier) runEngine(engine *md.Client, total, generation int, previou
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	var absent time.Time
+	var guard hybridDNSGuard
 	nextOpen := time.Now().Add(250 * time.Millisecond)
 	for {
 		select {
@@ -416,6 +422,10 @@ func (c *DNSCarrier) runEngine(engine *md.Client, total, generation int, previou
 			return c.Status()
 		case now := <-ticker.C:
 			quality := engineQuality(engine, total)
+			if limit := guard.observe(now, quality); limit > 0 && limit < quality.WireQPSLimit {
+				engine.LowerWireQPSLimit(limit)
+				quality = engineQuality(engine, total)
+			}
 			quality.EngineGeneration = generation
 			quality.PreviousGeneration = previous
 			if c.profile.EmbeddedWireQPS > 0 && quality.AuthenticatedAgeMS >= hybridDNSSilence.Milliseconds() {
