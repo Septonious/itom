@@ -48,6 +48,7 @@ func newDNSMonitor(parent context.Context,config DNSConfig,uid string,key []byte
 		p.EmbeddedWireQPS=24
 		session.feedbackLimit.Store(int32(md.FeedbackRecordLimit(p)))
 		session.feedbackLeaseMS.Store(-1)
+		session.feedbackParallel.Store(config.ParallelFeedback)
 		mode="feedback"
 	}
 	ctx, cancel := context.WithCancel(parent)
