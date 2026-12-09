@@ -103,13 +103,16 @@ func (s *Session) dnsFeedbackFresh() bool {
 		time.Since(time.Unix(0,s.feedbackSeen.Load()))<=feedbackFreshness
 }
 
-// A lease covers two bounded exchange opportunities. If the estimate
-// cannot fit the latency budget, use IMAP without speculative delay.
+// Eligibility is based on one useful delivery opportunity, not on both
+// delivery and its subsequent confirmation. A late/missing confirmation
+// still triggers bounded, idempotent mail fallback. The confirmation lease
+// remains capped independently of admission.
 func feedbackLeaseForRate(qps int, wireRTT time.Duration) time.Duration {
 	if qps<=0 || wireRTT<=0 {return 0}
-	estimate:=2*max(time.Second/time.Duration(qps),wireRTT)+2*wireRTT+20*time.Millisecond
-	if estimate>feedbackMaxLease {return 0}
-	return max(feedbackFallbackDelay,estimate)
+	opportunity:=max(time.Second/time.Duration(qps),wireRTT)+wireRTT+20*time.Millisecond
+	if opportunity>feedbackMaxLease {return 0}
+	confirmation:=2*(opportunity-20*time.Millisecond)+20*time.Millisecond
+	return min(feedbackMaxLease,max(feedbackFallbackDelay,confirmation))
 }
 
 func (s *Session) dnsFeedbackLease(kind byte) time.Duration {
@@ -117,7 +120,9 @@ func (s *Session) dnsFeedbackLease(kind byte) time.Duration {
 	if ms<0 {return 0}
 	lease:=feedbackFallbackDelay
 	if ms>0 {lease=time.Duration(ms)*time.Millisecond}
-	if (kind==framePing || kind==framePong) && lease>200*time.Millisecond {return 0}
+	// Do not reject an entire low-latency path just because a second
+	// confirmation exchange might be slow. Bound speculative ping delay.
+	if kind==framePing || kind==framePong {lease=min(lease,200*time.Millisecond)}
 	return lease
 }
 
