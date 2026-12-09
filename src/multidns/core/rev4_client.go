@@ -258,7 +258,7 @@ func (c *Client) measureRev4(ctx context.Context, addr string) ResolverHealth {
 		return h
 	}
 	var total time.Duration
-	success := 0
+	success, attempted := 0, 0
 	for range 2 {
 		hello, e := auth.NewHelloV4(key, uid, c.Profile.Domain, auth.MinReceive, time.Now(), true)
 		if e != nil {
@@ -271,6 +271,9 @@ func (c *Client) measureRev4(ctx context.Context, addr string) ResolverHealth {
 		probeCtx, cancel := context.WithTimeout(ctx, time.Duration(2*min(c.Profile.TimeoutMS, 700))*time.Millisecond)
 		a := c.exchangePathDNS(probeCtx, q, addr, opProbe)
 		cancel()
+		if !errors.Is(a.err, errLocalDNSPacing) {
+			attempted++
+		}
 		if a.err == nil {
 			raw, e := rev4DNSReply(a.message, q.Question[0].Name)
 			if e == nil && auth.VerifyDiagnosticV4(key, c.Profile.Domain, hello, raw) {
@@ -284,6 +287,11 @@ func (c *Client) measureRev4(ctx context.Context, addr string) ResolverHealth {
 		if a.udpUnavailable || ctx.Err() != nil {
 			break
 		}
+	}
+	if c.Profile.EmbeddedWireQPS > 0 && attempted == 0 {
+		// An expired local pacing wait is not a failed resolver probe.
+		h.Checked = time.Time{}
+		return h
 	}
 	h.Healthy = success > 0
 	if h.Healthy {
