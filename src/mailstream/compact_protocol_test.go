@@ -72,13 +72,13 @@ func TestCompactReceiptSparseSetsAndBounds(t *testing.T) {
 			t.Fatal("receipt changed membership", input, e)
 		}
 	}
-	bad := [][]byte{{frameReceipt}, {frameReceipt, 0x80}, {frameReceipt, 0x80, 0}, {frameReceipt, 1, 0}, {frameReceipt | frameCompact, 1, 32}, {frameReceipt | frameCompact, 1, 0, 0, 0}, {frameReceipt | frameHasStream, 1, 1}, {frameOpenOK | frameHasStream, 0}, {frameOpenOK | frameCompact}}
+	bad := [][]byte{{frameReceipt}, {frameReceipt, 0x80}, {frameReceipt, 0x80, 0}, {frameReceipt, 1, 0}, {frameReceipt | frameCompact, 1, byte(maxReceiptEntries>>7)|0x80, byte(maxReceiptEntries>>7)}, {frameReceipt | frameCompact, 1, 0, 0, 0}, {frameReceipt | frameHasStream, 1, 1}, {frameOpenOK | frameHasStream, 0}, {frameOpenOK | frameCompact}}
 	for _, b := range bad {
 		if _, e := decodeFrame(b); e == nil {
 			t.Fatalf("accepted malformed %x", b)
 		}
 	}
-	b := append([]byte{frameReceipt}, bytes.Repeat([]byte{1}, 33)...)
+	b := append([]byte{frameReceipt}, bytes.Repeat([]byte{1}, maxReceiptEntries+1)...)
 	if _, e := decodeFrame(b); e == nil {
 		t.Fatal("unbounded receipt")
 	}
@@ -171,4 +171,14 @@ func FuzzCompactFrame(f *testing.F) {
 			t.Fatal("non-round-trippable decoded frame")
 		}
 	})
+}
+
+func TestCompactReceipt128Consecutive(t *testing.T) {
+	seqs:=make([]uint64,maxReceiptEntries)
+	for i:=range seqs {seqs[i]=1000+uint64(i)}
+	f:=frame{kind:frameReceipt,data:receiptBytes(seqs...)}
+	b,err:=f.encode()
+	if err!=nil || len(b)>5 {t.Fatal("range encoding",len(b),err)}
+	g,err:=decodeFrame(b)
+	if err!=nil || !bytes.Equal(g.data,f.data){t.Fatal("receipt membership",err)}
 }
