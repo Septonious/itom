@@ -281,7 +281,11 @@ func (s *Session) enqueue(ctx context.Context, f frame, priority, wait bool) err
 			wire, seq, err := s.cipher.seal(plain)
 			if err == nil {
 				packet:=&pendingPacket{wire:wire,priority:priority,kind:f.kind,stream:f.stream}
-				if validDNSFeedback(f) {packet.feedbackPlain=plain}
+				// Probe DATA must remain on the ordinary mail carrier even after
+				// future fast-packet eligibility is expanded. Metadata receipts
+				// and windows retain the usual hybrid routing policy.
+				stream:=s.streams[f.stream]
+				if validDNSFeedback(f) && !(f.kind==frameData && stream!=nil && stream.mailProbe) {packet.feedbackPlain=plain}
 				s.pending[seq]=packet
 				s.pendingBytes += len(wire)
 				s.notifyLocked()
@@ -900,6 +904,7 @@ func (s *Session) apply(f frame) error {
 			return ErrCapacity
 		}
 		stream = newStream(s, f.stream)
+		stream.mailProbe = string(f.data)==mailLatencyProbeTarget
 		s.streams[f.stream] = stream
 		s.mu.Unlock()
 		s.wg.Add(1)
@@ -984,6 +989,7 @@ func (s *Session) OpenTCP(ctx context.Context, target string) (net.Conn, error) 
 		}
 	}
 	stream := newStream(s, s.nextStream)
+	stream.mailProbe = target==mailLatencyProbeTarget
 	s.nextStream += 2
 	s.streams[stream.id] = stream
 	s.mu.Unlock()
