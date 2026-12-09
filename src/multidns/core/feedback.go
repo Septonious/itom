@@ -6,7 +6,7 @@ import (
 	"net"
 )
 
-const opFeedbackExchange byte = 9
+const opFeedbackExchange byte = 10
 const MaxFeedbackRecord = 96
 const feedbackSessionBytes = 16
 
