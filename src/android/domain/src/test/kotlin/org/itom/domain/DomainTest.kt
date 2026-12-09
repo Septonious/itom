@@ -278,8 +278,17 @@ class DomainTest {
     }
 
     @Test fun notificationAlwaysShowsBothSpeedsAndRtt() {
-        val text = Presentation.notification(SessionSnapshot(metrics = Metrics(downBps = 12_300_000, upBps = 4_500_000, rttMs = 321)))
-        assertTrue(text.contains("↓ 12.3 Mbps")); assertTrue(text.contains("↑ 4.5 Mbps")); assertTrue(text.contains("RTT 321 ms"))
+        val metrics = Metrics(downBps = 99_000_000, upBps = 99_000_000,
+            rttMs = 321, imapUpBps = 4_000_000, imapDownBps = 12_000_000,
+            dnsUpBps = 80_000, dnsDownBps = 160_000, dnsRttMs = 29)
+        assertEquals("IMAP • 500.0 KB/s ↑   1.50 MB/s ↓ • 321 ms",
+            Presentation.notification(SessionSnapshot(metrics = metrics)))
+        val hybrid = metrics.copy(dnsConfigured = true)
+        assertEquals("IMAP • 500.0 KB/s ↑   1.50 MB/s ↓ • 321 ms\nDNS • 10.0 KB/s ↑   20.0 KB/s ↓ • 29 ms",
+            Presentation.notification(SessionSnapshot(metrics = hybrid)))
+        assertEquals("DNS • 10.0 KB/s ↑   20.0 KB/s ↓ • 29 ms",
+            Presentation.notification(SessionSnapshot(metrics = hybrid.copy(imapConfigured = false))))
+        assertTrue(Presentation.notification(SessionSnapshot(metrics = hybrid.copy(dnsRttMs = null))).endsWith("• —"))
     }
 
     @Test fun fullProfileEditPersistsMetadataAndSecretsTogether() {
