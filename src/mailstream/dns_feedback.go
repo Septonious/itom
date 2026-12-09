@@ -11,6 +11,7 @@ const (
 	feedbackReceiptLimit = 32
 	feedbackCompactMax = 96
 	feedbackCopyLifetime = 100 * time.Millisecond
+	feedbackMaxLease = 240 * time.Millisecond
 	feedbackFallbackDelay = 120 * time.Millisecond
 	feedbackFreshness = 750 * time.Millisecond
 )
@@ -24,6 +25,7 @@ type dnsFeedbackRecord struct {
 type dnsFeedbackCopy struct {
 	record dnsFeedbackRecord
 	at time.Time
+	deadline time.Time
 }
 type dnsReceiptFallback struct {
 	wire []byte
@@ -99,28 +101,74 @@ func (s *Session) dnsFeedbackFresh() bool {
 		time.Since(time.Unix(0,s.feedbackSeen.Load()))<=feedbackFreshness
 }
 
+// A lease covers two bounded exchange opportunities. If the estimate
+// cannot fit the latency budget, use IMAP without speculative delay.
+func feedbackLeaseForRate(qps int, wireRTT time.Duration) time.Duration {
+	if qps<=0 || wireRTT<=0 {return 0}
+	estimate:=2*max(time.Second/time.Duration(qps),wireRTT)+2*wireRTT+20*time.Millisecond
+	if estimate>feedbackMaxLease {return 0}
+	return max(feedbackFallbackDelay,estimate)
+}
+
+func (s *Session) dnsFeedbackLease(kind byte) time.Duration {
+	ms:=s.feedbackLeaseMS.Load()
+	if ms<0 {return 0}
+	lease:=feedbackFallbackDelay
+	if ms>0 {lease=time.Duration(ms)*time.Millisecond}
+	if (kind==framePing || kind==framePong) && lease>200*time.Millisecond {return 0}
+	return lease
+}
+
+func (s *Session) cancelDNSFeedback(seq uint64) {
+	s.feedbackMu.Lock()
+	defer s.feedbackMu.Unlock()
+	s.removeDNSFeedbackLocked(seq)
+}
+
+func (s *Session) removeDNSFeedbackLocked(seq uint64) {
+	keep:=s.feedbackQueue[:0]
+	for _,c:=range s.feedbackQueue {if c.record.seq!=seq {keep=append(keep,c)}}
+	clear(s.feedbackQueue[len(keep):])
+	s.feedbackQueue=keep
+}
+
 func (s *Session) offerDNSFeedback(kind byte,seq uint64,plain,wire []byte) bool {
-	if !s.dnsFeedbackFresh() || !dnsFeedbackEligible(kind) {return false}
+	return s.offerDNSFeedbackLease(kind,seq,plain,wire)>0
+}
+func (s *Session) offerDNSFeedbackLease(kind byte,seq uint64,plain,wire []byte) time.Duration {
+	if !s.dnsFeedbackFresh() || !dnsFeedbackEligible(kind) {return 0}
+	lease:=s.dnsFeedbackLease(kind)
+	if lease<=0 {s.feedbackBypassed.Add(1);return 0}
 	f,err:=decodeFrame(plain)
-	if err!=nil || f.kind!=kind || !validDNSFeedback(f) {return false}
+	if err!=nil || f.kind!=kind || !validDNSFeedback(f) {return 0}
 	r:=dnsFeedbackRecord{seq:seq,plain:plain}
 	limit:=int(s.feedbackLimit.Load())
-	if _,ok:=appendDNSFeedback(nil,r,limit);!ok {s.feedbackDropped.Add(1);return false}
+	if _,ok:=appendDNSFeedback(nil,r,limit);!ok {s.feedbackDropped.Add(1);return 0}
 	s.feedbackMu.Lock()
 	defer s.feedbackMu.Unlock()
 	if len(s.feedbackQueue)>=feedbackQueueSize ||
 		kind==frameReceipt && len(s.feedbackReceipts)>=feedbackReceiptLimit {
 		s.feedbackDropped.Add(1)
-		return false
+		return 0
 	}
+	// Only admit work that fits the next bounded batch. No queue debt.
+	var planned []byte
+	for _,q:=range s.feedbackConfirmations {
+		if next,ok:=appendDNSFeedback(planned,q.record,limit);ok {planned=next} else {s.feedbackBypassed.Add(1);return 0}
+	}
+	for _,q:=range s.feedbackQueue {
+		if next,ok:=appendDNSFeedback(planned,q.record,limit);ok {planned=next} else {s.feedbackBypassed.Add(1);return 0}
+	}
+	if len(s.feedbackConfirmations)+len(s.feedbackQueue)>=feedbackQueueSize {s.feedbackBypassed.Add(1);return 0}
+	if _,ok:=appendDNSFeedback(planned,r,limit);!ok {s.feedbackBypassed.Add(1);return 0}
 	now:=time.Now()
 	if kind==frameReceipt {
-		s.feedbackReceipts[seq]=dnsReceiptFallback{wire:wire,deadline:now.Add(feedbackFallbackDelay)}
+		s.feedbackReceipts[seq]=dnsReceiptFallback{wire:wire,deadline:now.Add(lease)}
 	}
-	s.feedbackQueue=append(s.feedbackQueue,dnsFeedbackCopy{record:r,at:now})
+	s.feedbackQueue=append(s.feedbackQueue,dnsFeedbackCopy{record:r,at:now,deadline:now.Add(lease)})
 	s.feedbackOffered.Add(1)
 	s.signalDNSFeedback()
-	return true
+	return lease
 }
 
 // Delivery confirmation is only for receipts (which have no ordinary ITOM
@@ -130,6 +178,7 @@ func (s *Session) confirmDNSReceipt(seq uint64) {
 	defer s.feedbackMu.Unlock()
 	if _,ok:=s.feedbackReceipts[seq];ok {
 		delete(s.feedbackReceipts,seq)
+		s.removeDNSFeedbackLocked(seq)
 		s.feedbackConfirmed.Add(1)
 		s.feedbackMailAvoided.Add(1)
 	}
@@ -140,7 +189,7 @@ func (s *Session) queueDNSReceiptConfirmation(seq uint64) {
 	defer s.feedbackMu.Unlock()
 	if len(s.feedbackConfirmations)>=feedbackReceiptLimit {return}
 	s.feedbackConfirmations=append(s.feedbackConfirmations,dnsFeedbackCopy{
-		record:dnsFeedbackRecord{seq:seq},at:time.Now()})
+		record:dnsFeedbackRecord{seq:seq},at:time.Now(),deadline:time.Now().Add(feedbackMaxLease)})
 	s.signalDNSFeedback()
 }
 
@@ -155,7 +204,8 @@ func (s *Session) takeDNSFeedback(limit int) []byte {
 	pack:=func(queue []dnsFeedbackCopy) []dnsFeedbackCopy {
 		keep:=queue[:0]
 		for _,c:=range queue {
-			if now.Sub(c.at)>feedbackCopyLifetime {
+			if !c.deadline.IsZero() && !now.Before(c.deadline) || c.deadline.IsZero() && now.Sub(c.at)>feedbackCopyLifetime {
+				s.feedbackExpired.Add(1)
 				s.feedbackDropped.Add(1)
 				continue
 			}
@@ -205,13 +255,14 @@ func (s *Session) flushDNSReceiptFallbacks(mail func([]byte)error) error {
 		var seq uint64
 		var candidate dnsReceiptFallback
 		for id,p:=range s.feedbackReceipts {
-			if !now.Before(p.deadline) {
+			if !s.dnsFeedbackFresh() || !now.Before(p.deadline) {
 				seq,candidate=id,p
 				break
 			}
 		}
 		s.feedbackMu.Unlock()
 		if seq==0 {return nil}
+		s.cancelDNSFeedback(seq)
 		if err:=mail(candidate.wire);err!=nil {
 			if errors.Is(err,ErrCapacity) {return nil}
 			return err
@@ -231,8 +282,11 @@ type DNSFeedbackStats struct {
 	Confirmed uint64 `json:"confirmed"`
 	MailFallback uint64 `json:"mail_fallback"`
 	MailAvoided uint64 `json:"mail_avoided"`
+	Bypassed uint64 `json:"bypassed"`
+	Expired uint64 `json:"expired"`
+	LeaseMS int64 `json:"lease_ms"`
 }
 func (s *Session) DNSFeedbackStats() DNSFeedbackStats {
 	return DNSFeedbackStats{Offered:s.feedbackOffered.Load(),Received:s.feedbackReceived.Load(),
-		Dropped:s.feedbackDropped.Load(),Confirmed:s.feedbackConfirmed.Load(),MailFallback:s.feedbackFallback.Load(),MailAvoided:s.feedbackMailAvoided.Load()}
+		Dropped:s.feedbackDropped.Load(),Confirmed:s.feedbackConfirmed.Load(),MailFallback:s.feedbackFallback.Load(),MailAvoided:s.feedbackMailAvoided.Load(),Bypassed:s.feedbackBypassed.Load(),Expired:s.feedbackExpired.Load(),LeaseMS:s.feedbackLeaseMS.Load()}
 }
