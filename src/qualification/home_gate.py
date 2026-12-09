@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 IDS = [f"a{i:02}" for i in range(1, 9)]
 ALL_IDS = [f"a{i:02}" for i in range(1, 16)]
 BURSTS = {100: 1, 500: 4, 2000: 8, 5000: 4}
-REVISION = "itom-1-7-0-rc33"
+REVISION = "itom-1-7-0-rc34"
 
 
 def ramp_summary(rates, seconds):
@@ -121,15 +121,30 @@ def check(result, seconds, light_cycles):
                 and p["verified_echo_bytes"] == rate * 3 // 8, phase + " incomplete echoed payload")
         require(math.isfinite(p["elapsed_s"]) and p["elapsed_s"] >= 3, phase + " incomplete interval")
         rtts(p["application_ms"], phase + " app", True)
+    require(result.get("path_probe_capture") == "production_mail_exit_v1", "missing production path probe evidence")
+    require(result.get("path_probe_dropped") == 0, "incomplete path probe capture")
+    scope = 2 if result.get("encrypted_exit") else 1
+    tokens = set()
     samples = defaultdict(list)
+    adaptive = defaultdict(list)
     errors = 0
-    for s in result.get("account_samples", []):
-        if s.get("error"):
-            errors += 1
-        samples[s["phase"], s["account"]].append(s["rtt_ms"])
+    for pinned, records in ((True, result.get("account_samples", [])), (False, result.get("adaptive_samples", []))):
+        for s in records:
+            token = s.get("token")
+            require(isinstance(token, int) and token > 0 and token not in tokens, "missing or duplicated probe identity")
+            tokens.add(token)
+            if s.get("error") or s.get("scope") != scope:
+                errors += 1
+            if pinned:
+                require(s.get("account") in grant_set, "probe outside committed account grant")
+                samples[s["phase"], s["account"]].append(s["rtt_ms"])
+            else:
+                require(s.get("account") == "", "adaptive probe must use normal scheduler")
+                adaptive[s["phase"]].append(s["rtt_ms"])
     require(errors == 0, f"{errors} account probe errors")
     stages = ["idle", "download", "upload", "post_load", *expected] if light_cycles else ["idle", "download", "upload", "post_load"]
     for stage in stages:
+        rtts(adaptive[stage], f"{stage} adaptive mail-to-exit", stage not in ("download", "upload"))
         for who in granted:
             rtts(samples[stage, who], f"{stage} {who}", stage not in ("download", "upload"))
     return problems
