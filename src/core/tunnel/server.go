@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"itom.local/core/relay"
@@ -56,6 +57,7 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 	defer cancel()
 	var authority *mailstream.DNSAuthority
 	if c.DNS != nil {
+		dnsStage := "authority_init"
 		keys := map[string][]byte{}
 		for _, u := range c.Users {
 			if u.Enabled {
@@ -75,11 +77,13 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 			clear(key)
 		}
 		if err == nil {
+			dnsStage = "listener_bind"
 			var stopDNS func()
 			stopDNS, err = authority.Listen(ctx, c.DNS.Listen, func(e error) {
-				trace.event("dns_listener_failure")
+				code := dnsStartupFailureCode(e)
+				_ = trace.record(map[string]any{"Event":"dns_listener_failure","Revision":TransportRevision,"SampledAtMS":time.Now().UnixMilli(),"Stage":"listener_runtime","Failure":code})
 				if log != nil {
-					log("event=dns_listener_failure")
+					log("event=dns_listener_failure reason="+code)
 				}
 			})
 			if err == nil {
@@ -104,7 +108,11 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 			}
 		}
 		if err != nil {
-			trace.event("dns_start_failure")
+			code := dnsStartupFailureCode(err)
+			_ = trace.record(map[string]any{"Event":"dns_start_failure","Revision":TransportRevision,"SampledAtMS":time.Now().UnixMilli(),"Stage":dnsStage,"Failure":code})
+			if log != nil {
+				log("event=dns_start_failure stage="+dnsStage+" reason="+code)
+			}
 			if len(c.Accounts) == 0 {
 				return err
 			}
@@ -570,4 +578,18 @@ func writePrivate(path string, value any) error {
 		return err
 	}
 	return os.Rename(file.Name(), path)
+}
+
+
+// Classify startup errors without writing credentials, raw configuration,
+// resolver addresses, or arbitrary wrapped error messages into the trace.
+func dnsStartupFailureCode(err error) string {
+	switch {
+	case errors.Is(err,syscall.EADDRINUSE): return "ADDRESS_IN_USE"
+	case errors.Is(err,syscall.EADDRNOTAVAIL): return "ADDRESS_NOT_AVAILABLE"
+	case errors.Is(err,syscall.EACCES),errors.Is(err,syscall.EPERM): return "PERMISSION_DENIED"
+	case errors.Is(err,context.Canceled): return "CANCELLED"
+	case errors.Is(err,mailstream.ErrProtocol): return "INVALID_CONFIGURATION"
+	default: return "DNS_INITIALIZATION_FAILED"
+	}
 }
