@@ -181,7 +181,7 @@ func (w countedDNSWriter) WriteMsg(m *dns.Msg) error {
 	if w.a.feedbackOnly {
 		m.Truncate(512)
 		if m.Len()>512 {w.a.invalidSize.Add(1);w.a.limited.Add(1);return ErrCapacity}
-		if !w.a.admitFeedbackResponse() {w.a.responseLimited.Add(1);w.a.limited.Add(1);return ErrCapacity}
+		if !w.a.admitFeedbackResponse(m.Len()+md.EmbeddedWireOverhead) {w.a.responseLimited.Add(1);w.a.limited.Add(1);return ErrCapacity}
 	}
 	err := w.ResponseWriter.WriteMsg(m)
 	if err != nil {
@@ -207,7 +207,7 @@ func (a *DNSAuthority) Handler() dns.Handler {
 			// ordinary DNS requests on this listener. Excess ingress cannot
 			// be controlled here, but it does not produce further replies.
 			if _,ok:=w.RemoteAddr().(*net.UDPAddr); !ok || m==nil || m.Len()>512 {a.invalidSize.Add(1);a.limited.Add(1);return}
-			if !a.admitFeedbackRequest() {a.requestLimited.Add(1);a.limited.Add(1);return}
+			if !a.admitFeedbackRequest(m.Len()+md.EmbeddedWireOverhead) {a.requestLimited.Add(1);a.limited.Add(1);return}
 			m = m.Copy()
 			if opt := m.IsEdns0(); opt != nil {
 				opt.SetUDPSize(512)
@@ -532,24 +532,13 @@ func (c *DNSCarrier) runEngine(engine *md.Client, total, generation int, previou
 	}
 }
 
-// GCRA permits three tightly spaced datagrams without mistaking resolver
-// jitter for excess sustained load. Independent request and response budgets
-// remain 48/s aggregate; at 608 estimated wire bytes per packet the one-second
-// envelope (48+3 in each direction) is below 500 kbit/s of admitted traffic.
-const feedbackAuthorityInterval = time.Second / 48
-const feedbackAuthorityBurst = 3
-
-func admitFeedbackWire(now time.Time, next *time.Time) bool {
-	if now.Before(next.Add(-time.Duration(feedbackAuthorityBurst-1)*feedbackAuthorityInterval)) {return false}
-	if next.Before(now) {*next=now}
-	*next=next.Add(feedbackAuthorityInterval)
-	return true
-}
-
-func (a *DNSAuthority) admitFeedbackRequest() bool {
+// The authority protects the entire listener, not each resolver or user.
+// Request admission and response egress use separate byte ledgers. Ingress
+// rejected after arrival cannot be retroactively removed from the network.
+func (a *DNSAuthority) admitFeedbackRequest(charge int) bool {
 	a.feedbackMu.Lock()
 	defer a.feedbackMu.Unlock()
-	return admitFeedbackWire(time.Now(),&a.requestNext)
+	return md.AdmitEmbeddedWire(time.Now(),&a.requestNext,charge,md.EmbeddedUploadBPS)
 }
 func (a *DNSAuthority) BindFeedbackSession(uid string,s *Session) {
 	if !a.feedbackOnly || s==nil { return }
@@ -584,6 +573,6 @@ func (a *DNSAuthority) exchangeFeedback(uid uint32,data []byte)([]byte,error) {
 	return s.takeDNSFeedback(feedbackCompactMax),nil
 }
 
-func (a *DNSAuthority) admitFeedbackResponse() bool {
- a.feedbackMu.Lock();defer a.feedbackMu.Unlock();return admitFeedbackWire(time.Now(),&a.responseNext)
+func (a *DNSAuthority) admitFeedbackResponse(charge int) bool {
+ a.feedbackMu.Lock();defer a.feedbackMu.Unlock();return md.AdmitEmbeddedWire(time.Now(),&a.responseNext,charge,md.EmbeddedDownloadBPS)
 }
