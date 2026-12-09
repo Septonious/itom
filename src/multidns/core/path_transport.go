@@ -61,7 +61,7 @@ func (c *Client) exchangePathDNS(ctx context.Context, m *dns.Msg, addr string, o
 		}
 		var elapsed time.Duration
 		r, err, done := c.exchangeDNSMeasured(attemptCtx, m, addr, wireNetwork, &elapsed, op)
-		if elapsed == 0 && !errors.Is(err, errLocalDNSPacing) {
+		if c.Profile.EmbeddedWireQPS == 0 || elapsed == 0 && !errors.Is(err, errLocalDNSPacing) {
 			elapsed = time.Since(at)
 		}
 		return pathReply{message: r, err: err, done: done, elapsed: elapsed, network: network}
