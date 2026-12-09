@@ -368,10 +368,12 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 		defer client.workers.Done()
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
+		var nextIngress time.Time
 		// Integrity echo is mandatory; the diagnostic RTT is not an extra startup gate.
 		first, done := context.WithTimeout(life, 5*time.Second)
 		_, _ = client.samplePing(first)
 		done()
+		nextIngress=time.Now().Add(4*time.Second)
 		for {
 			select {
 			case <-life.Done():
@@ -381,9 +383,12 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 				cancel()
 				return
 			case <-ticker.C:
-				probe, done := context.WithTimeout(life, 5*time.Second)
-				_, _ = client.samplePing(probe)
-				done()
+				if !time.Now().Before(nextIngress) {
+					probe, done := context.WithTimeout(life, 5*time.Second)
+					_, _ = client.samplePing(probe)
+					done()
+					nextIngress=time.Now().Add(4*time.Second)
+				}
 				if o.Diagnostics {
 					recordRuntime()
 				}
