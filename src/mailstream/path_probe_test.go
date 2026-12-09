@@ -69,3 +69,32 @@ func TestRC34PathProbeNeverDNSFeedback(t *testing.T) {
   }
  }
 }
+
+func TestRC35PinnedProbeUsesCommittedGrantAndSpareWriter(t *testing.T) {
+ id:=SessionID{1}
+ ctx:=context.Background()
+ l:=&IMAPLink{ctx:ctx,attached:id,grantSession:id,peerSession:id,
+  grant:map[string]bool{"a":true,"b":true},stableGrant:map[string]bool{"a":true},
+  peers:map[string]bool{"a":true,"b":true}}
+ l.adaptiveAccounts.Store(true)
+ a:=&mailAccountState{link:l,config:MailAccount{ID:"a"},id:id,ready:true,
+  controlWriter:&mailPipe{interactiveTags:make(chan struct{},2)},
+  interactive:make(chan mailWork,4),feedbackQueue:make(chan mailWork,4)}
+ l.accounts=[]*mailAccountState{a}
+ wire:=header(sealed,id,7)
+ l.grantChanging=true
+ if e:=l.tryPinnedPathProbe(ctx,id,"a",wire);e!=ErrCapacity {t.Fatal("probe during grant change",e)}
+ l.grantChanging=false
+ if l.pathProbeEligibleLocked(id,"b") {t.Fatal("uncommitted account considered eligible")}
+ a.mu.Lock()
+ if e:=l.tryPinnedPathProbe(ctx,id,"a",wire);e!=ErrCapacity {a.mu.Unlock();t.Fatal("account lock not skipped",e)}
+ a.mu.Unlock()
+ a.feedbackQueue<-mailWork{}
+ if e:=l.tryPinnedPathProbe(ctx,id,"a",wire);e!=ErrCapacity {t.Fatal("probe overtook feedback",e)}
+ <-a.feedbackQueue
+ a.controlWriter.interactiveTags<-struct{}{}
+ if e:=l.tryPinnedPathProbe(ctx,id,"a",wire);e!=ErrCapacity {t.Fatal("probe consumed last tag",e)}
+ <-a.controlWriter.interactiveTags
+ if e:=l.tryPinnedPathProbe(ctx,id,"a",wire);e!=nil {t.Fatal(e)}
+ if len(a.interactive)!=1 || a.controlQueued!=1 || a.queuedBytes<=0 {t.Fatal("incorrect probe reservation")}
+}

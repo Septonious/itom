@@ -1,6 +1,7 @@
 package mailstream
 
 import (
+ "bytes"
  "context"
  "encoding/binary"
  "io"
@@ -44,10 +45,10 @@ func (s *Session) PathProbeAccounts(dst []string) []string {
  l,ok:=s.link.(*IMAPLink)
  if !ok {return dst}
  var eligible [20]bool
- l.mu.Lock()
+ if !l.mu.TryLock() {return dst}
  for i,a:=range l.accounts {
   if i>=len(eligible) {break}
-  eligible[i]=l.attached==s.cipher.id && (l.grantSession!=s.cipher.id || l.grant[a.config.ID]) && l.peers[a.config.ID] && !l.remoteUnavailable[a.config.ID] && (l.remoteActive==nil || l.remoteActive[a.config.ID])
+  eligible[i]=l.pathProbeEligibleLocked(s.cipher.id,a.config.ID)
  }
  l.mu.Unlock()
  for i,a:=range l.accounts {
@@ -60,6 +61,38 @@ func (s *Session) PathProbeAccounts(dst []string) []string {
  return dst
 }
 
+// Probe requests may not measure the transient union of a make-before-break
+// grant change. Ordinary application admission keeps its existing policy.
+func (l *IMAPLink) pathProbeEligibleLocked(id SessionID, account string) bool {
+ if l.attached!=id || l.grantChanging {return false}
+ if l.adaptiveAccounts.Load() && (l.grantSession!=id || !l.stableGrant[account] || l.peerSession!=id) {return false}
+ return (l.grantSession!=id || l.grant[account]) && l.peers[account] && !l.remoteUnavailable[account] && (l.remoteActive==nil || l.remoteActive[account])
+}
+
+// Pinned diagnostics are opportunistic. They never enter the DATA writer,
+// wait for an account lock, or take the last reserved interactive tag.
+// This is admission-only: no retry, alternative mailbox or synthetic RTT.
+func (l *IMAPLink) tryPinnedPathProbe(ctx context.Context,id SessionID,account string,wire []byte) error {
+ if ctx.Err()!=nil {return ctx.Err()}
+ if !l.mu.TryLock() {return ErrCapacity}
+ if !l.pathProbeEligibleLocked(id,account) {l.mu.Unlock();return ErrCapacity}
+ for _,a:=range l.accounts {
+  if a.config.ID!=account {continue}
+  if !a.mu.TryLock() {l.mu.Unlock();return ErrCapacity}
+  p:=a.controlWriter
+  charge:=len(wire)*3/2+512
+  ready:=a.ready && !a.failed && a.id==id && p!=nil && !a.parking.Load() && !a.scaleBlocked.Load() && !a.writerRecovering && !a.reclaiming.Load()
+  if !ready || len(a.interactive)!=0 || len(a.feedbackQueue)!=0 || cap(p.interactiveTags)<2 || len(p.interactiveTags)>=cap(p.interactiveTags)-1 || a.spent+a.queuedBytes+charge>prototypePhysicalBudget || a.controlMessageReservationsLocked()>=controlMessageLimit {
+   a.mu.Unlock();l.mu.Unlock();return ErrCapacity
+  }
+  work:=mailWork{body:bytes.Clone(wire),control:true,charge:charge,target:p,queuedAt:time.Now()}
+  select {case a.interactive<-work:
+   a.queuedBytes+=charge;a.controlQueued++;a.mu.Unlock();l.mu.Unlock();a.sentPacket(wire);return nil
+  default:a.mu.Unlock();l.mu.Unlock();return ErrCapacity}
+ }
+ l.mu.Unlock();return ErrCapacity
+}
+
 // Single scheduler owns submission. Admission is nonblocking, with one
 // outstanding pinned request per account and twelve adaptive requests max.
 // A saturated probe budget skips a tick instead of adding queue debt.
@@ -67,6 +100,10 @@ func (s *Session) StartPathProbe(account string, now time.Time) error {
  l,ok:=s.link.(*IMAPLink)
  if !ok || s.server || s.ctx.Err()!=nil {return ErrClosed}
  if account!="" && (!validIdentity(account)||l.account(account)==nil) {return ErrProtocol}
+ if !l.mu.TryLock() {return ErrCapacity}
+ changing:=l.grantChanging
+ l.mu.Unlock()
+ if changing {return ErrCapacity}
  s.mu.Lock()
  adaptive:=0
  for _,p:=range s.pathProbes {
@@ -85,7 +122,7 @@ func (s *Session) StartPathProbe(account string, now time.Time) error {
   var wire []byte
   wire,_,e=s.cipher.seal(body)
   if e==nil {
-   if account=="" {e=l.Send(s.ctx,wire,true)} else {e=l.sendOnAccount(s.ctx,s.cipher.id,account,wire,controlMessageLimit)}
+   if account=="" {e=l.Send(s.ctx,wire,true)} else {e=l.tryPinnedPathProbe(s.ctx,s.cipher.id,account,wire)}
   }
  }
  if e!=nil {
