@@ -112,6 +112,9 @@ type Session struct {
 	pings               map[uint64]chan struct{}
 	nextPing            uint64
 	accountPings        map[uint64]accountProbe
+	pathProbes map[uint64]pathProbePending
+	pathResults chan PathProbeResult
+	pathEcho chan pathEchoRequest
 	err                 error
 	wg                  sync.WaitGroup
 }
@@ -122,7 +125,10 @@ func newSession(parent context.Context, link Link, cipher *cipherPair, server bo
 		dial = publicDial
 	}
 	s := &Session{ctx: ctx, cancel: cancel, link: link, cipher: cipher, server: server, dial: dial, streams: map[uint32]*Stream{}, nextStream: 1, pending: map[uint64]*pendingPacket{}, changed: make(chan struct{}), wake: make(chan struct{}, 1), input: make(chan []byte, 512), receipts: make(chan receiptRequest, 1024), pings: map[uint64]chan struct{}{}}
-	s.feedbackReceipts=make(map[uint64]dnsReceiptFallback)
+	if _,ok:=link.(*IMAPLink);ok {
+        if server {s.pathEcho=make(chan pathEchoRequest,pathProbeLimit);s.wg.Go(s.pathEchoLoop)} else {s.pathProbes=make(map[uint64]pathProbePending,pathProbeLimit);s.pathResults=make(chan PathProbeResult,2*pathProbeLimit)}
+    }
+    s.feedbackReceipts=make(map[uint64]dnsReceiptFallback)
 	s.feedbackInput=make(chan []dnsFeedbackRecord,16)
 	s.feedbackWake=make(chan struct{},1)
 	s.feedbackLimit.Store(feedbackCompactMax)
@@ -694,7 +700,7 @@ func (s *Session) receiveLoop() {
 				continue
 			}
 			if f.kind == frameAccountPing || f.kind == frameAccountPong {
-				s.handleAccountProbe(f, seq)
+				if f.stream!=0 {s.handlePathProbe(f,seq)} else {s.handleAccountProbe(f, seq)}
 				continue
 			}
 			if f.kind == frameReceipt {
