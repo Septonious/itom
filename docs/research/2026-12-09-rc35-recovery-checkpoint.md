@@ -1,0 +1,70 @@
+# RC35 recovery investigation — 2026-12-09
+
+Status: **development only; not qualified, no RC35 artifact promotion.** The branch retains RC34's wire and version defaults. The opt-in controller and bulk-geometry variants are ablations, not release decisions.
+
+## Acceptance
+
+The development screen requires median application RTT below 150 ms in idle, loaded and recovery phases, and receiver-verified useful throughput above 100 Mbps in each active direction. The ideal targets are below 100 ms and above 200 Mbps. The established strict home and mobile qualification gates remain unchanged, including their separate RTT-tail, ramp, integrity, negotiated grant and real field requirements. A successful CI job can mean only successful fixture execution; use the manifest's performance verdict and the original gate separately.
+
+## Observations from the supplied RC34 field captures
+
+The first run included an accidental resolver banlist entry. It must not be used as evidence that Podkop itself causes the failure. The later session with working DNS still delivered approximately 53/60.6 Mbps by the user's speedtest. For that final session:
+- Independent `mail_adaptive_exit_echo`: 339 successful samples, median 411.2 ms, empirical P95 771.1 ms.
+- Same-account exit echo: 641 successful samples, median 427.1 ms, empirical P95 907.2 ms.
+- Ingress adaptive echo: 15 successful samples, median 20.2 ms. This hybrid feedback ingress measurement is not a substitute for application RTT through the configured exit.
+- Allocated, ready account snapshots: median client IMAP command RTT 7 ms, APPEND completion 220 ms, latest interactive APPEND 180 ms, publication mean 217.4 ms. These are medians of exported snapshots, not unique command samples. The trace cannot separate mailbox visibility from tagged response service directly.
+
+## Stage A: common historical workload
+
+[Historical run](https://github.com/Septonious/itom/actions/runs/48388702570): RC22–34 plus RC34 with production path probes experimentally disabled. The fixture normalizes the independent TLS echo cadence to 250 ms, uses native TUN and authenticated encrypted exit, configures 15 accounts with the production 8-account grant, and measures receiver-verified application bytes. Each source runs 15-second sequential and duplex phases on four fixture profiles. One repeat is screening only.
+
+Selected results, DNS disabled, low propagation and 40 ms pre-visibility APPEND service:
+
+| Source | Sequential DL | Sequential UL | Duplex DL | Duplex UL | Duplex median RTT |
+|---|---:|---:|---:|---:|---:|
+| RC22 | 205.2 | 222.7 | 193.7 | 115.9 | 155.6 |
+| RC25 | 213.1 | 209.8 | 198.7 | 138.7 | 118.5 |
+| RC29 | 225.6 | 209.2 | 195.9 | 181.3 | 110.7 |
+| RC30 | 196.9 | 206.8 | 210.1 | 188.0 | 126.8 |
+| RC33 | 209.2 | 179.0 | 198.1 | 146.2 | 132.7 |
+| RC34 | 217.6 | 212.0 | 138.5 | 156.0 | 168.5 |
+| RC34 without probes | 205.6 | 213.4 | 166.4 | 141.8 | 174.1 |
+
+Throughput is Mbps, latency ms. Probe removal alone does not resolve the modeled duplex degradation. With 120 ms service added before each APPEND is visible, even the pre-DNS sources fail the latency objective. This is a sensitivity test, not a reconstruction of actual provider visibility.
+
+[Native hybrid fixture](https://github.com/Septonious/itom/actions/runs/48389472288): local-only generated DNS authority and resolver endpoints, healthy 6 ms and slow 157 ms propagation, intentional load-time outage and parallel feedback. The production resolver/account configuration is not changed.
+
+## Stages B/C/D: primary transport experiments
+
+- [Independent receipt dispatch and exact unpublished batching](https://github.com/Septonious/itom/commit/32f48d9190d43a797632a83f04949fa963933c9e).
+- [Committed-grant and spare-writer probe admission](https://github.com/Septonious/itom/commit/90903b5884f61cd761bf41653e3b365e4902d005).
+- [Loaded interactive publication ranking](https://github.com/Septonious/itom/commit/5fca7e6fe8da8dc119ce149e2b07aa5e6b098e31).
+
+[BC regression and fixture run](https://github.com/Septonious/itom/actions/runs/48390670737): all five Go module race/vet jobs, gate tests and comparison jobs completed. Performance is mixed; some duplex cases miss the development screen.
+
+## Stage E: controller isolation
+
+[Receipt-clocked controller](https://github.com/Septonious/itom/commit/5d203e9a07d5bc42af50c93bdbfcac86a67aa99d) uses the explicit build tag `itom_rc35_controller`. It keeps distinct receipt return-route timings and demonstrated delivery rate versus pacing budget. It is **rejected for release in this form**.
+
+[DE screen](https://github.com/Septonious/itom/actions/runs/48393370057), selected one-repeat duplex results:
+
+| Fixture | Legacy controller DL/UL Mbps | Legacy median ms | Experimental controller DL/UL Mbps | Experimental median ms |
+|---|---:|---:|---:|---:|
+| Zero additional service | 193/157 | 88.9 | 204/196 | 44.6 |
+| 40 ms publication, DNS off | 196/206 | 122.4 | 92/58 | 101.4 |
+| 40 ms publication, healthy DNS | 167/143 | 108.4 | 115/140 | 133.9 |
+| 40 ms publication, slow DNS | 167/180 | 116.7 | 148/94 | 111.4 |
+| 40 ms publication, DNS outage | 120/110 | 109.7 | 168/46 | 107.3 |
+| 40 ms publication + 140 ms tagged response delay, DNS off | 53/47 | 182.3 | 8/4 | 98.9 |
+
+The experimental controller also timed out in the sequential tagged-response case; the legacy controller completed that case at 63.8/62.1 Mbps. This reproduces a similar throughput scale to the field result without claiming the same cause. The new controller's lower RTT with very low delivered rate is not a performance improvement.
+
+The DE regression job reported a repeated hybrid admission test timing failure: a test observed an empty queue before the in-flight feedback writer/budget was ready. The test now drains the actual socket and checks completed scheduling, feedback waiting state and the real data admission budget. This is a synchronization correction, not removal of the admission assertion; repeat verification is required.
+
+## Stage F: publication geometry experiment
+
+[Isolated bulk profile](https://github.com/Septonious/itom/commit/895220220e3890a3bec2a78f6f29963100bcc379): `itom_rc35_bulk512` permits larger DATA-only MIME containers, with 512 KiB plaintext and 64 packets rather than 256 KiB and 16. The segment APPEND count is 64 rather than 128, preserving the nominal maximum plaintext bytes per segment. Control decoder and control writer bounds remain unchanged. The experimental handshake prologue prevents mixing the two profiles. This is fresh matched fixture geometry only; persistent-mailbox migration is not qualified.
+
+Do not change the default geometry, release version, or produce promoted APK/BIN/exit artifacts unless comparative repeats, strict original gates, correctness and migration checks support it.
+
+The isolated execution environment lacks the project's required toolchain/network access; the user's development terminal tunnel is disconnected. GitHub CI supplies the actual Go 1.27.1 executions. No new physical-device field test has been performed.
