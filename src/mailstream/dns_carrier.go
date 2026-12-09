@@ -126,6 +126,7 @@ func newDNSAuthority(parent context.Context, config DNSConfig, keys map[string][
 	}
 	if feedbackOnly {
 		a.engine,e = md.NewRestrictedFeedbackServer(domain,string(raw),a.exchangeFeedback)
+		if e==nil {a.engine.EnableDNSDiagnostic(a.allowDNSDiagnostic)}
 	} else {
 		a.engine,e = md.NewRestrictedServer(domain,string(raw),a.dial)
 	}
@@ -575,4 +576,15 @@ func (a *DNSAuthority) exchangeFeedback(uid uint32,data []byte)([]byte,error) {
 
 func (a *DNSAuthority) admitFeedbackResponse(charge int) bool {
  a.feedbackMu.Lock();defer a.feedbackMu.Unlock();return md.AdmitEmbeddedWire(time.Now(),&a.responseNext,charge,md.EmbeddedDownloadBPS)
+}
+
+// A capacity test is permitted only while all normal feedback sessions are
+// inactive. Each synthetic request rechecks this fence; starting a normal
+// connection therefore preempts the test. No destination or dial operation.
+func (a *DNSAuthority) allowDNSDiagnostic(uid uint32) bool {
+	if uid==0 || a.ctx.Err()!=nil {return false}
+	a.feedbackMu.Lock()
+	defer a.feedbackMu.Unlock()
+	for _,s:=range a.feedbackSessions {if s!=nil && s.ctx.Err()==nil {return false}}
+	return true
 }
