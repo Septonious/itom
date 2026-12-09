@@ -61,22 +61,30 @@ def stats(values):
     v = sorted(values)
     return {"n": len(v), "median_ms": statistics.median(v), "p95_ms": v[math.ceil(.95*len(v))-1], "max_ms": v[-1]}
 
-def summarize(data, exitcode, duplex):
+def summarize(data, exitcode, duplex, ceiling=0):
     expected = ["duplex"] if duplex else ["download", "upload"]
     phases = data.get("Phases") or []
     complete = (exitcode == 0 and data.get("success") is True and data.get("stage") == "complete"
                 and data.get("encrypted_exit") is True and data.get("configured_accounts") == 15
                 and len(set(data.get("granted_accounts") or [])) == 8
                 and [p.get("name") for p in phases] == expected)
-    out = {"complete": complete, "exit_code": exitcode, "error": data.get("error"),
+    client = (data.get("diagnostics") or {}).get("Client", {})
+    final_allocated = client.get("AllocatedAccounts")
+    negotiated_ceiling = client.get("MaximumAllocatedAccounts")
+    if ceiling:
+        complete = complete and negotiated_ceiling == ceiling and isinstance(final_allocated, int) and 2 <= final_allocated <= ceiling
+    out = {"account_ceiling": ceiling, "negotiated_ceiling": negotiated_ceiling, "final_allocated_accounts": final_allocated, "complete": complete, "exit_code": exitcode, "error": data.get("error"),
            "idle": stats(data.get("IdleMS")), "recovery": stats(data.get("AfterMS")),
            "phases": []}
     for p in phases:
-        phase = {"name": p.get("name"), "success": p.get("success") is True, "application_rtt": stats(p.get("loaded_ms"))}
+        phase = {"name": p.get("name"), "success": p.get("success") is True, "application_rtt": stats(p.get("loaded_ms")), "elapsed_seconds": p.get("elapsed_seconds"), "send_seconds": p.get("send_seconds")}
         for direction in ("download", "upload"):
             v = p.get(direction) or {}
             rates = v.get("half_second_mbps") or []
             phase[direction] = {"full_phase_mbps": v.get("full_phase_mbps"), "verified_bytes": v.get("verified_bytes"),
+                "first_2s_mbps": sum(rates[:4])/4 if len(rates)>=4 else None,
+                "time_to_100mbps_s": next(((i+1)/2 for i,r in enumerate(rates) if r>=100),None),
+                "max_receiver_gap_after_ramp_ms": v.get("max_receiver_gap_after_ramp_ms"),
                 "min_10s_post_ramp_mbps": min((sum(rates[i:i+20])/20 for i in range(10, len(rates)-19)
                     if (i+20)/2 <= min(p.get("elapsed_seconds",0),p.get("send_seconds",0))), default=None)}
         out["phases"].append(phase)
@@ -104,7 +112,7 @@ def summarize(data, exitcode, duplex):
         out[name+"_screen"] = bool(passing)
     return out
 
-def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture, dns_mode='off', dns_rtt=6, tag_ms=0):
+def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture, dns_mode='off', dns_rtt=6, tag_ms=0, ceiling=0):
     dest.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as work, (dest/"log.txt").open("w") as log:
         state = Path(work)
@@ -128,6 +136,7 @@ def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture,
                 "-state", str(state/"state"), "-label", label, "-frontend", "native-tun",
                 "-active-grant", "8", "-production-grant", "-encrypted-exit", "-duration", f"{duration}s",
                 "-streams", "8", "-download-first", "-idle-probes", "24", "-post-probes", "24"]
+            if ceiling: command.extend(["-account-ceiling",str(ceiling)])
             if duplex: command.append("-duplex")
             if capture: command.append("-account-probes")
             if dns_mode != "off": command.extend(["-fixture-dns-mode",dns_mode,"-fixture-dns-rtt",f"{dns_rtt}ms"])
@@ -145,7 +154,7 @@ def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture,
             data = json.loads((dest/"result.json").read_text())
         except (OSError, ValueError):
             data = {}
-        summary = summarize(data, code, duplex)
+        summary = summarize(data, code, duplex, ceiling)
         if error: summary["harness_error"] = error
         summary.update({"profile":mode, "extra_append_service_ms":delay, "append_tag_delay_ms":tag_ms, "duration_s":duration, "duplex":duplex,
                         "dns_mode":dns_mode,"dns_propagation_rtt_ms":dns_rtt,"fixture_dns":data.get("fixture_dns")})
@@ -175,6 +184,7 @@ def main():
     parser.add_argument("--bulk-profile", choices=["legacy","bulk512","bulk1024"], default="legacy")
     parser.add_argument("--controller", choices=["legacy","receipt-clocked","service-aware","service-batch","service-empty-first"], default="legacy")
     parser.add_argument("--tag-ms", type=int, default=0)
+    parser.add_argument("--account-ceiling", type=int, choices=[0,8], default=0)
     parser.add_argument("--duration", type=int, default=15)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--profiles", choices=["all","ideal","low-rtt"], default="all")
@@ -191,7 +201,7 @@ def main():
     (out/"fixture.patch").write_bytes(diff)
     manifest = {"source_sha":sha,"label":a.label,"fixture_changes":changes,
                 "fixture_patch_sha256":hashlib.sha256(diff).hexdigest(),
-                "qualification":False,"controller":a.controller,"bulk_profile":a.bulk_profile,"append_tag_delay_ms":a.tag_ms,"dns":a.dns_mode,"dns_propagation_rtt_ms":a.dns_rtt,
+                "qualification":False,"account_ceiling":a.account_ceiling,"controller":a.controller,"bulk_profile":a.bulk_profile,"append_tag_delay_ms":a.tag_ms,"dns":a.dns_mode,"dns_propagation_rtt_ms":a.dns_rtt,
                 "go":subprocess.check_output(["go","version"],text=True).strip(),"runs":[]}
     write(out/"manifest.json",manifest)
     with tempfile.TemporaryDirectory() as bins:
@@ -217,7 +227,7 @@ def main():
                 for duplex in (False,True):
                     label=f"{mode}-{delay}ms-r{repeat+1}-{'duplex' if duplex else 'sequential'}"
                     result=trial(provider,worker,out/label,mode,delay,a.duration,duplex,a.label,
-                                 (a.capture or a.label=="rc34") and not a.probe_ablation,a.dns_mode,a.dns_rtt,a.tag_ms)
+                                 (a.capture or a.label=="rc34") and not a.probe_ablation,a.dns_mode,a.dns_rtt,a.tag_ms,a.account_ceiling)
                     manifest["runs"].append({"name":label,**result})
                     write(out/"manifest.json",manifest)
                     print(label,json.dumps(result),flush=True)

@@ -183,6 +183,7 @@ func run() (err error) {
 	lightCycles := flag.Int("light-cycles", 0, "cycles of simultaneous TCP opens, bidirectional bursts and true application idle")
 	activeGrant := flag.Int("active-grant", 0, "number of provisioned accounts in the fixed qualification grant; zero uses all")
 	productionGrant := flag.Bool("production-grant", false, "exercise production grant negotiation with the complete profile")
+ accountCeiling := flag.Int("account-ceiling", 0, "authenticated maximum allocated accounts; zero permits adaptive borrowing")
 	encryptedExit := flag.Bool("encrypted-exit", false, "use authenticated TLS foreign-exit fixture")
 	accountProbes := flag.Bool("account-probes", false, "capture the existing production adaptive and same-account mail-to-exit probes")
  dnsMode := flag.String("fixture-dns-mode", "off", "local generated DNS only: off, healthy, slow, outage, parallel")
@@ -346,6 +347,9 @@ func run() (err error) {
 	if grant < 1 || grant > p.Accounts {
 		return errors.New("invalid fixed account grant")
 	}
+	if *accountCeiling != 0 && (!*productionGrant || *accountCeiling < grant || *accountCeiling > p.Accounts) {
+  return errors.New("account ceiling requires production grant and cannot be below initial entitlement")
+ }
 	configured := grant
 	if *productionGrant {
 		if p.Accounts < 10 || grant != (p.Accounts+1)/2 || *minimumReadyAccounts != 0 {
@@ -371,7 +375,7 @@ func run() (err error) {
 		case <-time.After(5 * time.Second):
 		}
 	}()
-	profile := servercfg.Profile{DNS: cfg.DNSProfile(), Schema: 1, Kind: "itom-imap-probe", Server: cfg.Server, Provider: cfg.Provider, User: user, Accounts: append([]servercfg.Account(nil), cfg.Accounts...), Transport: cfg.Transport}
+	profile := servercfg.Profile{MaximumAllocatedAccounts: *accountCeiling, DNS: cfg.DNSProfile(), Schema: 1, Kind: "itom-imap-probe", Server: cfg.Server, Provider: cfg.Provider, User: user, Accounts: append([]servercfg.Account(nil), cfg.Accounts...), Transport: cfg.Transport}
 	for i := range profile.Accounts {
 		profile.Accounts[i].Mail.Port = p.ClientPort
 	}
@@ -441,6 +445,7 @@ func run() (err error) {
 	}
 	if *productionGrant {
 		var diag struct {
+            Client struct { MaximumAllocatedAccounts int }
 			Mail struct {
 				Accounts   int  `json:"accounts"`
 				Allocated  int  `json:"allocated_accounts"`
@@ -454,6 +459,9 @@ func run() (err error) {
 		if err = json.Unmarshal([]byte(client.Diagnostics()), &diag); err != nil {
 			return err
 		}
+        if *accountCeiling != 0 && diag.Client.MaximumAllocatedAccounts != *accountCeiling {
+            return fmt.Errorf("negotiated ceiling mismatch: got %d want %d",diag.Client.MaximumAllocatedAccounts,*accountCeiling)
+        }
 		if !diag.Mail.Negotiated || diag.Mail.Accounts != p.Accounts || diag.Mail.Allocated != grant || client.Stats().TotalLines != requiredLines {
 			return fmt.Errorf("production grant mismatch: configured=%d allocated=%d negotiated=%v stats=%+v", diag.Mail.Accounts, diag.Mail.Allocated, diag.Mail.Negotiated, client.Stats())
 		}
