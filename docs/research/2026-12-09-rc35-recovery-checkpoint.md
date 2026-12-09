@@ -162,4 +162,27 @@ Healthy DNS passes the one-repeat minimum development screen; slow and outage fa
 
 ## Stages V/W: independent storage-proof publication and full validation
 
-[V implementation](https://github.com/Septonious/itom/commit/f3726ff913f8d82e42f12dbb63e08af256e7f789) tests already-admitted matched recovery CONTROL publication on the existing independent publisher rather than waiting on DATA tags. Retains physical recovery budget, message reservations, collection exclusion, same authenticated session/folder and default fallback. Opt-in only. [V CI](https://github.com/Septonious/itom/actions/runs/48410199354) pending. [W implementation](https://github.com/Septonious/itom/commit/9764adbe152ef65e18ca32fca1eae8ee84db6d3d) reruns full race/vet suites for both default and matched candidate across all five modules. Performance qualification and persistent-mailbox migration remain outstanding. No production default, grant policy, wire version or release artifact promotion.
+[V implementation](https://github.com/Septonious/itom/commit/f3726ff913f8d82e42f12dbb63e08af256e7f789) tests already-admitted matched recovery CONTROL publication on the existing independent publisher rather than waiting on DATA tags. Retains physical recovery budget, message reservations, collection exclusion, same authenticated session/folder and default fallback. Opt-in only. [V CI](https://github.com/Septonious/itom/actions/runs/48410199354) completed: focused and comparisons executed, both strict home screens failed. No promotion. [W implementation](https://github.com/Septonious/itom/commit/9764adbe152ef65e18ca32fca1eae8ee84db6d3d) reruns full race/vet suites for both default and matched candidate across all five modules. Performance qualification and persistent-mailbox migration remain outstanding. No production default, grant policy, wire version or release artifact promotion.
+
+[W CI](https://github.com/Septonious/itom/actions/runs/48410290740) completed: nine of ten module/profile jobs passed. The candidate mailstream suite failed `TestWriterKeepaliveTimeoutDuringVideoRecovers` (fixture stalled one writer, no client writer reconnect recorded). Default mailstream passed. The fixture globally injected the fault into the first unselected writer that had appended, while it only checked client-side recovery; this makes the failure ambiguous, not evidence that recovery works. Requalification required.
+
+## Stage X: urgent-only receipt publication
+
+[CI](https://github.com/Septonious/itom/actions/runs/48411601710), all eight development comparisons executed and focused tests passed. Strict home screen failed (194.66/176.50 Mbps verified download/upload; 7/8.5 seconds sustained ramp).
+ 
+| Fixture | Initial/adaptive allocation | Eight-account ceiling |
+|---|---:|---:|
+| Ideal duplex (Mbps DL/UL, ms) | 241/212, 84.4 | 186/165, 88.8 |
+| Tag-mail duplex | 120/106, 187.4 | 97/90, 186.0 |
+| Tag-healthy duplex | 143/130, 123.5 | 136/99, 152.8 |
+| Tag-outage duplex | 116/124, 197.6 | 107/105, 188.9 |
+
+Reject X as the next qualification baseline. Stage P was closest to the original strict home gate (only ramp and upload goodput failed); K retains strong repeatable ideal duplex results. Neither is release-qualified.
+
+## Stage Y: exact recovery fault target
+
+[Commit](https://github.com/Septonious/itom/commit/90557ac707709be3b46759ff1f3e7b1831da33aa) restricts the existing Poll-based idle writer fault to an unselected writer that previously published a compact upload DATA folder. The test now requires replacement of the actual pre-fault client DATA writer and a failed bounded NOOP recorded on that writer, in addition to the existing verified bulk/video integrity, unchanged readers/session and four-line recovery assertions. No production recovery path or timeout is modified. [CI](https://github.com/Septonious/itom/actions/runs/48413054185) repeats the targeted test and idle EOF test twice on default, Stage P, and the W candidate; pending.
+
+## Stage Z: receipt-clock discovery on Stage P
+
+[Commit](https://github.com/Septonious/itom/commit/656583d1b445a57082cb5b961a099dbe8243736b) adds opt-in `itom_rc35_discovery_cadence` to Stage P, not X or V. The first three seconds of a new mail epoch may use a 125 ms measurement window, 250 ms growth cadence, and 1.45 gain instead of 250/500 ms and 1.30. Requires fresh paired healthy receipt evidence, actual demand, at least four ready stable-grant accounts with fresh fast command/publication service, no guard and no congestion cut in the epoch. Retains the compression-resistant delivery bound, 2x demonstrated rate ceiling, 32 MB/s global estimator cap, receipt-funded window and existing initial-flight/physical limits. Slow/tag-tail/DNS-return/stale paths do not activate it. [CI](https://github.com/Septonious/itom/actions/runs/48413213678) compares exact Stage P and Z with eight-account ceiling, original unchanged home screen, and focused regression tests; pending. No new release or migration claim.
