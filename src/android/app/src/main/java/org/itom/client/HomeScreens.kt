@@ -58,7 +58,7 @@ import kotlin.math.sin
     val sameProfile = session.profileId == config.selectedProfileId
     val dnsConfigured = if (sameProfile && dns != null) dns.optBoolean("configured") else config.selected?.dnsTransport != null
     val dnsState = if (sameProfile) dns?.optString("state").orEmpty() else ""
-    val dnsProbeLabel = if (sameProfile && session.phase == Phase.CONNECTED && dns?.optString("mode") == "coexistence") {
+    val dnsProbeLabel = if (sameProfile && session.phase == Phase.CONNECTED && dns != null && dns.optString("mode") == "coexistence") {
         val rtt = dns.optLong("probe_rtt_ms", 0L)
         when {
             dnsState == "failed" -> "DNS probe: failed"
