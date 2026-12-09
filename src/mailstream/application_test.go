@@ -55,7 +55,10 @@ func runApplication(t *testing.T, maintenance, stalled bool) {
 	serverDone := make(chan error, 1)
 	var serverSession atomic.Pointer[Session]
 	go func() {
-		serverDone <- Serve(ctx, serverLink, "application", psk, (&net.Dialer{}).DialContext, func(s *Session) { serverSession.Store(s) })
+		serverDone <- Serve(ctx, serverLink, "application", psk, func(call context.Context,network,target string)(net.Conn,error){
+   if network=="tcp" && target==pathProbeTarget {return fixturePathEcho(call,1),nil}
+   return (&net.Dialer{}).DialContext(call,network,target)
+  }, func(s *Session) { serverSession.Store(s) })
 	}()
 	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
@@ -131,17 +134,11 @@ func runApplication(t *testing.T, maintenance, stalled bool) {
 			session.Close()
 			t.Fatalf("HTTPS bytes restart %d: size=%d error=%v", round, len(got), err)
 		}
-		pingCtx, stop := context.WithTimeout(ctx, 5*time.Second)
-		rtt, err := session.Ping(pingCtx)
-		stop()
-		if err != nil {
-			session.Close()
-			t.Fatal("actual mailbox roundtrip", err)
-		}
+		rtt := fixtureMailPathRTT(t,ctx,session,"")
 		if stalled && rtt > 300*time.Millisecond {
-			t.Fatalf("stalled maintenance delayed control ping: %s", rtt)
+			t.Fatalf("stalled maintenance delayed mail-path RTT: %s", rtt)
 		}
-		t.Logf("restart=%d startup_ms=%d https_upload_bytes=%d https_download_bytes=%d mailbox_ping_ms=%d", round, startupMS, len(payload), len(got), rtt.Milliseconds())
+		t.Logf("restart=%d startup_ms=%d https_upload_bytes=%d https_download_bytes=%d mail_to_exit_rtt_ms=%d", round, startupMS, len(payload), len(got), rtt.Milliseconds())
 		baseTransport.CloseIdleConnections()
 		session.Close()
 		if round < 2 {
