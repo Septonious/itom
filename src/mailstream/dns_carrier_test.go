@@ -15,7 +15,7 @@ import (
 
 func localDNSFixture(t *testing.T, ctx context.Context, n int, probeOnly ...bool) (DNSConfig, *DNSAuthority, []*dns.Server, []byte) {
 	t.Helper()
-	cfg := DNSConfig{Domain: "t.test"}
+	cfg := DNSConfig{Domain: "t.test", ParallelFeedback:len(probeOnly)>2 && probeOnly[2]}
 	packets := make([]net.PacketConn, n)
 	for i := range packets {
 		pc, e := net.ListenPacket("udp", "127.0.0.1:0")
