@@ -2429,7 +2429,7 @@ func decodeMailLimit(raw []byte, plainLimit, packetLimit int) ([][]byte, error) 
 			message.Header.Get("Subject") != "ITOM4" {
 			return nil, ErrProtocol
 		}
-		body, err = io.ReadAll(io.LimitReader(ascii85.NewDecoder(message.Body), plainLimit+1))
+		body, err = io.ReadAll(io.LimitReader(ascii85.NewDecoder(message.Body), int64(plainLimit+1)))
 		if err != nil || len(body) > plainLimit {
 			return nil, ErrProtocol
 		}
