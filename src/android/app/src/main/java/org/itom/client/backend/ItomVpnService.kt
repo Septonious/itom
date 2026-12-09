@@ -308,7 +308,17 @@ class ItomVpnService : VpnService() {
                 // terminal VPN failure. Preserve the foreground session and
                 // its network callbacks until a usable network returns.
                 val rebinding = stats.optBoolean("NetworkRebinding", false)
-                if (underlyingAvailable && !rebinding) demand(stats.optString("Error").isEmpty(), "TRANSPORT_FAILED")
+                if (underlyingAvailable && !rebinding) {
+                    val transportError = stats.optString("Error")
+                    val code = when (transportError) {
+                        "MAILSTREAM_STOPPED_PROTOCOL" -> "TRANSPORT_PROTOCOL"
+                        "MAILSTREAM_STOPPED_STORAGE_IO" -> "TRANSPORT_STORAGE"
+                        "MAILSTREAM_STOPPED_AUTHENTICATION" -> "TRANSPORT_AUTH"
+                        "MAILSTREAM_STOPPED_CARRIER_CLOSED" -> "TRANSPORT_CLOSED"
+                        else -> "TRANSPORT_FAILED"
+                    }
+                    demand(transportError.isEmpty(), code)
+                }
                 val active = if (underlyingAvailable) stats.getInt("ActiveLines") else 0
                 val degraded = stats.optBoolean("MinimumAccountsDegraded", false)
                 val dnsStatus = stats.optJSONObject("DNS")
