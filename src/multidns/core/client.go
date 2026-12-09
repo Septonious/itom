@@ -136,6 +136,9 @@ func NewClientContext(parent context.Context, p Profile, protector Protector) (*
 	if e := p.Validate(); e != nil {
 		return nil, e
 	}
+	if p.FeedbackOnly {
+		p.EmbeddedWireQPS = min(24, max(1,p.EmbeddedWireQPS))
+	}
 	ctx, cancel := context.WithCancel(parent)
 	globalBudget, readBudget, dataBudget := 128, 96, 120
 	if p.Adaptive {
