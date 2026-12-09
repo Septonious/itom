@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 
 enum class Phase { OFF, CONNECTING, CONNECTED, ERROR }
-data class Metrics(val downBps: Long = 0, val upBps: Long = 0, val rttMs: Int? = null, val tcp: Int = 0, val activeLines: Int = 0, val totalLines: Int = 0, val networkKind: NetworkKind? = null, val minimumAccountsDegraded: Boolean = false)
+data class Metrics(val downBps: Long = 0, val upBps: Long = 0, val rttMs: Int? = null, val tcp: Int = 0, val activeLines: Int = 0, val totalLines: Int = 0, val networkKind: NetworkKind? = null, val minimumAccountsDegraded: Boolean = false, val dnsConfigured: Boolean = false, val dnsRttMs: Int? = null, val dnsUpBps: Long = 0, val dnsDownBps: Long = 0, val imapUpBps: Long = 0, val imapDownBps: Long = 0, val imapConfigured: Boolean = true)
 data class Sample(val downBps: Long, val upBps: Long)
 data class ExitIdentity(val ip: String, val country: String = "")
 data class SessionSnapshot(
@@ -51,6 +51,12 @@ class SessionMachine {
         return sample(generation, metrics, mutable.value.transport, mutable.value.sampledAt)
     }
 
+    @Synchronized fun liveRtt(generation: Long, ms: Int?): Boolean {
+        val s = mutable.value
+        if (s.generation != generation || s.phase != Phase.CONNECTED) return false
+        if (s.metrics.rttMs != ms) mutable.value = s.copy(metrics = s.metrics.copy(rttMs = ms))
+        return true
+    }
     @Synchronized fun sample(generation: Long, metrics: Metrics, transport: String, sampledAt: Long?): Boolean {
         val s = mutable.value
         if (s.generation != generation || s.phase !in setOf(Phase.CONNECTING, Phase.CONNECTED)) return false
@@ -86,6 +92,19 @@ object Presentation {
     }
     fun rttBand(ms: Int?, thresholds: RttThresholds = RttThresholds()): Int = when { ms == null -> 0; ms <= thresholds.greenMax -> 1; ms <= thresholds.yellowMax -> 2; else -> 3 }
     fun orbit(angle: Float, elapsedNanos: Long, scale: Float = 1f): Float = if (scale <= 0f) angle else ((angle + elapsedNanos.coerceIn(0, 100_000_000) / 1_000_000_000f * 145f / scale) % 360f)
-    fun notification(s: SessionSnapshot): String = "↓ ${rate(s.metrics.downBps)}   ↑ ${rate(s.metrics.upBps)}   RTT ${rtt(s.metrics.rttMs)}"
+    fun byteRate(bps: Long): String {
+        val bytes = bps.coerceAtLeast(0) / 8.0
+        return if (bytes >= 1_000_000) String.format(Locale.ROOT, "%.2f MB/s", bytes / 1_000_000)
+        else String.format(Locale.ROOT, "%.1f KB/s", bytes / 1000)
+    }
+    fun notification(s: SessionSnapshot): String = with(s.metrics) {
+        val mail = "IMAP • ${byteRate(imapUpBps)} ↑   ${byteRate(imapDownBps)} ↓ • ${rtt(rttMs)}"
+        val dns = "DNS • ${byteRate(dnsUpBps)} ↑   ${byteRate(dnsDownBps)} ↓ • ${rtt(dnsRttMs)}"
+        when {
+            dnsConfigured && imapConfigured -> "$mail\n$dns"
+            dnsConfigured -> dns
+            else -> mail
+        }
+    }
     fun lanes(active: Int, assigned: Int, totalProfile: Int?): String = if (totalProfile != null && totalProfile > 0) "$active/$assigned ($totalProfile)" else "$active/$assigned"
 }
