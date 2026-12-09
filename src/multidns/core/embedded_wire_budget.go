@@ -30,7 +30,7 @@ func AdmitEmbeddedWire(now time.Time, next *time.Time, charge, bps int) bool {
 	base := *next
 	if base.Before(now) { base = now }
 	end := base.Add(interval(charge))
-	if end.After(now.Add(interval(3*EmbeddedMaxResponseCharge))) { return false }
+	if end.After(now.Add(3*interval(EmbeddedMaxResponseCharge))) { return false }
 	*next = end
 	return true
 }
