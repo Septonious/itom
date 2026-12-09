@@ -65,7 +65,7 @@ func lightWorkload(ctx context.Context, cycles int, dial func(context.Context) (
 							phase.Bytes = 3 * step.bps / 8
 						}
 						*results = append(*results, phase)
-					case <-time.After(75 * time.Millisecond):
+					case <-time.After(250 * time.Millisecond):
 						continue
 					}
 					break
