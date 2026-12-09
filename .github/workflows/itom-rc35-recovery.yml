@@ -1,0 +1,90 @@
+name: RC35 BC - publication and probe experiments
+on:
+  push:
+    branches: [dev/itom-v170-rc35]
+    paths: ['.github/workflows/itom-rc35-recovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [mailstream, core, native, multidns, qualification]
+    env:
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: '768MiB'
+      GOGC: '50'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Full race regression and vet
+        working-directory: src/${{ matrix.module }}
+        shell: bash
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v -p=1 -count=1 -timeout=15m ./... | tee "$RUNNER_TEMP/rc35-${{ matrix.module }}.log"
+          go vet -mod=readonly ./...
+      - name: Repeat focused receipt, probe and feedback tests
+        if: matrix.module == 'mailstream'
+        working-directory: src/mailstream
+        run: go test -mod=readonly -race -count=3 -timeout=10m . -run '^(TestRC35|TestRC34PathProbe|TestHybrid|TestRC5SeparateFeedback|TestRC5FeedbackBatch)'
+      - name: Preserve original home gate boundary assertions
+        if: matrix.module == 'qualification'
+        working-directory: src/qualification
+        run: python3 -m unittest -v test_home_gate.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc35-bc-${{ matrix.module }}-regression
+          path: ${{ runner.temp }}/rc35-${{ matrix.module }}.log
+          if-no-files-found: warn
+  comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {mode: off, rtt: 6}
+          - {mode: healthy, rtt: 6}
+          - {mode: slow, rtt: 157}
+          - {mode: outage, rtt: 6}
+    env:
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: '768MiB'
+      GOGC: '50'
+      DNS_MODE: ${{ matrix.mode }}
+      DNS_RTT: ${{ matrix.rtt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Allow local-only fixture resolver binds on disposable runner
+        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+      - name: Compare exact BC checkpoint under matched fixture conditions
+        run: |
+          python3 src/qualification/rc35_compare.py --source . \
+            --output "$RUNNER_TEMP/rc35-bc-$DNS_MODE" --expected-sha "$GITHUB_SHA" --label "rc35-bc" \
+            --duration 15 --repeats 1 --profiles low-rtt --service-ms 40 \
+            --dns-mode "$DNS_MODE" --dns-rtt "$DNS_RTT" --capture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc35-bc-screen-${{ matrix.mode }}
+          path: ${{ runner.temp }}/rc35-bc-${{ matrix.mode }}
+          if-no-files-found: warn
