@@ -495,7 +495,13 @@ func serveConn(ctx context.Context, c *tls.Conn, dial targetDial, m *Metrics) {
 		return
 	}
 	setup, cancel := context.WithTimeout(ctx, 5*time.Second)
-	out, e := dial(setup, "tcp", string(b))
+	var out net.Conn
+	var e error
+	if string(b)==RTTTarget {
+		// TLS peer is already authenticated. Terminate here, not at an
+		// external server; use the same credit framing as application DATA.
+		out=OpenRTTEcho(ctx,RTTExit)
+	} else {out,e=dial(setup,"tcp",string(b))}
 	setupErr := setup.Err()
 	cancel()
 	if e == nil && (out == nil || setupErr != nil) {
