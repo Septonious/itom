@@ -208,7 +208,7 @@ const (
 	frameHasStream    = 1 << 5
 	frameHasOffset    = 1 << 6
 	frameCompact      = 1 << 7
-	maxReceiptEntries = 32
+	maxReceiptEntries = 128
 )
 
 func takeVarint(b []byte) (uint64, []byte, bool) {
