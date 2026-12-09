@@ -8,7 +8,7 @@ import (
 
 const opFeedbackExchange byte = 10
 const MaxFeedbackRecord = 96
-const feedbackSessionBytes = 16
+const feedbackSessionBytes = 17 // session ID plus a bounded confirmation-lease hint
 
 // FeedbackRecordLimit derives the maximum single record from the configured
 // DNS name and the unchanged Rev4 authenticated envelope. No fragmentation.
@@ -27,12 +27,12 @@ func FeedbackRecordLimit(p Profile) int {
 
 // ExchangeFeedback performs one best-effort, authenticated exchange. No
 // secondary reliable stream, retry loop or independent logical delivery state.
-func (c *Client) ExchangeFeedback(ctx context.Context, session [16]byte, record []byte) ([]byte, error) {
+func (c *Client) ExchangeFeedback(ctx context.Context, session [16]byte, lease byte, record []byte) ([]byte, error) {
 	if c.Profile.ProtocolVersion != 4 || !c.Profile.Embedded || c.Profile.EmbeddedWireQPS <= 0 ||
-		session == ([16]byte{}) || len(record) > FeedbackRecordLimit(c.Profile) {
+		session == ([16]byte{}) || lease>24 || lease>0 && lease<12 || len(record) > FeedbackRecordLimit(c.Profile) {
 		return nil, fmt.Errorf("invalid feedback exchange")
 	}
-	data := append(append([]byte(nil), session[:]...), record...)
+	data := append(append(append([]byte(nil), session[:]...),lease),record...)
 	answer, err := c.race(ctx, frame{Op:opFeedbackExchange, Data:data}, c.chooseGroup(0,false,opFeedbackExchange))
 	if err != nil {
 		return nil, err
