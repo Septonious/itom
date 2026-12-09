@@ -62,6 +62,7 @@ type DNSAuthority struct {
 	lastAdmission,lastResponse time.Time
 	wireTxBytes,wireRxBytes atomic.Uint64
 	limited atomic.Uint64
+	requestLimited,responseLimited,invalidSize atomic.Uint64
 	queries, txtQueries, responses, refused, writeErrors atomic.Uint64
 	engine *md.Server
 	users  map[uint32]*PacketLanes
@@ -158,6 +159,9 @@ type DNSAuthorityStats struct {
 	WireTxBytes uint64 `json:"wire_tx_bytes"`
 	WireRxBytes uint64 `json:"wire_rx_bytes"`
 	Limited uint64 `json:"limited"`
+	RequestLimited uint64 `json:"request_limited"`
+	ResponseLimited uint64 `json:"response_limited"`
+	InvalidSize uint64 `json:"invalid_size"`
 	Queries uint64 `json:"queries"`
 	TXTQueries uint64 `json:"txt_queries"`
 	Responses uint64 `json:"responses"`
@@ -165,7 +169,7 @@ type DNSAuthorityStats struct {
 	WriteErrors uint64 `json:"write_errors"`
 }
 func (a *DNSAuthority) Stats() DNSAuthorityStats {
-	return DNSAuthorityStats{WireTxBytes:a.wireTxBytes.Load(),WireRxBytes:a.wireRxBytes.Load(),Limited:a.limited.Load(),Queries: a.queries.Load(), TXTQueries: a.txtQueries.Load(), Responses: a.responses.Load(), Refused: a.refused.Load(), WriteErrors: a.writeErrors.Load()}
+	return DNSAuthorityStats{WireTxBytes:a.wireTxBytes.Load(),WireRxBytes:a.wireRxBytes.Load(),Limited:a.limited.Load(),RequestLimited:a.requestLimited.Load(),ResponseLimited:a.responseLimited.Load(),InvalidSize:a.invalidSize.Load(),Queries: a.queries.Load(), TXTQueries: a.txtQueries.Load(), Responses: a.responses.Load(), Refused: a.refused.Load(), WriteErrors: a.writeErrors.Load()}
 }
 type countedDNSWriter struct {
 	dns.ResponseWriter
@@ -174,10 +178,8 @@ type countedDNSWriter struct {
 func (w countedDNSWriter) WriteMsg(m *dns.Msg) error {
 	if w.a.feedbackOnly {
 		m.Truncate(512)
-		if m.Len() > 512 || !w.a.admitFeedbackResponse() {
-			w.a.limited.Add(1)
-			return ErrCapacity
-		}
+		if m.Len()>512 {w.a.invalidSize.Add(1);w.a.limited.Add(1);return ErrCapacity}
+		if !w.a.admitFeedbackResponse() {w.a.responseLimited.Add(1);w.a.limited.Add(1);return ErrCapacity}
 	}
 	err := w.ResponseWriter.WriteMsg(m)
 	if err != nil {
@@ -202,10 +204,8 @@ func (a *DNSAuthority) Handler() dns.Handler {
 			// Aggregate authority protection, including all users and all
 			// ordinary DNS requests on this listener. Excess ingress cannot
 			// be controlled here, but it does not produce further replies.
-			if _, ok := w.RemoteAddr().(*net.UDPAddr); !ok || m == nil || m.Len() > 512 || !a.admitFeedbackRequest() {
-				a.limited.Add(1)
-				return
-			}
+			if _,ok:=w.RemoteAddr().(*net.UDPAddr); !ok || m==nil || m.Len()>512 {a.invalidSize.Add(1);a.limited.Add(1);return}
+			if !a.admitFeedbackRequest() {a.requestLimited.Add(1);a.limited.Add(1);return}
 			m = m.Copy()
 			if opt := m.IsEdns0(); opt != nil {
 				opt.SetUDPSize(512)
@@ -559,13 +559,16 @@ func (a *DNSAuthority) UnbindFeedbackSession(uid string,s *Session) {
 	a.feedbackMu.Unlock()
 }
 func (a *DNSAuthority) exchangeFeedback(uid uint32,data []byte)([]byte,error) {
-	if len(data)<16 || len(data)>16+feedbackCompactMax {return nil,ErrProtocol}
+	if len(data)<17 || len(data)>17+feedbackCompactMax {return nil,ErrProtocol}
 	a.feedbackMu.Lock()
 	s:=a.feedbackSessions[uid]
 	a.feedbackMu.Unlock()
 	if s==nil || s.ctx.Err()!=nil || SessionID(data[:16])!=s.cipher.id {return nil,ErrAuth}
-	if err:=s.acceptDNSFeedback(data[16:]);err!=nil {return nil,err}
+	lease:=data[16]
+	if lease>24 || lease>0 && lease<12 {return nil,ErrProtocol}
+	if lease==0 {s.feedbackLeaseMS.Store(-1)} else {s.feedbackLeaseMS.Store(int64(lease)*10)}
 	s.noteDNSFeedback()
+	if err:=s.acceptDNSFeedback(data[17:]);err!=nil {s.feedbackEnabled.Store(false);return nil,err}
 	return s.takeDNSFeedback(feedbackCompactMax),nil
 }
 
