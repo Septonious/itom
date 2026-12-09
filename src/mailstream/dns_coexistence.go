@@ -75,6 +75,7 @@ func (m *DNSProbeMonitor) publish(s AuxiliaryStatus) {
 	if m.session!=nil {
 		s.Mode="feedback"
 		s.FeedbackCopies=m.session.DNSFeedbackStats()
+		s.FeedbackAdmissible=m.session.dnsFeedbackFresh() && (s.State=="ready" || s.State=="degraded")
 	}
 	// No application DATA admission or secondary stream service.
 	s.CapacityBPS, s.RXCapacityBPS = 0, 0
@@ -148,7 +149,7 @@ func (m *DNSProbeMonitor) run() {
 					reply,err=engine.ExchangeFeedback(ctx,[16]byte(m.session.cipher.id),hint,record)
 					if err==nil {
 						stats:=engine.Stats()
-						lease:=feedbackLeaseForRate(stats.WireQPSLimit,time.Duration(stats.AuthControlRTTMS)*time.Millisecond)
+						lease:=feedbackLeaseForRate(stats.WireQPSLimit,time.Duration(max(1,stats.AuthControlRTTMS))*time.Millisecond)
 						if lease==0 {m.session.feedbackLeaseMS.Store(-1)} else {m.session.feedbackLeaseMS.Store((lease.Milliseconds()+9)/10*10)}
 						m.session.noteDNSFeedback()
 						err=m.session.acceptDNSFeedback(reply)
@@ -163,7 +164,7 @@ func (m *DNSProbeMonitor) run() {
 						engine.LowerWireQPSLimit(limit)
 						s=engineQuality(engine,total)
 						if err==nil {
-							lease:=feedbackLeaseForRate(s.WireQPSLimit,time.Duration(s.AuthControlRTTMS)*time.Millisecond)
+							lease:=feedbackLeaseForRate(s.WireQPSLimit,time.Duration(max(1,s.AuthControlRTTMS))*time.Millisecond)
 							if lease==0 {m.session.feedbackLeaseMS.Store(-1)} else {m.session.feedbackLeaseMS.Store((lease.Milliseconds()+9)/10*10)}
 						}
 					}
@@ -196,7 +197,7 @@ func (m *DNSProbeMonitor) run() {
 				if consecutive>=3 {break}
 				if m.session!=nil && err==nil {
 					interval:=150*time.Millisecond
-					if m.session.dnsFeedbackActive() {interval=10*time.Millisecond}
+					if m.session.dnsFeedbackActive() && m.session.dnsFeedbackFresh() {interval=10*time.Millisecond}
 					if !m.pauseFeedback(interval) {break}
 				} else if !m.pause(coexistenceProbeInterval) {break}
 			}
