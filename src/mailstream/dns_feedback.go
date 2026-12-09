@@ -151,6 +151,17 @@ func (s *Session) offerDNSFeedbackLease(kind byte,seq uint64,plain,wire []byte) 
 		s.feedbackDropped.Add(1)
 		return 0
 	}
+	// Expired copies have no delivery authority; fallback obligations remain.
+	now:=time.Now()
+	prune:=func(queue []dnsFeedbackCopy) []dnsFeedbackCopy {
+		keep:=queue[:0]
+		for _,q:=range queue {
+			if !q.deadline.IsZero() && !now.Before(q.deadline) {s.feedbackExpired.Add(1);s.feedbackDropped.Add(1)} else {keep=append(keep,q)}
+		}
+		clear(queue[len(keep):]);return keep
+	}
+	s.feedbackConfirmations=prune(s.feedbackConfirmations)
+	s.feedbackQueue=prune(s.feedbackQueue)
 	// Only admit work that fits the next bounded batch. No queue debt.
 	var planned []byte
 	for _,q:=range s.feedbackConfirmations {
@@ -161,7 +172,6 @@ func (s *Session) offerDNSFeedbackLease(kind byte,seq uint64,plain,wire []byte) 
 	}
 	if len(s.feedbackConfirmations)+len(s.feedbackQueue)>=feedbackQueueSize {s.feedbackBypassed.Add(1);return 0}
 	if _,ok:=appendDNSFeedback(planned,r,limit);!ok {s.feedbackBypassed.Add(1);return 0}
-	now:=time.Now()
 	if kind==frameReceipt {
 		s.feedbackReceipts[seq]=dnsReceiptFallback{wire:wire,deadline:now.Add(lease)}
 	}
