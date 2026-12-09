@@ -5,6 +5,8 @@ package wire
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"math"
@@ -30,6 +32,9 @@ var (
 // Each direction and session requires independently derived key material.
 // Slot remains part of handshake key derivation; it is not an envelope field.
 type Context struct {
+	// AuthOnly is a local, fixed service policy; never a packet flag.
+	// Plaintext control must never share the encrypted packet key domain.
+	AuthOnly bool
 	Slot        uint16
 	Identity    identity.Header
 	Key         [32]byte
@@ -47,6 +52,24 @@ func makeAEAD(c Context) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
+func feedbackMACKey(c Context) ([32]byte,error) {
+	var key [32]byte
+	if c.Slot==0 || !c.Identity.Valid() || c.Key==([32]byte{}) {return key,ErrPacket}
+	m:=hmac.New(sha256.New,c.Key[:])
+	m.Write([]byte("ITOM DNS internal feedback MAC v1\x00"))
+	m.Write(c.NoncePrefix[:])
+	copy(key[:],m.Sum(nil))
+	return key,nil
+}
+
+func feedbackMAC(key [32]byte, packet, binding []byte) []byte {
+	m:=hmac.New(sha256.New,key[:])
+	m.Write([]byte{byte(len(binding))})
+	m.Write(binding)
+	m.Write(packet)
+	return m.Sum(nil)[:TagSize]
+}
+
 func nonce(prefix [8]byte, seq uint32) [12]byte {
 	var n [12]byte
 	copy(n[:8], prefix[:])
@@ -59,10 +82,12 @@ type Sender struct {
 	identity identity.Header
 	prefix   [8]byte
 	aead     cipher.AEAD
+	macKey [32]byte
 	next     uint64
 }
 
 func NewSender(c Context) (*Sender, error) {
+	if c.AuthOnly {key,err:=feedbackMACKey(c);if err!=nil{return nil,err};return &Sender{identity:c.Identity,macKey:key},nil}
 	a, err := makeAEAD(c)
 	if err != nil {
 		return nil, err
@@ -92,6 +117,7 @@ func (s *Sender) SealBound(payload, binding []byte) ([]byte, error) {
 	binary.BigEndian.PutUint32(b[:4], uint32(s.identity.User))
 	binary.BigEndian.PutUint64(b[4:12], uint64(s.identity.Session))
 	binary.BigEndian.PutUint32(b[12:16], seq)
+	if s.aead==nil {b=append(b,payload...);return append(b,feedbackMAC(s.macKey,b,binding)...),nil}
 	n := nonce(s.prefix, seq)
 	var aad [HeaderSize + 4]byte
 	copy(aad[:], b)
@@ -104,12 +130,14 @@ type Receiver struct {
 	identity    identity.Header
 	prefix      [8]byte
 	aead        cipher.AEAD
+	macKey [32]byte
 	highest     uint32
 	initialized bool
 	seen        [replaySize]uint64
 }
 
 func NewReceiver(c Context) (*Receiver, error) {
+	if c.AuthOnly {key,err:=feedbackMACKey(c);if err!=nil{return nil,err};return &Receiver{identity:c.Identity,macKey:key},nil}
 	a, err := makeAEAD(c)
 	if err != nil {
 		return nil, err
@@ -146,9 +174,14 @@ func (r *Receiver) OpenBound(packet, binding []byte) ([]byte, error) {
 	var aad [HeaderSize + 4]byte
 	copy(aad[:], packet[:HeaderSize])
 	copy(aad[HeaderSize:], binding)
-	plain, err := r.aead.Open(nil, n[:], packet[HeaderSize:], aad[:HeaderSize+len(binding)])
-	if err != nil {
-		return nil, ErrPacket
+	var plain []byte
+	if r.aead==nil {
+		body:=packet[:len(packet)-TagSize]
+		if !hmac.Equal(packet[len(body):],feedbackMAC(r.macKey,body,binding)){return nil,ErrPacket}
+		plain=append([]byte(nil),body[HeaderSize:]...)
+	} else {
+		plain,err=r.aead.Open(nil,n[:],packet[HeaderSize:],aad[:HeaderSize+len(binding)])
+		if err!=nil{return nil,ErrPacket}
 	}
 	if !r.initialized || seq > r.highest {
 		r.highest = seq
