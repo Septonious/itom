@@ -38,6 +38,10 @@ import org.itom.domain.*
             AccountMetric("Delivery", latency("RTTMillis", "RTTFresh"), color, Modifier.weight(1f))
             AccountMetric("IMAP cmd", latency("IMAPLatencyMillis", "IMAPLatencyFresh"), Ink, Modifier.weight(1f))
         }
+        val path = line["PathRTT"] as? JsonObject
+        fun ms(key: String) = path?.field(key)?.toLongOrNull()?.takeIf { it > 0 }?.toString() ?: "—"
+        UiLabel("Exit RTT (3s): ${ms("MinMS")} / ${ms("LatestMS")} / ${ms("MaxMS")} ms", style = MaterialTheme.typography.labelSmall)
+        if ((path?.field("Failures")?.toLongOrNull() ?: 0L) > 0L) SmallNote("Probe timeouts: ${path?.field("Failures")}")
         if (line.field("ControlBackpressure") == "true") SmallNote("Mailbox cleanup is catching up.")
         if (line.field("ReadinessReason") == "CARRIER_CLOSED" && session.phase != Phase.OFF) SmallNote("IMAP socket unavailable.")
     }
@@ -87,5 +91,41 @@ import org.itom.domain.*
             if (copies != null) SmallNote("Avoided mail: ${copies.optLong("mail_avoided")} · fallback: ${copies.optLong("mail_fallback")} · bypass: ${copies.optLong("bypassed")}")
         }
         SmallNote("Account delivery RTT and IMAP command RTT describe different mailbox operations, not the ingress echo.")
+    }
+}
+
+
+@Composable fun ResolverDiagnostics(session: SessionSnapshot) {
+    val dns = androidx.compose.runtime.remember(session.transport) {
+        runCatching { org.json.JSONObject(session.transport).optJSONObject("DNS") }.getOrNull()
+    }
+    if (dns == null || !dns.optBoolean("configured")) {
+        SmallNote("DNS resolver metrics appear when the configured DNS transport starts.")
+        return
+    }
+    InfoCard(Modifier.fillMaxWidth(), contentPadding = 8.dp) {
+        UiLabel("${dns.optInt("healthy")}/${dns.optInt("total")} resolvers · ${dns.optString("state")}")
+        SmallNote("↑ ${Presentation.byteRate(dns.optLong("wire_upload_bps"))}  ↓ ${Presentation.byteRate(dns.optLong("wire_download_bps"))} · ${dns.optDouble("actual_wire_qps", 0.0).toInt()} QPS")
+        SmallNote("Wire traffic includes protocol feedback; future fast DATA uses the same counters.")
+    }
+    val rows = dns.optJSONArray("resolvers")
+    if (rows == null || rows.length() == 0) SmallNote("Discovering resolvers…")
+    if (rows != null) for (i in 0 until rows.length()) {
+        val h = rows.optJSONObject(i) ?: continue
+        val healthy = h.optBoolean("healthy") && session.phase == Phase.CONNECTED
+        val color = if (healthy) Green else Muted
+        fun latency(key: String) = h.optDouble(key, 0.0).takeIf { it > 0 }?.toInt()?.let { "$it ms" } ?: "—"
+        InfoCard(Modifier.fillMaxWidth(), accent = color, contentPadding = 8.dp) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                UiLabel(h.optString("endpoint"), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                UiLabel(if (healthy) h.optString("transport").uppercase() else "Unavailable", color = color, style = MaterialTheme.typography.labelSmall)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                AccountMetric("RTT / min", "${latency("rtt_ms")} / ${latency("min_rtt_ms")}", color, Modifier.weight(1.3f))
+                AccountMetric("QPS / replies", "${h.optDouble("query_rate",0.0).toInt()} / ${h.optDouble("reply_rate",0.0).toInt()}", Ink, Modifier.weight(1f))
+                AccountMetric("Loss", String.format(java.util.Locale.ROOT, "%.1f%%", h.optDouble("loss_percent",0.0)), color, Modifier.weight(.7f))
+            }
+            SmallNote("Timeouts ${h.optLong("timeouts")} · errors ${h.optLong("errors")} · in flight ${h.optInt("in_flight")}/${h.optInt("capacity")} · queued ${h.optInt("queued")}")
+        }
     }
 }
