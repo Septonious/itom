@@ -337,6 +337,7 @@ func (s *Session) receiptLoop() {
 	var deadline time.Time
 	var wire, dnsPlain []byte
 	var dnsSeq uint64
+	var receiptClass rc35ReceiptClass
 	fallbackTick:=time.NewTicker(10*time.Millisecond)
 	defer fallbackTick.Stop()
 	mailReceipt:=func(body []byte)error {
@@ -364,6 +365,7 @@ func (s *Session) receiptLoop() {
 			if !s.feedbackParallel.Load() && s.offerDNSFeedback(frameReceipt,dnsSeq,dnsPlain,wire) {
 				wire,dnsPlain=nil,nil
 				batch=batch[:0]
+				receiptClass = rc35ReceiptClass{}
 				return nil
 			}
 		}
@@ -371,6 +373,15 @@ func (s *Session) receiptLoop() {
 		// immutable receipt until a writer accepts it instead of forcing
 		// the peer to retransmit already delivered application data.
 		mail := func() error {
+			if rc35UrgentReceiptsEnabled && receiptClass.urgentOnly() && !s.dnsFeedbackFresh() {
+				if carrier, ok := s.link.(*IMAPLink); ok {
+					s.mu.Lock()
+					c := s.delivery.rc35
+					tail := c != nil && c.provider.tail(time.Now())
+					s.mu.Unlock()
+					if tail { return carrier.Send(s.ctx, wire, true) }
+				}
+			}
 			if feedback, ok := s.link.(interface {
 				SendFeedback(context.Context, []byte) error
 			}); ok {
@@ -395,6 +406,7 @@ func (s *Session) receiptLoop() {
 		if s.feedbackParallel.Load() {s.offerDNSFeedback(frameReceipt,dnsSeq,dnsPlain,wire)}
 		wire,dnsPlain=nil,nil
 		batch = batch[:0]
+		receiptClass = rc35ReceiptClass{}
 		return nil
 	}
 	for {
@@ -439,6 +451,7 @@ func (s *Session) receiptLoop() {
 			}
 			var added bool
 			batch, added = mergeUnpublishedReceipt(batch, request.sequence)
+			if added { receiptClass.add(request) }
 			if added && wire != nil {
 				// Seal a changed, never-admitted batch with a fresh nonce. Never
 				// mutate ciphertext owned by a carrier or DNS fallback.
