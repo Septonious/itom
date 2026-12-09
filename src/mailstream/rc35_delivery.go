@@ -78,6 +78,8 @@ type rc35DeliveryController struct {
  valid bool
  draining bool
  cuts,raises uint64
+ provider rc35ProviderObservation
+ providerTailReceipts uint64
 }
 
 func rc35Lane(dns bool) int {if dns {return 1}; return 0}
@@ -102,10 +104,12 @@ func (c *rc35DeliveryController) stalled(now time.Time, flight int) bool {
 }
 func (c *rc35DeliveryController) allowance(now time.Time, flight int) int {
  if c.stalled(now,flight) {return initialDeliveryWindow}
+ if cap:=c.providerCap(now);cap>0 {return max(initialDeliveryWindow,min(cap,c.window))}
  return max(initialDeliveryWindow,min(maxPendingBytes,c.window))
 }
 func (c *rc35DeliveryController) pacing(now time.Time, flight int) float64 {
  if c.stalled(now,flight) {return min(c.pace,1_000_000)}
+ if c.providerCap(now)>0 && !c.draining {return 0}
  // A small receipt-limited first flight cannot measure sustained writer
  // capacity. Avoid metering individual partial envelopes during discovery.
  // The independently bounded flight remains in force, including on mobile.
@@ -136,6 +140,13 @@ func (c *rc35DeliveryController) receipt(n int, sample time.Duration, now time.T
  }
  l:=&c.lanes[c.active]
  healthy,inflated:=l.evidence(now)
+ providerCap:=c.providerCap(now)
+ if providerCap>0 {
+  c.providerTailReceipts++
+  // Writer occupancy can inflate receipt latency without a congested link.
+  // Keep the hard paired guard for large independent receipt excursions.
+  if inflated && l.controlMean<=max(350*time.Millisecond,l.controlBase+c.provider.tagged) && l.bulkMean<=l.baseline()+2*c.provider.tagged {inflated=false}
+ }
  if inflated {
   if c.evidenceAt.IsZero() {c.evidenceAt=now}
  } else {c.evidenceAt=time.Time{}}
@@ -157,6 +168,7 @@ func (c *rc35DeliveryController) receipt(n int, sample time.Duration, now time.T
    horizon:=min(maxBulkDeliveryHorizon,max(500*time.Millisecond,2*base+200*time.Millisecond))
    ceiling=max(initialDeliveryWindow,min(maxPendingBytes,int(max(c.rate,c.pace)*horizon.Seconds())+maxBulkMailPlain))
   }
+  if providerCap>0 {ceiling=providerCap}
   if c.window<ceiling {c.window=min(ceiling,c.window+n)}
  }
  elapsed:=now.Sub(c.start)
@@ -208,7 +220,11 @@ func (c *rc35DeliveryController) receipt(n int, sample time.Duration, now time.T
  if c.pace>0 && base>0 {
   horizon:=min(maxBulkDeliveryHorizon,base+50*time.Millisecond)
   target:=max(initialDeliveryWindow,min(maxPendingBytes,int(c.pace*horizon.Seconds())))
-  if c.draining || inflated {
+  if providerCap>0 && !c.draining && !inflated {
+   // A slow tagged slot is not a measured network rate. Preserve the
+   // receipt-funded flight while the bounded physical writer queues work.
+   c.window=min(c.window,providerCap)
+  } else if c.draining || inflated {
    c.window=min(c.window,target)
   } else if c.demand && c.valid && target>c.window {
    // Target-based growth is still bounded by real acknowledged bytes.

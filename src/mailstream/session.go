@@ -733,6 +733,13 @@ func (s *Session) receiveLoop() {
 				var acknowledged []uint64
 				var creditErr error
 				s.mu.Lock()
+                if rc35ServiceTailEnabled && s.delivery.rc35!=nil {
+                    c:=s.delivery.rc35
+                    now:=time.Now()
+                    if c.provider.at.IsZero()||now.Sub(c.provider.at)>=250*time.Millisecond {
+                        if l,ok:=s.link.(*IMAPLink);ok {c.provider=l.rc35ProviderSample(s.cipher.id,now)}
+                    }
+                }
 				for at := 0; at < len(f.data); at += 8 {
 					id := binary.BigEndian.Uint64(f.data[at:])
 					acknowledged = append(acknowledged, id)
@@ -1073,6 +1080,11 @@ func (s *Session) Ping(ctx context.Context) (time.Duration, error) {
 }
 
 type Snapshot struct {
+ RC35ProviderTailReceipts uint64 `json:"rc35_provider_tail_receipts,omitempty"`
+ RC35ProviderTaggedMS int64 `json:"rc35_provider_tagged_ms,omitempty"`
+ RC35ProviderCommandMS int64 `json:"rc35_provider_command_ms,omitempty"`
+ RC35ProviderAccounts int `json:"rc35_provider_accounts,omitempty"`
+ RC35PaceRaises uint64 `json:"rc35_pace_raises,omitempty"`
 	DNSFeedback DNSFeedbackStats `json:"dns_feedback"`
 	BulkDeliveredBytes            uint64 `json:"bulk_delivered_bytes"`
 	InteractiveSampleAtMS         int64  `json:"interactive_sample_at_ms,omitempty"`
@@ -1123,7 +1135,14 @@ func (s *Session) Snapshot() Snapshot {
 		ReceiveBuffered: s.receiveBuffered.Load(), ReceiptBackpressure: s.receiptRetries.Load(), Retransmissions: s.retransmissions,
 		DeliveryFlight: s.delivery.flight, DeliveryWindow: s.delivery.publicationAllowanceAt(time.Now())}
 	now := time.Now()
-	snapshot.RelativeQueueGuardActive = now.Before(s.delivery.queueGuardUntil)
+	if c:=s.delivery.rc35;c!=nil {
+  snapshot.RC35ProviderTailReceipts=c.providerTailReceipts
+  snapshot.RC35ProviderTaggedMS=c.provider.tagged.Milliseconds()
+  snapshot.RC35ProviderCommandMS=c.provider.command.Milliseconds()
+  snapshot.RC35ProviderAccounts=c.provider.accounts
+  snapshot.RC35PaceRaises=c.raises
+ }
+ snapshot.RelativeQueueGuardActive = now.Before(s.delivery.queueGuardUntil)
 	if !s.delivery.queueEvidenceAt.IsZero() {
 		snapshot.RelativeQueueEvidenceAtMS = s.delivery.queueEvidenceAt.UnixMilli()
 	}

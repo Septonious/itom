@@ -35,7 +35,28 @@ import (
 	"github.com/emersion/go-imap/v2/imapserver/imapmemserver"
 )
 
+type appendClassStats struct {
+ Count uint64 `json:"count"`
+ Bytes uint64 `json:"bytes"`
+ VisibilityUS uint64 `json:"visibility_us"`
+ TaggedUS uint64 `json:"tagged_us"`
+}
+
+// Metric-only classification of current compact mailbox names. Existing
+// stress-policy folder classification remains unchanged for comparability.
+func appendMetricClass(folder string) string {
+ if len(folder)==16 && folder[4]=='-' && folder[7]=='-' && folder[14]=='-' {
+  switch folder[5:7] {
+  case "DU":return "data-upload"
+  case "DD":return "data-download"
+  case "CU","CD":return "control"
+  }
+ }
+ if isControlFolder(folder){return "control-legacy"}
+ return "other"
+}
 type counts struct {
+ appendByClass map[string]appendClassStats
 	sync.Mutex
 	live, peak, logins map[string]int
 	commands           map[string]uint64
@@ -189,6 +210,14 @@ func (s *session) Append(folder string, r imap.LiteralReader, o *imap.AppendOpti
 		s.counts.appendVisibilityUS+=uint64(visible.Microseconds())
 		s.counts.appendTaggedUS+=uint64(tagged.Microseconds())
 		s.counts.appendServiceSamples++
+        if s.counts.appendByClass==nil{s.counts.appendByClass=make(map[string]appendClassStats)}
+        class:=appendMetricClass(folder)
+        metric:=s.counts.appendByClass[class]
+        metric.Count++
+        metric.Bytes+=uint64(size)
+        metric.VisibilityUS+=uint64(visible.Microseconds())
+        metric.TaggedUS+=uint64(tagged.Microseconds())
+        s.counts.appendByClass[class]=metric
 		s.counts.appendSizes[bucket]++
 		if s.maxExpungeBytes > 0 {
 			key := s.user + "/" + folder
@@ -657,7 +686,7 @@ func run() error {
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 		stats.Lock()
 		defer stats.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{"live": stats.live, "peak": stats.peak, "commands": stats.commands, "successful_logins": stats.logins, "appended_body_bytes": stats.appendBytes, "append_visibility_us_sum":stats.appendVisibilityUS,"append_tagged_us_sum":stats.appendTaggedUS,"append_service_samples":stats.appendServiceSamples, "append_sizes": stats.appendSizes, "connection_rejections": stats.failures, "client_wire_bytes": clientNet.bytes.Load(), "server_wire_bytes": serverNet.bytes.Load(), "client_peak_queued_bytes": clientNet.peak.Load(), "server_peak_queued_bytes": serverNet.peak.Load()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"live": stats.live, "peak": stats.peak, "commands": stats.commands, "successful_logins": stats.logins, "appended_body_bytes": stats.appendBytes, "append_visibility_us_sum":stats.appendVisibilityUS,"append_tagged_us_sum":stats.appendTaggedUS,"append_service_samples":stats.appendServiceSamples, "append_sizes": stats.appendSizes, "append_by_class":stats.appendByClass, "connection_rejections": stats.failures, "client_wire_bytes": clientNet.bytes.Load(), "server_wire_bytes": serverNet.bytes.Load(), "client_peak_queued_bytes": clientNet.peak.Load(), "server_peak_queued_bytes": serverNet.peak.Load()})
 	})
 	web := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
 	defer web.Close()

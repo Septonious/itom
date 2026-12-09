@@ -80,6 +80,8 @@ def summarize(data, exitcode, duplex):
                 "min_10s_post_ramp_mbps": min((sum(rates[i:i+20])/20 for i in range(10, len(rates)-19)
                     if (i+20)/2 <= min(p.get("elapsed_seconds",0),p.get("send_seconds",0))), default=None)}
         out["phases"].append(phase)
+    provider = data.get("Provider") or {}
+    out["provider_service"] = {k:provider.get(k) for k in ("append_visibility_us_sum","append_tagged_us_sum","append_service_samples","appended_body_bytes","append_sizes","append_by_class")}
     # Development screen, not an alternative to home_gate.py.
     for name, limit, rate in (("minimum",150,100),("ideal",100,200)):
         passing = complete and all(out[k] and out[k]["median_ms"] < limit for k in ("idle","recovery"))
@@ -160,7 +162,7 @@ def main():
     parser.add_argument("--dns-rtt", type=int, default=6)
     parser.add_argument("--service-ms", type=int, choices=[0,40,120])
     parser.add_argument("--bulk-profile", choices=["legacy","bulk512"], default="legacy")
-    parser.add_argument("--controller", choices=["legacy","receipt-clocked"], default="legacy")
+    parser.add_argument("--controller", choices=["legacy","receipt-clocked","service-aware"], default="legacy")
     parser.add_argument("--tag-ms", type=int, default=0)
     parser.add_argument("--duration", type=int, default=15)
     parser.add_argument("--repeats", type=int, default=3)
@@ -185,7 +187,8 @@ def main():
         provider, worker = (Path(bins)/n for n in ("provider","worker"))
         for name,path in (("provider",provider),("worker",worker)):
             enabled = []
-            if a.controller == "receipt-clocked": enabled.append("itom_rc35_controller")
+            if a.controller in ("receipt-clocked","service-aware"): enabled.append("itom_rc35_controller")
+            if a.controller == "service-aware": enabled.append("itom_rc35_service_tail")
             if a.bulk_profile == "bulk512": enabled.append("itom_rc35_bulk512")
             tags = ["-tags="+",".join(enabled)] if enabled else []
             subprocess.run(["go","build","-trimpath","-mod=readonly",*tags,"-o",str(path),"./"+name],
