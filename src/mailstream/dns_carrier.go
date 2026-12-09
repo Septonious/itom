@@ -25,6 +25,7 @@ import (
 type DNSConfig struct {
 	Domain    string   `json:"domain"`
 	Resolvers []string `json:"resolvers"`
+	ParallelFeedback bool `json:"parallel_feedback,omitempty"`
 }
 
 func dnsCredential(key []byte, uid, domain string) string {
@@ -57,6 +58,7 @@ func (c DNSConfig) Validate() error { _, e := c.profile("10000001", make([]byte,
 // dial arbitrary hosts or ports. ITOM's own session authenticates all records.
 type DNSAuthority struct {
 	feedbackOnly bool
+	parallelFeedback bool
 	feedbackMu sync.Mutex
 	feedbackSessions map[uint32]*Session
 	lastAdmission,lastResponse time.Time
@@ -91,7 +93,7 @@ func newDNSAuthority(parent context.Context, config DNSConfig, keys map[string][
 		return nil, ErrProtocol
 	}
 	ctx, cancel := context.WithCancel(parent)
-	a := &DNSAuthority{ctx:ctx,cancel:cancel,users:map[uint32]*PacketLanes{},feedbackOnly:feedbackOnly,feedbackSessions:map[uint32]*Session{}}
+	a := &DNSAuthority{ctx:ctx,cancel:cancel,users:map[uint32]*PacketLanes{},feedbackOnly:feedbackOnly,parallelFeedback:config.ParallelFeedback,feedbackSessions:map[uint32]*Session{}}
 	registry := map[string]string{}
 	domain := ""
 	for uid, key := range keys {
@@ -545,6 +547,7 @@ func (a *DNSAuthority) BindFeedbackSession(uid string,s *Session) {
 	n,e:=strconv.ParseUint(uid,10,32)
 	if e!=nil {return}
 	a.feedbackMu.Lock()
+	s.feedbackParallel.Store(a.parallelFeedback)
 	a.feedbackSessions[uint32(n)]=s
 	a.feedbackMu.Unlock()
 }
