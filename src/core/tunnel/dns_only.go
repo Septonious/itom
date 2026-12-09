@@ -35,6 +35,7 @@ func startDNSOnly(life context.Context, cancel context.CancelFunc, p servercfg.P
 	}
 	c := &Client{session: session, dnsOnly: carrier, profile: p, cancel: cancel, trace: trace, traceProbes: o.Diagnostics}
 	owned = true
+	c.workers.Go(func(){c.runExitProbe(life)})
 	c.workers.Go(func() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
