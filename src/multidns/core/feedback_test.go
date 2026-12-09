@@ -23,8 +23,9 @@ func TestFeedbackCompactRPCAndDatagramBudget(t *testing.T) {
 	rb,err:=r.Pack()
 	if err!=nil {t.Fatal(err)}
 	if len(qb)>512 || len(rb)>512 {t.Fatal("feedback datagram too large",len(qb),len(rb))}
-	// Conservative one-second ceilings include the endpoint boundary packet.
-	if 25*2*(512+96)*8>=250000 || 49*2*(512+96)*8>=500000 {
-		t.Fatal("configured ceiling exceeds bandwidth limit")
+	qCharge:=len(qb)+EmbeddedWireOverhead
+	qps:=EmbeddedQueryRate(qCharge,EmbeddedMaxResponseCharge)
+	if qps<=0 || qps*qCharge*8>EmbeddedUploadBPS || qps*EmbeddedMaxResponseCharge*8>EmbeddedDownloadBPS {
+		t.Fatal("configured ceiling exceeds directional bandwidth limit",qps,qCharge)
 	}
 }
