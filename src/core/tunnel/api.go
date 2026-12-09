@@ -27,7 +27,7 @@ import (
 	mailstream "itom.local/mailstream"
 )
 
-const TransportRevision = "itom-1-7-0-rc33"
+const TransportRevision = "itom-1-7-0-rc34"
 const pathHost = "path.mailstream.itom.invalid"
 
 type Dial = mailstream.NetworkDialer
@@ -107,6 +107,7 @@ type Client struct {
 	exitProbe ExitProbeSnapshot
 	latestPathToken uint64
 	accountPathRTT map[string]*accountRTTHistory
+	pathCapture *pathProbeCapture
 	events      []string
 	trace       *traceWriter
 	traceProbes bool
