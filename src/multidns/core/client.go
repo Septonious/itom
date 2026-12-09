@@ -153,7 +153,7 @@ func NewClientContext(parent context.Context, p Profile, protector Protector) (*
 	}
 	c := &Client{started: time.Now(), Profile: p, dialer: &net.Dialer{Timeout: 10 * time.Second}, ctx: ctx, cancel: cancel, slots: make(chan struct{}, globalBudget), names: map[string]nameEntry{}, sockets: map[string]*resolverSocket{}}
 	c.wireRate.Store(int32(max(0, p.EmbeddedWireQPS)))
-	if p.FeedbackOnly { c.feedbackRecordLimit = FeedbackRecordLimit(p) }
+	if p.Embedded && p.ProtocolVersion==4 && p.EmbeddedWireQPS>0 { c.feedbackRecordLimit = FeedbackRecordLimit(p) }
 	// Idle download polls must leave capacity for uploads and control requests.
 	c.readSlots = make(chan struct{}, readBudget)
 	c.dataSlots = make(chan struct{}, dataBudget)
