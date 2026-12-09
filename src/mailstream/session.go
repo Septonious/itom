@@ -392,7 +392,7 @@ func (s *Session) receiptLoop() {
 				timer.Reset(delay)
 			} else if !request.bulk {
 				// Interactive/control receipts preempt a bulk-only batch.
-				// Bulk still fits the unchanged32-sequence wire format.
+				// Sparse batches that do not fit DNS retain the ordinary mail path.
 				deadline = minTime(deadline, now.Add(2*time.Millisecond))
 				timer.Reset(max(0, time.Until(deadline)))
 			}
@@ -674,7 +674,7 @@ func (s *Session) receiveLoop() {
 				continue
 			}
 			if f.kind == frameReceipt {
-				if f.stream != 0 || f.offset != 0 || len(f.data) == 0 || len(f.data) > 256 || len(f.data)%8 != 0 {
+				if f.stream != 0 || f.offset != 0 || len(f.data) == 0 || len(f.data) > 8*maxReceiptEntries || len(f.data)%8 != 0 {
 					s.fail(ErrProtocol)
 					return
 				}
