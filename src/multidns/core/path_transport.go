@@ -32,7 +32,7 @@ func (c *Client) exchangePathDNS(ctx context.Context, m *dns.Msg, addr string, o
 	canary := false
 	c.adaptiveMu.Lock()
 	p := c.pathLocked(addr)
-	if p.preferTCP {
+	if p.preferTCP && !c.Profile.FeedbackOnly {
 		network = "tcp"
 		if op == opProbe && !time.Now().Before(p.udpProbeAt) {
 			network, canary = "udp", true
@@ -71,7 +71,7 @@ func (c *Client) exchangePathDNS(ctx context.Context, m *dns.Msg, addr string, o
 	if network == "tcp" {
 		a.udpUnavailable = true
 	}
-	if network == "udp" && a.err != nil && !errors.Is(a.err, errLocalDNSPacing) && ctx.Err() == nil && c.ctx.Err() == nil {
+	if !c.Profile.FeedbackOnly && network == "udp" && a.err != nil && !errors.Is(a.err, errLocalDNSPacing) && ctx.Err() == nil && c.ctx.Err() == nil {
 		c.adaptiveMu.Lock()
 		p.udpFailures++
 		fallback := canary || op == opProbe || p.udpFailures >= 2 && time.Since(p.udpSuccess) > 2*time.Second
@@ -88,7 +88,7 @@ func (c *Client) exchangePathDNS(ctx context.Context, m *dns.Msg, addr string, o
 			a.udpUnavailable, a.fallback = true, true
 		}
 	}
-	if a.err == nil && a.message.Truncated && a.network == "udp" {
+	if !c.Profile.FeedbackOnly && a.err == nil && a.message.Truncated && a.network == "udp" {
 		a = attempt("tcp")
 		a.fallback = true
 	}
