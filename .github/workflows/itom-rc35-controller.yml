@@ -1,0 +1,90 @@
+name: RC35 DE - publication ranking and receipt clock
+on:
+  push:
+    branches: [dev/itom-v170-rc35]
+    paths: ['.github/workflows/itom-rc35-controller.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  controller-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        controller: [legacy, receipt-clocked]
+    env:
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: '768MiB'
+      GOGC: '50'
+      CONTROLLER: ${{ matrix.controller }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Focused deterministic and integration race regression
+        working-directory: src/mailstream
+        shell: bash
+        run: |
+          set -o pipefail
+          if [[ "$CONTROLLER" == "receipt-clocked" ]]; then export GOFLAGS="-tags=itom_rc35_controller"; fi
+          go test -mod=readonly -race -v -p=1 -count=3 -timeout=15m . -run '^(TestRC35|TestRC34PathProbe|TestHybrid|TestRC5SeparateFeedback|TestRC5FeedbackBatch)' | tee "$RUNNER_TEMP/rc35-$CONTROLLER-focused.log"
+          go vet -mod=readonly ./...
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc35-de-regression-${{ matrix.controller }}
+          path: ${{ runner.temp }}/rc35-${{ matrix.controller }}-focused.log
+  comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        controller: [legacy, receipt-clocked]
+        fixture:
+          - {name: ideal, mode: off, rtt: 6, service: 0, tag: 0}
+          - {name: mail, mode: off, rtt: 6, service: 40, tag: 0}
+          - {name: healthy, mode: healthy, rtt: 6, service: 40, tag: 0}
+          - {name: slow, mode: slow, rtt: 157, service: 40, tag: 0}
+          - {name: outage, mode: outage, rtt: 6, service: 40, tag: 0}
+          - {name: tag-tail, mode: off, rtt: 6, service: 40, tag: 140}
+    env:
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: '768MiB'
+      GOGC: '50'
+      CONTROLLER: ${{ matrix.controller }}
+      FIXTURE: ${{ matrix.fixture.name }}
+      DNS_MODE: ${{ matrix.fixture.mode }}
+      DNS_RTT: ${{ matrix.fixture.rtt }}
+      SERVICE: ${{ matrix.fixture.service }}
+      TAG: ${{ matrix.fixture.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Allow local-only fixture resolver binds on disposable runner
+        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+      - name: Exact controller ablation (sequential and duplex)
+        run: |
+          python3 src/qualification/rc35_compare.py --source . \
+            --output "$RUNNER_TEMP/rc35-de-$CONTROLLER-$FIXTURE" --expected-sha "$GITHUB_SHA" --label "rc35-de" \
+            --duration 15 --repeats 1 --profiles low-rtt --service-ms "$SERVICE" --tag-ms "$TAG" \
+            --dns-mode "$DNS_MODE" --dns-rtt "$DNS_RTT" --controller "$CONTROLLER" --capture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc35-de-${{ matrix.controller }}-${{ matrix.fixture.name }}
+          path: ${{ runner.temp }}/rc35-de-${{ matrix.controller }}-${{ matrix.fixture.name }}
+          if-no-files-found: warn
