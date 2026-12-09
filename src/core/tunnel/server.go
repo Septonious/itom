@@ -230,12 +230,8 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 	if err != nil {
 		return err
 	}
-	if aux != nil {
-		if err := link.SetAuxiliary(aux); err != nil {
-			link.Close()
-			return err
-		}
-	}
+	// RC26 coexistence: no auxiliary publication or receive queue is bound
+	// to the mail session. The DNS-only service above is unchanged.
 	defer func() {
 		closeErr := link.Close()
 		result = errors.Join(result, closeErr)
