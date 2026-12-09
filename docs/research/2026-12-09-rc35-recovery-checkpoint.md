@@ -68,3 +68,26 @@ The DE regression job reported a repeated hybrid admission test timing failure: 
 Do not change the default geometry, release version, or produce promoted APK/BIN/exit artifacts unless comparative repeats, strict original gates, correctness and migration checks support it.
 
 The isolated execution environment lacks the project's required toolchain/network access; the user's development terminal tunnel is disconnected. GitHub CI supplies the actual Go 1.27.1 executions. No new physical-device field test has been performed.
+
+## Stage G: independent capacity discovery
+
+[Controller changes](https://github.com/Septonious/itom/commit/4bf34e237af25fab8df6d7a68d69b415e9ff2b1a) separate flight exhaustion from pacing deferral; sparse samples no longer reduce demonstrated capacity, missing matched latency evidence permits bounded receipt-funded growth, and congestion cuts reduce the selected budget rather than the already throttled observed delivery rate. [Hybrid test correction](https://github.com/Septonious/itom/commit/eddbeb25f0e317a3137970b8f83bc32770c13025) uses actual encoded feedback size for the completion assertion and retains the conservative charge for admission.
+
+[Stage G CI](https://github.com/Septonious/itom/actions/runs/48399956220): all four focused jobs passed the ten-repeat race tests, three-repeat hybrid/path integration race tests and vet. Comparison job completion is not performance qualification. Standard 256 KiB geometry, one repeat per case:
+
+| Fixture | Seq. DL/UL Mbps | Duplex DL/UL Mbps | Duplex median ms |
+|---|---:|---:|---:|
+| Ideal | 231/236 | 234/216 | 47.8 |
+| 40 ms service, DNS off | 192/228 | 162/115 | 152.4 |
+| 40 ms service, healthy DNS | 212/222 | 191/199 | 132.1 |
+| 40 ms service, slow DNS | 205/208 | 136/123 | 124.0 |
+| 40 ms service, DNS outage | 194/233 | 195/180 | 119.1 |
+| 40 ms service + 140 ms tag delay | 9.65/timeout | 12.16/8.65 | 99.6 |
+
+Same-revision legacy-controller ideal duplex was 188/143 Mbps, 93.0 ms; tagged-delay duplex was 51/49 Mbps, 214 ms. The 512 KiB Stage G tagged-delay duplex was 9.94/41.88 Mbps, 103.2 ms, and sequential was 11.2/10.55 Mbps. **Reject for release:** ordinary mail-only duplex narrowly misses RTT, tagged-delay throughput collapses, and a sequential tag-delay workload fails to finish. The ideal case passes the development screen, not the strict gate.
+
+## Stage H: bounded service-occupancy ablation
+
+[Implementation](https://github.com/Septonious/itom/commit/a0cef5ad34d531568b2b267ddbeca15c8b04168b) adds a separate opt-in build tag, `itom_rc35_service_tail`, alongside `itom_rc35_controller`. It samples fresh paired local command/publication service from ready accounts in the stable grant without waiting on account locks. A fast direct command and slow tagged publication disparity is not proof of uncongested network or early visibility; it is only a hypothesis for a bounded experiment. While active, normal pacing can be suspended, but growth requires actual receipts and flight is capped at two bulk publication envelopes per sampled account. Stall and large matched-inflation guards remain. Default controller, geometry, authentication, and release gates are unchanged.
+
+[Stage H CI](https://github.com/Septonious/itom/actions/runs/48401741943) includes both geometries and all six fixture cases, with regression tests. Provider class counters distinguish compact upload/download/control folders for telemetry only and preserve the existing fixture stress policy. Results pending.
