@@ -144,6 +144,7 @@ type result struct {
 	Light                        []lightPhase    `json:"light,omitempty"`
 	AccountSamples []accountSample `json:"account_samples,omitempty"`
  AdaptiveSamples []accountSample `json:"adaptive_samples,omitempty"`
+ FixtureDNS map[string]any `json:"fixture_dns,omitempty"`
  PathProbeCapture string `json:"path_probe_capture,omitempty"`
  PathProbeDropped uint64 `json:"path_probe_dropped"`
  PathProbeSkippedAdaptive uint64 `json:"path_probe_skipped_adaptive"`
@@ -184,6 +185,8 @@ func run() (err error) {
 	productionGrant := flag.Bool("production-grant", false, "exercise production grant negotiation with the complete profile")
 	encryptedExit := flag.Bool("encrypted-exit", false, "use authenticated TLS foreign-exit fixture")
 	accountProbes := flag.Bool("account-probes", false, "capture the existing production adaptive and same-account mail-to-exit probes")
+ dnsMode := flag.String("fixture-dns-mode", "off", "local generated DNS only: off, healthy, slow, outage, parallel")
+ dnsRTT := flag.Duration("fixture-dns-rtt", 6*time.Millisecond, "independent local DNS propagation RTT")
 	flag.Parse()
 	if *lightCycles < 0 || *lightCycles > 5 {
 		return errors.New("invalid light workload cycle count")
@@ -329,7 +332,11 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
-	cfg.DiagnosticsMode = "on"
+	dnsFixture, err := newFixtureDNS(ctx, &cfg, *dnsMode, *dnsRTT)
+ if err != nil {return err}
+ defer dnsFixture.Close()
+ defer func(){r.FixtureDNS=dnsFixture.evidence()}()
+ cfg.DiagnosticsMode = "on"
 	cfg.Transport = servercfg.Transport{AccountSessions: 10, EndpointConnections: 128, LoginParallelism: 4, Participants: 1}
 	r.Inventory = p.Accounts
 	grant := *activeGrant
@@ -364,7 +371,7 @@ func run() (err error) {
 		case <-time.After(5 * time.Second):
 		}
 	}()
-	profile := servercfg.Profile{Schema: 1, Kind: "itom-imap-probe", Server: cfg.Server, Provider: cfg.Provider, User: user, Accounts: append([]servercfg.Account(nil), cfg.Accounts...), Transport: cfg.Transport}
+	profile := servercfg.Profile{DNS: cfg.DNSProfile(), Schema: 1, Kind: "itom-imap-probe", Server: cfg.Server, Provider: cfg.Provider, User: user, Accounts: append([]servercfg.Account(nil), cfg.Accounts...), Transport: cfg.Transport}
 	for i := range profile.Accounts {
 		profile.Accounts[i].Mail.Port = p.ClientPort
 	}
@@ -464,6 +471,7 @@ func run() (err error) {
 	// stream of legacy RU-only probes. Existing TLS echo remains independent.
 	var phaseMarks []pathPhaseMark
 	probePhase := func(name string) {
+  dnsFixture.phase(name)
 		phaseMarks=append(phaseMarks,pathPhaseMark{name,time.Now().UnixMicro()})
 	}
 	probePhase("idle")
