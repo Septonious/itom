@@ -13,7 +13,7 @@ import (
 	"github.com/miekg/dns"
 )
 
-func localDNSFixture(t *testing.T, ctx context.Context, n int) (DNSConfig, *DNSAuthority, []*dns.Server, []byte) {
+func localDNSFixture(t *testing.T, ctx context.Context, n int, probeOnly ...bool) (DNSConfig, *DNSAuthority, []*dns.Server, []byte) {
 	t.Helper()
 	cfg := DNSConfig{Domain: "t.test"}
 	packets := make([]net.PacketConn, n)
@@ -27,7 +27,14 @@ func localDNSFixture(t *testing.T, ctx context.Context, n int) (DNSConfig, *DNSA
 		t.Cleanup(func() { pc.Close() })
 	}
 	key := bytes.Repeat([]byte{7}, 32)
-	a, e := NewDNSAuthority(ctx, cfg, map[string][]byte{"10000001": key}, false)
+	keys := map[string][]byte{"10000001": key}
+	var a *DNSAuthority
+	var e error
+	if len(probeOnly) > 0 && probeOnly[0] {
+		a, e = NewDNSProbeAuthority(ctx, cfg, keys)
+	} else {
+		a, e = NewDNSAuthority(ctx, cfg, keys, false)
+	}
 	if e != nil {
 		t.Fatal(e)
 	}
