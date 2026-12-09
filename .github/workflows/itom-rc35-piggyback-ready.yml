@@ -95,7 +95,7 @@ jobs:
         run: |
           tags=itom_rc35_controller,itom_rc35_bulk512,itom_rc35_service_tail,itom_rc35_ack_batch
           case "$PROFILE" in
-            candidate) export GOFLAGS="-tags=$tags,itom_rc35_empty_first,itom_rc35_startup,itom_rc35_background_receipts,itom_rc35_discovery_cadence" ;;
+            candidate) export GOFLAGS="-tags=$tags,itom_rc35_empty_first,itom_rc35_startup,itom_rc35_background_receipts,itom_rc35_feedback_piggyback,itom_rc35_piggyback_ready" ;;
             baseline) export GOFLAGS="-tags=$tags,itom_rc35_empty_first,itom_rc35_startup,itom_rc35_background_receipts,itom_rc35_feedback_piggyback" ;;
             service-batch) export GOFLAGS="-tags=$tags" ;;
           esac
