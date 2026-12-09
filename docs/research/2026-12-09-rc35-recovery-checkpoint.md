@@ -115,8 +115,28 @@ Grant provenance: the production fixture starts with an authenticated eight-acco
 
 ## Stage J: upper envelope sensitivity
 
-[Implementation](https://github.com/Septonious/itom/commit/7df209cdb5a12a2240886e5f666c9c1396cd03c6) adds opt-in `itom_rc35_bulk1024` (1 MiB/128 packets, 32 APPENDs per segment, matched handshake), preserving the nominal plaintext segment ceiling and independent control limits. [CI](https://github.com/Septonious/itom/actions/runs/48402998852): both comparison jobs complete; focused job pending at recording. Tag-tail sequential 172.5/191.4 Mbps, 116.4/156.5 ms; duplex 106.9/91.8 Mbps, 189.2 ms (P95 515.3 ms). Ideal duplex 217.1/177.1 Mbps, 74.6 ms. Reject 1 MiB as a release candidate: no improvement across the critical combined throughput/latency objectives.
+[Implementation](https://github.com/Septonious/itom/commit/7df209cdb5a12a2240886e5f666c9c1396cd03c6) adds opt-in `itom_rc35_bulk1024` (1 MiB/128 packets, 32 APPENDs per segment, matched handshake), preserving the nominal plaintext segment ceiling and independent control limits. [CI](https://github.com/Septonious/itom/actions/runs/48402998852): both comparison jobs complete; focused job also completed successfully. Tag-tail sequential 172.5/191.4 Mbps, 116.4/156.5 ms; duplex 106.9/91.8 Mbps, 189.2 ms (P95 515.3 ms). Ideal duplex 217.1/177.1 Mbps, 74.6 ms. Reject 1 MiB as a release candidate: no improvement across the critical combined throughput/latency objectives.
 
 ## Stage K: prefer empty independent interactive writers
 
-[Implementation](https://github.com/Septonious/itom/commit/322e7273f7af6749ce9a0bf1195bfa8d0cf17505) adds opt-in `itom_rc35_empty_first` to Stage I. A completely empty tag set with no queued interactive work is tried before a merely free tag, followed by existing bounded fallback. Some providers serialize publication on a socket despite multiple local tag slots; this ablation does not assume pipelined visibility. No extra connections, grant changes, or queue capacity increases. [Stage K CI](https://github.com/Septonious/itom/actions/runs/48403542641): pending.
+[Implementation](https://github.com/Septonious/itom/commit/322e7273f7af6749ce9a0bf1195bfa8d0cf17505) adds opt-in `itom_rc35_empty_first` to Stage I. A completely empty tag set with no queued interactive work is tried before a merely free tag, followed by existing bounded fallback. Some providers serialize publication on a socket despite multiple local tag slots; this ablation does not assume pipelined visibility. No extra connections, grant changes, or queue capacity increases. [Stage K CI](https://github.com/Septonious/itom/actions/runs/48403542641): all five jobs completed. Ideal duplex 228.1/221.1 Mbps, 63.1 ms; mail-only 40 ms service 114.0/178.3 Mbps, 124.5 ms; healthy DNS 177.1/139.9 Mbps, 166.9 ms; tag-tail 93.7/84.0 Mbps, 148.3 ms (P95 431.9 ms). Tag-tail sequential 110.1/141.3 Mbps, 106.3/114.6 ms. Duplex tag-tail 10-second post-ramp minima 138.6/135.7 Mbps. Median latency improved on tag-tail relative to I, but full-phase throughput fell. No promotion.
+
+## Stage L: joint DNS and tagged-response stress
+
+[CI](https://github.com/Septonious/itom/actions/runs/48403782611), all three comparisons complete. All use K with 512 KiB geometry and adaptive allocation, initially eight accounts.
+
+| DNS mode | Sequential DL/UL Mbps | Sequential median DL/UL ms | Duplex DL/UL Mbps | Duplex median/P95 ms |
+|---|---:|---:|---:|---:|
+| Healthy | 170.2/214.2 | 107.9/129.9 | 152.0/110.3 | 139.0/314.5 |
+| Slow | 111.9/147.2 | 116.7/113.7 | 117.5/90.4 | 131.7/339.6 |
+| Outage | 100.3/122.9 | 109.3/128.7 | 115.0/101.9 | 194.8/358.3 |
+
+Healthy DNS passes the one-repeat minimum development screen; slow and outage fail respectively on upload goodput and latency. These are independent fixture runs, not evidence that a specific DNS resolver caused field failures.
+
+## Stage M: repeatability and grant provenance
+
+[Implementation](https://github.com/Septonious/itom/commit/e4755ba432a40408b2edad503b275abd7ea2a359) uses the existing authenticated `MaximumAllocatedAccounts` profile option to impose an eight-account ceiling while retaining all 15 configured accounts and the production grant handshake. This is a ceiling, not a guarantee of eight usable accounts at every instant. Worker checks negotiated ceiling, summary checks final allocated count. No production allocation changes. Adds first-two-second goodput, first half-second bin crossing 100 Mbps, receiver gaps, send/elapsed durations and final allocation to comparison summaries. [CI](https://github.com/Septonious/itom/actions/runs/48404497809) runs three repeats per combination, 20-second sending phases, both K and I, both ceiling 8 and adaptive, ideal/tag-mail/tag-healthy. Pending.
+
+## Stage N: startup allowance
+
+[Implementation](https://github.com/Septonious/itom/commit/61918792c5583a6d2aa7edca6e89c3c95a84e95d) adds opt-in `itom_rc35_startup`. Only fresh paired fast-command/slow-tag evidence from ready stable-grant accounts permits a first-flight increase: at most half a bulk envelope per measured account, never above 2 MiB or existing pending bound. No capacity rate is seeded. Stale unconfirmed hints and stalled flights are bounded; first new receipt confirms progress, not the historical rate. Existing guards and physical admission are retained. The rationale is the gap between full-phase and post-ramp verified throughput, not a claim that startup alone explains the whole gap. [CI](https://github.com/Septonious/itom/actions/runs/48404857683) runs focused tests and same 20-second fixture comparisons, one repeat per case. Pending.
