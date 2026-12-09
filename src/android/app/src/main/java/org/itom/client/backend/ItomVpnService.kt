@@ -311,8 +311,10 @@ class ItomVpnService : VpnService() {
                 if (underlyingAvailable && !rebinding) demand(stats.optString("Error").isEmpty(), "TRANSPORT_FAILED")
                 val active = if (underlyingAvailable) stats.getInt("ActiveLines") else 0
                 val degraded = stats.optBoolean("MinimumAccountsDegraded", false)
-                val dnsState = stats.optJSONObject("DNS")?.optString("state")
-                val dnsReady = underlyingAvailable && dnsState in setOf("ready", "degraded")
+                val dnsStatus = stats.optJSONObject("DNS")
+                val dnsState = dnsStatus?.optString("state")
+                // A diagnostic-only DNS echo is not an application route.
+                val dnsReady = underlyingAvailable && dnsStatus?.optString("mode") != "coexistence" && dnsState in setOf("ready", "degraded")
                 if ((active >= 8 && !degraded) || dnsReady) {
                     lastHealthy = now
                     if (backend.machine.connected(g, now, interfaceUp = true)) backend.recordStartup(g, snapshot, StartupOutcome.CONNECTED)
