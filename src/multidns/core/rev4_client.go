@@ -159,6 +159,7 @@ func (c *Client) handshakeRev4(ctx context.Context, h *rev4ClientHello) (*rev4Cl
 		if e != nil {
 			continue
 		}
+		keys.Send.AuthOnly,keys.Receive.AuthOnly=c.Profile.FeedbackOnly,c.Profile.FeedbackOnly
 		send, e := wire.NewSender(keys.Send)
 		if e != nil {
 			return nil, e
