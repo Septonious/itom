@@ -22,10 +22,14 @@ func (a *mailAccountState) publishInteractive() {
 	publishUrgent := func(work mailWork) {
 		batch, next := collectReadyInteractive(work, a.interactive)
 		urgentCarry = next
-		if rc35FeedbackPiggybackEnabled && len(pending)>0 && a.rc35PiggybackService(time.Now()) {
-			before:=len(pending)
-			batch,pending=rc35PiggybackAccepted(batch,pending)
-			a.rc35PiggybackRecords.Add(uint64(before-len(pending)))
+		if rc35FeedbackPiggybackEnabled && (len(pending)>0 || (rc35PiggybackReadyEnabled && (carry!=nil || len(a.feedbackQueue)>0))) && a.rc35PiggybackService(time.Now()) {
+			before:=len(batch)
+			if rc35PiggybackReadyEnabled {
+				batch,pending,carry=rc35PiggybackReady(batch,pending,carry,a.feedbackQueue)
+			} else {
+				batch,pending=rc35PiggybackAccepted(batch,pending)
+			}
+			a.rc35PiggybackRecords.Add(uint64(len(batch)-before))
 		}
 		publish(batch)
 	}
