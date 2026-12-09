@@ -118,7 +118,7 @@ func (c *Client) raceTargets(g Group, bulk bool) []string {
 func (c *Client) healthSnapshot() []ResolverHealth {
 	c.adaptiveMu.Lock()
 	defer c.adaptiveMu.Unlock()
-	out := []ResolverHealth{}
+	out := make([]ResolverHealth,0,len(c.health))
 	for _, h := range c.health {
 		copy := *h
 		settings := c.Profile.ResolverSettings[h.Endpoint]
