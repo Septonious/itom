@@ -563,8 +563,11 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		// Quiet/bootstrapping traffic keeps its original publication path.
 		lastBulk := l.recentFeedbackBulk()
 		separateFeedback := feedback && a.feedbackQueue != nil && lastBulk != 0 && time.Since(time.Unix(0, lastBulk)) < 300*time.Millisecond
-		independent := matched && priority && (!feedback || separateFeedback) && !recovery && a.controlWriter != nil && !a.parking.Load() && a.interactive != nil
-		available := a.ready && !a.failed && !a.writerRecovering && (!a.reclaiming.Load() || independent) && (priority || a.id != (SessionID{}) && a.writer != nil && !a.parking.Load() && !a.bulkBlocked) && a.spent+a.queuedBytes+work.charge <= budget
+		// A storage proof uses the same authenticated CONTROL folder and
+		// reservation accounting. Do not make it wait for DATA APPEND tags
+		// when its independent publisher is already available.
+		independent := matched && priority && (!feedback || separateFeedback) && (!recovery || rc35RecoveryPublisherEnabled) && a.controlWriter != nil && !a.parking.Load() && a.interactive != nil
+		available := a.ready && !a.failed && !a.writerRecovering && (!a.reclaiming.Load() || independent && !recovery) && (priority || a.id != (SessionID{}) && a.writer != nil && !a.parking.Load() && !a.bulkBlocked) && a.spent+a.queuedBytes+work.charge <= budget
 		messageBudget := uint64(controlMessageLimit)
 		if recovery {
 			messageBudget += controlRecoveryMessages
