@@ -13,6 +13,7 @@ import (
 // experiment cannot accidentally publish a logical ITOM record, consume IMAP
 // credits, or participate in application delivery feedback.
 type DNSProbeMonitor struct {
+	session *Session
 	ctx context.Context
 	cancel context.CancelFunc
 	wg sync.WaitGroup
@@ -26,15 +27,30 @@ const coexistenceProbeInterval = 2 * time.Second
 const coexistenceProbeTimeout = 1500 * time.Millisecond
 
 func NewDNSProbeMonitor(parent context.Context, config DNSConfig, uid string, key []byte, protector md.Protector) (*DNSProbeMonitor, error) {
+	return newDNSMonitor(parent,config,uid,key,protector,nil)
+}
+
+func NewDNSFeedbackMonitor(parent context.Context,config DNSConfig,uid string,key []byte,protector md.Protector,session *Session)(*DNSProbeMonitor,error) {
+	if session==nil || session.ctx.Err()!=nil { return nil,ErrClosed }
+	return newDNSMonitor(parent,config,uid,key,protector,session)
+}
+
+func newDNSMonitor(parent context.Context,config DNSConfig,uid string,key []byte,protector md.Protector,session *Session)(*DNSProbeMonitor,error) {
 	p, err := config.profile(uid, key)
 	if err != nil {
 		return nil, err
 	}
 	// Retain the RC25 aggregate safety ceiling, not a capacity promise.
 	p.EmbeddedWireQPS = hybridDNSWireQPS
+	mode:="coexistence"
+	if session!=nil {
+		p.FeedbackOnly=true
+		p.EmbeddedWireQPS=24
+		mode="feedback"
+	}
 	ctx, cancel := context.WithCancel(parent)
-	m := &DNSProbeMonitor{ctx:ctx, cancel:cancel, profile:p, protector:protector}
-	m.status = AuxiliaryStatus{Configured:true, Mode:"coexistence", State:"connecting", Total:len(p.ResolverPool()), WireQPSLimit:p.EmbeddedWireQPS}
+	m := &DNSProbeMonitor{ctx:ctx, cancel:cancel, profile:p, protector:protector,session:session}
+	m.status = AuxiliaryStatus{Configured:true, Mode:mode, State:"connecting", Total:len(p.ResolverPool()), WireQPSLimit:p.EmbeddedWireQPS}
 	m.wg.Go(m.run)
 	return m, nil
 }
@@ -48,12 +64,17 @@ func (m *DNSProbeMonitor) Status() AuxiliaryStatus {
 func (m *DNSProbeMonitor) Close() {
 	m.cancel()
 	m.wg.Wait()
+	if m.session!=nil {m.session.feedbackEnabled.Store(false)}
 }
 
 func (m *DNSProbeMonitor) publish(s AuxiliaryStatus) {
 	s.Configured = true
 	s.Mode = "coexistence"
-	// There is no application publication route in this experiment.
+	if m.session!=nil {
+		s.Mode="feedback"
+		s.FeedbackCopies=m.session.DNSFeedbackStats()
+	}
+	// No application DATA admission or secondary stream service.
 	s.CapacityBPS, s.RXCapacityBPS = 0, 0
 	s.TotalLimitBPS, s.DataLimitBPS = 0, 0
 	m.mu.Lock()
@@ -101,7 +122,16 @@ func (m *DNSProbeMonitor) run() {
 			for m.ctx.Err() == nil {
 				started := time.Now()
 				ctx, cancel := context.WithTimeout(m.ctx, coexistenceProbeTimeout)
-				err = engine.Probe(ctx)
+				if m.session==nil {
+					err = engine.Probe(ctx)
+				} else {
+					if m.session.ctx.Err()!=nil {cancel();engine.Close();return}
+					record:=m.session.takeDNSFeedback(md.FeedbackRecordLimit(m.profile))
+					var reply []byte
+					reply,err=engine.ExchangeFeedback(ctx,[16]byte(m.session.cipher.id),record)
+					if err==nil {err=m.session.acceptDNSFeedback(reply)}
+					m.session.feedbackEnabled.Store(err==nil)
+				}
 				cancel()
 				elapsed := time.Since(started)
 				s = engineQuality(engine,total)
@@ -127,11 +157,14 @@ func (m *DNSProbeMonitor) run() {
 				s.ProbeSamples, s.ProbeFailures = samples, failures
 				s.ProbeRTTMillis, s.ProbeSampledAtMS = lastRTT, sampledAt
 				m.publish(s)
-				if consecutive >= 3 || !m.pause(coexistenceProbeInterval) {
+				interval:=coexistenceProbeInterval
+				if m.session!=nil && err==nil {interval=125*time.Millisecond}
+				if consecutive >= 3 || !m.pause(interval) {
 					break
 				}
 			}
 			engine.Close()
+			if m.session!=nil {m.session.feedbackEnabled.Store(false)}
 		}
 		if m.ctx.Err() != nil {
 			return
