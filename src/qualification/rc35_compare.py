@@ -91,7 +91,7 @@ def summarize(data, exitcode, duplex):
         out[name+"_screen"] = bool(passing)
     return out
 
-def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture):
+def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture, dns_mode='off', dns_rtt=6):
     dest.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as work, (dest/"log.txt").open("w") as log:
         state = Path(work)
@@ -116,6 +116,7 @@ def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture)
                 "-streams", "8", "-download-first", "-idle-probes", "24", "-post-probes", "24"]
             if duplex: command.append("-duplex")
             if capture: command.append("-account-probes")
+            if dns_mode != "off": command.extend(["-fixture-dns-mode",dns_mode,"-fixture-dns-rtt",f"{dns_rtt}ms"])
             code = subprocess.run(command, env=dict(os.environ, SSL_CERT_FILE=cert), stdout=log,
                 stderr=log, timeout=2*duration+180).returncode
         except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
@@ -132,7 +133,17 @@ def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture)
             data = {}
         summary = summarize(data, code, duplex)
         if error: summary["harness_error"] = error
-        summary.update({"profile":mode, "extra_append_service_ms":delay, "duration_s":duration, "duplex":duplex})
+        summary.update({"profile":mode, "extra_append_service_ms":delay, "duration_s":duration, "duplex":duplex,
+                        "dns_mode":dns_mode,"dns_propagation_rtt_ms":dns_rtt,"fixture_dns":data.get("fixture_dns")})
+        if dns_mode != "off":
+            evidence = data.get("fixture_dns") or {}
+            client = (data.get("diagnostics") or {}).get("Client",{})
+            status = client.get("DNS") or {}
+            summary["dns_status"] = status
+            summary["dns_evidence_complete"] = evidence.get("queries",0)>0 and evidence.get("replies",0)>0
+            if dns_mode == "outage": summary["dns_evidence_complete"] = summary["dns_evidence_complete"] and evidence.get("drops",0)>0
+            if not summary["dns_evidence_complete"]:
+                summary["complete"] = summary["minimum_screen"] = summary["ideal_screen"] = False
         write(dest/"summary.json", summary)
         return summary
 
@@ -143,6 +154,10 @@ def main():
     parser.add_argument("--expected-sha", required=True)
     parser.add_argument("--label", required=True)
     parser.add_argument("--probe-ablation", action="store_true")
+    parser.add_argument("--capture", action="store_true")
+    parser.add_argument("--dns-mode", choices=["off","healthy","slow","outage","parallel"], default="off")
+    parser.add_argument("--dns-rtt", type=int, default=6)
+    parser.add_argument("--service-ms", type=int, choices=[0,40,120])
     parser.add_argument("--duration", type=int, default=15)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--profiles", choices=["all","ideal","low-rtt"], default="all")
@@ -158,7 +173,7 @@ def main():
     (out/"fixture.patch").write_bytes(diff)
     manifest = {"source_sha":sha,"label":a.label,"fixture_changes":changes,
                 "fixture_patch_sha256":hashlib.sha256(diff).hexdigest(),
-                "qualification":False,"dns":"disabled by local fixture",
+                "qualification":False,"dns":a.dns_mode,"dns_propagation_rtt_ms":a.dns_rtt,
                 "go":subprocess.check_output(["go","version"],text=True).strip(),"runs":[]}
     write(out/"manifest.json",manifest)
     with tempfile.TemporaryDirectory() as bins:
@@ -170,12 +185,13 @@ def main():
         profiles = [("home",0),("rc35-low-rtt",0),("rc35-low-rtt",40),("rc35-low-rtt",120)]
         if a.profiles == "ideal": profiles=profiles[:1]
         elif a.profiles == "low-rtt": profiles=profiles[1:]
+        if a.service_ms is not None: profiles=[x for x in profiles if x[1]==a.service_ms]
         for mode,delay in profiles:
             for repeat in range(a.repeats):
                 for duplex in (False,True):
                     label=f"{mode}-{delay}ms-r{repeat+1}-{'duplex' if duplex else 'sequential'}"
                     result=trial(provider,worker,out/label,mode,delay,a.duration,duplex,a.label,
-                                 a.label=="rc34" and not a.probe_ablation)
+                                 (a.capture or a.label=="rc34") and not a.probe_ablation,a.dns_mode,a.dns_rtt)
                     manifest["runs"].append({"name":label,**result})
                     write(out/"manifest.json",manifest)
                     print(label,json.dumps(result),flush=True)

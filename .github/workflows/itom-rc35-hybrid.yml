@@ -1,0 +1,49 @@
+name: RC35 A - native hybrid path comparison
+on:
+  push:
+    branches: [dev/itom-v170-rc35]
+    paths: ['.github/workflows/itom-rc35-hybrid.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  hybrid:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {mode: healthy, rtt: 6}
+          - {mode: slow, rtt: 157}
+          - {mode: outage, rtt: 6}
+          - {mode: parallel, rtt: 6}
+    env:
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: '768MiB'
+      GOGC: '50'
+      DNS_MODE: ${{ matrix.mode }}
+      DNS_RTT: ${{ matrix.rtt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Allow unprivileged ports on this disposable local-only runner
+        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+      - name: Production native and exit through generated local DNS
+        run: |
+          python3 src/qualification/rc35_compare.py --source . \
+            --output "$RUNNER_TEMP/rc35-hybrid-$DNS_MODE" --expected-sha "$GITHUB_SHA" --label "rc34" \
+            --duration 15 --repeats 1 --profiles low-rtt --service-ms 40 \
+            --dns-mode "$DNS_MODE" --dns-rtt "$DNS_RTT" --capture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc35-hybrid-${{ matrix.mode }}
+          path: ${{ runner.temp }}/rc35-hybrid-${{ matrix.mode }}
+          if-no-files-found: warn
