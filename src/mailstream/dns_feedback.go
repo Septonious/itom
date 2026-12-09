@@ -222,7 +222,10 @@ func (s *Session) takeDNSFeedback(limit int) []byte {
 		return keep
 	}
 	s.feedbackConfirmations=pack(s.feedbackConfirmations)
-	s.feedbackQueue=pack(s.feedbackQueue)
+	if s.feedbackLeaseMS.Load()<0 {
+		s.feedbackDropped.Add(uint64(len(s.feedbackQueue)))
+		clear(s.feedbackQueue);s.feedbackQueue=s.feedbackQueue[:0]
+	} else {s.feedbackQueue=pack(s.feedbackQueue)}
 	if len(out)>0 {s.feedbackActivity.Store(now.UnixNano())}
 	return out
 }
