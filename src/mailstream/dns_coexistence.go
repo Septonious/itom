@@ -47,6 +47,7 @@ func newDNSMonitor(parent context.Context,config DNSConfig,uid string,key []byte
 		p.FeedbackOnly=true
 		p.EmbeddedWireQPS=24
 		session.feedbackLimit.Store(int32(md.FeedbackRecordLimit(p)))
+		session.feedbackLeaseMS.Store(-1)
 		mode="feedback"
 	}
 	ctx, cancel := context.WithCancel(parent)
@@ -130,7 +131,8 @@ func (m *DNSProbeMonitor) run() {
 			}
 			s.FailureReason = "resolver_discovery_failed"
 		} else {
-			consecutive := 0
+			consecutive,good := 0,0
+			stableState:="connecting"
 			var guard hybridDNSGuard
 			for m.ctx.Err() == nil {
 				started := time.Now()
@@ -141,9 +143,17 @@ func (m *DNSProbeMonitor) run() {
 					if m.session.ctx.Err()!=nil {cancel();engine.Close();return}
 					record:=m.session.takeDNSFeedback(md.FeedbackRecordLimit(m.profile))
 					var reply []byte
-					reply,err=engine.ExchangeFeedback(ctx,[16]byte(m.session.cipher.id),record)
-					if err==nil {err=m.session.acceptDNSFeedback(reply)}
-					if err==nil {m.session.noteDNSFeedback()} else {m.session.feedbackEnabled.Store(false)}
+					hint:=byte(max(0,min(24,m.session.feedbackLeaseMS.Load()/10)))
+					if hint<12 {hint=0}
+					reply,err=engine.ExchangeFeedback(ctx,[16]byte(m.session.cipher.id),hint,record)
+					if err==nil {
+						stats:=engine.Stats()
+						lease:=feedbackLeaseForRate(stats.WireQPSLimit,time.Duration(stats.AuthControlRTTMS)*time.Millisecond)
+						if lease==0 {m.session.feedbackLeaseMS.Store(-1)} else {m.session.feedbackLeaseMS.Store((lease.Milliseconds()+9)/10*10)}
+						m.session.noteDNSFeedback()
+						err=m.session.acceptDNSFeedback(reply)
+					}
+					if err!=nil {m.session.feedbackEnabled.Store(false);m.session.feedbackLeaseMS.Store(-1)}
 				}
 				cancel()
 				elapsed := time.Since(started)
@@ -152,6 +162,10 @@ func (m *DNSProbeMonitor) run() {
 					if limit:=guard.observe(time.Now(),s);limit>0 && limit<s.WireQPSLimit {
 						engine.LowerWireQPSLimit(limit)
 						s=engineQuality(engine,total)
+						if err==nil {
+							lease:=feedbackLeaseForRate(s.WireQPSLimit,time.Duration(s.AuthControlRTTMS)*time.Millisecond)
+							if lease==0 {m.session.feedbackLeaseMS.Store(-1)} else {m.session.feedbackLeaseMS.Store((lease.Milliseconds()+9)/10*10)}
+						}
 					}
 				}
 				s.EngineGeneration = generation
@@ -160,19 +174,22 @@ func (m *DNSProbeMonitor) run() {
 				if err != nil {
 					failures++
 					consecutive++
-					s.State = "degraded"
-					s.FailureReason = "authenticated_probe_failed"
+					good=0
+					if consecutive>=2 {stableState="degraded"}
+					s.LastExchangeError=md.FeedbackFailureKind(err)
+					if stableState=="degraded" {s.FailureReason="authenticated_probe_failed"}
 				} else {
 					samples++
 					consecutive = 0
 					lastRTT = max(1, elapsed.Milliseconds())
 					s.FailureReason = ""
-					if s.Healthy >= (total+1)/2 && lastRTT < 200 {
-						s.State = "ready"
-					} else {
-						s.State = "degraded"
-					}
+					if s.Healthy >= (total+1)/2 && (s.AuthControlRTTMS==0 || s.AuthControlRTTMS<200) {
+						good++
+						if good>=2 {stableState="ready"}
+					} else {good=0;stableState="degraded"}
 				}
+				s.State=stableState
+				if m.session!=nil {s.FeedbackAdmissible=m.session.dnsFeedbackFresh()}
 				s.ProbeSamples, s.ProbeFailures = samples, failures
 				s.ProbeRTTMillis, s.ProbeSampledAtMS = lastRTT, sampledAt
 				m.publish(s)
