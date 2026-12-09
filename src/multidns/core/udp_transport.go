@@ -165,6 +165,9 @@ func (s *resolverSocket) readLoop() {
 			if e == nil {
 				if s.owner != nil {
 					s.owner.wireReplies.Add(1)
+					if s.owner.Profile.FeedbackOnly && n > 512 {
+						continue
+					}
 				}
 				m = new(dns.Msg)
 				if m.Unpack(buffer[:n]) != nil {
@@ -283,6 +286,16 @@ func (c *Client) exchangeDNSMeasured(ctx context.Context, m *dns.Msg, addr, netw
 	m = m.Copy()
 	if setting := c.Profile.ResolverSettings[addr]; setting.MTU > 0 {
 		m.SetEdns0(uint16(setting.MTU), false)
+	}
+	if c.Profile.FeedbackOnly {
+		if opt := m.IsEdns0(); opt != nil {
+			opt.SetUDPSize(512)
+		} else {
+			m.SetEdns0(512,false)
+		}
+		if network != "udp" || m.Len() > 512 {
+			return nil, fmt.Errorf("feedback DNS packet exceeds UDP policy"), p.done
+		}
 	}
 	m.Id = id
 	select {
