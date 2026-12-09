@@ -19,6 +19,8 @@ const (
 
 // AuxiliaryStatus contains only non-secret local carrier observations.
 type AuxiliaryStatus struct {
+	WireTxBytes uint64 `json:"wire_tx_bytes"`
+	WireRxBytes uint64 `json:"wire_rx_bytes"`
 	FeedbackCopies DNSFeedbackStats `json:"feedback_copies"`
 	Mode string `json:"mode,omitempty"`
 	ProbeRTTMillis int64 `json:"probe_rtt_ms,omitempty"`
