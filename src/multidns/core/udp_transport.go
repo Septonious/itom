@@ -80,6 +80,7 @@ func (c *Client) socket(ctx context.Context, addr, network string) (*resolverSoc
 	// socket-protection callback. Other paths and shutdown must stay responsive.
 	conn, e := c.dialer.DialContext(ctx, network, addr)
 	if e != nil {
+		c.noteSocketError(e)
 		return nil, e
 	}
 	if udp, ok := conn.(*net.UDPConn); ok {
@@ -172,6 +173,9 @@ func (s *resolverSocket) readLoop() {
 			}
 		}
 		if e != nil {
+			if s.owner != nil {
+				s.owner.noteSocketError(e)
+			}
 			s.closeWithError(e)
 			return
 		}
@@ -204,6 +208,11 @@ func (c *Client) exchangeDNS(ctx context.Context, m *dns.Msg, addr, network stri
 // Cancellation stops waiting for a reply, not the request already being handled
 // by a recursor. Retain its transaction and capacity lease until wire completion.
 func (c *Client) exchangeDNSTracked(ctx context.Context, m *dns.Msg, addr, network string, operations ...byte) (*dns.Msg, error, <-chan struct{}) {
+	return c.exchangeDNSMeasured(ctx, m, addr, network, nil, operations...)
+}
+
+// wireElapsed excludes locally queued pacing from the path RTT estimator.
+func (c *Client) exchangeDNSMeasured(ctx context.Context, m *dns.Msg, addr, network string, wireElapsed *time.Duration, operations ...byte) (*dns.Msg, error, <-chan struct{}) {
 	s, e := c.socket(ctx, addr, network)
 	if e != nil {
 		return nil, e, finishedDNS
@@ -289,6 +298,22 @@ func (c *Client) exchangeDNSTracked(ctx context.Context, m *dns.Msg, addr, netwo
 	if len(operations) > 0 {
 		operation = operations[0]
 	}
+	if e := c.wirePacer.wait(ctx, c.ctx, c.Profile.EmbeddedWireQPS); e != nil {
+		<-s.write
+		if c.Profile.EmbeddedWireQPS > 0 {
+			c.localPacingCancels.Add(1)
+		}
+		return nil, e, p.done
+	}
+	if ctx.Err() != nil || c.ctx.Err() != nil {
+		<-s.write
+		return nil, errLocalDNSPacing, p.done
+	}
+	wireStart := time.Now()
+	if wireElapsed != nil {
+		defer func() { *wireElapsed = time.Since(wireStart) }()
+	}
+	c.wireAttempts.Add(1)
 	timeout := c.exchangeTimeout(addr, operation)
 	deadline := time.Now().Add(timeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
@@ -305,6 +330,7 @@ func (c *Client) exchangeDNSTracked(ctx context.Context, m *dns.Msg, addr, netwo
 	}
 	<-s.write
 	if e != nil {
+		c.noteSocketError(e)
 		s.closeWithError(e)
 		return nil, e, p.done
 	}
