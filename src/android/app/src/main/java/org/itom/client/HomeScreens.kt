@@ -144,7 +144,7 @@ import kotlin.math.sin
         val availableWidth = maxWidth
         val availableHeight = maxHeight
         val fontScale = LocalDensity.current.fontScale
-        val textBudget = (if (dnsProbeLabel != null) 80.dp else 62.dp) * fontScale.coerceAtLeast(1f)
+        val textBudget = 62.dp * fontScale.coerceAtLeast(1f)
         val horizontal = availableHeight < textBudget + 88.dp
         val compactOrbSize = minOf(availableHeight, availableWidth * .35f).coerceAtLeast(0.dp)
         @Composable fun Label(modifier: Modifier = Modifier) {
