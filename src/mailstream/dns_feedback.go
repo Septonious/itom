@@ -97,7 +97,7 @@ func (s *Session) dnsFeedbackActive() bool {
 	return time.Since(time.Unix(0,s.feedbackActivity.Load()))<time.Second
 }
 func (s *Session) dnsFeedbackFresh() bool {
-	return s.feedbackEnabled.Load() && s.ctx.Err()==nil &&
+	return s.feedbackEnabled.Load() && s.feedbackLeaseMS.Load()>=0 && s.ctx.Err()==nil &&
 		time.Since(time.Unix(0,s.feedbackSeen.Load()))<=feedbackFreshness
 }
 
