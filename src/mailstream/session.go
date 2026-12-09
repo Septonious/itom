@@ -49,6 +49,7 @@ type pendingPacket struct {
 
 type Session struct {
 	feedbackEnabled atomic.Bool
+	feedbackSeen atomic.Int64
 	feedbackCopies chan dnsFeedbackCopy
 	feedbackOffered, feedbackReceived, feedbackDropped atomic.Uint64
 	publicationMu       sync.Mutex // publication and receipt accounting must be ordered
