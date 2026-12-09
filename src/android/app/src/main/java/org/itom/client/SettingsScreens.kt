@@ -115,6 +115,7 @@ import org.itom.domain.*
         }
         DNSDiagnosticPanel(config, session, vault, onMessage)
         StatusLabel(phaseName(session.phase), phaseColor(session.phase))
+        LiveLatencyPanel(session)
         val view = remember(observation) { TransportDiagnostics.parse(observation) }
         val assignedLines = remember(observation) { view.assignedLines }
         if (assignedLines.isNotEmpty()) {
@@ -122,7 +123,13 @@ import org.itom.domain.*
             SmallNote("Streams using an account can overlap and include opening or closing streams. Account speeds include transport overhead and duplicate deliveries.")
         }
         if (assignedLines.isEmpty()) SmallNote("Account metrics appear when you connect.")
-        assignedLines.forEach { line -> TransportLine(config, session, line) }
+        var showAccounts by rememberSaveable { mutableStateOf(false) }
+        if (assignedLines.isNotEmpty()) {
+            TextButton(onClick = { showAccounts = !showAccounts }, modifier = Modifier.fillMaxWidth()) {
+                UiLabel(if (showAccounts) "Hide IMAP accounts" else "Show IMAP accounts (${assignedLines.size})")
+            }
+            if (showAccounts) assignedLines.forEach { line -> TransportLine(config, session, line) }
+        }
         // The export button already identifies the archive; no duplicate subtitle.
         GradientButton("Export full diagnostics", onClick = {
             zipReport = currentReport()
