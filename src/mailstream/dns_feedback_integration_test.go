@@ -8,14 +8,19 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"github.com/miekg/dns"
 )
 
-func TestHybridFeedbackAuthenticatedCopies(t *testing.T) { testHybridFeedbackMode(t,false) }
-func TestHybridParallelFeedback(t *testing.T) { testHybridFeedbackMode(t,true) }
+func TestHybridFeedbackAuthenticatedCopies(t *testing.T) { testHybridFeedbackMode(t,false,false) }
+func TestHybridParallelFeedback(t *testing.T) { testHybridFeedbackMode(t,true,false) }
+func TestHybridFeedbackRecoversAfterOutage(t *testing.T) { testHybridFeedbackMode(t,false,true) }
 
-func testHybridFeedbackMode(t *testing.T,parallel bool) {
+func testHybridFeedbackMode(t *testing.T,parallel,recoverDNS bool) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	timeout:=45*time.Second
+	if recoverDNS {timeout=90*time.Second}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cfg, authority, resolvers, key := localDNSFixture(t, ctx, 4, true, true,parallel)
 
@@ -130,13 +135,44 @@ func testHybridFeedbackMode(t *testing.T,parallel bool) {
 	if authority.Stats().WireTxBytes==0 || monitor.Status().WireTxBytes==0 || monitor.Status().WireQPSLimit!=24 {
 		t.Fatal("wire budget telemetry missing")
 	}
+	beforeOutage:=monitor.Status()
 	for _, resolver := range resolvers {
 		_ = resolver.Shutdown()
 	}
-	waitCondition(t, ctx, func() bool { return monitor.Status().ProbeFailures > s.ProbeFailures })
+	waitCondition(t, ctx, func() bool { return monitor.Status().ProbeFailures > beforeOutage.ProbeFailures })
 	echo("after complete DNS outage", 4096)
 	if session.Err() != nil {
 		t.Fatal(session.Err())
 	}
-	t.Logf("feedback mode parallel=%t verified through DNS outage; DNS=%+v",parallel,monitor.Status())
+	if recoverDNS {
+		// Force the monitor past the failed engine, then restore the same
+		// UDP endpoints. IMAP must keep the original logical session alive.
+		waitCondition(t,ctx,func()bool {
+			st:=monitor.Status()
+			return st.EngineGeneration>beforeOutage.EngineGeneration || st.State=="connecting" && st.ProbeFailures>=beforeOutage.ProbeFailures+3
+		})
+		for _,addr:=range cfg.Resolvers {
+			pc,e:=net.ListenPacket("udp",addr)
+			if e!=nil {t.Fatal("restore resolver",e)}
+			started:=make(chan struct{})
+			srv:=&dns.Server{PacketConn:pc,Handler:authority.Handler(),UDPSize:4096,NotifyStartedFunc:func(){close(started)}}
+			go srv.ActivateAndServe()
+			t.Cleanup(func(){_ = srv.Shutdown();_ = pc.Close()})
+			select {case <-started:case <-ctx.Done():t.Fatal(ctx.Err())}
+		}
+		waitCondition(t,ctx,func()bool{
+			st:=monitor.Status()
+			return st.State=="ready" && st.FeedbackAdmissible && st.EngineGeneration>beforeOutage.EngineGeneration
+		})
+		if monitor.Status().WireQPSLimit!=feedbackWireQPS {t.Fatal("physical ceiling did not recover",monitor.Status())}
+		c0,p0:=session.DNSFeedbackStats().MailAvoided,peer.DNSFeedbackStats().MailAvoided
+		for range 8 {
+			echo("after restored DNS",4096)
+			time.Sleep(100*time.Millisecond)
+			if session.DNSFeedbackStats().MailAvoided>c0 && peer.DNSFeedbackStats().MailAvoided>p0 {break}
+		}
+		waitCondition(t,ctx,func()bool{return session.DNSFeedbackStats().MailAvoided>c0 && peer.DNSFeedbackStats().MailAvoided>p0})
+		if session.Err()!=nil || peer.Err()!=nil {t.Fatal("session failed after recovery",session.Err(),peer.Err())}
+	}
+	t.Logf("feedback mode parallel=%t recovery=%t verified through DNS outage; DNS=%+v",parallel,recoverDNS,monitor.Status())
 }
