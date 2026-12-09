@@ -114,6 +114,9 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, m *dns.Msg) {
 func (s *Server) handle(f frame) []byte { return s.handlePeer(f, 0) }
 
 func (s *Server) handlePeer(f frame, uid uint32) []byte {
+	if s.feedbackExchange!=nil && f.Op!=opFeedbackExchange && f.Op!=opProbe {
+		return []byte{statusError}
+	}
 	if f.Op == opFeedbackExchange {
 		if s.feedbackExchange == nil || uid == 0 || f.Stream != 0 || f.Seq != 0 || f.Ack != 0 {
 			return []byte{statusError}
