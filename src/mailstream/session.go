@@ -48,6 +48,9 @@ type pendingPacket struct {
 }
 
 type Session struct {
+	feedbackEnabled atomic.Bool
+	feedbackCopies chan dnsFeedbackCopy
+	feedbackOffered, feedbackReceived, feedbackDropped atomic.Uint64
 	publicationMu       sync.Mutex // publication and receipt accounting must be ordered
 	startupVerified     bool       // receive-loop owned; latch after first two-path proof
 	capacitySequence    atomic.Uint64
@@ -102,6 +105,7 @@ func newSession(parent context.Context, link Link, cipher *cipherPair, server bo
 		dial = publicDial
 	}
 	s := &Session{ctx: ctx, cancel: cancel, link: link, cipher: cipher, server: server, dial: dial, streams: map[uint32]*Stream{}, nextStream: 1, pending: map[uint64]*pendingPacket{}, changed: make(chan struct{}), wake: make(chan struct{}, 1), input: make(chan []byte, 512), receipts: make(chan receiptRequest, 1024), pings: map[uint64]chan struct{}{}}
+	s.feedbackCopies = make(chan dnsFeedbackCopy, feedbackCopyQueueSize)
 	s.delivery.adaptive = true // Both directions use compression-safe bulk feedback.
 	s.closedStreams = map[uint32]*terminalStream{}
 	s.lastInbound.Store(time.Now().UnixNano())
@@ -335,6 +339,7 @@ func (s *Session) receiptLoop() {
 		if err != nil {
 			return err
 		}
+		s.offerDNSFeedback(frameReceipt,wire)
 		wire = nil
 		batch = batch[:0]
 		return nil
@@ -554,6 +559,9 @@ func (s *Session) dispatchLoop() {
 				s.publicationMu.Unlock()
 				s.fail(err)
 				return
+			}
+			if selected.attempts == 0 {
+				s.offerDNSFeedback(selected.kind, wire)
 			}
 			if observer, ok := s.link.(interface {
 				TrackStream(SessionID, uint64, uint32)
