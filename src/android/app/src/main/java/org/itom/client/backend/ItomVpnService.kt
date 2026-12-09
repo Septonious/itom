@@ -314,7 +314,7 @@ class ItomVpnService : VpnService() {
                 val dnsStatus = stats.optJSONObject("DNS")
                 val dnsState = dnsStatus?.optString("state")
                 // A diagnostic-only DNS echo is not an application route.
-                val dnsReady = underlyingAvailable && dnsStatus?.optString("mode") != "coexistence" && dnsState in setOf("ready", "degraded")
+                val dnsReady = underlyingAvailable && dnsStatus?.optString("mode") !in setOf("coexistence", "feedback") && dnsState in setOf("ready", "degraded")
                 if ((active >= 8 && !degraded) || dnsReady) {
                     lastHealthy = now
                     if (backend.machine.connected(g, now, interfaceUp = true)) backend.recordStartup(g, snapshot, StartupOutcome.CONNECTED)
