@@ -311,6 +311,13 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 	}
 	pending := map[SessionID]*candidateSession{}
 	defer closeActive()
+	defer func() {
+		if tracker, ok := link.(interface{ trackHandshake(SessionID, bool) }); ok {
+			for id := range pending {
+				tracker.trackHandshake(id, false)
+			}
+		}
+	}()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {

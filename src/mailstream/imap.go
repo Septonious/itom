@@ -329,6 +329,9 @@ func (l *IMAPLink) Close() error {
 			}
 			l.closeErr = errors.Join(l.closeErr, l.store.close())
 		}
+		if !l.client && l.reclaimer != nil {
+			l.reclaimer.linkClosed(l)
+		}
 		close(l.incoming)
 	})
 	return l.closeErr

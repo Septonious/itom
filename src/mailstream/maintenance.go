@@ -15,6 +15,10 @@ import (
 func (c *ReclamationCoordinator) folder(s string) { c.mu.Lock(); c.state.Folder = s; c.mu.Unlock() }
 func (c *ReclamationCoordinator) sessionStarted(l *IMAPLink) {
 	c.mu.Lock()
+	if l.ctx != nil && l.ctx.Err() != nil {
+		c.mu.Unlock()
+		return
+	}
 	if c.sessions == nil {
 		c.sessions = map[*IMAPLink]bool{}
 	}
@@ -28,7 +32,42 @@ func (c *ReclamationCoordinator) sessionStarted(l *IMAPLink) {
 func (c *ReclamationCoordinator) sessionEnded(l *IMAPLink) {
 	c.mu.Lock()
 	delete(c.sessions, l)
-	if len(c.sessions) == 0 {
+	if len(c.sessions) == 0 && len(c.pendingHandshakes) == 0 {
+		c.quietSince = time.Now()
+	}
+	c.mu.Unlock()
+}
+
+// An authenticated pending handshake is not yet a session, but shares the
+// physical mailboxes with idle reclamation. Stop idle work before role attach.
+func (c *ReclamationCoordinator) handshakeChanged(l *IMAPLink, count int) {
+	c.mu.Lock()
+	var stop context.CancelFunc
+	if count > 0 && (l.ctx == nil || l.ctx.Err() == nil) {
+		if c.pendingHandshakes == nil {
+			c.pendingHandshakes = make(map[*IMAPLink]int)
+		}
+		c.pendingHandshakes[l] = count
+		stop = c.idleStop
+	} else if _, present := c.pendingHandshakes[l]; present {
+		delete(c.pendingHandshakes, l)
+		if len(c.sessions) == 0 && len(c.pendingHandshakes) == 0 {
+			c.quietSince = time.Now()
+		}
+	}
+	c.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
+
+func (c *ReclamationCoordinator) linkClosed(l *IMAPLink) {
+	c.mu.Lock()
+	_, session := c.sessions[l]
+	_, handshake := c.pendingHandshakes[l]
+	delete(c.sessions, l)
+	delete(c.pendingHandshakes, l)
+	if (session || handshake) && len(c.sessions) == 0 && len(c.pendingHandshakes) == 0 {
 		c.quietSince = time.Now()
 	}
 	c.mu.Unlock()
@@ -239,8 +278,12 @@ func (a *mailAccountState) maintenanceStep(ctx context.Context, p *mailPipe, idl
 	l, c := a.link, a.link.reclaimer
 	l.mu.Lock()
 	id := l.attached
+	handshaking := len(l.handshakes) != 0
 	l.mu.Unlock()
-	if idle && id != (SessionID{}) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if idle && (id != (SessionID{}) || handshaking) {
 		return "", context.Canceled
 	}
 	a.mu.Lock()
@@ -638,7 +681,6 @@ func (a *mailAccountState) processMaintenance(writer **mailPipe, completed chan 
 
 func (l *IMAPLink) trackHandshake(id SessionID, present bool) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.handshakes == nil {
 		l.handshakes = make(map[SessionID]time.Time)
 	}
@@ -648,6 +690,10 @@ func (l *IMAPLink) trackHandshake(id SessionID, present bool) {
 		delete(l.handshakes, id)
 	}
 	l.handshakeGeneration++
+	if l.reclaimer != nil && !l.client {
+		l.reclaimer.handshakeChanged(l, len(l.handshakes))
+	}
+	l.mu.Unlock()
 }
 
 // Avoid borrowing an active writer for a poll with no eligible cleanup work.

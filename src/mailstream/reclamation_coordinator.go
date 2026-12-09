@@ -11,19 +11,20 @@ import (
 // further collection on the same physical account, not independent accounts.
 // A timeout never grants storage credit. Only the later physical audit does.
 type ReclamationCoordinator struct {
-	mu            sync.Mutex
-	state         ReclamationSnapshot
-	active        bool
-	borrowed      map[*mailAccountState]bool
-	waiting       []*mailAccountState
-	quarantines   map[string]*reclamationFailure
-	sessions      map[*IMAPLink]bool
-	quietSince    time.Time
-	idleStop      context.CancelFunc
-	stageStarted  time.Time
-	recoveryOwner *mailAccountState
-	recoveryUntil time.Time
-	recoveryTurns int
+	mu                sync.Mutex
+	state             ReclamationSnapshot
+	active            bool
+	borrowed          map[*mailAccountState]bool
+	waiting           []*mailAccountState
+	quarantines       map[string]*reclamationFailure
+	sessions          map[*IMAPLink]bool
+	pendingHandshakes map[*IMAPLink]int
+	quietSince        time.Time
+	idleStop          context.CancelFunc
+	stageStarted      time.Time
+	recoveryOwner     *mailAccountState
+	recoveryUntil     time.Time
+	recoveryTurns     int
 }
 type reclamationFailure struct {
 	owner                 *mailAccountState
@@ -259,7 +260,7 @@ func (c *ReclamationCoordinator) idleLease(a *mailAccountState, cancel context.C
 	// while another namespace uses this physical account. Ordinary historical
 	// sweeps remain deferred; otherwise the retry would be stranded forever.
 	retry := f != nil && f.owner == a && f.folder != "" && !time.Now().Before(f.retryAt)
-	if len(c.sessions) != 0 && !retry || c.active || !retry && !c.quietSince.IsZero() && time.Since(c.quietSince) < 5*time.Second || !c.permittedLocked(a, "") {
+	if len(c.pendingHandshakes) != 0 || len(c.sessions) != 0 && !retry || c.active || !retry && !c.quietSince.IsZero() && time.Since(c.quietSince) < 5*time.Second || !c.permittedLocked(a, "") {
 		return false
 	}
 	c.active = true
