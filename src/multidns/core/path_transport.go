@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 
@@ -58,15 +59,19 @@ func (c *Client) exchangePathDNS(ctx context.Context, m *dns.Msg, addr string, o
 			defer cancel()
 			attemptCtx = limited
 		}
-		r, err, done := c.exchangeDNSTracked(attemptCtx, m, addr, wireNetwork, op)
-		return pathReply{message: r, err: err, done: done, elapsed: time.Since(at), network: network}
+		var elapsed time.Duration
+		r, err, done := c.exchangeDNSMeasured(attemptCtx, m, addr, wireNetwork, &elapsed, op)
+		if elapsed == 0 && !errors.Is(err, errLocalDNSPacing) {
+			elapsed = time.Since(at)
+		}
+		return pathReply{message: r, err: err, done: done, elapsed: elapsed, network: network}
 	}
 	a := attempt(network)
 	a.udpCanary = canary
 	if network == "tcp" {
 		a.udpUnavailable = true
 	}
-	if network == "udp" && a.err != nil && ctx.Err() == nil && c.ctx.Err() == nil {
+	if network == "udp" && a.err != nil && !errors.Is(a.err, errLocalDNSPacing) && ctx.Err() == nil && c.ctx.Err() == nil {
 		c.adaptiveMu.Lock()
 		p.udpFailures++
 		fallback := canary || op == opProbe || p.udpFailures >= 2 && time.Since(p.udpSuccess) > 2*time.Second
