@@ -21,7 +21,7 @@ def ramp_summary(rates, seconds):
             "still_ramping": tail > previous * 1.10 if previous is not None else None}
 
 
-def check(result, seconds, light_cycles):
+def check(result, seconds, light_cycles, expected_revision=REVISION):
     problems = []
 
     def require(ok, message):
@@ -57,7 +57,7 @@ def check(result, seconds, light_cycles):
             require(n == 8 if who in grant_set else 1 <= n <= 2,
                     f"{metric}: unexpected physical connections on {who}: {n}")
     diag = result.get("diagnostics") or {}
-    require(diag.get("Revision") == REVISION, "unexpected transport revision")
+    require(bool(expected_revision) and diag.get("Revision") == expected_revision, "unexpected transport revision")
     tcp = diag.get("QualificationAppTCP", {})
     require(tcp.get("segments_sent", 0) > 0 and tcp.get("segments_received", 0) > 0,
             "no native TUN application TCP evidence")

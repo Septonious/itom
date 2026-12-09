@@ -35,6 +35,14 @@ def control():
 
 
 class HomeGateTests(unittest.TestCase):
+    def test_exact_intended_revision(self):
+        r = control()
+        r["diagnostics"]["Revision"] = "itom-1-7-0-rc35"
+        self.assertIn("unexpected transport revision", check(r, 15, 1))
+        self.assertEqual(check(r, 15, 1, "itom-1-7-0-rc35"), [])
+        self.assertIn("unexpected transport revision", check(r, 15, 1, "itom-1-7-0-rc36"))
+        self.assertIn("unexpected transport revision", check(r, 15, 1, ""))
+
     def test_exact_latency_limit(self):
         self.assertEqual(check(control(), 15, 1), [])
         r = control()
