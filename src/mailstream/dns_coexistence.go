@@ -138,6 +138,7 @@ func (m *DNSProbeMonitor) run() {
 			var guard hybridDNSGuard
 			for m.ctx.Err() == nil {
 				started := time.Now()
+				localPressure:=false
 				ctx, cancel := context.WithTimeout(m.ctx, coexistenceProbeTimeout)
 				if m.session==nil {
 					err = engine.Probe(ctx)
@@ -154,8 +155,17 @@ func (m *DNSProbeMonitor) run() {
 						if lease==0 {m.session.feedbackLeaseMS.Store(-1)} else {m.session.feedbackLeaseMS.Store((lease.Milliseconds()+9)/10*10)}
 						m.session.noteDNSFeedback()
 						err=m.session.acceptDNSFeedback(reply)
+						if errors.Is(err,ErrCapacity) {m.session.feedbackLocalPressure.Add(1);localPressure=true;err=nil}
 					}
-					if err!=nil {m.session.feedbackEnabled.Store(false);m.session.feedbackLeaseMS.Store(-1)}
+					if err!=nil {
+						m.session.failDNSFeedbackBatch(record)
+						kind:=md.FeedbackFailureKind(err)
+						// One timed-out exchange is not proof of path-wide failure.
+						// Keep the last authenticated freshness fence and original leases.
+						if consecutive>=1 || kind!="timeout" && kind!="local_pacing" {
+							m.session.feedbackEnabled.Store(false);m.session.feedbackLeaseMS.Store(-1)
+						}
+					}
 				}
 				cancel()
 				elapsed := time.Since(started)
@@ -185,6 +195,7 @@ func (m *DNSProbeMonitor) run() {
 					consecutive = 0
 					lastRTT = max(1, elapsed.Milliseconds())
 					s.FailureReason = ""
+					if localPressure {s.LastExchangeError="local_receive_capacity"}
 					if s.Healthy >= (total+1)/2 && (s.AuthControlRTTMS==0 || s.AuthControlRTTMS<200) {
 						good++
 						if good>=2 {stableState="ready"}
@@ -200,6 +211,10 @@ func (m *DNSProbeMonitor) run() {
 					interval:=150*time.Millisecond
 					if m.session.dnsFeedbackActive() && m.session.dnsFeedbackFresh() {interval=10*time.Millisecond}
 					if !m.pauseFeedback(interval) {break}
+				} else if m.session!=nil && consecutive==1 && m.session.dnsFeedbackFresh() {
+					// Isolated loss backs off without scheduling a burst or retrying
+					// the failed logical records. The physical ceiling is unchanged.
+					if !m.pause(250*time.Millisecond) {break}
 				} else if !m.pause(coexistenceProbeInterval) {break}
 			}
 			engine.Close()
