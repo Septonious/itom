@@ -3,22 +3,25 @@ package mailstream
 import (
 	"testing"
 	"time"
+	md "github.com/Septonious/multidns/core"
 )
 
 func TestDNSFeedbackAuthorityBoundedJitterBurst(t *testing.T) {
 	now:=time.Now()
 	var next time.Time
 	for range 3 {
-		if !admitFeedbackWire(now,&next) {t.Fatal("resolver arrival jitter rejected")}
+		if !md.AdmitEmbeddedWire(now,&next,md.EmbeddedMaxResponseCharge,md.EmbeddedUploadBPS) {t.Fatal("resolver arrival jitter rejected")}
 	}
-	if admitFeedbackWire(now,&next) {t.Fatal("unbounded instantaneous burst")}
-	if !admitFeedbackWire(now.Add(feedbackAuthorityInterval),&next) {t.Fatal("budget did not recover")}
-	var budget time.Time
-	count:=0
-	for i:=range 1000 {
-		at:=now.Add(time.Duration(i)*time.Millisecond)
-		for range 5 {if admitFeedbackWire(at,&budget){count++}}
+	if md.AdmitEmbeddedWire(now,&next,md.EmbeddedMaxResponseCharge,md.EmbeddedUploadBPS) {t.Fatal("unbounded instantaneous burst")}
+	for _,bps:=range []int{md.EmbeddedUploadBPS,md.EmbeddedDownloadBPS} {
+		var budget time.Time
+		var bytes int64
+		for i:=range 10000 {
+			at:=now.Add(time.Duration(i)*100*time.Microsecond)
+			for _,charge:=range []int{160,384,608,256} {
+				if md.AdmitEmbeddedWire(at,&budget,charge,bps){bytes+=int64(charge)}
+			}
+		}
+		if bytes*8>int64(bps)+3*md.EmbeddedMaxResponseCharge*8 || bytes*8<int64(bps)*95/100 {t.Fatal("incorrect directional byte budget",bps,bytes)}
 	}
-	if count<48 || count>51 {t.Fatal("incorrect one-second aggregate envelope",count)}
-	if count*2*(512+96)*8>500000 {t.Fatal("estimated authority budget exceeded",count)}
 }
