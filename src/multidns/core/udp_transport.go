@@ -312,7 +312,15 @@ func (c *Client) exchangeDNSMeasured(ctx context.Context, m *dns.Msg, addr, netw
 	if len(operations) > 0 {
 		operation = operations[0]
 	}
-	if e := c.wirePacer.waitRate(ctx, c.ctx, c.WireQPSLimit); e != nil {
+	rate := c.WireQPSLimit
+	if c.Profile.FeedbackOnly {
+		// Reserve the full advertised response before sending each physical
+		// query, including retries, probes and hedges. No dependence on a
+		// rolling average or a trusted resolver's actual reply size.
+		packetRate := EmbeddedQueryRate(m.Len()+EmbeddedWireOverhead,EmbeddedMaxResponseCharge)
+		rate = func() int {return min(c.WireQPSLimit(),packetRate)}
+	}
+	if e := c.wirePacer.waitRate(ctx, c.ctx, rate); e != nil {
 		<-s.write
 		if c.Profile.EmbeddedWireQPS > 0 {
 			c.localPacingCancels.Add(1)
