@@ -1,0 +1,131 @@
+package mailstream
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net"
+	"testing"
+	"time"
+)
+
+func TestHybridFeedbackAuthenticatedCopies(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	cfg, authority, resolvers, key := localDNSFixture(t, ctx, 4, true, true)
+
+	// A valid UID still cannot open a packet lane on a coexistence authority.
+	if authority.Carrier("10000001") != nil {
+		t.Fatal("probe-only authority created a publication service")
+	}
+	if conn, err := authority.dial(10000001, "tcp", "itom.carrier.invalid:1"); !errors.Is(err, ErrProtocol) {
+		if conn != nil {
+			conn.Close()
+		}
+		t.Fatal("probe-only authority admitted a byte stream", err)
+	}
+
+	accounts, _ := applicationMailServerAccounts(t, true, false, nil, nil, 2)
+	server, err := NewIMAPLink(ctx, "coexistence", accounts, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	client, err := NewStagedStoredIMAPLink(ctx, "coexistence", accounts, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	grant := make(chan *DNSConfig, 1)
+	client.SetDNSStartup(func(_ context.Context, c *DNSConfig) { grant <- c })
+	ids := []string{accounts[0].ID, accounts[1].ID}
+	ready := make(chan *Session, 1)
+	go ServeWithOptions(ctx, server, "coexistence", key, func(ctx context.Context, network, target string) (net.Conn, error) {
+		a, b := net.Pipe()
+		go func() { defer b.Close(); _, _ = io.Copy(b, b) }()
+		return a, nil
+	}, ServerOptions{AdaptiveAccounts:true, AccountCeiling:func(int){}, DNS:&cfg,
+		InitialAccountGrant:func() []string {return ids}, Connected:func(s *Session){authority.BindFeedbackSession("10000001",s);ready <- s}})
+	session, err := ConnectAdaptive(ctx, client, "coexistence", key, 2)
+	if err != nil {
+		t.Fatal("independent IMAP startup", err)
+	}
+	defer session.Close()
+	var peer *Session
+	select {
+	case peer = <-ready:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	var granted *DNSConfig
+	select {
+	case granted = <-grant:
+	case <-ctx.Done():
+		t.Fatal("missing authenticated DNS grant")
+	}
+	if granted == nil || granted.Domain != cfg.Domain {
+		t.Fatal("invalid DNS grant")
+	}
+	conn, err := session.OpenTCP(ctx, "echo.test:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	echo := func(label string, size int) {
+		t.Helper()
+		want := bytes.Repeat([]byte{7}, size)
+		if err := conn.SetDeadline(time.Now().Add(8*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Write(want); err != nil {
+			t.Fatalf("%s write: %v", label, err)
+		}
+		got := make([]byte, len(want))
+		if _, err := io.ReadFull(conn, got); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("%s echo: %v", label, err)
+		}
+		if rtt, err := session.Ping(ctx); err != nil || rtt <= 0 {
+			t.Fatalf("%s IMAP RTT: %v %v", label, rtt, err)
+		}
+	}
+	// The production startup order: verify the primary application path first.
+	echo("before DNS", 16384)
+	if authority.Stats().TXTQueries != 0 {
+		t.Fatal("DNS started before primary path verification")
+	}
+	monitor, err := NewDNSFeedbackMonitor(ctx, *granted, "10000001", key, nil,session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer monitor.Close()
+	waitCondition(t, ctx, func() bool {
+		s := monitor.Status()
+		return s.State == "ready" && s.ProbeSamples >= 2
+	})
+	s := monitor.Status()
+	if s.Mode != "feedback" || s.ProbeRTTMillis <= 0 || s.WireReplies == 0 || s.Healthy != 4 ||
+		s.CapacityBPS != 0 || s.DataLimitBPS != 0 || s.DataScheduledBytes != 0 ||
+		s.FeedbackLanesOpen != 0 || s.InteractiveLanesOpen != 0 || s.BulkLanesOpen != 0 ||
+		client.auxConfigured() || server.auxConfigured() {
+		t.Fatalf("coexistence leaked into application scheduling: %+v", s)
+	}
+	for i:=0;i<8;i++ {
+		echo("during authenticated DNS feedback",4096)
+		time.Sleep(100*time.Millisecond)
+		if session.DNSFeedbackStats().Received>0 && peer.DNSFeedbackStats().Received>0 {break}
+	}
+	waitCondition(t,ctx,func()bool{return session.DNSFeedbackStats().Received>0 && peer.DNSFeedbackStats().Received>0})
+	if authority.Stats().WireTxBytes==0 || monitor.Status().WireTxBytes==0 || monitor.Status().WireQPSLimit!=24 {
+		t.Fatal("wire budget telemetry missing")
+	}
+	for _, resolver := range resolvers {
+		_ = resolver.Shutdown()
+	}
+	waitCondition(t, ctx, func() bool { return monitor.Status().ProbeFailures > s.ProbeFailures })
+	echo("after complete DNS outage", 4096)
+	if session.Err() != nil {
+		t.Fatal(session.Err())
+	}
+	t.Logf("feedback copies received in both directions; DNS=%+v", monitor.Status())
+}
