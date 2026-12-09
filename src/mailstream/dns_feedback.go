@@ -7,6 +7,7 @@ import (
 
 const feedbackCopyQueueSize = 4
 const feedbackCopyLifetime = 150 * time.Millisecond
+const feedbackFreshness = 750 * time.Millisecond
 const feedbackCompactMax = 96
 
 type dnsFeedbackCopy struct {
@@ -49,8 +50,17 @@ func restoreFeedback(id SessionID, record []byte) ([]byte,error) {
 
 // These copies have no delivery authority and never block the IMAP scheduler.
 // A lost or expired copy is harmless because the original was admitted to mail.
+func (s *Session) noteDNSFeedback() {
+	s.feedbackSeen.Store(time.Now().UnixNano())
+	s.feedbackEnabled.Store(true)
+}
+
 func (s *Session) offerDNSFeedback(kind byte, wire []byte) {
 	if !s.feedbackEnabled.Load() || !dnsFeedbackEligible(kind) || s.ctx.Err() != nil {
+		return
+	}
+	if time.Since(time.Unix(0,s.feedbackSeen.Load()))>feedbackFreshness || len(s.feedbackCopies)==cap(s.feedbackCopies) {
+		s.feedbackDropped.Add(1)
 		return
 	}
 	record, err := compactFeedback(s.cipher.id,wire)
