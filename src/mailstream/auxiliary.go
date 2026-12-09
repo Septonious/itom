@@ -19,6 +19,12 @@ const (
 
 // AuxiliaryStatus contains only non-secret local carrier observations.
 type AuxiliaryStatus struct {
+	WireAttempts uint64 `json:"wire_attempts"`
+	WireQPSLimit int `json:"wire_qps_limit"`
+	LocalPacingCancels uint64 `json:"local_pacing_cancels"`
+	AuthenticatedAgeMS int64 `json:"authenticated_age_ms"`
+	LastSocketError string `json:"last_socket_error,omitempty"`
+	PreviousGeneration *AuxiliaryGenerationSummary `json:"previous_generation,omitempty"`
 	EngineGeneration int `json:"engine_generation"`
 	FailureReason string `json:"failure_reason,omitempty"`
 	WireQueries uint64 `json:"wire_queries"`
@@ -241,3 +247,15 @@ func (l *AuxiliaryLink) Close() error { return l.Carrier.Close() }
 // Receipt retries use the original RTO; auxiliary data is deliberately not
 // treated as a physical IMAP congestion measurement.
 const auxiliaryRetryFloor = 150 * time.Millisecond
+
+type AuxiliaryGenerationSummary struct {
+	Generation int `json:"generation"`
+	FailureReason string `json:"failure_reason,omitempty"`
+	WireAttempts uint64 `json:"wire_attempts"`
+	WireQueries uint64 `json:"wire_queries"`
+	WireReplies uint64 `json:"wire_replies"`
+	Timeouts uint64 `json:"timeouts"`
+	SocketErrors uint64 `json:"socket_errors"`
+	InvalidReplies uint64 `json:"invalid_replies"`
+	LastSocketError string `json:"last_socket_error,omitempty"`
+}
