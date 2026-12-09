@@ -159,6 +159,7 @@ def main():
     parser.add_argument("--dns-mode", choices=["off","healthy","slow","outage","parallel"], default="off")
     parser.add_argument("--dns-rtt", type=int, default=6)
     parser.add_argument("--service-ms", type=int, choices=[0,40,120])
+    parser.add_argument("--controller", choices=["legacy","receipt-clocked"], default="legacy")
     parser.add_argument("--tag-ms", type=int, default=0)
     parser.add_argument("--duration", type=int, default=15)
     parser.add_argument("--repeats", type=int, default=3)
@@ -176,13 +177,14 @@ def main():
     (out/"fixture.patch").write_bytes(diff)
     manifest = {"source_sha":sha,"label":a.label,"fixture_changes":changes,
                 "fixture_patch_sha256":hashlib.sha256(diff).hexdigest(),
-                "qualification":False,"append_tag_delay_ms":a.tag_ms,"dns":a.dns_mode,"dns_propagation_rtt_ms":a.dns_rtt,
+                "qualification":False,"controller":a.controller,"append_tag_delay_ms":a.tag_ms,"dns":a.dns_mode,"dns_propagation_rtt_ms":a.dns_rtt,
                 "go":subprocess.check_output(["go","version"],text=True).strip(),"runs":[]}
     write(out/"manifest.json",manifest)
     with tempfile.TemporaryDirectory() as bins:
         provider, worker = (Path(bins)/n for n in ("provider","worker"))
         for name,path in (("provider",provider),("worker",worker)):
-            subprocess.run(["go","build","-trimpath","-mod=readonly","-o",str(path),"./"+name],
+            tags = ["-tags=itom_rc35_controller"] if a.controller == "receipt-clocked" else []
+            subprocess.run(["go","build","-trimpath","-mod=readonly",*tags,"-o",str(path),"./"+name],
                 cwd=source/"src/qualification",check=True)
             manifest[name+"_sha256"]=digest(path)
         profiles = [("home",0),("rc35-low-rtt",0),("rc35-low-rtt",40),("rc35-low-rtt",120)]
