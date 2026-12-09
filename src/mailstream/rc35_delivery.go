@@ -82,6 +82,8 @@ type rc35DeliveryController struct {
  providerTailReceipts uint64
  startupHintUnconfirmed bool
  startupHints uint64
+ fastStartupUntil time.Time
+ fastStartupHints uint64
 }
 
 func rc35Lane(dns bool) int {if dns {return 1}; return 0}
@@ -93,6 +95,11 @@ func (c *rc35DeliveryController) begin(now time.Time) {
  }
  c.active=0
  c.window=c.initialWindow(now)
+ c.fastStartupUntil=time.Time{}
+ if c.fastStartupEvidence(now) {
+  c.fastStartupUntil=now.Add(time.Second)
+  c.fastStartupHints++
+ }
  c.startupHintUnconfirmed=c.window>initialDeliveryWindow
  if c.startupHintUnconfirmed {c.startupHints++}
  c.rate,c.pace=0,0
@@ -108,13 +115,15 @@ func (c *rc35DeliveryController) stalled(now time.Time, flight int) bool {
 }
 func (c *rc35DeliveryController) allowance(now time.Time, flight int) int {
  if c.stalled(now,flight) {return initialDeliveryWindow}
- if c.startupHintUnconfirmed && c.providerCap(now)==0 {return initialDeliveryWindow}
+ if c.startupHintUnconfirmed && c.providerCap(now)==0 && !c.fastStartupEvidence(now) {return initialDeliveryWindow}
+ if c.fastStartupActive(now) {return max(initialDeliveryWindow,min(4<<20,c.window))}
  if cap:=c.providerCap(now);cap>0 {return max(initialDeliveryWindow,min(cap,c.window))}
  return max(initialDeliveryWindow,min(maxPendingBytes,c.window))
 }
 func (c *rc35DeliveryController) pacing(now time.Time, flight int) float64 {
  if c.stalled(now,flight) {return min(c.pace,1_000_000)}
  if c.providerCap(now)>0 && !c.draining {return 0}
+ if c.fastStartupActive(now) {return 0}
  // A small receipt-limited first flight cannot measure sustained writer
  // capacity. Avoid metering individual partial envelopes during discovery.
  // The independently bounded flight remains in force, including on mobile.
