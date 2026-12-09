@@ -102,7 +102,7 @@ func capacityQuery(p Profile, op byte, size int) (*dns.Msg, error) {
 		return query(frame{Op: op, Data: make([]byte, size)}, p)
 	}
 	header := rev4RPCHeader
-	if op == opFeedbackExchange {
+	if op == opFeedbackExchange || op == opDNSDiagnostic {
 		header = 1
 	}
 	return rev4DNSQuery(p.Domain, rev4DataLabel, make([]byte, wire.Overhead+header+size))
@@ -115,7 +115,7 @@ func capacityResponse(q *dns.Msg, p Profile, size int) *dns.Msg {
 }
 
 func encodeRev4RPC(f frame) []byte {
-	if f.Op == opFeedbackExchange {
+	if f.Op == opFeedbackExchange || f.Op == opDNSDiagnostic {
 		return append([]byte{f.Op}, f.Data...)
 	}
 	b := make([]byte, rev4RPCHeader+len(f.Data))
@@ -127,6 +127,10 @@ func encodeRev4RPC(f frame) []byte {
 	return b
 }
 func decodeRev4RPC(b []byte, session uint64, packetSeq uint32) (frame, error) {
+	if len(b)>0 && b[0]==opDNSDiagnostic {
+		if len(b)<1+dnsDiagnosticHeader || len(b)>1+dnsDiagnosticHeader+maxDNSDiagnosticUpload {return frame{},errRev4Packet}
+		return frame{Op:opDNSDiagnostic, Session:session, Nonce:uint64(packetSeq), Data:b[1:]},nil
+	}
 	if len(b) > 0 && b[0] == opFeedbackExchange {
 		if len(b) < 1+feedbackSessionBytes || len(b) > 1+feedbackSessionBytes+MaxFeedbackRecord {
 			return frame{}, errRev4Packet
