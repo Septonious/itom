@@ -158,7 +158,7 @@ func NewClientContext(parent context.Context, p Profile, protector Protector) (*
 			var e error
 			e2 := raw.Control(func(fd uintptr) {
 				if !protector.Protect(int(fd)) {
-					e = fmt.Errorf("socket protection failed")
+					e = errSocketProtection
 				}
 			})
 			if e2 != nil {
