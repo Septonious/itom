@@ -59,7 +59,8 @@ type DNSAuthority struct {
 	feedbackOnly bool
 	feedbackMu sync.Mutex
 	feedbackSessions map[uint32]*Session
-	lastAdmission time.Time
+	lastAdmission,lastResponse time.Time
+	wireTxBytes,wireRxBytes atomic.Uint64
 	limited atomic.Uint64
 	queries, txtQueries, responses, refused, writeErrors atomic.Uint64
 	engine *md.Server
@@ -154,6 +155,8 @@ func (a *DNSAuthority) Carrier(uid string) *PacketLanes {
 }
 // DNSAuthorityStats records aggregate DNS outcomes, never names, payloads or credentials.
 type DNSAuthorityStats struct {
+	WireTxBytes uint64 `json:"wire_tx_bytes"`
+	WireRxBytes uint64 `json:"wire_rx_bytes"`
 	Limited uint64 `json:"limited"`
 	Queries uint64 `json:"queries"`
 	TXTQueries uint64 `json:"txt_queries"`
@@ -162,7 +165,7 @@ type DNSAuthorityStats struct {
 	WriteErrors uint64 `json:"write_errors"`
 }
 func (a *DNSAuthority) Stats() DNSAuthorityStats {
-	return DNSAuthorityStats{Limited:a.limited.Load(),Queries: a.queries.Load(), TXTQueries: a.txtQueries.Load(), Responses: a.responses.Load(), Refused: a.refused.Load(), WriteErrors: a.writeErrors.Load()}
+	return DNSAuthorityStats{WireTxBytes:a.wireTxBytes.Load(),WireRxBytes:a.wireRxBytes.Load(),Limited:a.limited.Load(),Queries: a.queries.Load(), TXTQueries: a.txtQueries.Load(), Responses: a.responses.Load(), Refused: a.refused.Load(), WriteErrors: a.writeErrors.Load()}
 }
 type countedDNSWriter struct {
 	dns.ResponseWriter
@@ -171,7 +174,7 @@ type countedDNSWriter struct {
 func (w countedDNSWriter) WriteMsg(m *dns.Msg) error {
 	if w.a.feedbackOnly {
 		m.Truncate(512)
-		if m.Len() > 512 {
+		if m.Len() > 512 || !w.a.admitFeedbackResponse() {
 			w.a.limited.Add(1)
 			return ErrCapacity
 		}
@@ -181,6 +184,7 @@ func (w countedDNSWriter) WriteMsg(m *dns.Msg) error {
 		w.a.writeErrors.Add(1)
 	} else {
 		w.a.responses.Add(1)
+		if w.a.feedbackOnly {w.a.wireTxBytes.Add(uint64(m.Len()+96))}
 		if m.Rcode == dns.RcodeRefused {
 			w.a.refused.Add(1)
 		}
@@ -194,6 +198,7 @@ func (a *DNSAuthority) Handler() dns.Handler {
 			a.txtQueries.Add(1)
 		}
 		if a.feedbackOnly {
+			if m!=nil {a.wireRxBytes.Add(uint64(m.Len()+96))}
 			// Aggregate authority protection, including all users and all
 			// ordinary DNS requests on this listener. Excess ingress cannot
 			// be controlled here, but it does not produce further replies.
@@ -329,6 +334,7 @@ func engineQuality(engine *md.Client, total int) AuxiliaryStatus {
 }
 
 func applyDNSStats(quality *AuxiliaryStatus, stats md.Stats) {
+	quality.WireTxBytes,quality.WireRxBytes=stats.WireTxBytes,stats.WireRxBytes
 	quality.WireQueries, quality.WireReplies = stats.WireQueries, stats.WireReplies
 	quality.Timeouts, quality.DNSErrors = stats.Timeouts, stats.DNSErrors
 	quality.InvalidReplies, quality.SocketErrors, quality.Retries = stats.InvalidReplies, stats.SocketErrors, stats.Retries
@@ -561,4 +567,8 @@ func (a *DNSAuthority) exchangeFeedback(uid uint32,data []byte)([]byte,error) {
 	if err:=s.acceptDNSFeedback(data[16:]);err!=nil {return nil,err}
 	s.feedbackEnabled.Store(true)
 	return s.takeDNSFeedback(feedbackCompactMax),nil
+}
+
+func (a *DNSAuthority) admitFeedbackResponse() bool {
+ a.feedbackMu.Lock();defer a.feedbackMu.Unlock();now:=time.Now();if now.Sub(a.lastResponse)<time.Second/48 {return false};a.lastResponse=now;return true
 }
