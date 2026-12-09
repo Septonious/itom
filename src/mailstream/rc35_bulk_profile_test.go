@@ -20,3 +20,23 @@ func TestRC35BulkProfileBounds(t *testing.T) {
   if err!=nil||len(got)!=len(packets) {t.Fatalf("bulk decode %d %v",len(got),err)}
  } else if err==nil {t.Fatal("legacy geometry accepted oversized bundle")}
 }
+
+func TestRC35BulkProfileMaximumContainer(t *testing.T) {
+ var packets [][]byte
+ var id SessionID
+ id[0]=1
+ used:=6
+ for i:=0;i<maxBulkMailPackets;i++ {
+  b:=header(sealed,id,uint64(i+1))
+  b=append(b,make([]byte,16<<10)...)
+  if used+4+len(b)>maxBulkMailPlain {break}
+  used+=4+len(b)
+  packets=append(packets,b)
+ }
+ raw:=encodeMail(packMail(packets))
+ decoded,err:=decodeMailLimit(raw,maxBulkMailPlain,maxBulkMailPackets)
+ if err!=nil||len(decoded)!=len(packets){t.Fatalf("maximum profile container decode: %d %v",len(decoded),err)}
+ if maxBulkMailPlain>maxMailPlain {
+  if _,err:=decodeMail(raw);err==nil{t.Fatal("bulk profile leaked into control decoder")}
+ }
+}

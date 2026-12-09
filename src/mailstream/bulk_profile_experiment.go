@@ -1,4 +1,4 @@
-//go:build itom_rc35_bulk512
+//go:build itom_rc35_bulk512 && !itom_rc35_bulk1024
 
 package mailstream
 

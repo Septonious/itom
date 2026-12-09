@@ -172,7 +172,7 @@ def main():
     parser.add_argument("--dns-mode", choices=["off","healthy","slow","outage","parallel"], default="off")
     parser.add_argument("--dns-rtt", type=int, default=6)
     parser.add_argument("--service-ms", type=int, choices=[0,40,120])
-    parser.add_argument("--bulk-profile", choices=["legacy","bulk512"], default="legacy")
+    parser.add_argument("--bulk-profile", choices=["legacy","bulk512","bulk1024"], default="legacy")
     parser.add_argument("--controller", choices=["legacy","receipt-clocked","service-aware","service-batch"], default="legacy")
     parser.add_argument("--tag-ms", type=int, default=0)
     parser.add_argument("--duration", type=int, default=15)
@@ -202,6 +202,7 @@ def main():
             if a.controller in ("service-aware","service-batch"): enabled.append("itom_rc35_service_tail")
             if a.controller == "service-batch": enabled.append("itom_rc35_ack_batch")
             if a.bulk_profile == "bulk512": enabled.append("itom_rc35_bulk512")
+            if a.bulk_profile == "bulk1024": enabled.append("itom_rc35_bulk1024")
             tags = ["-tags="+",".join(enabled)] if enabled else []
             subprocess.run(["go","build","-trimpath","-mod=readonly",*tags,"-o",str(path),"./"+name],
                 cwd=source/"src/qualification",check=True)
