@@ -2,6 +2,7 @@ package mailstream
 
 import (
 	"encoding/binary"
+	"errors"
 	"time"
 )
 
@@ -149,6 +150,7 @@ func (s *Session) takeDNSFeedback(limit int) []byte {
 	defer s.feedbackMu.Unlock()
 	now:=time.Now()
 	var out []byte
+	count:=0
 	pack:=func(queue []dnsFeedbackCopy) []dnsFeedbackCopy {
 		keep:=queue[:0]
 		for _,c:=range queue {
@@ -160,8 +162,9 @@ func (s *Session) takeDNSFeedback(limit int) []byte {
 				s.feedbackDropped.Add(1)
 				continue
 			}
-			if next,ok:=appendDNSFeedback(out,c.record,limit);ok {
+			if next,ok:=appendDNSFeedback(out,c.record,limit);ok && count<feedbackQueueSize {
 				out=next
+				count++
 			} else {keep=append(keep,c)}
 		}
 		clear(queue[len(keep):])
@@ -209,7 +212,7 @@ func (s *Session) flushDNSReceiptFallbacks(mail func([]byte)error) error {
 		s.feedbackMu.Unlock()
 		if seq==0 {return nil}
 		if err:=mail(candidate.wire);err!=nil {
-			if err==ErrCapacity {return nil}
+			if errors.Is(err,ErrCapacity) {return nil}
 			return err
 		}
 		s.feedbackMu.Lock()
