@@ -10,10 +10,14 @@ import (
 	"time"
 )
 
-func TestHybridFeedbackAuthenticatedCopies(t *testing.T) {
+func TestHybridFeedbackAuthenticatedCopies(t *testing.T) { testHybridFeedbackMode(t,false) }
+func TestHybridParallelFeedback(t *testing.T) { testHybridFeedbackMode(t,true) }
+
+func testHybridFeedbackMode(t *testing.T,parallel bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	cfg, authority, resolvers, key := localDNSFixture(t, ctx, 4, true, true)
+	cfg, authority, resolvers, key := localDNSFixture(t, ctx, 4, true, true,parallel)
 
 	// A valid UID still cannot open a packet lane on a coexistence authority.
 	if authority.Carrier("10000001") != nil {
@@ -64,7 +68,7 @@ func TestHybridFeedbackAuthenticatedCopies(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("missing authenticated DNS grant")
 	}
-	if granted == nil || granted.Domain != cfg.Domain {
+	if granted == nil || granted.Domain != cfg.Domain || granted.ParallelFeedback!=parallel {
 		t.Fatal("invalid DNS grant")
 	}
 	conn, err := session.OpenTCP(ctx, "echo.test:1")
@@ -110,12 +114,19 @@ func TestHybridFeedbackAuthenticatedCopies(t *testing.T) {
 		client.auxConfigured() || server.auxConfigured() {
 		t.Fatalf("coexistence leaked into application scheduling: %+v", s)
 	}
+	delivered:=func()bool {
+		c,p:=session.DNSFeedbackStats(),peer.DNSFeedbackStats()
+		if c.Parallel!=parallel || p.Parallel!=parallel {return false}
+		if parallel {return c.ParallelOffered>0 && p.ParallelOffered>0 && c.Received>0 && p.Received>0}
+		return c.MailAvoided>0 && p.MailAvoided>0
+	}
 	for i:=0;i<8;i++ {
 		echo("during authenticated DNS feedback",4096)
 		time.Sleep(100*time.Millisecond)
-		if session.DNSFeedbackStats().MailAvoided>0 && peer.DNSFeedbackStats().MailAvoided>0 {break}
+		if delivered() {break}
 	}
-	waitCondition(t,ctx,func()bool{return session.DNSFeedbackStats().MailAvoided>0 && peer.DNSFeedbackStats().MailAvoided>0})
+	waitCondition(t,ctx,delivered)
+	if parallel && (session.DNSFeedbackStats().MailAvoided!=0 || peer.DNSFeedbackStats().MailAvoided!=0 || session.DNSFeedbackStats().MailFallback!=0 || peer.DNSFeedbackStats().MailFallback!=0) {t.Fatal("parallel mode created speculative mail suppression or fallback debt")}
 	if authority.Stats().WireTxBytes==0 || monitor.Status().WireTxBytes==0 || monitor.Status().WireQPSLimit!=24 {
 		t.Fatal("wire budget telemetry missing")
 	}
@@ -127,5 +138,5 @@ func TestHybridFeedbackAuthenticatedCopies(t *testing.T) {
 	if session.Err() != nil {
 		t.Fatal(session.Err())
 	}
-	t.Logf("feedback mail publication avoided in both directions; DNS=%+v", monitor.Status())
+	t.Logf("feedback mode parallel=%t verified through DNS outage; DNS=%+v",parallel,monitor.Status())
 }
