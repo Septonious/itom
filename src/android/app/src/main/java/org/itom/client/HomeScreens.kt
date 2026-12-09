@@ -154,7 +154,7 @@ import kotlin.math.sin
                 FitText(phaseName(session.phase), Modifier.fillMaxWidth(), color, maxSize = 24, minSize = 14, align = TextAlign.Center)
                 UiLabel(hint, color = if (session.error != null) Red else Muted,
                     fontSize = 10.sp, lineHeight = 14.sp, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (dnsProbeLabel != null) UiLabel(dnsProbeLabel, color = Muted, fontSize = 10.sp, lineHeight = 14.sp, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // DNS RTT is now shown with mail RTT in Vitals.
             }
         }
         if (horizontal) {
@@ -252,7 +252,13 @@ import kotlin.math.sin
     }
     InfoCard(Modifier.fillMaxWidth(), contentPadding = if (compact) 9.dp else 11.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Vital("Exit RTT", Presentation.rtt(session.metrics.rttMs), rttTint, Modifier.weight(1f))
+            Column(Modifier.weight(1f).padding(horizontal = 3.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                UiLabel("RTT", color = Muted, fontSize = 10.sp)
+                if (profile?.dnsTransport != null) {
+                    if (session.metrics.imapConfigured) FitText("IMAP ${Presentation.rtt(session.metrics.rttMs)}", Modifier.fillMaxWidth(), rttTint, maxSize = 15, minSize = 9, align = TextAlign.Center)
+                    FitText("DNS ${Presentation.rtt(session.metrics.dnsRttMs)}", Modifier.fillMaxWidth(), if (session.phase == Phase.CONNECTED) rttColor(session.metrics.dnsRttMs, session.metrics.networkKind) else Silver, maxSize = 15, minSize = 9, align = TextAlign.Center)
+                } else FitText(Presentation.rtt(session.metrics.rttMs), Modifier.fillMaxWidth(), rttTint, maxSize = 21, minSize = 13, align = TextAlign.Center)
+            }
             VerticalDivider(Modifier.height(28.dp), color = Outline)
             Vital("TCP streams", session.metrics.tcp.toString(), Ink, Modifier.weight(1f))
             VerticalDivider(Modifier.height(28.dp), color = Outline)
