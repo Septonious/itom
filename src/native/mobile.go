@@ -637,3 +637,18 @@ func (c *Client) AccountRTTMicros(account string, deadlineMillis int) (int64, er
 	d, err := pool.PingAccount(ctx, account)
 	return d.Microseconds(), err
 }
+
+
+// Qualification-only capture of the live transport's own probe scheduler.
+func (c *Client) BeginPathProbeCapture() bool {
+ if p:=c.currentPool();p!=nil {
+  if v,ok:=p.(interface{BeginPathProbeCapture() bool});ok {return v.BeginPathProbeCapture()}
+ }
+ return false
+}
+func (c *Client) EndPathProbeCapture() string {
+ if p:=c.currentPool();p!=nil {
+  if v,ok:=p.(interface{EndPathProbeCapture() string});ok {return v.EndPathProbeCapture()}
+ }
+ return "{}"
+}
