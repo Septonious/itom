@@ -55,7 +55,7 @@ import org.itom.domain.*
 }
 
 
-@Composable fun LiveLatencyPanel(session: SessionSnapshot) {
+@Composable fun LiveLatencyPanel(session: SessionSnapshot, dnsConfigured: Boolean) {
     val root = androidx.compose.runtime.remember(session.transport) {
         runCatching { org.json.JSONObject(session.transport) }.getOrNull()
     }
@@ -69,22 +69,19 @@ import org.itom.domain.*
     }
     val connected = session.phase == Phase.CONNECTED
     val admissible = connected && dns?.optBoolean("feedback_admissible") == true
-    val dnsFresh = connected && dns?.optString("state") in setOf("ready", "degraded") &&
-        (dns?.optLong("authenticated_age_ms", Long.MAX_VALUE) ?: Long.MAX_VALUE) <= 750
-    val dnsMs = dns?.optLong("probe_rtt_ms", 0L)?.takeIf { it > 0 && dnsFresh }
     InfoCard(Modifier.fillMaxWidth(), contentPadding = 10.dp) {
         UiLabel("Live latency", style = MaterialTheme.typography.titleMedium)
         Row(Modifier.fillMaxWidth()) {
             AccountMetric(if (exit?.optString("Route") == "direct") "Direct RU RTT" else "Exit RTT", Presentation.rtt(session.metrics.rttMs.takeIf { connected }), Ink, Modifier.weight(1f))
-            AccountMetric("DNS exchange RTT", dnsMs?.let { "$it ms" } ?: "—", if (admissible) Green else Muted, Modifier.weight(1f))
+            if (dnsConfigured) AccountMetric("DNS exchange RTT", Presentation.rtt(session.metrics.dnsRttMs), if (admissible) Green else Muted, Modifier.weight(1f))
         }
         Row(Modifier.fillMaxWidth()) {
             AccountMetric("Ingress RTT", Presentation.rtt(ingressMs.takeIf { connected }), Ink, Modifier.weight(1f))
-            AccountMetric("Exit stream setup", exit?.optLong("SetupMillis", 0L)?.takeIf { it > 0 && connected }?.let { "$it ms" } ?: "—", Muted, Modifier.weight(1f))
+            if ((exit?.optLong("SetupMillis") ?: 0L) > 0) AccountMetric("Exit stream setup", exit?.optLong("SetupMillis")?.takeIf { connected }?.let { "$it ms" } ?: "—", Muted, Modifier.weight(1f))
         }
         if (connected && !exit?.optString("Failure").isNullOrEmpty()) SmallNote("Exit probe failed; no ingress substitution.")
-        SmallNote("Home and notification show ordinary DATA RTT to the exit (RU in direct mode). Ingress and DNS are control-path timings. Stream setup is separate.")
-        if (dns != null && connected) {
+        SmallNote("IMAP RTT is the adaptive mail probe to the exit (RU in direct mode). DNS RTT measures a separate authenticated exchange.")
+        if (dnsConfigured && dns != null && connected) {
             UiLabel("DNS: ${dns.optString("state")} · feedback ${if(admissible) "active" else "standby"} · ${dns.optInt("healthy")}/${dns.optInt("total")} resolvers")
             SmallNote("Engine generation ${dns.optInt("engine_generation")} · timeouts ${dns.optLong("timeouts")} · QPS ceiling ${dns.optInt("wire_qps_limit")}")
             val copies = dns.optJSONObject("feedback_copies")
