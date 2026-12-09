@@ -201,6 +201,15 @@ func TestHybridPublicationPolicy(t *testing.T) {
 	if e := l.sendHybrid(ctx, wire, frameReceipt, true, true, mail); e != nil || calls != 1 {
 		t.Fatal("feedback not duplicated", e, calls)
 	}
+	// recordCharge is the conservative admission upper bound, not the
+	// number of bytes actually scheduled by a fresh DNS record writer.
+	// Compare scheduled bytes to the actual encoding, while retaining the
+	// conservative upper bound for the subsequent DATA admission.
+	writer := auxiliaryRecordWriter{}
+	encoded, err := writer.appendRecord(nil, wire)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Wait for the complete priority record to be scheduled and the
 	// actual interactive admission budget to become available.
 	wait, stop := context.WithTimeout(ctx, time.Second)
@@ -210,7 +219,7 @@ func TestHybridPublicationPolicy(t *testing.T) {
 		defer aux.mu.Unlock()
 		aux.refreshBudgetLocked(time.Now())
 		return len(aux.queues[AuxiliaryFeedback]) == 0 && aux.feedbackWaiting == 0 &&
-			aux.feedbackScheduled >= uint64(recordCharge(wire)) && aux.budget.dataRate > 0 &&
+			aux.feedbackScheduled >= uint64(len(encoded)) && aux.budget.dataRate > 0 &&
 			aux.budget.availableData() >= float64(aux.dataPending+recordCharge(wire))
 	})
 	if e := l.sendHybrid(ctx, wire, frameData, true, true, mail); e != nil || calls != 1 {
