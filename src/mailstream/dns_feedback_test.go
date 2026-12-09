@@ -92,3 +92,22 @@ func TestDNSFeedbackAdmissionDoesNotQueueBeyondNextBatch(t *testing.T) {
 	s.cancelDNSFeedback(1)
 	if !s.offerDNSFeedback(framePing,2,plain,nil) {t.Fatal("canceled record retained budget")}
 }
+
+func TestDNSFeedbackFallbackConfirmationRace(t *testing.T) {
+	for _,result:=range []error{nil,ErrCapacity} {
+		s:=&Session{ctx:context.Background(),feedbackReceipts:make(map[uint64]dnsReceiptFallback)}
+		s.feedbackReceipts[7]=dnsReceiptFallback{wire:[]byte("mail"),deadline:time.Now().Add(-time.Millisecond)}
+		err:=s.flushDNSReceiptFallbacks(func([]byte)error{
+			s.confirmDNSReceipt(7)
+			return result
+		})
+		if err!=nil {t.Fatal(err)}
+		stats:=s.DNSFeedbackStats()
+		if stats.MailAvoided+stats.MailFallback!=1 || len(s.feedbackReceipts)!=0 {
+			t.Fatalf("double counted or retained fallback obligation: %+v",stats)
+		}
+		if result==nil && stats.MailFallback!=1 || result!=nil && stats.MailAvoided!=1 {
+			t.Fatalf("incorrect fallback publication result: %+v",stats)
+		}
+	}
+}
