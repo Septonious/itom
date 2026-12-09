@@ -123,9 +123,19 @@ func TestRealNativeClientProcessHelper(t *testing.T) {
 	if stats["Upload"].(float64) < 2*(4096+128<<10) || stats["Download"].(float64) < 2*(4096+128<<10) {
 		t.Fatal("native application counters", stats)
 	}
-	if p := c.pool.Probe(); p.Samples == 0 || p.SampledAtMS <= 0 || p.Failure != "" {
-		t.Fatalf("real peer echo missing: %+v", p)
-	}
+	// Require the production Home RTT through the real IMAP path as well
+    // as the separate authenticated startup/control echo.
+    deadline:=time.Now().Add(4*time.Second)
+    for {
+      snapshot:=c.pool.Snapshot()
+      p:=snapshot.ExitProbe
+      if p.Samples>0 && p.Route=="direct" && snapshot.RTTMillis>0 && p.Failure=="" {break}
+      if time.Now().After(deadline) {t.Fatalf("real mail-path RTT missing: %+v",p)}
+      time.Sleep(50*time.Millisecond)
+    }
+    if p := c.pool.Probe(); p.Samples == 0 || p.SampledAtMS <= 0 || p.Failure != "" {
+        t.Fatalf("authenticated ingress control echo missing: %+v", p)
+    }
 	if evidence := c.Diagnostics(); !strings.Contains(evidence, `"Session":`) || !strings.Contains(evidence, `"Native":`) {
 		t.Fatal("runtime/bridge evidence missing", evidence)
 	}
