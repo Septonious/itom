@@ -13,18 +13,27 @@ const feedbackSessionBytes = 16
 // FeedbackRecordLimit derives the maximum single record from the configured
 // DNS name and the unchanged Rev4 authenticated envelope. No fragmentation.
 func FeedbackRecordLimit(p Profile) int {
-	return max(0, min(MaxFeedbackRecord, uploadCapacity(p)-feedbackSessionBytes))
+	lo, hi := 0, MaxFeedbackRecord
+	for lo < hi {
+		mid := (lo+hi+1)/2
+		if _, err := capacityQuery(p, opFeedbackExchange, feedbackSessionBytes+mid); err == nil {
+			lo = mid
+		} else {
+			hi = mid-1
+		}
+	}
+	return lo
 }
 
 // ExchangeFeedback performs one best-effort, authenticated exchange. No
 // secondary reliable stream, retry loop or independent logical delivery state.
 func (c *Client) ExchangeFeedback(ctx context.Context, session [16]byte, record []byte) ([]byte, error) {
 	if c.Profile.ProtocolVersion != 4 || !c.Profile.Embedded || c.Profile.EmbeddedWireQPS <= 0 ||
-		session == ([16]byte{}) || len(record) > min(MaxFeedbackRecord, c.uploadSize-feedbackSessionBytes) {
+		session == ([16]byte{}) || len(record) > FeedbackRecordLimit(c.Profile) {
 		return nil, fmt.Errorf("invalid feedback exchange")
 	}
 	data := append(append([]byte(nil), session[:]...), record...)
-	answer, err := c.race(ctx, frame{Op:opFeedbackExchange, Data:data}, c.chooseGroup(0,false))
+	answer, err := c.race(ctx, frame{Op:opFeedbackExchange, Data:data}, c.chooseGroup(0,false,opFeedbackExchange))
 	if err != nil {
 		return nil, err
 	}
