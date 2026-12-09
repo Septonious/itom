@@ -32,7 +32,7 @@ func (c *Client) runExitProbe(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if ctx.Err()!=nil {return}
-		if conn!=nil && time.Since(opened)>=30*time.Second {
+		if conn!=nil && time.Since(opened)>=60*time.Second {
 			_ = conn.Close();conn=nil
 		}
 		call,stop:=context.WithTimeout(ctx,5*time.Second)
@@ -93,6 +93,6 @@ func measureExitEcho(ctx context.Context, conn net.Conn) (time.Duration,string,e
 
 func (c *Client) exitRTTLocked(now time.Time) int64 {
 	p:=c.exitProbe
-	if p.Failure!="" || p.SampledAtMS<=0 || now.Sub(time.UnixMilli(p.SampledAtMS))>exitProbeFreshness {return 0}
+	if p.Failure!="" || p.SampledAtMS<=0 || now.Sub(time.UnixMilli(p.SampledAtMS))>exitProbeFreshness || now.UnixMilli()<p.SampledAtMS {return 0}
 	return p.RTTMillis
 }
