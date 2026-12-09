@@ -565,7 +565,7 @@ func (a *DNSAuthority) exchangeFeedback(uid uint32,data []byte)([]byte,error) {
 	a.feedbackMu.Unlock()
 	if s==nil || s.ctx.Err()!=nil || SessionID(data[:16])!=s.cipher.id {return nil,ErrAuth}
 	if err:=s.acceptDNSFeedback(data[16:]);err!=nil {return nil,err}
-	s.feedbackEnabled.Store(true)
+	s.noteDNSFeedback()
 	return s.takeDNSFeedback(feedbackCompactMax),nil
 }
 
