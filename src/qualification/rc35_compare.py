@@ -129,7 +129,7 @@ def profile_summary(binary, profile, dest):
         result=subprocess.run(["go","tool","pprof","-top","-nodecount=20",str(binary),str(profile)],
                               capture_output=True,text=True,timeout=30,check=True)
         dest.write_text(result.stdout)
-        return {"top":result.stdout.splitlines()[:10]}
+        return {"top":result.stdout.splitlines()[:30]}
     except (OSError,subprocess.SubprocessError) as exc:
         return {"error":str(exc)}
 
