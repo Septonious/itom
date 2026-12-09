@@ -26,7 +26,11 @@ def control():
                                  "lines": [dict(account=i, allocated=i in IDS, ready=i in IDS, data=i in IDS, peer_verified=i in IDS,
                                                 UploadBytes=90000, DownloadBytes=90000) for i in ALL_IDS]}},
         "IdleMS": [100], "AfterMS": [100], "Phases": phases, "light": light,
-        "account_samples": [dict(phase=s, account=i, rtt_ms=110) for s in stages for i in IDS],
+        "path_probe_capture": "production_mail_exit_v1", "path_probe_dropped": 0,
+        "account_samples": [dict(phase=s, account=i, rtt_ms=110, scope=1, token=j*len(IDS)+k+1)
+                            for j,s in enumerate(stages) for k,i in enumerate(IDS)],
+        "adaptive_samples": [dict(phase=s, account="", rtt_ms=110, scope=1, token=1000+j)
+                             for j,s in enumerate(stages)],
     }
 
 
@@ -45,6 +49,24 @@ class HomeGateTests(unittest.TestCase):
         r = control()
         r["account_samples"].pop()
         self.assertTrue(check(r, 15, 1))
+
+    def test_production_path_evidence_required(self):
+        for change in ({"scope": 2}, {"rtt_ms": 200.001}, {"error": "TIMEOUT"}):
+            r = control()
+            r["adaptive_samples"][-1].update(change)
+            self.assertTrue(check(r, 15, 1))
+        r = control()
+        r["adaptive_samples"].pop()
+        self.assertTrue(check(r, 15, 1))
+        r = control()
+        r["path_probe_dropped"] = 1
+        self.assertTrue(check(r, 15, 1))
+        r = control()
+        r["encrypted_exit"] = True
+        self.assertTrue(check(r, 15, 1))
+        for sample in r["adaptive_samples"] + r["account_samples"]:
+            sample["scope"] = 2
+        self.assertEqual(check(r, 15, 1), [])
 
     def test_throughput_window_and_grant(self):
         r = control()
