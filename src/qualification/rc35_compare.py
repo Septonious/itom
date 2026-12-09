@@ -101,7 +101,7 @@ def summarize(data, exitcode, duplex, ceiling=0):
         return found
     out["controller_counters"] = counters(data.get("diagnostics") or {})
     lines = (data.get("diagnostics") or {}).get("Mail",{}).get("lines") or []
-    for key in ("rc35_actor_control_starts","rc35_actor_control_overlaps"):
+    for key in ("rc35_actor_control_starts","rc35_actor_control_overlaps","rc35_piggyback_records"):
         out["controller_counters"][key] = sum(line.get(key,0) for line in lines)
     provider = data.get("Provider") or {}
     out["provider_service"] = {k:provider.get(k) for k in ("append_visibility_us_sum","append_tagged_us_sum","append_service_samples","appended_body_bytes","append_sizes","append_by_class")}
@@ -191,7 +191,7 @@ def main():
     parser.add_argument("--dns-rtt", type=int, default=6)
     parser.add_argument("--service-ms", type=int, choices=[0,40,120])
     parser.add_argument("--bulk-profile", choices=["legacy","bulk512","bulk1024"], default="legacy")
-    parser.add_argument("--controller", choices=["legacy","receipt-clocked","service-aware","service-batch","service-empty-first","service-startup","service-feedback-order","service-background","service-shared-occupancy","service-fast-start","service-recovery-publisher","service-urgent-receipts","service-discovery-cadence","service-discovery-simplex"], default="legacy")
+    parser.add_argument("--controller", choices=["legacy","receipt-clocked","service-aware","service-batch","service-empty-first","service-startup","service-feedback-order","service-background","service-shared-occupancy","service-fast-start","service-recovery-publisher","service-urgent-receipts","service-discovery-cadence","service-discovery-simplex","service-feedback-piggyback"], default="legacy")
     parser.add_argument("--tag-ms", type=int, default=0)
     parser.add_argument("--account-ceiling", type=int, choices=[0,8], default=0)
     parser.add_argument("--duration", type=int, default=15)
@@ -220,14 +220,15 @@ def main():
         for name,path in (("provider",provider),("worker",worker)):
             enabled = []
             if a.controller != "legacy": enabled.append("itom_rc35_controller")
-            if a.controller in ("service-aware","service-batch","service-empty-first","service-startup","service-feedback-order","service-background","service-shared-occupancy","service-fast-start","service-recovery-publisher","service-urgent-receipts","service-discovery-cadence","service-discovery-simplex"): enabled.append("itom_rc35_service_tail")
-            if a.controller in ("service-batch","service-empty-first","service-startup","service-feedback-order","service-background","service-shared-occupancy","service-fast-start","service-recovery-publisher","service-urgent-receipts","service-discovery-cadence","service-discovery-simplex"): enabled.append("itom_rc35_ack_batch")
-            if a.controller in ("service-empty-first","service-startup","service-feedback-order","service-background","service-shared-occupancy","service-fast-start","service-recovery-publisher","service-urgent-receipts","service-discovery-cadence","service-discovery-simplex"): enabled.append("itom_rc35_empty_first")
-            if a.controller in ("service-startup","service-feedback-order","service-background","service-shared-occupancy","service-fast-start","service-recovery-publisher","service-urgent-receipts","service-discovery-cadence","service-discovery-simplex"): enabled.append("itom_rc35_startup")
+            if a.controller in ("service-aware","service-batch","service-empty-first","service-startup","service-feedback-order","service-background","service-shared-occupancy","service-fast-start","service-recovery-publisher","service-urgent-receipts","service-discovery-cadence","service-discovery-simplex","service-feedback-piggyback"): enabled.append("itom_rc35_service_tail")
+            if a.controller in ("service-batch","service-empty-first","service-startup","service-feedback-order","service-background","service-shared-occupancy","service-fast-start","service-recovery-publisher","service-urgent-receipts","service-discovery-cadence","service-discovery-simplex","service-feedback-piggyback"): enabled.append("itom_rc35_ack_batch")
+            if a.controller in ("service-empty-first","service-startup","service-feedback-order","service-background","service-shared-occupancy","service-fast-start","service-recovery-publisher","service-urgent-receipts","service-discovery-cadence","service-discovery-simplex","service-feedback-piggyback"): enabled.append("itom_rc35_empty_first")
+            if a.controller in ("service-startup","service-feedback-order","service-background","service-shared-occupancy","service-fast-start","service-recovery-publisher","service-urgent-receipts","service-discovery-cadence","service-discovery-simplex","service-feedback-piggyback"): enabled.append("itom_rc35_startup")
             if a.controller == "service-feedback-order": enabled.append("itom_rc35_feedback_order")
-            if a.controller in ("service-background","service-discovery-cadence","service-discovery-simplex"): enabled.append("itom_rc35_background_receipts")
+            if a.controller in ("service-background","service-discovery-cadence","service-discovery-simplex","service-feedback-piggyback"): enabled.append("itom_rc35_background_receipts")
             if a.controller in ("service-discovery-cadence","service-discovery-simplex"): enabled.append("itom_rc35_discovery_cadence")
             if a.controller == "service-discovery-simplex": enabled.append("itom_rc35_discovery_simplex")
+            if a.controller == "service-feedback-piggyback": enabled.append("itom_rc35_feedback_piggyback")
             if a.controller == "service-shared-occupancy": enabled.append("itom_rc35_shared_occupancy")
             if a.controller == "service-fast-start": enabled.append("itom_rc35_fast_start")
             if a.controller in ("service-recovery-publisher","service-urgent-receipts"): enabled.extend(["itom_rc35_recovery_publisher","itom_rc35_background_receipts","itom_rc35_fast_start"])

@@ -22,6 +22,11 @@ func (a *mailAccountState) publishInteractive() {
 	publishUrgent := func(work mailWork) {
 		batch, next := collectReadyInteractive(work, a.interactive)
 		urgentCarry = next
+		if rc35FeedbackPiggybackEnabled && len(pending)>0 && a.rc35PiggybackService(time.Now()) {
+			before:=len(pending)
+			batch,pending=rc35PiggybackAccepted(batch,pending)
+			a.rc35PiggybackRecords.Add(uint64(before-len(pending)))
+		}
 		publish(batch)
 	}
 	for {
@@ -110,6 +115,8 @@ func (a *mailAccountState) publishInteractive() {
 			}
 		}
 		timer.Stop()
+		// A piggyback may have consumed the entire already-admitted batch.
+		if len(pending)==0 {continue}
 		// Urgent publication may have used the last spare tag. Preserve
 		// the immutable accepted batch until one independent slot is free.
 		if urgentCarry != nil || len(a.interactive) != 0 || len(p.interactiveTags) >= cap(p.interactiveTags)-1 {

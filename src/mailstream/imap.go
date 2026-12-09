@@ -124,6 +124,7 @@ type mailAccountState struct {
 	interactiveQueueUS, interactiveTagUS, interactiveAppendUS  atomic.Int64
  actorControlStarts,actorControlOverlaps atomic.Uint64
 	controlServiceMean, controlServiceJitter, controlServiceAt atomic.Int64
+ rc35PiggybackRecords atomic.Uint64
 	controlReconnects                                          atomic.Uint64
 	retired                                                    atomic.Uint64
 	segments                                                   map[segmentKey]*segmentRecord
@@ -1733,6 +1734,7 @@ type MailSnapshot struct {
 }
 type MailAccountSnapshot struct {
  RC35ActorControlStarts uint64 `json:"rc35_actor_control_starts,omitempty"`
+ RC35PiggybackRecords uint64 `json:"rc35_piggyback_records,omitempty"`
  RC35ActorControlOverlaps uint64 `json:"rc35_actor_control_overlaps,omitempty"`
 	Paths                      []RolePath `json:"paths,omitempty"`
 	ControlMessageReservations uint64     `json:"control_message_reservations"`
@@ -1870,6 +1872,7 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 		line.AppendCompletionMS = time.Duration(a.appendLatency.Load()).Milliseconds()
 		line.InteractiveQueueUS = a.interactiveQueueUS.Load()
         line.RC35ActorControlStarts=a.actorControlStarts.Load()
+        line.RC35PiggybackRecords=a.rc35PiggybackRecords.Load()
         line.RC35ActorControlOverlaps=a.actorControlOverlaps.Load()
 		line.InteractiveTagUS = a.interactiveTagUS.Load()
 		line.InteractiveAppendUS = a.interactiveAppendUS.Load()
