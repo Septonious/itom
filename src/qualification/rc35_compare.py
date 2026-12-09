@@ -91,7 +91,7 @@ def summarize(data, exitcode, duplex):
         out[name+"_screen"] = bool(passing)
     return out
 
-def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture, dns_mode='off', dns_rtt=6):
+def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture, dns_mode='off', dns_rtt=6, tag_ms=0):
     dest.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as work, (dest/"log.txt").open("w") as log:
         state = Path(work)
@@ -99,6 +99,7 @@ def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture,
         args = [str(provider), "-dir", work, "-accounts", "15", "-client-upload-mbps", "500",
                 "-client-download-mbps", "500", "-variable=true", "-literal-minus",
                 "-client-latency-profile", mode, "-append-service", f"{delay}ms"]
+        if tag_ms: args.extend(["-append-tag-delay", f"{tag_ms}ms"])
         proc = subprocess.Popen(args, stdout=log, stderr=log)
         code = -1
         error = None
@@ -133,7 +134,7 @@ def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture,
             data = {}
         summary = summarize(data, code, duplex)
         if error: summary["harness_error"] = error
-        summary.update({"profile":mode, "extra_append_service_ms":delay, "duration_s":duration, "duplex":duplex,
+        summary.update({"profile":mode, "extra_append_service_ms":delay, "append_tag_delay_ms":tag_ms, "duration_s":duration, "duplex":duplex,
                         "dns_mode":dns_mode,"dns_propagation_rtt_ms":dns_rtt,"fixture_dns":data.get("fixture_dns")})
         if dns_mode != "off":
             evidence = data.get("fixture_dns") or {}
@@ -158,10 +159,12 @@ def main():
     parser.add_argument("--dns-mode", choices=["off","healthy","slow","outage","parallel"], default="off")
     parser.add_argument("--dns-rtt", type=int, default=6)
     parser.add_argument("--service-ms", type=int, choices=[0,40,120])
+    parser.add_argument("--tag-ms", type=int, default=0)
     parser.add_argument("--duration", type=int, default=15)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--profiles", choices=["all","ideal","low-rtt"], default="all")
     a = parser.parse_args()
+    if a.tag_ms < 0 or a.tag_ms > 2000: parser.error("--tag-ms must be 0..2000")
     source = a.source.resolve()
     out = a.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -173,7 +176,7 @@ def main():
     (out/"fixture.patch").write_bytes(diff)
     manifest = {"source_sha":sha,"label":a.label,"fixture_changes":changes,
                 "fixture_patch_sha256":hashlib.sha256(diff).hexdigest(),
-                "qualification":False,"dns":a.dns_mode,"dns_propagation_rtt_ms":a.dns_rtt,
+                "qualification":False,"append_tag_delay_ms":a.tag_ms,"dns":a.dns_mode,"dns_propagation_rtt_ms":a.dns_rtt,
                 "go":subprocess.check_output(["go","version"],text=True).strip(),"runs":[]}
     write(out/"manifest.json",manifest)
     with tempfile.TemporaryDirectory() as bins:
@@ -191,7 +194,7 @@ def main():
                 for duplex in (False,True):
                     label=f"{mode}-{delay}ms-r{repeat+1}-{'duplex' if duplex else 'sequential'}"
                     result=trial(provider,worker,out/label,mode,delay,a.duration,duplex,a.label,
-                                 (a.capture or a.label=="rc34") and not a.probe_ablation,a.dns_mode,a.dns_rtt)
+                                 (a.capture or a.label=="rc34") and not a.probe_ablation,a.dns_mode,a.dns_rtt,a.tag_ms)
                     manifest["runs"].append({"name":label,**result})
                     write(out/"manifest.json",manifest)
                     print(label,json.dumps(result),flush=True)
