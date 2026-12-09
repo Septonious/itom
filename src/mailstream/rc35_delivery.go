@@ -74,6 +74,7 @@ type rc35DeliveryController struct {
  acked int
  rateBound float64
  demand bool
+ pacingLimited bool // real dispatcher deferral, distinct from flight limitation
  valid bool
  draining bool
  cuts,raises uint64
@@ -92,7 +93,7 @@ func (c *rc35DeliveryController) begin(now time.Time) {
  c.start,c.progress=now,now
  c.step,c.evidenceAt,c.healthyAt=time.Time{},time.Time{},time.Time{}
  c.acked,c.rateBound=0,0
- c.demand,c.valid,c.draining=false,false,false
+ c.demand,c.pacingLimited,c.valid,c.draining=false,false,false,false
 }
 
 func (c *rc35DeliveryController) stalled(now time.Time, flight int) bool {
@@ -105,6 +106,10 @@ func (c *rc35DeliveryController) allowance(now time.Time, flight int) int {
 }
 func (c *rc35DeliveryController) pacing(now time.Time, flight int) float64 {
  if c.stalled(now,flight) {return min(c.pace,1_000_000)}
+ // A small receipt-limited first flight cannot measure sustained writer
+ // capacity. Avoid metering individual partial envelopes during discovery.
+ // The independently bounded flight remains in force, including on mobile.
+ if !c.draining && c.rate*c.lanes[c.active].baseline().Seconds() < 2*maxBulkMailPlain && c.pace < 2_500_000 {return 0}
  return c.pace
 }
 
@@ -138,10 +143,21 @@ func (c *rc35DeliveryController) receipt(n int, sample time.Duration, now time.T
   if c.healthyAt.IsZero() {c.healthyAt=now}
  } else {c.healthyAt=time.Time{}}
 
- // Startup increases flight with delivered bytes, not a timer or advertised
- // network speed. Growth requires actual waiting DATA and valid receipts.
- if c.pace==0 && c.demand && sample>0 && !inflated {
-  c.window=min(maxPendingBytes,c.window+n)
+ // The window and pacing budget are different actuators. In particular,
+ // the first paced sample is not a capacity limit. Grow the window on the
+ // receipt clock when the dispatcher actually ran out of flight allowance.
+ // With missing or conflicting latency evidence, keep exploration bounded
+ // by a measured round and one extra publication, not an arbitrary speed.
+ base:=l.baseline()
+ if limited && sample>0 && !inflated && !c.draining {
+  ceiling:=maxPendingBytes
+  if c.rate==0 {
+   ceiling=max(2*initialDeliveryWindow,4*maxBulkMailPlain)
+  } else if !healthy {
+   horizon:=min(maxBulkDeliveryHorizon,max(500*time.Millisecond,2*base+200*time.Millisecond))
+   ceiling=max(initialDeliveryWindow,min(maxPendingBytes,int(max(c.rate,c.pace)*horizon.Seconds())+maxBulkMailPlain))
+  }
+  if c.window<ceiling {c.window=min(ceiling,c.window+n)}
  }
  elapsed:=now.Sub(c.start)
  if elapsed<250*time.Millisecond {return}
@@ -150,44 +166,57 @@ func (c *rc35DeliveryController) receipt(n int, sample time.Duration, now time.T
  observed=min(rc35RateMaximum,observed)
  canStep:=c.step.IsZero()||now.Sub(c.step)>=500*time.Millisecond
  if c.valid && c.rateBound>0 && observed>0 {
-  if c.rate==0 {c.rate=observed;c.pace=observed}
-  // Keep the demonstrated rate separate from the selected pacing budget.
-  // A low sample from our own limiter or a sparse application is not loss.
-  if observed>c.rate {c.rate=observed}
+  if c.rate==0 {c.rate=observed;c.pace=max(c.pace,observed)}
+  // Sparse samples and the controller's own limiter do not prove loss.
+  c.rate=max(c.rate,observed)
   if canStep && !c.evidenceAt.IsZero() && now.Sub(c.evidenceAt)>=200*time.Millisecond {
-   c.pace=max(500_000,min(c.pace,observed)*.8)
+   // Reduce the selected budget, not the already throttled observed rate.
+   // Otherwise every congested round compounds the previous reduction.
+   c.pace=max(500_000,c.pace*.8)
    c.draining=true
    c.cuts++
    c.step=now
-  } else if canStep && c.demand && healthy && !c.healthyAt.IsZero() && now.Sub(c.healthyAt)>=200*time.Millisecond {
-   if observed>=c.pace*.8 {
-    c.pace=min(rc35RateMaximum,max(observed,c.pace)*1.25)
-    c.raises++
-    c.step=now
+  } else if !inflated && c.demand {
+   // Unknown evidence is not healthy evidence. It permits a slower,
+   // strictly receipt-funded probe after a bounded drain, not a cut.
+   if c.draining && !c.step.IsZero() && now.Sub(c.step)>=time.Second {
     c.draining=false
+   }
+   if !c.draining {
+    c.pace=max(c.pace,observed)
+    // A genuinely pacing-limited sender may measure less than its own
+    // budget (batch granularity, sparse receipts, tagged APPEND service).
+    // Permit a bounded probe even then. Never grow the budget indefinitely
+    // beyond demonstrated delivery; a carrier-limited sender must instead
+    // make progress through its independently receipt-clocked window.
+    gain:=1.15
+    ready:=observed>=c.pace*.8||c.pacingLimited
+    if healthy && !c.healthyAt.IsZero() && now.Sub(c.healthyAt)>=200*time.Millisecond {gain=1.30}
+    if canStep && ready {
+     next:=min(rc35RateMaximum,2*c.rate,c.pace*gain)
+     if next>c.pace {
+      c.pace=next
+      c.raises++
+      c.step=now
+     }
+    }
    }
   } else if !c.draining && c.pace<observed && !inflated {
    c.pace=observed
   }
  }
- base:=l.baseline()
  if c.pace>0 && base>0 {
-  // Retain a measured full-body delivery round, including its receipt
-  // route, and a small bounded extra queue allowance. Never exceed credit.
   horizon:=min(maxBulkDeliveryHorizon,base+50*time.Millisecond)
   target:=max(initialDeliveryWindow,min(maxPendingBytes,int(c.pace*horizon.Seconds())))
-  if c.draining {c.window=min(c.window,target)
-  } else if c.demand && c.valid && !inflated {
-   // Do not increase by more than successfully acknowledged bytes.
-   c.window=min(max(c.window,target),c.window+c.acked)
-   // If startup was window-limited, permit bounded exploratory growth.
-   if healthy && c.window<=target && c.pace<rc35RateMaximum {
-    c.window=min(maxPendingBytes,c.window+min(c.acked,c.window/8))
-   }
-  } else if inflated {c.window=min(c.window,target)}
+  if c.draining || inflated {
+   c.window=min(c.window,target)
+  } else if c.demand && c.valid && target>c.window {
+   // Target-based growth is still bounded by real acknowledged bytes.
+   c.window=min(target,c.window+c.acked)
+  }
  }
  c.start,c.acked,c.rateBound=now,0,0
- c.demand,c.valid=false,false
+ c.demand,c.pacingLimited,c.valid=false,false,false
 }
 
 // Adapter preserves delivery/abandon accounting and compression-resistant

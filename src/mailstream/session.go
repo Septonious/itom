@@ -567,7 +567,10 @@ func (s *Session) dispatchLoop() {
 			if selected.kind == frameData && !selected.priority {
 				at := time.Now()
 				if !s.delivery.pacer.ready(len(selected.wire), s.delivery.pacingRate(at), at) {
-					if s.delivery.rc35!=nil { s.delivery.rc35.demand=true }
+					if s.delivery.rc35 != nil {
+						s.delivery.rc35.demand = true
+						s.delivery.rc35.pacingLimited = true
+					}
 					// Priority traffic was sorted first and remains immediate.
 					s.mu.Unlock()
 					break
