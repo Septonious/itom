@@ -57,7 +57,7 @@ func TestSlowMutationKeepsWriterAndReleasesOnlyAuditedDebt(t *testing.T) {
 		}
 	}()
 	original := p
-	rec := seedCollectionFolder(t, p, "itom3-slow-data", 128)
+	rec := seedActiveSizedCollection(t, p, "itom3-slow-data", 8192)
 	c := NewReclamationCoordinator()
 	l := &IMAPLink{ctx: ctx, reclaimer: c, changed: make(chan struct{})}
 	key := segmentKey{generation: 0}

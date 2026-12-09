@@ -1,0 +1,34 @@
+name: RC35 U - geometry-safe collection and pacing regressions
+on:
+  push:
+    branches: [dev/itom-v170-rc35]
+    paths: ['.github/workflows/itom-rc35-geometry-regression.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        geometry: [default, bulk512]
+    env:
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: '768MiB'
+      GEOMETRY: ${{ matrix.geometry }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Run existing failed tests with matching active generation geometry
+        working-directory: src/mailstream
+        run: |
+          if [[ "$GEOMETRY" == bulk512 ]]; then export GOFLAGS="-tags=itom_rc35_controller,itom_rc35_bulk512,itom_rc35_service_tail,itom_rc35_ack_batch,itom_rc35_empty_first,itom_rc35_startup,itom_rc35_fast_start"; fi
+          go test -mod=readonly -race -v -count=1 -timeout=15m . -run '^(TestCollection|TestByteBounded|TestDataCollection|TestLargeFirst|TestSlowFirst|TestLargeGeneration|TestIncomingGeneration|TestHistoricalData|TestMeasuredBulkBurst|TestSlowMutation|TestHistoricalCollection)'
+          go vet -mod=readonly ./...

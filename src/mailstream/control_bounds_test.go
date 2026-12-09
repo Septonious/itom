@@ -358,7 +358,7 @@ func TestIncomingGenerationCarriesAuditedMIMEBytes(t *testing.T) {
 		t.Fatal(e)
 	}
 	total := 0
-	for i := 0; i < 128; i++ {
+	for i := 0; i < segmentAppends; i++ {
 		raw := encodeMail(append(header(sealed, SessionID{1}, uint64(i+1)), bytes.Repeat([]byte("x"), 1024+i)...))
 		total += len(raw)
 		cmd, e := p.startAppend(folder, raw)
@@ -373,11 +373,11 @@ func TestIncomingGenerationCarriesAuditedMIMEBytes(t *testing.T) {
 		t.Fatal(e)
 	}
 	p.rotate = func(context.Context) error { return ErrClosed }
-	if e = p.receive(ctx, make(chan []byte, 128)); !errors.Is(e, ErrClosed) {
+	if e = p.receive(ctx, make(chan []byte, segmentAppends)); !errors.Is(e, ErrClosed) {
 		t.Fatal(e)
 	}
 	uids, ok := p.consumed.Nums()
-	if !ok || len(uids) != 128 || p.consumedMIMEBytes.Load() != int64(total) {
+	if !ok || len(uids) != segmentAppends || p.consumedMIMEBytes.Load() != int64(total) {
 		t.Fatal("incoming MIME proof mismatch", len(uids), p.consumedMIMEBytes.Load(), total)
 	}
 	if _, e = p.selectLog(folder, false); e != nil {

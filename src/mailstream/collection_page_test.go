@@ -132,12 +132,24 @@ func (s *byteCollectionSession) Expunge(w *imapserver.ExpungeWriter, u *imap.UID
 
 func seedSizedCollection(t *testing.T, p *mailPipe, folder string, size int) *segmentRecord {
 	t.Helper()
+	return seedSizedCollectionCount(t, p, folder, size, 128)
+}
+
+// Use the matched active-generation count, preserving the original fixture's
+// total byte pressure rather than reducing the mutation workload.
+func seedActiveSizedCollection(t *testing.T, p *mailPipe, folder string, size int) *segmentRecord {
+	t.Helper()
+	return seedSizedCollectionCount(t, p, folder, size*128/segmentAppends, segmentAppends)
+}
+
+func seedSizedCollectionCount(t *testing.T, p *mailPipe, folder string, size, count int) *segmentRecord {
+	t.Helper()
 	if e := p.client.Create(folder, nil).Wait(); e != nil {
 		t.Fatal(e)
 	}
-	rec := &segmentRecord{folder: folder, queued: true, retired: true, appends: 128}
+	rec := &segmentRecord{folder: folder, queued: true, retired: true, appends: count}
 	raw := bytes.Repeat([]byte{'x'}, size)
-	for range 128 {
+	for range count {
 		cmd, e := p.startAppend(folder, raw)
 		if e != nil {
 			t.Fatal(e)
@@ -170,7 +182,7 @@ func TestByteBoundedDataCollectionRetainsDebtUntilFinalAudit(t *testing.T) {
 			p.close()
 		}
 	}()
-	rec := seedSizedCollection(t, p, "itom3-byte-page", 128<<10)
+	rec := seedActiveSizedCollection(t, p, "itom3-byte-page", 128<<10)
 	if _, e = p.client.Select(rec.folder, nil).Wait(); e != nil {
 		t.Fatal(e)
 	}
@@ -225,13 +237,13 @@ func TestDataCollectionResumesAfterPartialUnknownOutcome(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer p.close()
-	rec := seedSizedCollection(t, p, "itom3-partial-result", 1024)
+	rec := seedActiveSizedCollection(t, p, "itom3-partial-result", 1024)
 	if _, e = p.client.Select(rec.folder, nil).Wait(); e != nil {
 		t.Fatal(e)
 	}
 	uids, _ := rec.uids.Nums()
 	var partial imap.UIDSet
-	for _, uid := range uids[:32] {
+	for _, uid := range uids[:segmentAppends/4] {
 		partial.AddNum(uid)
 	}
 	if _, e = p.deleteUIDs(partial, rec.folder); e != nil {
@@ -254,13 +266,13 @@ func TestDataCollectionRejectsUnprovedUIDInPartialFolder(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer p.close()
-	rec := seedSizedCollection(t, p, "itom3-unproved-result", 1024)
+	rec := seedActiveSizedCollection(t, p, "itom3-unproved-result", 1024)
 	if _, e = p.client.Select(rec.folder, nil).Wait(); e != nil {
 		t.Fatal(e)
 	}
 	uids, _ := rec.uids.Nums()
 	var partial imap.UIDSet
-	for _, uid := range uids[:32] {
+	for _, uid := range uids[:segmentAppends/4] {
 		partial.AddNum(uid)
 	}
 	if _, e = p.deleteUIDs(partial, rec.folder); e != nil {
@@ -341,7 +353,7 @@ func TestLargeFirstCollectionBoundedForBothDirections(t *testing.T) {
 				t.Fatal(e)
 			}
 			defer p.close()
-			rec := seedSizedCollection(t, p, "itom-first-large-page", 256<<10)
+			rec := seedActiveSizedCollection(t, p, "itom-first-large-page", 256<<10)
 			if unknown {
 				rec.remote = true
 				rec.bytes = 0
@@ -349,7 +361,7 @@ func TestLargeFirstCollectionBoundedForBothDirections(t *testing.T) {
 			if e = p.reclaim(cleanupJob{record: rec}, NewReclamationCoordinator()); e == nil || e.Error() != "MAILSTREAM_COLLECTION_PARTIAL" {
 				t.Fatalf("first large generation not bounded: %v", e)
 			}
-			if f.oversized != 0 || p.client.Mailbox().NumMessages == 0 || p.client.Mailbox().NumMessages >= 128 {
+			if f.oversized != 0 || p.client.Mailbox().NumMessages == 0 || p.client.Mailbox().NumMessages >= segmentAppends {
 				t.Fatal("unsafe first mutation", f.oversized, p.client.Mailbox())
 			}
 			if e = p.reclaim(cleanupJob{record: rec}, NewReclamationCoordinator()); e != nil {
@@ -378,7 +390,7 @@ func TestSlowFirstCollectionYieldsBeforeDeadlineWithoutQuarantine(t *testing.T) 
 			p.close()
 		}
 	}()
-	rec := seedSizedCollection(t, p, "itom-slow-first-pages", 384<<10)
+	rec := seedActiveSizedCollection(t, p, "itom-slow-first-pages", 384<<10)
 	c := NewReclamationCoordinator()
 	l := &IMAPLink{ctx: ctx, login: make(chan struct{}, 4), reclaimer: c, changed: make(chan struct{})}
 	key := segmentKey{session: SessionID{1}}
@@ -414,7 +426,7 @@ func TestLargeGenerationUsesOneInventoryPerTurn(t *testing.T) {
 			p.close()
 		}
 	}()
-	rec := seedSizedCollection(t, p, "itom-inventory-turn", 256<<10)
+	rec := seedActiveSizedCollection(t, p, "itom-inventory-turn", 256<<10)
 	c := NewReclamationCoordinator()
 	l := &IMAPLink{ctx: ctx, login: make(chan struct{}, 4), reclaimer: c, changed: make(chan struct{})}
 	key := segmentKey{session: SessionID{1}}
@@ -447,7 +459,7 @@ func TestCollectionProvesPageAbsentBeforeFlaggingAnother(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer p.close()
-	rec := seedSizedCollection(t, p, "itom-unproven-page", 256<<10)
+	rec := seedActiveSizedCollection(t, p, "itom-unproven-page", 256<<10)
 	if e = p.reclaim(cleanupJob{record: rec}, NewReclamationCoordinator()); e != ErrProtocol {
 		t.Fatal("accepted unproved page", e)
 	}

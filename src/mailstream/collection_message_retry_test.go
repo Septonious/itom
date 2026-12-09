@@ -48,7 +48,11 @@ func TestCollectionRetriesBoundTinyMessagesAfterFailure(t *testing.T) {
 			if direction == "data" {
 				folder = l.segmentFolder(SessionID{1}, true, 0)
 			}
-			rec := seedSizedCollection(t, p, folder, 128)
+			count := 128
+			if direction == "data" {
+				count = segmentAppends
+			}
+			rec := seedSizedCollectionCount(t, p, folder, 128, count)
 			if _, e = p.client.Select(folder, nil).Wait(); e != nil {
 				t.Fatal(e)
 			}
@@ -57,9 +61,10 @@ func TestCollectionRetriesBoundTinyMessagesAfterFailure(t *testing.T) {
 			}
 			if direction == "data" {
 				rec.refused = true
-				for n := 0; n < 4; n++ {
+				turns := (count+31)/32
+				for n := 0; n < turns; n++ {
 					e = p.reclaim(cleanupJob{record: rec}, c, collectionTimeout)
-					if n < 3 && e != errCollectionPartial || n == 3 && e != nil {
+					if n < turns-1 && e != errCollectionPartial || n == turns-1 && e != nil {
 						t.Fatalf("tiny-message retry did not make a bounded audited page: turn=%d err=%v", n, e)
 					}
 				}
