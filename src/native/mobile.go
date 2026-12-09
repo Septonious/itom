@@ -85,6 +85,7 @@ type Client struct {
 
 // New starts provider connections and SOCKS but does not take ownership of TUN.
 func New(raw, dir string, host Host) (*Client, error) {
+	cancelActiveDNSDiagnostic()
 	if host == nil || len(raw) > 1<<20 {
 		return nil, errors.New("NATIVE_CONFIG")
 	}
