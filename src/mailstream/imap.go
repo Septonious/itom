@@ -1720,6 +1720,10 @@ type MailAccountSnapshot struct {
 	PeerStoragePressure        bool       `json:"peer_storage_pressure"`
 	StorageRecoveryReady       bool       `json:"storage_recovery_ready"`
 	MaintenanceFailure         string     `json:"maintenance_failure,omitempty"`
+	ControlProofDeferred uint64 `json:"control_proof_deferred"`
+	ControlProofRejected uint64 `json:"control_proof_rejected"`
+	ControlProofExpectedValidity uint32 `json:"control_proof_expected_validity,omitempty"`
+	ControlProofReceivedValidity uint32 `json:"control_proof_received_validity,omitempty"`
 	Housekeeping               bool       `json:"housekeeping"`
 	RecoveryFailure            string     `json:"recovery_failure,omitempty"`
 	ControlPhase               int32      `json:"control_phase"`
@@ -1861,6 +1865,10 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 		line.PeerStoragePressure = a.maintenance.peerPressure
 		line.StorageRecoveryReady = a.maintenance.recoveryReady || a.maintenance.recovered
 		line.MaintenanceFailure = a.maintenance.failure
+		line.ControlProofDeferred=a.maintenance.proofDeferred
+		line.ControlProofRejected=a.maintenance.proofRejected
+		line.ControlProofExpectedValidity=a.maintenance.proofExpectedValidity
+		line.ControlProofReceivedValidity=a.maintenance.proofReceivedValidity
 		line.PeerVerified = verified[i]
 		line.RoleAttempts = a.roleAttempts
 		if !a.roleAttemptStarted.IsZero() {
