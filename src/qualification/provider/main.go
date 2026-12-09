@@ -40,6 +40,8 @@ type counts struct {
 	live, peak, logins map[string]int
 	commands           map[string]uint64
 	appendBytes        uint64
+	appendVisibilityUS, appendTaggedUS uint64
+	appendServiceSamples uint64
 	appendSizes        map[string]uint64
 	failures           uint64
 	metadata           map[string]*sync.RWMutex
@@ -63,6 +65,7 @@ type session struct {
 	oversizedExpungeDelay      time.Duration
 	selectedFolder             string
 	appendService              time.Duration
+	appendTagDelay             time.Duration
 	mutationRowCost            time.Duration
 	appendOrdinal              uint64
 	rejectSelectedStatus       bool
@@ -145,6 +148,7 @@ func (s *session) List(w *imapserver.ListWriter, ref string, patterns []string, 
 	return s.Session.List(w, ref, patterns, o)
 }
 func (s *session) Append(folder string, r imap.LiteralReader, o *imap.AppendOptions) (*imap.AppendData, error) {
+	started:=time.Now()
 	defer s.accountWork(false)()
 	s.count("APPEND")
 	if isControlFolder(folder) {
@@ -166,7 +170,13 @@ func (s *session) Append(folder string, r imap.LiteralReader, o *imap.AppendOpti
 	}
 	size := r.Size()
 	data, err := s.Session.Append(folder, r, o)
+	visible:=time.Since(started)
 	if err == nil {
+		// Mail is committed and available to readers before the tagged
+		// APPEND response. This separate stress arm models command-slot
+		// occupancy, not a second pre-visibility delivery delay.
+		if s.appendTagDelay>0 {time.Sleep(s.appendTagDelay)}
+		tagged:=time.Since(started)
 		bucket := "over_64k"
 		for _, limit := range []int64{1024, 4096, 16384, 65536} {
 			if size <= limit {
@@ -176,6 +186,9 @@ func (s *session) Append(folder string, r imap.LiteralReader, o *imap.AppendOpti
 		}
 		s.counts.Lock()
 		s.counts.appendBytes += uint64(size)
+		s.counts.appendVisibilityUS+=uint64(visible.Microseconds())
+		s.counts.appendTaggedUS+=uint64(tagged.Microseconds())
+		s.counts.appendServiceSamples++
 		s.counts.appendSizes[bucket]++
 		if s.maxExpungeBytes > 0 {
 			key := s.user + "/" + folder
@@ -494,7 +507,8 @@ func run() error {
 	missingControlDelay := flag.Duration("missing-control-delay", 0, "missing control SELECT/STATUS stall; LIST and creation remain available")
 	unavailableControlAccounts := flag.Int("unavailable-control-accounts", 0, "first N accounts refuse control lookup while healthy accounts continue")
 	mutationRowCost := flag.Duration("mutation-row-cost", 0, "per UID STORE service time; independent of APPEND and NOOP")
-	appendService := flag.Duration("append-service", 0, "all APPEND per-command provider cost, with independent bounded jitter")
+	appendService := flag.Duration("append-service", 0, "all APPEND per-command provider cost before mailbox visibility, with independent bounded jitter")
+	appendTagDelay := flag.Duration("append-tag-delay",0,"additional tagged-response delay after mailbox commit; independent diagnostic stress")
 	rejectSelected := flag.Bool("reject-selected-status", false, "reject selected STATUS after EXPUNGE, while SELECT and other account operations work")
 	clientMbps := flag.Int64("client-mbps", 500, "shared client rate across sockets and both directions")
 	uploadFetchDelay := flag.Duration("upload-fetch-delay", 0, "server DATA-body FETCH service delay; NOOP/control and client download reads remain independent")
@@ -523,7 +537,7 @@ func run() error {
 			historyBytes = append(historyBytes, v)
 		}
 	}
-	if *oversizedDelay < 0 || *oversizedDelay > 30*time.Second || (*oversizedDelay > 0 && *maxExpungeMiB == 0) || *maxExpungeMiB < 0 || *maxExpungeMiB > 64 || *downloadFetchDelay < 0 || *downloadFetchDelay > time.Second || *mutationRowCost < 0 || *mutationRowCost > 20*time.Millisecond || *appendService < 0 || *appendService > time.Second || *selectRefusals < 0 || *selectRefusals > 8 || *existingStall < 0 || *existingStall > 30*time.Second || *clientUpload < 0 || *clientDownload < 0 || (*clientUpload == 0) != (*clientDownload == 0) || *uploadFetchDelay < 0 || *uploadFetchDelay > time.Second || *metadataDelay < 0 || *metadataDelay > time.Second || *historyFolders < 0 || *historyFolders > 1000 || *prefill < 0 || *prefill > 1000 || *bulkDelay < 0 || *bulkDelay > time.Second || *clientMbps <= 0 || *dir == "" || *accounts < 1 || *accounts > 20 {
+	if *oversizedDelay < 0 || *oversizedDelay > 30*time.Second || (*oversizedDelay > 0 && *maxExpungeMiB == 0) || *maxExpungeMiB < 0 || *maxExpungeMiB > 64 || *downloadFetchDelay < 0 || *downloadFetchDelay > time.Second || *mutationRowCost < 0 || *mutationRowCost > 20*time.Millisecond || *appendService < 0 || *appendService > time.Second || *appendTagDelay < 0 || *appendTagDelay > time.Second || *selectRefusals < 0 || *selectRefusals > 8 || *existingStall < 0 || *existingStall > 30*time.Second || *clientUpload < 0 || *clientDownload < 0 || (*clientUpload == 0) != (*clientDownload == 0) || *uploadFetchDelay < 0 || *uploadFetchDelay > time.Second || *metadataDelay < 0 || *metadataDelay > time.Second || *historyFolders < 0 || *historyFolders > 1000 || *prefill < 0 || *prefill > 1000 || *bulkDelay < 0 || *bulkDelay > time.Second || *clientMbps <= 0 || *dir == "" || *accounts < 1 || *accounts > 20 {
 		return fmt.Errorf("invalid fixture arguments")
 	}
 	if *freshControlAccounts < 0 || *freshControlAccounts > *accounts || *unavailableControlAccounts < 0 || *unavailableControlAccounts >= *accounts || *missingControlDelay < 0 || *missingControlDelay > 30*time.Second {
@@ -572,7 +586,7 @@ func run() error {
 		if addr, ok := conn.NetConn().LocalAddr().(*net.TCPAddr); ok && int32(addr.Port) == uploadReaderPort.Load() {
 			delay = *uploadFetchDelay
 		}
-		return &session{historyBytes: historyBytes, freshControlAccounts: *freshControlAccounts, missingControlDelay: *missingControlDelay, unavailableControlAccounts: *unavailableControlAccounts, oversizedExpungeDelay: *oversizedDelay, maxExpungeBytes: *maxExpungeMiB * (1 << 20), largeDataDelayOnly: *largeDataDelayOnly, mutationRowCost: *mutationRowCost, appendService: *appendService, rejectSelectedStatus: *rejectSelected, existingCreateStall: *existingStall, selectRefusals: *selectRefusals, dataFetchDelay: delay, Session: backend.NewSession(), counts: stats, bulkDelay: *bulkDelay, prefill: *prefill, earlyExpunge: *early, metadataDelay: *metadataDelay, historyFolders: *historyFolders}, nil, nil
+		return &session{historyBytes: historyBytes, freshControlAccounts: *freshControlAccounts, missingControlDelay: *missingControlDelay, unavailableControlAccounts: *unavailableControlAccounts, oversizedExpungeDelay: *oversizedDelay, maxExpungeBytes: *maxExpungeMiB * (1 << 20), largeDataDelayOnly: *largeDataDelayOnly, mutationRowCost: *mutationRowCost, appendService: *appendService, appendTagDelay: *appendTagDelay, rejectSelectedStatus: *rejectSelected, existingCreateStall: *existingStall, selectRefusals: *selectRefusals, dataFetchDelay: delay, Session: backend.NewSession(), counts: stats, bulkDelay: *bulkDelay, prefill: *prefill, earlyExpunge: *early, metadataDelay: *metadataDelay, historyFolders: *historyFolders}, nil, nil
 	}})
 	defer provider.Close()
 	clientNet := &network{start: time.Now(), bitsPerSecond: *clientMbps * 1_000_000, step: 500 * time.Millisecond, rtts: []time.Duration{0}}
@@ -643,7 +657,7 @@ func run() error {
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 		stats.Lock()
 		defer stats.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{"live": stats.live, "peak": stats.peak, "commands": stats.commands, "successful_logins": stats.logins, "appended_body_bytes": stats.appendBytes, "append_sizes": stats.appendSizes, "connection_rejections": stats.failures, "client_wire_bytes": clientNet.bytes.Load(), "server_wire_bytes": serverNet.bytes.Load(), "client_peak_queued_bytes": clientNet.peak.Load(), "server_peak_queued_bytes": serverNet.peak.Load()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"live": stats.live, "peak": stats.peak, "commands": stats.commands, "successful_logins": stats.logins, "appended_body_bytes": stats.appendBytes, "append_visibility_us_sum":stats.appendVisibilityUS,"append_tagged_us_sum":stats.appendTaggedUS,"append_service_samples":stats.appendServiceSamples, "append_sizes": stats.appendSizes, "connection_rejections": stats.failures, "client_wire_bytes": clientNet.bytes.Load(), "server_wire_bytes": serverNet.bytes.Load(), "client_peak_queued_bytes": clientNet.peak.Load(), "server_peak_queued_bytes": serverNet.peak.Load()})
 	})
 	web := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
 	defer web.Close()
