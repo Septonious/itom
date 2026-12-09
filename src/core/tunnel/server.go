@@ -66,7 +66,11 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 				keys[u.ID] = key
 			}
 		}
-		authority, err = mailstream.NewDNSAuthority(ctx, c.DNS.DNSConfig, keys, len(c.Accounts) > 0)
+		if len(c.Accounts) > 0 {
+			authority, err = mailstream.NewDNSProbeAuthority(ctx, c.DNS.DNSConfig, keys)
+		} else {
+			authority, err = mailstream.NewDNSAuthority(ctx, c.DNS.DNSConfig, keys, false)
+		}
 		for _, key := range keys {
 			clear(key)
 		}
@@ -145,9 +149,12 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 		}
 		active++
 		p := servercfg.Profile{DNS: c.DNSProfile(), Schema: 1, Kind: "itom-imap-probe", Server: c.Server, Provider: c.Provider, User: u, Accounts: c.Accounts, Transport: c.TransportForUsers()}
+		if authority == nil {
+			p.DNS = nil
+		}
 		go func() {
 			var aux *mailstream.PacketLanes
-			if authority != nil {
+			if authority != nil && len(c.Accounts) == 0 {
 				aux = authority.Carrier(u.ID)
 			}
 			done <- serveProfile(ctx, p, trace, traffic[u.ID], admission, reclaimer, log, managed, upstream, aux)
