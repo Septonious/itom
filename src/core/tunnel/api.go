@@ -54,6 +54,8 @@ type StartupProgress struct {
 }
 type ClientSnapshot struct {
 	DNS mailstream.AuxiliaryStatus `json:"DNS"`
+	IngressProbe ProbeSnapshot
+	ExitProbe ExitProbeSnapshot
 	Stats
 	ServerMessage            string
 	ServerMessageRevision    uint64
@@ -101,6 +103,7 @@ type Client struct {
 	workers     sync.WaitGroup
 	mu          sync.Mutex
 	probe       ProbeSnapshot
+	exitProbe ExitProbeSnapshot
 	events      []string
 	trace       *traceWriter
 	traceProbes bool
@@ -355,6 +358,7 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 	owned = true
 	client.workers.Add(1)
 	go client.accountController(life)
+	client.workers.Go(func(){client.runExitProbe(life)})
 	if o.Diagnostics && o.SampleAccountRTT {
 		client.workers.Add(1)
 		go client.sampleAccountRTT(life)
@@ -497,7 +501,9 @@ func (c *Client) Snapshot() ClientSnapshot {
 			s.DNS = c.dnsOnly.Status()
 		}
 		c.mu.Lock()
-		s.RTTMillis = c.probe.RTTMillis
+		s.RTTMillis = c.exitRTTLocked(time.Now())
+	s.IngressProbe=c.probe
+	s.ExitProbe=c.exitProbe
 		s.NetworkType = c.networkType
 		c.mu.Unlock()
 		return s
@@ -547,7 +553,9 @@ func (c *Client) Snapshot() ClientSnapshot {
 	s.TargetSocketCapacity = c.session.TargetActiveAccounts(s.AllocatedAccounts) * mailstream.ConnectionsPerAccount
 	c.mu.Lock()
 	c.sampleAccountRates(s.Lines, time.Now())
-	s.RTTMillis = c.probe.RTTMillis
+	s.RTTMillis = c.exitRTTLocked(time.Now())
+	s.IngressProbe=c.probe
+	s.ExitProbe=c.exitProbe
 	s.NetworkType = c.networkType
 	if s.MaximumAllocatedAccounts == 0 {
 		s.MaximumAllocatedAccounts = s.ConfiguredAccounts
