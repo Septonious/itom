@@ -253,7 +253,7 @@ fun errorText(code: String) = when (code) {
                                 if (restartFailed) message("Profile saved. Reconnect to apply it.")
                             })
                         }
-                        Page.DASHBOARD, Page.DIAGNOSTICS -> DiagnosticsScreen(config, session, if (session.phase == Phase.CONNECTED && !config.settings.diagnosticsEnabled) session.transport else diagnostics, { enabled -> perform { graph.vault.diagnostics(enabled); restartIfActive() } }, ::message)
+                        Page.DASHBOARD, Page.DIAGNOSTICS -> DiagnosticsScreen(config, session, graph.vault, if (session.phase == Phase.CONNECTED && !config.settings.diagnosticsEnabled) session.transport else diagnostics, { enabled -> perform { graph.vault.diagnostics(enabled); restartIfActive() } }, ::message)
                         Page.SETTINGS -> SettingsScreen(graph.backend, session, ::message) { page = it }
                         Page.NETWORKS -> NetworkScreen(config, busy) { policy -> perform { graph.vault.networks(policy) } }
                         Page.DNS -> DNSScreen(config, busy) { value -> perform { graph.vault.dns(value); restartIfActive(); page = Page.SETTINGS } }
