@@ -63,10 +63,12 @@ func TestDNSFeedbackDeadlineBudget(t *testing.T) {
 		t.Fatalf("unexpected 24-QPS lease: %v",lease)
 	}
 	for _,rate:=range []int{8,12} {
-		if lease:=feedbackLeaseForRate(rate,37*time.Millisecond);lease!=0 {
-			t.Fatalf("admitted infeasible confirmation budget at %d QPS: %v",rate,lease)
+		if lease:=feedbackLeaseForRate(rate,37*time.Millisecond);lease!=feedbackMaxLease {
+			t.Fatalf("one useful delivery opportunity rejected at %d QPS: %v",rate,lease)
 		}
 	}
+	if lease:=feedbackLeaseForRate(24,75*time.Millisecond);lease!=feedbackMaxLease {t.Fatal("moderate RTT should remain eligible",lease)}
+	if lease:=feedbackLeaseForRate(24,130*time.Millisecond);lease!=0 {t.Fatal("admitted unusable delivery opportunity",lease)}
 	s:=&Session{ctx:context.Background(),feedbackReceipts:make(map[uint64]dnsReceiptFallback)}
 	s.feedbackLimit.Store(feedbackCompactMax)
 	s.noteDNSFeedback()
@@ -110,4 +112,24 @@ func TestDNSFeedbackFallbackConfirmationRace(t *testing.T) {
 			t.Fatalf("incorrect fallback publication result: %+v",stats)
 		}
 	}
+}
+
+func TestDNSFeedbackRecoveryAfterStaleAdmission(t *testing.T) {
+	s:=&Session{ctx:context.Background(),feedbackReceipts:make(map[uint64]dnsReceiptFallback)}
+	s.feedbackLimit.Store(feedbackCompactMax)
+	s.feedbackLeaseMS.Store(-1)
+	s.noteDNSFeedback()
+	plain,err:=(frame{kind:framePing,offset:17}).encode()
+	if err!=nil {t.Fatal(err)}
+	if s.offerDNSFeedback(framePing,1,plain,nil) {t.Fatal("admitted while closed")}
+	// A recovered authenticated exchange reopens admission even at a rate
+	// where the old two-exchange estimate could never fit.
+	s.feedbackLeaseMS.Store(feedbackLeaseForRate(8,37*time.Millisecond).Milliseconds())
+	s.noteDNSFeedback()
+	if lease:=s.offerDNSFeedbackLease(framePing,2,plain,nil);lease!=200*time.Millisecond {t.Fatal("recovery or ping deadline failed",lease)}
+	if len(s.takeDNSFeedback(feedbackCompactMax))==0 {t.Fatal("no feedback after recovery")}
+	for generation:=1;generation<=6;generation++ {
+		if !dnsMonitorCanRetry(true,generation) {t.Fatal("feedback recovery latched",generation)}
+	}
+	if dnsMonitorCanRetry(false,2) {t.Fatal("changed probe-only restart policy")}
 }
