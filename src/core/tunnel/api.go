@@ -188,6 +188,7 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 	timer:=time.NewTimer(750*time.Millisecond)
 	defer timer.Stop()
 	select {case <-ctx.Done():return nil,ctx.Err();case <-timer.C:}
+	if trace,e:=newTrace(dir);e==nil {trace.event("peer_verification_retry")}
 	return startClientAttempt(ctx,p,dir,d,o)
 }
 
