@@ -40,6 +40,7 @@ const (
 type pendingPacket struct {
 	feedbackPlain []byte
 	dnsFirst bool
+	dnsDeadline time.Time
 	deliveryMark deliveryMark
 	wire         []byte
 	priority     bool
@@ -53,6 +54,9 @@ type Session struct {
 	feedbackEnabled atomic.Bool
 	feedbackSeen atomic.Int64
 	feedbackActivity atomic.Int64
+	feedbackLeaseMS atomic.Int64
+	feedbackBypassed atomic.Uint64
+	feedbackExpired atomic.Uint64
 	feedbackLimit atomic.Int32
 	feedbackMu sync.Mutex
 	feedbackQueue, feedbackConfirmations []dnsFeedbackCopy
@@ -459,7 +463,10 @@ func (s *Session) dispatchLoop() {
 		rto := min(8*time.Second, max(750*time.Millisecond, 2*s.rtt+4*s.variation))
 		for seq, p := range s.pending {
 			delay:=retryAfter(p,rto)
-			if p.dnsFirst {delay=feedbackFallbackDelay}
+			if p.dnsFirst {
+				if !s.dnsFeedbackFresh() || !now.Before(p.dnsDeadline) {batch=append(batch,candidate{seq,p})}
+				continue
+			}
 			if p.sent.IsZero() || now.Sub(p.sent) >= delay {
 				batch = append(batch, candidate{seq, p})
 			}
@@ -573,8 +580,10 @@ func (s *Session) dispatchLoop() {
 				return s.link.Send(s.ctx, wire, priority)
 			}
 			var err error
+			lease:=s.dnsFeedbackLease(selected.kind)
 			dnsFirst:=selected.attempts==0 && len(selected.feedbackPlain)>0 && s.offerDNSFeedback(selected.kind,next.sequence,selected.feedbackPlain,wire)
 			if !dnsFirst {
+				if selected.dnsFirst {s.cancelDNSFeedback(next.sequence)}
 				if carrier,ok:=s.link.(*IMAPLink);ok {err=carrier.sendHybrid(s.ctx,wire,selected.kind,priority,selected.attempts==0,mail)} else {err=mail()}
 			}
 			if errors.Is(err, ErrCapacity) {
@@ -609,6 +618,7 @@ func (s *Session) dispatchLoop() {
 				}
 				p.sent = started
 				p.dnsFirst=dnsFirst
+				if dnsFirst {p.dnsDeadline=started.Add(lease)}
 				p.attempts++
 			}
 			s.mu.Unlock()
@@ -713,7 +723,7 @@ func (s *Session) receiveLoop() {
 						}
 					}
 					s.pendingBytes -= len(p.wire)
-					if p.dnsFirst {s.feedbackMailAvoided.Add(1)}
+					if p.dnsFirst {s.feedbackMailAvoided.Add(1);s.cancelDNSFeedback(id)}
 					if p.kind == frameReset {
 						creditErr = errors.Join(creditErr, s.releaseTerminalLocked(p.stream))
 					}
