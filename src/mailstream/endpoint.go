@@ -192,8 +192,10 @@ func connectWithController(ctx context.Context, link Link, identity string, psk 
 							s.Close()
 							return nil, ctx.Err()
 						case <-s.Done():
+							// Preserve the receive owner's actual terminal cause, not
+							// a generic closure. Only genuine closure is retryable.
 							s.Close()
-							return nil, ErrClosed
+							return nil, s.Err()
 						case <-time.After(25 * time.Millisecond):
 						}
 					}
