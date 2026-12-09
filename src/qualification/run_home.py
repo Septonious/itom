@@ -23,7 +23,7 @@ def build(package, dest):
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
-def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None):
+def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0):
     dest.mkdir()
     with tempfile.TemporaryDirectory() as name, (dest / "log.txt").open("w") as log:
         state = Path(name)
@@ -50,6 +50,10 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                        "-idle-probes", "24", "-post-probes", "24"]
             if fixed_accounts is None:
                 command.append("-production-grant")
+            if account_ceiling:
+                if fixed_accounts is not None:
+                    raise ValueError("ceiling requires full-profile production grant")
+                command.extend(["-account-ceiling",str(account_ceiling)])
             if encrypted:
                 command.append("-encrypted-exit")
             result = subprocess.run(command, env=dict(os.environ, SSL_CERT_FILE=cfg["root"]),
@@ -82,6 +86,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--screen", action="store_true", help="one short measurement; never qualifies an RC")
     parser.add_argument("--encrypted-exit", action="store_true", help="test the same native path via the OLCRTC-compatible TLS exit")
+    parser.add_argument("--account-ceiling", type=int, choices=[0,8], default=0, help="explicit authenticated eight-account fixture; preserves all gate checks")
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -89,13 +94,13 @@ def main():
         provider, worker = (Path(name) / n for n in ("provider", "worker"))
         manifest = {"provider_sha256": build("provider", provider), "worker_sha256": build("worker", worker),
                     "client_full_duplex_mbps": 500, "modes": ["minus", "plus"],
-                    "repeats": 1 if args.screen else 5, "screen": args.screen, "runs": []}
+                    "repeats": 1 if args.screen else 5, "screen": args.screen, "account_ceiling": args.account_ceiling, "runs": []}
         output(out / "gate.json", manifest)
         for repeat in range(manifest["repeats"]):
             matrix = [(15, "minus")] if args.screen else [(d, m) for m in ("minus", "plus") for d in (15, 60)]
             for seconds, mode in matrix:
                 label = f"run-{repeat+1}-{mode}-{seconds}s"
-                problems = run(provider, worker, out / label, seconds, mode, 2, False, args.encrypted_exit)
+                problems = run(provider, worker, out / label, seconds, mode, 2, False, args.encrypted_exit, account_ceiling=args.account_ceiling)
                 manifest["runs"].append({"name": label, "errors": problems})
                 output(out / "gate.json", manifest)
                 if problems:
@@ -103,7 +108,7 @@ def main():
                     return 1
                 print(label, "passed", flush=True)
         if not args.screen:
-            problems = run(provider, worker, out / "provider-delay-holdout", 15, "minus", 2, True, args.encrypted_exit)
+            problems = run(provider, worker, out / "provider-delay-holdout", 15, "minus", 2, True, args.encrypted_exit, account_ceiling=args.account_ceiling)
             manifest["runs"].append({"name": "provider-delay-holdout", "errors": problems})
             output(out / "gate.json", manifest)
             if problems:
