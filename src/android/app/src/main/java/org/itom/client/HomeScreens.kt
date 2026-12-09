@@ -65,7 +65,7 @@ import kotlin.math.sin
             dnsState == "connecting" -> "DNS: connecting"
             dnsState == "degraded" -> "DNS: degraded"
             dns.optString("mode") == "feedback" && !dns.optBoolean("feedback_admissible") -> "DNS: standby"
-            rtt > 0L -> "DNS: $rtt ms"
+            rtt > 0L -> "DNS RTT: $rtt ms"
             else -> "DNS: measuring"
         }
     } else null
@@ -252,7 +252,7 @@ import kotlin.math.sin
     }
     InfoCard(Modifier.fillMaxWidth(), contentPadding = if (compact) 9.dp else 11.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Vital("RTT", Presentation.rtt(session.metrics.rttMs), rttTint, Modifier.weight(1f))
+            Vital("Ingress RTT", Presentation.rtt(session.metrics.rttMs), rttTint, Modifier.weight(1f))
             VerticalDivider(Modifier.height(28.dp), color = Outline)
             Vital("TCP streams", session.metrics.tcp.toString(), Ink, Modifier.weight(1f))
             VerticalDivider(Modifier.height(28.dp), color = Outline)
