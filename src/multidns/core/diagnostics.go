@@ -12,6 +12,7 @@ import (
 )
 
 var errInvalidReply = errors.New("invalid authenticated DNS reply")
+var errSocketProtection = errors.New("socket protection failed")
 
 type dnsFailure struct{ code int }
 
@@ -92,6 +93,8 @@ func (c *Client) noteSocketError(err error) {
 	kind := "other"
 	var ne net.Error
 	switch {
+	case errors.Is(err, errSocketProtection):
+		kind = "socket_protection_failed"
 	case errors.Is(err, syscall.ENETUNREACH):
 		kind = "network_unreachable"
 	case errors.Is(err, syscall.EHOSTUNREACH):
