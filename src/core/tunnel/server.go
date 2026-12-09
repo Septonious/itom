@@ -67,7 +67,7 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 			}
 		}
 		if len(c.Accounts) > 0 {
-			authority, err = mailstream.NewDNSProbeAuthority(ctx, c.DNS.DNSConfig, keys)
+			authority, err = mailstream.NewDNSFeedbackAuthority(ctx, c.DNS.DNSConfig, keys)
 		} else {
 			authority, err = mailstream.NewDNSAuthority(ctx, c.DNS.DNSConfig, keys, false)
 		}
@@ -157,7 +157,7 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 			if authority != nil && len(c.Accounts) == 0 {
 				aux = authority.Carrier(u.ID)
 			}
-			done <- serveProfile(ctx, p, trace, traffic[u.ID], admission, reclaimer, log, managed, upstream, aux)
+			done <- serveProfile(ctx, p, trace, traffic[u.ID], admission, reclaimer, log, managed, upstream, aux, authority)
 		}()
 	}
 	if active == 0 {
@@ -172,13 +172,15 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 	}
 	return result
 }
-func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *sessionAdmission, reclaimer *mailstream.ReclamationCoordinator, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream ExitRoute, aux *mailstream.PacketLanes) (result error) {
+func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, traffic *trafficCounters, admission *sessionAdmission, reclaimer *mailstream.ReclamationCoordinator, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream ExitRoute, aux *mailstream.PacketLanes, authorities ...*mailstream.DNSAuthority) (result error) {
 	accounts, key, err := profileAccounts(p, &net.Dialer{Timeout: 15 * time.Second}, nil)
 	if err != nil {
 		return err
 	}
 	defer clear(key)
 	var current atomic.Pointer[mailstream.Session]
+	var feedback *mailstream.DNSAuthority
+	if len(authorities)>0 {feedback=authorities[0]}
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -299,12 +301,14 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 	return mailstream.ServeWithOptions(ctx, link, identity, key, dial, mailstream.ServerOptions{DNS: p.DNS, AdaptiveAccounts: true, Admit: func() (func(), error) {
 		return admission.acquirePreferred(p.User.ID, initialGrantPreference(admission.accounts, link.Snapshot().Lines))
 	}, AccountCeiling: func(ceiling int) { admission.setCeiling(p.User.ID, ceiling) }, AccountScope: func(ceiling int, ids []string) { admission.setScope(p.User.ID, ceiling, ids) }, Disconnected: func(s *mailstream.Session) {
+		if feedback!=nil {feedback.UnbindFeedbackSession(p.User.ID,s)}
 		current.CompareAndSwap(s, nil)
 		_ = trace.record(map[string]any{"Event": "session_retired", "Revision": TransportRevision, "User": p.User.ID, "Mail": link.Snapshot(), "Failure": failureCode(s.Err()), "StorageCleanup": "UNVERIFIED_RETENTION_PRESERVED", "SampledAtMS": time.Now().UnixMilli()})
 	}, HandshakeFailure: func(stage string, err error) {
 		_ = trace.record(map[string]any{"Event": "session_start_failure", "Revision": TransportRevision, "User": p.User.ID, "Stage": stage, "Failure": failureCode(err), "Mail": link.Snapshot(), "SampledAtMS": time.Now().UnixMilli()})
 	}, InitialAccountGrant: func() []string { return admission.grant(p.User.ID) }, LiveAccountGrant: func() []string { return admission.grant(p.User.ID) }, IdleTimeout: 30 * time.Second, Connected: func(s *mailstream.Session) {
 		current.Store(s)
+		if feedback!=nil {feedback.BindFeedbackSession(p.User.ID,s)}
 		_ = trace.record(map[string]any{"Event": "session_ready", "Revision": TransportRevision, "User": p.User.ID, "Mail": link.Snapshot(), "SampledAtMS": time.Now().UnixMilli()})
 		if log != nil {
 			log("event=mailstream_session state=ready user=" + p.User.ID)
