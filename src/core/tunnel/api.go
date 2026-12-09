@@ -180,7 +180,23 @@ func profileAccounts(p servercfg.Profile, d Dial, roots *tls.Config) ([]mailstre
 func StartClient(ctx context.Context, p servercfg.Profile, dir string, d Dial) (*Client, error) {
 	return StartClientWithOptions(ctx, p, dir, d, ClientOptions{})
 }
-func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string, d Dial, o ClientOptions) (client *Client, err error) {
+func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string, d Dial, o ClientOptions) (*Client,error) {
+	client,err:=startClientAttempt(ctx,p,dir,d,o)
+	if err==nil || !retryPeerVerification(ctx,err) {return client,err}
+	// The first attempt has fully unwound its sockets and persisted ledger.
+	// Retry one transient closure with a fresh authenticated session only.
+	timer:=time.NewTimer(750*time.Millisecond)
+	defer timer.Stop()
+	select {case <-ctx.Done():return nil,ctx.Err();case <-timer.C:}
+	return startClientAttempt(ctx,p,dir,d,o)
+}
+
+func retryPeerVerification(ctx context.Context,err error) bool {
+	var startup *startupError
+	return ctx.Err()==nil && errors.As(err,&startup) && startup.stage=="PEER_VERIFY" && errors.Is(startup.cause,mailstream.ErrClosed) && !errors.Is(startup.cause,mailstream.ErrAuth) && !errors.Is(startup.cause,mailstream.ErrProtocol) && !errors.Is(startup.cause,mailstream.ErrStorage)
+}
+
+func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d Dial, o ClientOptions) (client *Client, err error) {
 	trace, err := newTrace(dir)
 	if err != nil {
 		return nil, err
@@ -466,8 +482,8 @@ func (c *Client) Ping(ctx context.Context) (time.Duration, error) { return c.sam
 func (c *Client) Probe() ProbeSnapshot                            { c.mu.Lock(); defer c.mu.Unlock(); return c.probe }
 func (c *Client) Stats() Stats                                    { return c.Snapshot().Stats }
 func (c *Client) Failure() string {
-	if c.session.Err() != nil {
-		return "MAILSTREAM_STOPPED"
+	if err:=c.session.Err();err!=nil {
+		return "MAILSTREAM_STOPPED_"+failureCode(err)
 	}
 	return ""
 }
