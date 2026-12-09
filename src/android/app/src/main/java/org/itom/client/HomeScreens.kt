@@ -63,7 +63,8 @@ import kotlin.math.sin
         when {
             dnsState == "failed" -> "DNS: failed"
             dnsState == "connecting" -> "DNS: connecting"
-            dns.optString("failure_reason").isNotEmpty() -> "DNS: unavailable"
+            dnsState == "degraded" -> "DNS: degraded"
+            dns.optString("mode") == "feedback" && !dns.optBoolean("feedback_admissible") -> "DNS: standby"
             rtt > 0L -> "DNS: $rtt ms"
             else -> "DNS: measuring"
         }
