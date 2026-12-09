@@ -866,6 +866,13 @@ func targets(r result) map[string]bool {
 			t["loaded_rtt"] = false
 		}
 	}
+	if r.PathProbeCapture != "" {
+		for _, s := range append(append([]accountSample(nil), r.AdaptiveSamples...), r.AccountSamples...) {
+			key, limit := "idle_and_light_rtt", 300.0
+			if s.Phase=="download" || s.Phase=="upload" || s.Phase=="duplex" {key,limit="loaded_rtt",2000}
+			if s.Error!="" || s.RTTMS<=0 || s.RTTMS>limit {t[key]=false}
+		}
+	}
 	for _, phase := range r.Phases {
 		for _, direction := range []string{"upload", "download"} {
 			if phase["name"] != direction && phase["name"] != "duplex" {
