@@ -21,6 +21,8 @@ const (
 type AuxiliaryStatus struct {
 	WireAttempts uint64 `json:"wire_attempts"`
 	WireQPSLimit int `json:"wire_qps_limit"`
+	AuthControlRTTMS int64 `json:"auth_control_rtt_ms"`
+	AuthReadRTTMS int64 `json:"auth_read_rtt_ms"`
 	LocalPacingCancels uint64 `json:"local_pacing_cancels"`
 	AuthenticatedAgeMS int64 `json:"authenticated_age_ms"`
 	LastSocketError string `json:"last_socket_error,omitempty"`
