@@ -27,9 +27,8 @@ const coexistenceProbeInterval = 2 * time.Second
 const coexistenceProbeTimeout = 1500 * time.Millisecond
 
 // Feedback is optional, but a temporary outage must never permanently latch it off.
-// A fresh engine uses the original physical ceiling. Retry no more often than
-// once per ten seconds; no retry is allowed after session or monitor closure.
-const feedbackRediscoveryInterval = 10 * time.Second
+// A fresh engine uses the original physical ceiling. Retry after two seconds, with bounded exponential backoff; no retry is allowed after session or monitor closure.
+const feedbackRediscoveryInterval = 2 * time.Second
 const feedbackWireQPS = md.EmbeddedMaxQueryRate
 const feedbackDiagnosticInterval = 500 * time.Millisecond
 
@@ -124,6 +123,7 @@ func (m *DNSProbeMonitor) run() {
 	var previous *AuxiliaryGenerationSummary
 	var samples, failures uint64
 	var lastRTT, sampledAt int64
+	var rediscoveryDelay=time.Duration(feedbackRediscoveryInterval)
 	var s AuxiliaryStatus
 	// One timer belongs to the single feedback loop; no per-exchange
 	// allocation or extra goroutine for the active/idle poll delay.
@@ -190,14 +190,13 @@ func (m *DNSProbeMonitor) run() {
 				// HealthSnapshot scans and allocates for the entire resolver pool.
 				// Control delivery uses atomic timing above, never this snapshot.
 				refresh:=m.session==nil || lastQuality.IsZero() || time.Since(lastQuality)>=feedbackDiagnosticInterval || err!=nil
-				if refresh {s=engineQuality(engine,total);lastQuality=time.Now()}
+				if refresh {next:=engineQuality(engine,total);addDNSRates(&next,s);s=next;lastQuality=time.Now()}
 				s.AuthControlRTTMS=engine.AuthenticatedControlRTTMS()
 				s.LastExchangeError=""
 				// The embedded engine already applies its physical pacing ceiling.
 				// Do not irreversibly cut that ceiling in response to transient loss.
 				s.EngineGeneration = generation
 				s.PreviousGeneration = previous
-				sampledAt = time.Now().UnixMilli()
 				if err != nil {
 					failures++
 					consecutive++
@@ -207,6 +206,8 @@ func (m *DNSProbeMonitor) run() {
 					if stableState=="degraded" {s.FailureReason="authenticated_probe_failed"}
 				} else {
 					samples++
+					sampledAt=time.Now().UnixMilli()
+					rediscoveryDelay=feedbackRediscoveryInterval
 					consecutive = 0
 					lastRTT = max(1, elapsed.Milliseconds())
 					s.FailureReason = ""
@@ -227,11 +228,14 @@ func (m *DNSProbeMonitor) run() {
 				if m.session!=nil && err==nil {
 					interval:=150*time.Millisecond
 					if m.session.dnsFeedbackActive() && m.session.dnsFeedbackFresh() {interval=10*time.Millisecond}
+					if m.session.hasQueuedDNSFeedback() && m.session.dnsFeedbackFresh() {interval=0}
 					if !m.pauseFeedback(pollTimer,interval) {break}
 				} else if m.session!=nil && consecutive==1 && m.session.dnsFeedbackFresh() {
 					// Isolated loss backs off without scheduling a burst or retrying
 					// the failed logical records. The physical ceiling is unchanged.
 					if !m.pause(250*time.Millisecond) {break}
+				} else if m.session!=nil {
+					if !m.pause(500*time.Millisecond) {break}
 				} else if !m.pause(coexistenceProbeInterval) {break}
 			}
 			engine.Close()
@@ -256,7 +260,8 @@ func (m *DNSProbeMonitor) run() {
 		if m.session != nil {
 			// Do not use the feedback wake channel here: activity must not bypass
 			// the rediscovery cooldown while the resolver pool is unavailable.
-			timer := time.NewTimer(feedbackRediscoveryInterval)
+			timer := time.NewTimer(rediscoveryDelay)
+			rediscoveryDelay=min(10*time.Second,2*rediscoveryDelay)
 			select {
 			case <-m.ctx.Done(): timer.Stop(); return
 			case <-m.session.ctx.Done(): timer.Stop(); return
