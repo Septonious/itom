@@ -130,7 +130,7 @@ func (m *DNSProbeMonitor) run() {
 					var reply []byte
 					reply,err=engine.ExchangeFeedback(ctx,[16]byte(m.session.cipher.id),record)
 					if err==nil {err=m.session.acceptDNSFeedback(reply)}
-					m.session.feedbackEnabled.Store(err==nil)
+					if err==nil {m.session.noteDNSFeedback()} else {m.session.feedbackEnabled.Store(false)}
 				}
 				cancel()
 				elapsed := time.Since(started)
