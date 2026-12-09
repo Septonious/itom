@@ -1,0 +1,54 @@
+name: RC35 AF - CPU and phase evidence
+on:
+  push:
+    branches: [dev/itom-v170-rc35]
+    paths: ['.github/workflows/itom-rc35-cpu-evidence.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        geometry: [bulk512]
+        controller: [service-background, service-discovery-simplex]
+        fixture:
+          - {name: ideal, mode: off, rtt: 6, service: 0, tag: 0}
+          - {name: tag-mail, mode: off, rtt: 6, service: 40, tag: 140}
+    env:
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: '768MiB'
+      GOGC: '50'
+      CONTROLLER: ${{ matrix.controller }}
+      GEOMETRY: ${{ matrix.geometry }}
+      FIXTURE: ${{ matrix.fixture.name }}
+      DNS_MODE: ${{ matrix.fixture.mode }}
+      DNS_RTT: ${{ matrix.fixture.rtt }}
+      SERVICE: ${{ matrix.fixture.service }}
+      TAG: ${{ matrix.fixture.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Allow local-only fixture resolver binds on disposable runner
+        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+      - name: Exact controller and envelope ablation
+        run: |
+          python3 src/qualification/rc35_compare.py --source . \
+            --output "$RUNNER_TEMP/rc35-af-$CONTROLLER-$GEOMETRY-$FIXTURE" --expected-sha "$GITHUB_SHA" --label rc35-af \
+            --duration 20 --repeats 1 --account-ceiling 8 --profiles low-rtt --service-ms "$SERVICE" --tag-ms "$TAG" \
+            --dns-mode "$DNS_MODE" --dns-rtt "$DNS_RTT" --controller "$CONTROLLER" --bulk-profile "$GEOMETRY" --capture --cpu-profile --trace-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc35-af-${{ matrix.controller }}-${{ matrix.geometry }}-${{ matrix.fixture.name }}
+          path: ${{ runner.temp }}/rc35-af-${{ matrix.controller }}-${{ matrix.geometry }}-${{ matrix.fixture.name }}
+          if-no-files-found: warn

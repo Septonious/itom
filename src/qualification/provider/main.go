@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/pprof"
 	"strconv"
 	"strings"
 	"sync"
@@ -551,7 +552,14 @@ func run() error {
 	historyFolders := flag.Int("history-folders", 0, "old retained DATA folders per account")
 	early := flag.Bool("early-store-expunge", false, "provider emits EXPUNGE during UID STORE")
 	literalMinus := flag.Bool("literal-minus", false, "advertise LITERAL- with synchronizing literals over 4096 bytes")
+	cpuProfile:=flag.String("cpu-profile","","diagnostic fixture process CPU profile")
 	flag.Parse()
+	if *cpuProfile!="" {
+		f,e:=os.Create(*cpuProfile)
+		if e!=nil{return e}
+		if e=pprof.StartCPUProfile(f);e!=nil{f.Close();return e}
+		defer func(){pprof.StopCPUProfile();f.Close()}()
+	}
 	var historyBytes []uint64
 	if *historyVector != "" {
 		parts := strings.Split(*historyVector, ",")

@@ -116,7 +116,24 @@ def summarize(data, exitcode, duplex, ceiling=0):
         out[name+"_screen"] = bool(passing)
     return out
 
-def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture, dns_mode='off', dns_rtt=6, tag_ms=0, ceiling=0, trace_evidence=False):
+def cpu_cgroup():
+    try:
+        return {k:int(v) for k,v in (line.split() for line in Path("/sys/fs/cgroup/cpu.stat").read_text().splitlines())}
+    except (OSError,ValueError):
+        return {}
+
+def profile_summary(binary, profile, dest):
+    if not profile.is_file():
+        return {"error":"profile missing"}
+    try:
+        result=subprocess.run(["go","tool","pprof","-top","-nodecount=20",str(binary),str(profile)],
+                              capture_output=True,text=True,timeout=30,check=True)
+        dest.write_text(result.stdout)
+        return {"top":result.stdout.splitlines()[:10]}
+    except (OSError,subprocess.SubprocessError) as exc:
+        return {"error":str(exc)}
+
+def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture, dns_mode='off', dns_rtt=6, tag_ms=0, ceiling=0, trace_evidence=False, cpu_profile=False):
     dest.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as work, (dest/"log.txt").open("w") as log:
         state = Path(work)
@@ -125,6 +142,9 @@ def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture,
                 "-client-download-mbps", "500", "-variable=true", "-literal-minus",
                 "-client-latency-profile", mode, "-append-service", f"{delay}ms"]
         if tag_ms: args.extend(["-append-tag-delay", f"{tag_ms}ms"])
+        if cpu_profile: args.extend(["-cpu-profile",str(dest/"provider.cpu.pprof")])
+        cgroup_before=cpu_cgroup() if cpu_profile else {}
+        trial_started=time.monotonic()
         proc = subprocess.Popen(args, stdout=log, stderr=log)
         code = -1
         error = None
@@ -140,6 +160,7 @@ def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture,
                 "-state", str(state/"state"), "-label", label, "-frontend", "native-tun",
                 "-active-grant", "8", "-production-grant", "-encrypted-exit", "-duration", f"{duration}s",
                 "-streams", "8", "-download-first", "-idle-probes", "24", "-post-probes", "24"]
+            if cpu_profile: command.extend(["-cpu",str(dest/"worker.cpu.pprof")])
             if ceiling: command.extend(["-account-ceiling",str(ceiling)])
             if duplex: command.append("-duplex")
             if capture: command.append("-account-probes")
@@ -159,6 +180,15 @@ def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture,
         except (OSError, ValueError):
             data = {}
         summary = summarize(data, code, duplex, ceiling)
+        if cpu_profile:
+            after=cpu_cgroup()
+            evidence={"wall_seconds":time.monotonic()-trial_started,"cgroup_delta":{k:after[k]-v for k,v in cgroup_before.items() if k in after},
+                      "worker":profile_summary(worker,dest/"worker.cpu.pprof",dest/"worker.cpu.txt"),
+                      "provider":profile_summary(provider,dest/"provider.cpu.pprof",dest/"provider.cpu.txt")}
+            try: evidence["cpu_max"]=Path("/sys/fs/cgroup/cpu.max").read_text().strip()
+            except OSError: pass
+            if hasattr(os,"sched_getaffinity"): evidence["available_cpus"]=len(os.sched_getaffinity(0))
+            summary["cpu_profile"]=evidence
         if trace_evidence:
             trace = collect_trace_evidence(state/"state",data.get("Phases") or [])
             write(dest/"trace_evidence.json",trace)
@@ -187,6 +217,7 @@ def main():
     parser.add_argument("--probe-ablation", action="store_true")
     parser.add_argument("--capture", action="store_true")
     parser.add_argument("--trace-evidence", action="store_true")
+    parser.add_argument("--cpu-profile", action="store_true", help="diagnostic-only whole-process CPU profiles and runner CPU quota evidence")
     parser.add_argument("--dns-mode", choices=["off","healthy","slow","outage","parallel"], default="off")
     parser.add_argument("--dns-rtt", type=int, default=6)
     parser.add_argument("--service-ms", type=int, choices=[0,40,120])
@@ -212,7 +243,7 @@ def main():
     (out/"fixture.patch").write_bytes(diff)
     manifest = {"source_sha":sha,"label":a.label,"fixture_changes":changes,
                 "fixture_patch_sha256":hashlib.sha256(diff).hexdigest(),
-                "qualification":False,"account_ceiling":a.account_ceiling,"controller":a.controller,"bulk_profile":a.bulk_profile,"append_tag_delay_ms":a.tag_ms,"dns":a.dns_mode,"dns_propagation_rtt_ms":a.dns_rtt,
+                "qualification":False,"cpu_profile":a.cpu_profile,"account_ceiling":a.account_ceiling,"controller":a.controller,"bulk_profile":a.bulk_profile,"append_tag_delay_ms":a.tag_ms,"dns":a.dns_mode,"dns_propagation_rtt_ms":a.dns_rtt,
                 "go":subprocess.check_output(["go","version"],text=True).strip(),"runs":[]}
     write(out/"manifest.json",manifest)
     with tempfile.TemporaryDirectory() as bins:
@@ -248,7 +279,7 @@ def main():
                 for duplex in (False,True):
                     label=f"{mode}-{delay}ms-r{repeat+1}-{'duplex' if duplex else 'sequential'}"
                     result=trial(provider,worker,out/label,mode,delay,a.duration,duplex,a.label,
-                                 (a.capture or a.label=="rc34") and not a.probe_ablation,a.dns_mode,a.dns_rtt,a.tag_ms,a.account_ceiling,a.trace_evidence)
+                                 (a.capture or a.label=="rc34") and not a.probe_ablation,a.dns_mode,a.dns_rtt,a.tag_ms,a.account_ceiling,a.trace_evidence,a.cpu_profile)
                     manifest["runs"].append({"name":label,**result})
                     write(out/"manifest.json",manifest)
                     print(label,json.dumps(result),flush=True)
