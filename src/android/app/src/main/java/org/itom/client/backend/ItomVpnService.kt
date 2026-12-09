@@ -422,8 +422,8 @@ class ItomVpnService : VpnService() {
                 }
                 // Fast scalar reads only; full JSON, throughput history and
                 // Android notification binder work remain on the 1s cadence.
-                repeat(10) {
-                    delay(100)
+                repeat(4) {
+                    delay(250)
                     if (backend.snapshot.value.generation == g && backend.snapshot.value.phase == Phase.CONNECTED)
                         backend.machine.liveRtt(g, core.liveRTT().toInt().takeIf { it > 0 })
                 }
