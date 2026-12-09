@@ -26,6 +26,16 @@ type DNSProbeMonitor struct {
 const coexistenceProbeInterval = 2 * time.Second
 const coexistenceProbeTimeout = 1500 * time.Millisecond
 
+// Feedback is optional, but a temporary outage must never permanently latch it off.
+// A fresh engine uses the original physical ceiling. Retry no more often than
+// once per ten seconds; no retry is allowed after session or monitor closure.
+const feedbackRediscoveryInterval = 10 * time.Second
+const feedbackWireQPS = 24
+
+func dnsMonitorCanRetry(feedback bool, generation int) bool {
+	return feedback || generation < 2
+}
+
 func NewDNSProbeMonitor(parent context.Context, config DNSConfig, uid string, key []byte, protector md.Protector) (*DNSProbeMonitor, error) {
 	return newDNSMonitor(parent,config,uid,key,protector,nil)
 }
@@ -45,7 +55,7 @@ func newDNSMonitor(parent context.Context,config DNSConfig,uid string,key []byte
 	mode:="coexistence"
 	if session!=nil {
 		p.FeedbackOnly=true
-		p.EmbeddedWireQPS=24
+		p.EmbeddedWireQPS=feedbackWireQPS
 		session.feedbackLimit.Store(int32(md.FeedbackRecordLimit(p)))
 		session.feedbackLeaseMS.Store(-1)
 		session.feedbackParallel.Store(config.ParallelFeedback)
@@ -120,7 +130,8 @@ func (m *DNSProbeMonitor) run() {
 			m.publish(s)
 		}
 	}()
-	for generation := 1; generation <= 2 && m.ctx.Err() == nil; generation++ {
+	for generation := 1; m.ctx.Err() == nil; generation++ {
+		if m.session != nil && m.session.ctx.Err() != nil {return}
 		s = AuxiliaryStatus{State:"connecting", Total:total, EngineGeneration:generation,
 			WireQPSLimit:m.profile.EmbeddedWireQPS, PreviousGeneration:previous,
 			ProbeSamples:samples, ProbeFailures:failures, ProbeRTTMillis:lastRTT, ProbeSampledAtMS:sampledAt}
@@ -135,7 +146,6 @@ func (m *DNSProbeMonitor) run() {
 		} else {
 			consecutive,good := 0,0
 			stableState:="connecting"
-			var guard hybridDNSGuard
 			for m.ctx.Err() == nil {
 				started := time.Now()
 				localPressure:=false
@@ -170,16 +180,8 @@ func (m *DNSProbeMonitor) run() {
 				cancel()
 				elapsed := time.Since(started)
 				s = engineQuality(engine,total)
-				if m.session!=nil {
-					if limit:=guard.observe(time.Now(),s);limit>0 && limit<s.WireQPSLimit {
-						engine.LowerWireQPSLimit(limit)
-						s=engineQuality(engine,total)
-						if err==nil {
-							lease:=feedbackLeaseForRate(s.WireQPSLimit,time.Duration(max(1,s.AuthControlRTTMS))*time.Millisecond)
-							if lease==0 {m.session.feedbackLeaseMS.Store(-1)} else {m.session.feedbackLeaseMS.Store((lease.Milliseconds()+9)/10*10)}
-						}
-					}
-				}
+				// The embedded engine already applies its physical pacing ceiling.
+				// Do not irreversibly cut that ceiling in response to transient loss.
 				s.EngineGeneration = generation
 				s.PreviousGeneration = previous
 				sampledAt = time.Now().UnixMilli()
@@ -196,7 +198,7 @@ func (m *DNSProbeMonitor) run() {
 					lastRTT = max(1, elapsed.Milliseconds())
 					s.FailureReason = ""
 					if localPressure {s.LastExchangeError="local_receive_capacity"}
-					if s.Healthy >= (total+1)/2 && (s.AuthControlRTTMS==0 || s.AuthControlRTTMS<200) {
+					if (s.Healthy >= (total+1)/2 || m.session != nil && s.Healthy > 0) && (s.AuthControlRTTMS==0 || s.AuthControlRTTMS<200) {
 						good++
 						if good>=2 {stableState="ready"}
 					} else {good=0;stableState="degraded"}
@@ -220,7 +222,7 @@ func (m *DNSProbeMonitor) run() {
 			engine.Close()
 			if m.session!=nil {
 				m.session.feedbackEnabled.Store(false)
-				if s.WireQPSLimit>0 {m.profile.EmbeddedWireQPS=min(m.profile.EmbeddedWireQPS,s.WireQPSLimit)}
+				m.session.feedbackLeaseMS.Store(-1)
 			}
 		}
 		if m.ctx.Err() != nil {
@@ -229,14 +231,23 @@ func (m *DNSProbeMonitor) run() {
 		previous = &AuxiliaryGenerationSummary{Generation:generation, FailureReason:s.FailureReason,
 			WireAttempts:s.WireAttempts, WireQueries:s.WireQueries, WireReplies:s.WireReplies,
 			Timeouts:s.Timeouts, SocketErrors:s.SocketErrors, InvalidReplies:s.InvalidReplies, LastSocketError:s.LastSocketError}
-		if generation == 2 {
+		if !dnsMonitorCanRetry(m.session != nil, generation) {
 			s.State = "failed"
 			m.publish(s)
 			return
 		}
 		s.State = "connecting"
 		m.publish(s)
-		if !m.pause(10*time.Second) {
+		if m.session != nil {
+			// Do not use the feedback wake channel here: activity must not bypass
+			// the rediscovery cooldown while the resolver pool is unavailable.
+			timer := time.NewTimer(feedbackRediscoveryInterval)
+			select {
+			case <-m.ctx.Done(): timer.Stop(); return
+			case <-m.session.ctx.Done(): timer.Stop(); return
+			case <-timer.C:
+			}
+		} else if !m.pause(10*time.Second) {
 			return
 		}
 	}
