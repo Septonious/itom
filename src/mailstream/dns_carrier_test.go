@@ -353,6 +353,25 @@ func TestHybridRealCarrierFailure(t *testing.T) {
 		}
 	}
 	waitCondition(t, ctx, func() bool { return authority.Carrier("10000001").Status().DataLimitBPS > 0 })
+	waitCondition(t, ctx, func() bool {
+		status := carrier.Status()
+		return status.FeedbackLanesOpen == 1 && status.InteractiveLanesOpen == 1 && status.BulkLanesOpen == 1
+	})
+	before := carrier.Status()
+	if before.WireQPSLimit != hybridDNSWireQPS {
+		t.Fatalf("missing shared wire ceiling: %+v", before)
+	}
+	idleStart := time.Now()
+	time.Sleep(6 * time.Second)
+	after := carrier.Status()
+	limit := uint64(time.Since(idleStart).Seconds()*float64(hybridDNSWireQPS)) + 2
+	if after.EngineGeneration != before.EngineGeneration || after.State != "ready" || after.WireAttempts < before.WireAttempts || after.WireAttempts-before.WireAttempts > limit {
+		t.Fatalf("idle hybrid pacing or readiness regression: before=%+v after=%+v limit=%d", before, after, limit)
+	}
+	if after.FeedbackLanesOpen != 1 || after.InteractiveLanesOpen != 1 || after.BulkLanesOpen != 1 {
+		t.Fatalf("unexpected idle lane count: %+v", after)
+	}
+	t.Logf("idle interval: %d physical attempts in %v", after.WireAttempts-before.WireAttempts, time.Since(idleStart))
 	if rtt, err := session.Ping(ctx); err != nil || rtt <= 0 {
 		t.Fatalf("hybrid application echo: %v %v", rtt, err)
 	}
@@ -362,6 +381,10 @@ func TestHybridRealCarrierFailure(t *testing.T) {
 		_ = s.Shutdown()
 	}
 	roundtrip("same stream after DNS outage")
+	waitCondition(t, ctx, func() bool {
+		status := carrier.Status()
+		return status.State == "connecting" || status.State == "failed"
+	})
 	if rtt, err := session.Ping(ctx); err != nil || rtt <= 0 {
 		t.Fatalf("application echo after DNS outage: %v %v", rtt, err)
 	}
