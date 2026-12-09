@@ -1,0 +1,103 @@
+name: RC35 A - pinned primary transport comparison
+on:
+  push:
+    branches: [dev/itom-v170-rc35]
+    paths:
+      - '.github/workflows/itom-rc35-compare.yml'
+      - 'src/qualification/rc35_compare.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rc35-comparison-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - label: rc22
+            sha: 090fb630109210afe59cd354824d28586420042c
+            ablation: false
+          - label: rc23
+            sha: d9a2f46851b5336989b8bc4df968d08bdd7dfd70
+            ablation: false
+          - label: rc24
+            sha: 78fea2a04e12c8e9f378a895a54b39c0684e9fa4
+            ablation: false
+          - label: rc25
+            sha: 3001d824a075350d224ea2b7ae01c954047f5d61
+            ablation: false
+          - label: rc26
+            sha: 0b5c9c7293da77b9c9d58313d014b5844b37eac7
+            ablation: false
+          - label: rc27
+            sha: 65bf428ca736f2278a5c3b93ff686ced87b8d29d
+            ablation: false
+          - label: rc28
+            sha: 8ccb63f55cdb9385d985de2b9907369ce687867e
+            ablation: false
+          - label: rc29
+            sha: 00c5f643c65007caf26fae1e2a6589b7d99bb414
+            ablation: false
+          - label: rc30
+            sha: 9b19f49295fd718bcac25b521a57576639e14b91
+            ablation: false
+          - label: rc31
+            sha: 8775df9ad9358a79461a285bb297a19c80136914
+            ablation: false
+          - label: rc32
+            sha: fbac2b78ca15924674059348bff763ad25bd05d9
+            ablation: false
+          - label: rc33
+            sha: 05920655cddd2ea527e30ca26cd21ea5a70d40bc
+            ablation: false
+          - label: rc34
+            sha: a424b516b9f88c7252a7389c12ebe8462df4d11c
+            ablation: false
+          - label: rc34-no-probes
+            sha: a424b516b9f88c7252a7389c12ebe8462df4d11c
+            ablation: true
+    env:
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: '768MiB'
+      GOGC: '50'
+      SOURCE_SHA: ${{ matrix.sha }}
+      LABEL: ${{ matrix.label }}
+      ABLATION: ${{ matrix.ablation }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src/qualification/rc35_compare.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+          path: comparison
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          sparse-checkout: src
+          persist-credentials: false
+          path: candidate
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: First screening repeat - common local provider and native TLS application echo
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$ABLATION" == true ]]; then args+=(--probe-ablation); fi
+          python3 comparison/src/qualification/rc35_compare.py --source candidate \
+            --output "$RUNNER_TEMP/rc35-$LABEL" --expected-sha "$SOURCE_SHA" --label "$LABEL" \
+            --duration 15 --repeats 1 "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc35-screen-${{ matrix.label }}
+          path: ${{ runner.temp }}/rc35-${{ matrix.label }}
+          if-no-files-found: warn
