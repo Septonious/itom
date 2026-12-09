@@ -194,6 +194,17 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 		if err != nil {
 			return nil, mailstream.ErrProtocol
 		}
+		if strings.EqualFold(host,"rtt.exit.itom.invalid") {
+			if network!="tcp" || port!="1" {return nil,mailstream.ErrProtocol}
+			direct:=func(call context.Context,target string)(net.Conn,error){
+				// Configured but unavailable egress must not masquerade as
+				// a low direct RTT, even for an optional legacy route.
+				if upstream!=nil && upstream.RouteMode()!="direct" {return nil,mailstream.ErrExitConnect}
+				return relay.OpenRTTEcho(call,relay.RTTDirect),nil
+			}
+			if upstream==nil {return direct(ctx,relay.RTTTarget)}
+			return upstream.Dial(ctx,relay.RTTTarget,direct)
+		}
 		if strings.EqualFold(host, pathHost) {
 			if port != "1" {
 				return nil, mailstream.ErrProtocol
