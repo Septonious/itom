@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""RC35 diagnostic comparison; never promotes a build or changes the release gate."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import tempfile
+import time
+
+def write(path, value):
+    path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def replace_once(text, old, new):
+    if text.count(old) != 1:
+        raise RuntimeError("comparison fixture source drift: " + old)
+    return text.replace(old, new, 1)
+
+def normalize(source, disable_path_probes):
+    # These are changes to the comparison worker, not to production transport.
+    # Historical workers used 40 ms idle and 500 ms loaded sampling. All
+    # comparisons use one independent TLS echo stream at the RC34 cadence.
+    worker = source / "src/qualification/worker/main.go"
+    original = worker.read_text()
+    text = original
+    if "time.Sleep(40 * time.Millisecond)" in text:
+        text = replace_once(text, "time.Sleep(40 * time.Millisecond)", "time.Sleep(250 * time.Millisecond)")
+        text = replace_once(text, "tick := time.NewTicker(500 * time.Millisecond)", "tick := time.NewTicker(250 * time.Millisecond)")
+        text = replace_once(text, "for i := 0; i < *postProbes; i++ {", "for i := 0; i < *postProbes; i++ {\n\t\tif i > 0 { time.Sleep(250 * time.Millisecond) }")
+    elif "tick := time.NewTicker(250 * time.Millisecond)" not in text:
+        raise RuntimeError("unrecognized TLS echo cadence")
+    worker.write_text(text)
+    # Independent provider propagation sensitivity: these are controlled input
+    # values, not measurements of intrinsic field APPEND service.
+    provider = source / "src/qualification/provider/main.go"
+    before = provider.read_text()
+    after = replace_once(before, '} else if *clientLatencyProfile == "home-icmp" {',
+        '} else if *clientLatencyProfile == "rc35-low-rtt" {\n'
+        '\t\tclientNet.rtts = []time.Duration{6*time.Millisecond, 7*time.Millisecond, 9*time.Millisecond, 12*time.Millisecond}\n'
+        '\t\tserverNet.rtts = []time.Duration{3*time.Millisecond, 4*time.Millisecond}\n'
+        '\t} else if *clientLatencyProfile == "home-icmp" {')
+    provider.write_text(after)
+    if disable_path_probes:
+        api = source / "src/core/tunnel/api.go"
+        api.write_text(replace_once(api.read_text(),
+            "client.workers.Go(func(){client.runMailPathProbes(life)})",
+            "// RC35 diagnostic ablation only: suppress production probe scheduler."))
+    return {"worker_before": hashlib.sha256(original.encode()).hexdigest(),
+            "worker_after": digest(worker), "provider_before": hashlib.sha256(before.encode()).hexdigest(),
+            "provider_after": digest(provider), "probe_ablation": disable_path_probes}
+
+def stats(values):
+    if not values or any(not isinstance(x, (int, float)) or not math.isfinite(x) or x <= 0 for x in values):
+        return None
+    v = sorted(values)
+    return {"n": len(v), "median_ms": statistics.median(v), "p95_ms": v[math.ceil(.95*len(v))-1], "max_ms": v[-1]}
+
+def summarize(data, exitcode, duplex):
+    expected = ["duplex"] if duplex else ["download", "upload"]
+    phases = data.get("Phases") or []
+    complete = (exitcode == 0 and data.get("success") is True and data.get("stage") == "complete"
+                and data.get("encrypted_exit") is True and data.get("configured_accounts") == 15
+                and len(set(data.get("granted_accounts") or [])) == 8
+                and [p.get("name") for p in phases] == expected)
+    out = {"complete": complete, "exit_code": exitcode, "error": data.get("error"),
+           "idle": stats(data.get("IdleMS")), "recovery": stats(data.get("AfterMS")),
+           "phases": []}
+    for p in phases:
+        phase = {"name": p.get("name"), "success": p.get("success") is True, "application_rtt": stats(p.get("loaded_ms"))}
+        for direction in ("download", "upload"):
+            v = p.get(direction) or {}
+            rates = v.get("half_second_mbps") or []
+            phase[direction] = {"full_phase_mbps": v.get("full_phase_mbps"), "verified_bytes": v.get("verified_bytes"),
+                "min_10s_post_ramp_mbps": min((sum(rates[i:i+20])/20 for i in range(10, len(rates)-19)
+                    if (i+20)/2 <= min(p.get("elapsed_seconds",0),p.get("send_seconds",0))), default=None)}
+        out["phases"].append(phase)
+    # Development screen, not an alternative to home_gate.py.
+    for name, limit, rate in (("minimum",150,100),("ideal",100,200)):
+        passing = complete and all(out[k] and out[k]["median_ms"] < limit for k in ("idle","recovery"))
+        for p in out["phases"]:
+            passing = passing and p["success"] and p["application_rtt"] and p["application_rtt"]["median_ms"] < limit
+            for d in ("download","upload"):
+                if p["name"] in (d,"duplex"):
+                    passing = passing and p[d]["full_phase_mbps"] is not None and p[d]["full_phase_mbps"] > rate
+        out[name+"_screen"] = bool(passing)
+    return out
+
+def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture):
+    dest.mkdir(parents=True)
+    with tempfile.TemporaryDirectory() as work, (dest/"log.txt").open("w") as log:
+        state = Path(work)
+        cfg = state/"provider.json"
+        args = [str(provider), "-dir", work, "-accounts", "15", "-client-upload-mbps", "500",
+                "-client-download-mbps", "500", "-variable=true", "-literal-minus",
+                "-client-latency-profile", mode, "-append-service", f"{delay}ms"]
+        proc = subprocess.Popen(args, stdout=log, stderr=log)
+        code = -1
+        error = None
+        try:
+            until = time.monotonic()+15
+            while not cfg.is_file():
+                if proc.poll() is not None or time.monotonic() >= until:
+                    raise RuntimeError("provider startup failed")
+                time.sleep(.05)
+            # Descriptor contains only generated local fixture endpoints.
+            cert = json.loads(cfg.read_text())["root"]
+            command = [str(worker), "-provider", str(cfg), "-out", str(dest/"result.json"),
+                "-state", str(state/"state"), "-label", label, "-frontend", "native-tun",
+                "-active-grant", "8", "-production-grant", "-encrypted-exit", "-duration", f"{duration}s",
+                "-streams", "8", "-download-first", "-idle-probes", "24", "-post-probes", "24"]
+            if duplex: command.append("-duplex")
+            if capture: command.append("-account-probes")
+            code = subprocess.run(command, env=dict(os.environ, SSL_CERT_FILE=cert), stdout=log,
+                stderr=log, timeout=2*duration+180).returncode
+        except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
+            error = str(exc)
+        finally:
+            proc.terminate()
+            try: proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        try:
+            data = json.loads((dest/"result.json").read_text())
+        except (OSError, ValueError):
+            data = {}
+        summary = summarize(data, code, duplex)
+        if error: summary["harness_error"] = error
+        summary.update({"profile":mode, "extra_append_service_ms":delay, "duration_s":duration, "duplex":duplex})
+        write(dest/"summary.json", summary)
+        return summary
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--expected-sha", required=True)
+    parser.add_argument("--label", required=True)
+    parser.add_argument("--probe-ablation", action="store_true")
+    parser.add_argument("--duration", type=int, default=15)
+    parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--profiles", choices=["all","ideal","low-rtt"], default="all")
+    a = parser.parse_args()
+    source = a.source.resolve()
+    out = a.output.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    sha = subprocess.check_output(["git","rev-parse","HEAD"], cwd=source, text=True).strip()
+    if sha != a.expected_sha:
+        raise RuntimeError("unexpected source identity")
+    changes = normalize(source, a.probe_ablation)
+    diff = subprocess.check_output(["git","diff","--binary"], cwd=source)
+    (out/"fixture.patch").write_bytes(diff)
+    manifest = {"source_sha":sha,"label":a.label,"fixture_changes":changes,
+                "fixture_patch_sha256":hashlib.sha256(diff).hexdigest(),
+                "qualification":False,"dns":"disabled by local fixture",
+                "go":subprocess.check_output(["go","version"],text=True).strip(),"runs":[]}
+    write(out/"manifest.json",manifest)
+    with tempfile.TemporaryDirectory() as bins:
+        provider, worker = (Path(bins)/n for n in ("provider","worker"))
+        for name,path in (("provider",provider),("worker",worker)):
+            subprocess.run(["go","build","-trimpath","-mod=readonly","-o",str(path),"./"+name],
+                cwd=source/"src/qualification",check=True)
+            manifest[name+"_sha256"]=digest(path)
+        profiles = [("home",0),("rc35-low-rtt",0),("rc35-low-rtt",40),("rc35-low-rtt",120)]
+        if a.profiles == "ideal": profiles=profiles[:1]
+        elif a.profiles == "low-rtt": profiles=profiles[1:]
+        for mode,delay in profiles:
+            for repeat in range(a.repeats):
+                for duplex in (False,True):
+                    label=f"{mode}-{delay}ms-r{repeat+1}-{'duplex' if duplex else 'sequential'}"
+                    result=trial(provider,worker,out/label,mode,delay,a.duration,duplex,a.label,
+                                 a.label=="rc34" and not a.probe_ablation)
+                    manifest["runs"].append({"name":label,**result})
+                    write(out/"manifest.json",manifest)
+                    print(label,json.dumps(result),flush=True)
+    return 0 if all(r["complete"] for r in manifest["runs"]) else 1
+
+if __name__ == "__main__":
+    raise SystemExit(main())
