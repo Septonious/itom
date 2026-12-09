@@ -95,6 +95,7 @@ type Client struct {
 	session     *mailstream.Session
 	link        *mailstream.IMAPLink
 	dnsOnly     *mailstream.DNSCarrier
+	dnsMonitor *mailstream.DNSProbeMonitor
 	profile     servercfg.Profile
 	cancel      context.CancelFunc
 	workers     sync.WaitGroup
@@ -265,21 +266,20 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 		}
 	}()
 	defer func() { stopStatus(); <-statusDone }()
-	link.SetDNSStartup(func(handshake context.Context, cfg *mailstream.DNSConfig) {
-		if cfg == nil {
-			return
+	// Capture only the authenticated server grant during the IMAP handshake.
+	// No DNS socket, goroutine, publication queue or startup wait is allowed
+	// until the entire primary data path has been verified.
+	var dnsGrantMu sync.Mutex
+	var dnsGrant *mailstream.DNSConfig
+	link.SetDNSStartup(func(_ context.Context, cfg *mailstream.DNSConfig) {
+		dnsGrantMu.Lock()
+		defer dnsGrantMu.Unlock()
+		dnsGrant = nil
+		if cfg != nil {
+			copy := *cfg
+			copy.Resolvers = append([]string(nil), cfg.Resolvers...)
+			dnsGrant = &copy
 		}
-		carrier, e := mailstream.NewDNSCarrier(life, *cfg, p.User.ID, key, o.DNSProtector, true)
-		if e != nil {
-			return
-		}
-		if e = link.SetAuxiliary(carrier); e != nil {
-			carrier.Close()
-			return
-		}
-		wait, finish := context.WithTimeout(handshake, 1500*time.Millisecond)
-		defer finish()
-		_ = carrier.WaitReady(wait)
 	})
 	session, err := mailstream.ConnectAdaptiveWithProgress(startup, link, identity, key, p.MaximumAllocatedAccounts, func(next string) {
 		progressMu.Lock()
@@ -315,6 +315,18 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 	stage = "READY"
 	progressMu.Unlock()
 	report("", link)
+	dnsGrantMu.Lock()
+	grant := dnsGrant
+	dnsGrantMu.Unlock()
+	if grant != nil {
+		monitor, e := mailstream.NewDNSProbeMonitor(life, *grant, p.User.ID, key, o.DNSProtector)
+		if e == nil {
+			client.dnsMonitor = monitor
+			trace.event("dns_coexistence_started")
+		} else {
+			trace.event("dns_coexistence_start_failure")
+		}
+	}
 	recordRuntime := func() {
 		event := map[string]any{"Event": "client_runtime", "Revision": TransportRevision, "Client": client.Snapshot(), "Session": session.Snapshot(), "Mail": link.Snapshot(), "SampledAtMS": time.Now().UnixMilli()}
 		if o.FrontendDiagnostics != nil {
@@ -406,6 +418,9 @@ func (c *Client) Close() error {
 	}
 	c.closeOnce.Do(func() {
 		c.cancel()
+		if c.dnsMonitor != nil {
+			c.dnsMonitor.Close()
+		}
 		sessionErr := c.session.Close()
 		var linkErr error
 		if c.link != nil {
@@ -438,7 +453,11 @@ func (c *Client) samplePing(ctx context.Context) (time.Duration, error) {
 	}
 	c.mu.Unlock()
 	if c.traceProbes && c.trace != nil {
-		_ = c.trace.record(map[string]any{"Event": "client_application_probe", "Revision": TransportRevision, "ProbeScope": "ingress_adaptive_echo", "StartedAtUS": started.UnixMicro(), "SampledAtMS": ended.UnixMilli(), "ElapsedUS": ended.Sub(started).Microseconds(), "RTTUS": d.Microseconds(), "Failure": failureCode(err)})
+		carrier := "imap"
+		if c.link == nil {
+			carrier = "dns"
+		}
+		_ = c.trace.record(map[string]any{"Event": "client_application_probe", "Revision": TransportRevision, "ProbeScope": "ingress_adaptive_echo", "ProbeCarrier": carrier, "StartedAtUS": started.UnixMicro(), "SampledAtMS": ended.UnixMilli(), "ElapsedUS": ended.Sub(started).Microseconds(), "RTTUS": d.Microseconds(), "Failure": failureCode(err)})
 	}
 	return d, err
 }
@@ -469,6 +488,9 @@ func (c *Client) Snapshot() ClientSnapshot {
 	streams := c.session.ActiveStreams()
 	capacity := mailstream.ConnectionsPerAccount * mail.AllocatedAccounts
 	s := ClientSnapshot{DNS: c.link.AuxiliaryStatus(), Stats: Stats{TotalLines: capacity, TCP: len(streams)}, TransportStreams: len(streams), SampledAtMS: time.Now().UnixMilli(), ConfiguredAccounts: len(c.profile.Accounts), MaximumAllocatedAccounts: c.session.NegotiatedAccountCeiling(), AllocatedAccounts: mail.AllocatedAccounts, AssignedSocketCapacity: capacity, GrantNegotiated: mail.GrantNegotiated}
+	if c.dnsMonitor != nil {
+		s.DNS = c.dnsMonitor.Status()
+	}
 	for _, line := range mail.Lines {
 		account := line.Account
 		for _, a := range c.profile.Accounts {
