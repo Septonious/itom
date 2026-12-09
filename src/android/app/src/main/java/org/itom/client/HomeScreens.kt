@@ -58,6 +58,16 @@ import kotlin.math.sin
     val sameProfile = session.profileId == config.selectedProfileId
     val dnsConfigured = if (sameProfile && dns != null) dns.optBoolean("configured") else config.selected?.dnsTransport != null
     val dnsState = if (sameProfile) dns?.optString("state").orEmpty() else ""
+    val dnsProbeLabel = if (sameProfile && session.phase == Phase.CONNECTED && dns?.optString("mode") == "coexistence") {
+        val rtt = dns.optLong("probe_rtt_ms", 0L)
+        when {
+            dnsState == "failed" -> "DNS probe: failed"
+            dnsState == "connecting" -> "DNS probe: connecting"
+            dns.optString("failure_reason").isNotEmpty() -> "DNS probe: unavailable"
+            rtt > 0L -> "DNS probe: $rtt ms (test only)"
+            else -> "DNS probe: measuring"
+        }
+    } else null
     val dnsColor = when {
         session.phase == Phase.OFF -> Muted
         dnsState == "failed" -> Red
@@ -97,7 +107,7 @@ import kotlin.math.sin
         if (wide) {
             Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(.44f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gap)) {
-                    ConnectionHero(session, color, mailColor, dnsConfigured, dnsColor, angle, toggle, Modifier.weight(1f).fillMaxWidth())
+                    ConnectionHero(session, color, mailColor, dnsConfigured, dnsColor, dnsProbeLabel, angle, toggle, Modifier.weight(1f).fillMaxWidth())
                 }
                 Column(Modifier.weight(.56f), verticalArrangement = Arrangement.spacedBy(gap)) {
                     SpeedCards(session, true)
@@ -106,7 +116,7 @@ import kotlin.math.sin
             }
         } else {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(gap)) {
-                ConnectionHero(session, color, mailColor, dnsConfigured, dnsColor, angle, toggle, Modifier.weight(1f).fillMaxWidth())
+                ConnectionHero(session, color, mailColor, dnsConfigured, dnsColor, dnsProbeLabel, angle, toggle, Modifier.weight(1f).fillMaxWidth())
                 Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     UiLabel("Traffic", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Muted)
                     UiLabel(if (session.phase == Phase.CONNECTED) "LIVE" else "IDLE", fontSize = 10.sp, color = if (homeAccentEnabled(session.phase)) color else Silver, letterSpacing = 1.sp)
@@ -118,7 +128,7 @@ import kotlin.math.sin
     }
 }
 
-@Composable private fun ConnectionHero(session: SessionSnapshot, color: Color, mailColor: Color, dnsConfigured: Boolean, dnsColor: Color, angle: () -> Float, toggle: () -> Unit, modifier: Modifier) {
+@Composable private fun ConnectionHero(session: SessionSnapshot, color: Color, mailColor: Color, dnsConfigured: Boolean, dnsColor: Color, dnsProbeLabel: String?, angle: () -> Float, toggle: () -> Unit, modifier: Modifier) {
     var showError by remember { mutableStateOf(false) }
     val errorCode = session.error
     val hint = when {
@@ -133,7 +143,7 @@ import kotlin.math.sin
         val availableWidth = maxWidth
         val availableHeight = maxHeight
         val fontScale = LocalDensity.current.fontScale
-        val textBudget = 62.dp * fontScale.coerceAtLeast(1f)
+        val textBudget = (if (dnsProbeLabel != null) 80.dp else 62.dp) * fontScale.coerceAtLeast(1f)
         val horizontal = availableHeight < textBudget + 88.dp
         val compactOrbSize = minOf(availableHeight, availableWidth * .35f).coerceAtLeast(0.dp)
         @Composable fun Label(modifier: Modifier = Modifier) {
@@ -143,6 +153,7 @@ import kotlin.math.sin
                 FitText(phaseName(session.phase), Modifier.fillMaxWidth(), color, maxSize = 24, minSize = 14, align = TextAlign.Center)
                 UiLabel(hint, color = if (session.error != null) Red else Muted,
                     fontSize = 10.sp, lineHeight = 14.sp, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (dnsProbeLabel != null) UiLabel(dnsProbeLabel, color = Muted, fontSize = 10.sp, lineHeight = 14.sp, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (horizontal) {
