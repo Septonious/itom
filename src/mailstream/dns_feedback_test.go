@@ -57,3 +57,38 @@ func TestDNSFeedbackReceiptConfirmationAndFallback(t *testing.T) {
 		t.Fatal("incorrect fallback",s.DNSFeedbackStats(),err)
 	}
 }
+
+func TestDNSFeedbackDeadlineBudget(t *testing.T) {
+	if lease:=feedbackLeaseForRate(24,37*time.Millisecond);lease<170*time.Millisecond || lease>180*time.Millisecond {
+		t.Fatalf("unexpected 24-QPS lease: %v",lease)
+	}
+	for _,rate:=range []int{8,12} {
+		if lease:=feedbackLeaseForRate(rate,37*time.Millisecond);lease!=0 {
+			t.Fatalf("admitted infeasible confirmation budget at %d QPS: %v",rate,lease)
+		}
+	}
+	s:=&Session{ctx:context.Background(),feedbackReceipts:make(map[uint64]dnsReceiptFallback)}
+	s.feedbackLimit.Store(feedbackCompactMax)
+	s.noteDNSFeedback()
+	plain,err:=(frame{kind:frameReceipt,data:receiptBytes(1,2,3)}).encode()
+	if err!=nil {t.Fatal(err)}
+	s.feedbackLeaseMS.Store(-1)
+	if s.offerDNSFeedback(frameReceipt,7,plain,[]byte("mail")) {t.Fatal("admitted during closed timing budget")}
+	s.feedbackLeaseMS.Store(180)
+	if lease:=s.offerDNSFeedbackLease(frameReceipt,8,plain,[]byte("mail"));lease!=180*time.Millisecond {t.Fatal("wrong lease",lease)}
+	s.feedbackLeaseMS.Store(-1)
+	if got:=s.takeDNSFeedback(feedbackCompactMax);len(got)!=0 {t.Fatal("stale speculative batch transmitted")}
+	count:=0
+	if err:=s.flushDNSReceiptFallbacks(func(b []byte)error{count++;return nil});err!=nil || count!=1 {t.Fatal("failure did not cause immediate fallback",err,count)}
+}
+func TestDNSFeedbackAdmissionDoesNotQueueBeyondNextBatch(t *testing.T) {
+	s:=&Session{ctx:context.Background(),feedbackReceipts:make(map[uint64]dnsReceiptFallback)}
+	s.feedbackLimit.Store(7)
+	s.noteDNSFeedback()
+	plain,err:=(frame{kind:framePing,offset:17}).encode()
+	if err!=nil {t.Fatal(err)}
+	if !s.offerDNSFeedback(framePing,1,plain,nil) {t.Fatal("first record refused")}
+	if s.offerDNSFeedback(framePing,2,plain,nil) {t.Fatal("admitted beyond next batch")}
+	s.cancelDNSFeedback(1)
+	if !s.offerDNSFeedback(framePing,2,plain,nil) {t.Fatal("canceled record retained budget")}
+}
