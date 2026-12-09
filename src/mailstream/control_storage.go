@@ -136,7 +136,7 @@ func (l *IMAPLink) maintenanceFrames(id SessionID) []frame {
 		} else {
 			if m.clearedIn.Validity != 0 && m.clearedIn != m.ackSent &&
 				m.remoteStartOut.Validity==m.clearedIn.Validity && a.control.validity==m.clearedIn.Validity &&
-				covers(m.remoteRead,m.clearedIn) {
+				covers(uidWatermark{a.control.validity,a.control.cursor.Load()},m.clearedIn) {
 				frames = append(frames, frame{kind: frameControlCollected, data: putWatermark([]byte(a.config.ID), m.clearedIn)})
 				m.ackSent = m.clearedIn
 			}
