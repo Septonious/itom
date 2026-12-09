@@ -59,7 +59,7 @@ type Session struct {
 	feedbackReceipts map[uint64]dnsReceiptFallback
 	feedbackInput chan []dnsFeedbackRecord
 	feedbackWake chan struct{}
-	feedbackOffered, feedbackReceived, feedbackDropped, feedbackConfirmed, feedbackFallback atomic.Uint64
+	feedbackOffered, feedbackReceived, feedbackDropped, feedbackConfirmed, feedbackFallback, feedbackMailAvoided atomic.Uint64
 	publicationMu       sync.Mutex // publication and receipt accounting must be ordered
 	startupVerified     bool       // receive-loop owned; latch after first two-path proof
 	capacitySequence    atomic.Uint64
@@ -713,6 +713,7 @@ func (s *Session) receiveLoop() {
 						}
 					}
 					s.pendingBytes -= len(p.wire)
+					if p.dnsFirst {s.feedbackMailAvoided.Add(1)}
 					if p.kind == frameReset {
 						creditErr = errors.Join(creditErr, s.releaseTerminalLocked(p.stream))
 					}
@@ -1015,6 +1016,7 @@ func (s *Session) Ping(ctx context.Context) (time.Duration, error) {
 }
 
 type Snapshot struct {
+	DNSFeedback DNSFeedbackStats `json:"dns_feedback"`
 	BulkDeliveredBytes            uint64 `json:"bulk_delivered_bytes"`
 	InteractiveSampleAtMS         int64  `json:"interactive_sample_at_ms,omitempty"`
 	BulkPacingRateBPS             int64  `json:"bulk_pacing_bytes_per_second"`
@@ -1059,7 +1061,7 @@ type Snapshot struct {
 func (s *Session) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	snapshot := Snapshot{BulkDeliveredBytes: s.delivery.totalDelivered, InteractiveSampleAtMS: s.delivery.controlAt.UnixMilli(), BulkPacingRateBPS: int64(s.delivery.pacingRate(time.Now())), BulkPacingDeferrals: s.delivery.pacer.deferrals, InteractiveReceiptRTTMS: s.delivery.controlRTT.Milliseconds(), InteractiveReceiptMinRTTMS: s.delivery.controlBase.Milliseconds(), InteractiveQueueLimited: time.Now().Before(s.delivery.controlSlowUntil), BulkSaturatedMinRTTMS: s.delivery.saturatedBase.Milliseconds(), BulkDeliveryHorizonMS: s.delivery.horizon.Milliseconds(), BulkSmoothedRTTMS: s.delivery.bulkRTT.Milliseconds(), BulkReceiptRTTMS: s.delivery.base.Milliseconds(), BulkDeliveryRateBPS: int64(s.delivery.rate), BulkWindowLimited: s.delivery.limited && s.delivery.flight+maxPayload > s.delivery.allowanceAt(time.Now()), OpenRefusals: s.openRefusals.Load(), OpenWaits: s.openWaits.Load(), Streams: len(s.streams), PendingPackets: len(s.pending), PendingBytes: s.pendingBytes,
+	snapshot := Snapshot{DNSFeedback:s.DNSFeedbackStats(),BulkDeliveredBytes: s.delivery.totalDelivered, InteractiveSampleAtMS: s.delivery.controlAt.UnixMilli(), BulkPacingRateBPS: int64(s.delivery.pacingRate(time.Now())), BulkPacingDeferrals: s.delivery.pacer.deferrals, InteractiveReceiptRTTMS: s.delivery.controlRTT.Milliseconds(), InteractiveReceiptMinRTTMS: s.delivery.controlBase.Milliseconds(), InteractiveQueueLimited: time.Now().Before(s.delivery.controlSlowUntil), BulkSaturatedMinRTTMS: s.delivery.saturatedBase.Milliseconds(), BulkDeliveryHorizonMS: s.delivery.horizon.Milliseconds(), BulkSmoothedRTTMS: s.delivery.bulkRTT.Milliseconds(), BulkReceiptRTTMS: s.delivery.base.Milliseconds(), BulkDeliveryRateBPS: int64(s.delivery.rate), BulkWindowLimited: s.delivery.limited && s.delivery.flight+maxPayload > s.delivery.allowanceAt(time.Now()), OpenRefusals: s.openRefusals.Load(), OpenWaits: s.openWaits.Load(), Streams: len(s.streams), PendingPackets: len(s.pending), PendingBytes: s.pendingBytes,
 		DeliveryRTTMS: s.rtt.Milliseconds(), Closed: s.err != nil, BulkOutstanding: s.bulkOutstanding,
 		ReceiveBuffered: s.receiveBuffered.Load(), ReceiptBackpressure: s.receiptRetries.Load(), Retransmissions: s.retransmissions,
 		DeliveryFlight: s.delivery.flight, DeliveryWindow: s.delivery.publicationAllowanceAt(time.Now())}
