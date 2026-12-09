@@ -38,6 +38,7 @@ type serverStream struct {
 	writeLimit uint32
 }
 type Server struct {
+	feedbackExchange func(uint32, []byte) ([]byte, error)
 	// restrictedDial is immutable after construction and receives the authenticated Rev4 UID.
 	restrictedDial func(uint32, string, string) (net.Conn, error)
 	rev4           *rev4ServerState
@@ -113,6 +114,16 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, m *dns.Msg) {
 func (s *Server) handle(f frame) []byte { return s.handlePeer(f, 0) }
 
 func (s *Server) handlePeer(f frame, uid uint32) []byte {
+	if f.Op == opFeedbackExchange {
+		if s.feedbackExchange == nil || uid == 0 || f.Stream != 0 || f.Seq != 0 || f.Ack != 0 {
+			return []byte{statusError}
+		}
+		out, err := s.feedbackExchange(uid, f.Data)
+		if err != nil || len(out) > MaxFeedbackRecord {
+			return []byte{statusError}
+		}
+		return append([]byte{statusOK}, out...)
+	}
 	if f.Op == opTune {
 		return tuningData(f)
 	}
