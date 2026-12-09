@@ -66,6 +66,16 @@ type DNSAuthority struct {
 }
 
 func NewDNSAuthority(parent context.Context, config DNSConfig, keys map[string][]byte, hybrid bool) (*DNSAuthority, error) {
+	return newDNSAuthority(parent, config, keys, hybrid, false)
+}
+
+// Probe-only authority registers the usual per-user credentials but exposes
+// no byte stream or packet lane. Only existing authenticated diagnostics work.
+func NewDNSProbeAuthority(parent context.Context, config DNSConfig, keys map[string][]byte) (*DNSAuthority, error) {
+	return newDNSAuthority(parent, config, keys, false, true)
+}
+
+func newDNSAuthority(parent context.Context, config DNSConfig, keys map[string][]byte, hybrid, probesOnly bool) (*DNSAuthority, error) {
 	if len(keys) == 0 || len(keys) > 10 {
 		return nil, ErrProtocol
 	}
@@ -86,6 +96,9 @@ func NewDNSAuthority(parent context.Context, config DNSConfig, keys map[string][
 		}
 		domain = p.Domain
 		registry[uid] = p.Key
+		if probesOnly {
+			continue
+		}
 		lanes := NewPacketLanes(ctx, hybrid)
 		// Do not invent downstream capacity. The current authenticated ITOM
 		// session must report the client's measured path estimate first.
