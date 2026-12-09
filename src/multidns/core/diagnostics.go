@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"syscall"
 
 	"github.com/Septonious/multidns/transport/v4/wire"
 	"github.com/miekg/dns"
@@ -30,6 +31,9 @@ func failureKind(err error) string {
 	}
 }
 func (c *Client) recordFailure(err error) {
+	if errors.Is(err, errLocalDNSPacing) {
+		return
+	}
 	switch failureKind(err) {
 	case "timeout":
 		c.timeouts.Add(1)
@@ -78,4 +82,32 @@ type invalidReplyStats struct {
 
 func (c *Client) invalidReplyStats() invalidReplyStats {
 	return invalidReplyStats{Replay: c.replayReplies.Load(), Envelope: c.invalidEnvelopes.Load(), Other: c.invalidDNS.Load()}
+}
+
+// Record bounded error categories rather than raw socket addresses or payloads.
+func (c *Client) noteSocketError(err error) {
+	if err == nil || errors.Is(err, net.ErrClosed) || errors.Is(err, context.Canceled) {
+		return
+	}
+	kind := "other"
+	var ne net.Error
+	switch {
+	case errors.Is(err, syscall.ENETUNREACH):
+		kind = "network_unreachable"
+	case errors.Is(err, syscall.EHOSTUNREACH):
+		kind = "host_unreachable"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		kind = "connection_refused"
+	case errors.Is(err, syscall.ECONNRESET):
+		kind = "connection_reset"
+	case errors.Is(err, syscall.EPIPE):
+		kind = "broken_pipe"
+	case errors.Is(err, syscall.ENOBUFS):
+		kind = "no_buffer_space"
+	case errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM):
+		kind = "permission_denied"
+	case errors.As(err, &ne) && ne.Timeout():
+		kind = "socket_timeout"
+	}
+	c.lastSocketError.Store(&kind)
 }
