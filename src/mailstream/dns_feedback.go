@@ -30,6 +30,8 @@ type dnsFeedbackCopy struct {
 type dnsReceiptFallback struct {
 	wire []byte
 	deadline time.Time
+	publishing bool
+	confirmed bool
 }
 
 // OPEN contains a user destination. DATA, physical mail proofs, startup and
@@ -136,7 +138,11 @@ func (s *Session) offerDNSFeedback(kind byte,seq uint64,plain,wire []byte) bool 
 	return s.offerDNSFeedbackLease(kind,seq,plain,wire)>0
 }
 func (s *Session) offerDNSFeedbackLease(kind byte,seq uint64,plain,wire []byte) time.Duration {
-	if !s.dnsFeedbackFresh() || !dnsFeedbackEligible(kind) {return 0}
+	if !dnsFeedbackEligible(kind) {return 0}
+	if !s.dnsFeedbackFresh() {
+		if s.feedbackSeen.Load()!=0 {s.feedbackBypassed.Add(1)}
+		return 0
+	}
 	lease:=s.dnsFeedbackLease(kind)
 	if lease<=0 {s.feedbackBypassed.Add(1);return 0}
 	f,err:=decodeFrame(plain)
@@ -186,7 +192,8 @@ func (s *Session) offerDNSFeedbackLease(kind byte,seq uint64,plain,wire []byte) 
 func (s *Session) confirmDNSReceipt(seq uint64) {
 	s.feedbackMu.Lock()
 	defer s.feedbackMu.Unlock()
-	if _,ok:=s.feedbackReceipts[seq];ok {
+	if p,ok:=s.feedbackReceipts[seq];ok {
+		if p.publishing {p.confirmed=true;s.feedbackReceipts[seq]=p;return}
 		delete(s.feedbackReceipts,seq)
 		s.removeDNSFeedbackLocked(seq)
 		s.feedbackConfirmed.Add(1)
@@ -268,22 +275,35 @@ func (s *Session) flushDNSReceiptFallbacks(mail func([]byte)error) error {
 		var seq uint64
 		var candidate dnsReceiptFallback
 		for id,p:=range s.feedbackReceipts {
-			if !s.dnsFeedbackFresh() || !now.Before(p.deadline) {
+			if !p.publishing && (!s.dnsFeedbackFresh() || !now.Before(p.deadline)) {
 				seq,candidate=id,p
+				p.publishing=true
+				s.feedbackReceipts[id]=p
+				s.removeDNSFeedbackLocked(id)
 				break
 			}
 		}
 		s.feedbackMu.Unlock()
 		if seq==0 {return nil}
-		s.cancelDNSFeedback(seq)
-		if err:=mail(candidate.wire);err!=nil {
+		err:=mail(candidate.wire)
+		s.feedbackMu.Lock()
+		p:=s.feedbackReceipts[seq]
+		if err==nil {
+			delete(s.feedbackReceipts,seq)
+			s.feedbackFallback.Add(1)
+		} else if p.confirmed {
+			delete(s.feedbackReceipts,seq)
+			s.feedbackConfirmed.Add(1)
+			s.feedbackMailAvoided.Add(1)
+		} else {
+			p.publishing=false
+			s.feedbackReceipts[seq]=p
+		}
+		s.feedbackMu.Unlock()
+		if err!=nil {
 			if errors.Is(err,ErrCapacity) {return nil}
 			return err
 		}
-		s.feedbackMu.Lock()
-		delete(s.feedbackReceipts,seq)
-		s.feedbackMu.Unlock()
-		s.feedbackFallback.Add(1)
 	}
 	return nil
 }
