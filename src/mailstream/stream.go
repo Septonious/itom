@@ -14,7 +14,11 @@ import (
 
 // Each stream has independent receive storage and absolute consumed-byte
 // credit. The mail receive owner never waits for an application Read or dial.
+const mailLatencyProbeTarget = "rtt.exit.itom.invalid:1"
+
+// The target is immutable after stream construction and before publication.
 type Stream struct {
+	mailProbe bool
 	ctx                                              context.Context
 	cancel                                           context.CancelFunc
 	session                                          *Session
