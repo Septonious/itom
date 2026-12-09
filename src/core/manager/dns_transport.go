@@ -16,7 +16,7 @@ func (u *UI) dnsTransport() error {
 		return err
 	}
 	if c.DNS != nil {
-		fmt.Fprintf(u.Out, "DNS: %s (%d resolvers), listen %s\n", c.DNS.Domain, len(c.DNS.Resolvers), c.DNS.Listen)
+		fmt.Fprintf(u.Out, "DNS: %s (%d resolvers), listen %s, parallel feedback: %t\n", c.DNS.Domain, len(c.DNS.Resolvers), c.DNS.Listen,c.DNS.ParallelFeedback)
 	}
 	domain, err := u.ask("DNS domain (empty disables DNS transport)")
 	if err != nil {
@@ -33,7 +33,13 @@ func (u *UI) dnsTransport() error {
 			return err
 		}
 		resolvers := strings.Fields(strings.ReplaceAll(raw, ",", " "))
-		cfg = &servercfg.DNSTransport{DNSConfig: mailstream.DNSConfig{Domain: domain, Resolvers: resolvers}, Listen: listen}
+		mode,err:=u.ask("Parallel feedback [y/N]")
+		if err!=nil {return err}
+		mode=strings.ToLower(strings.TrimSpace(mode))
+		if mode!="" && mode!="n" && mode!="no" && mode!="y" && mode!="yes" {
+			return fmt.Errorf("enter y or n")
+		}
+		cfg = &servercfg.DNSTransport{DNSConfig: mailstream.DNSConfig{Domain: domain, Resolvers: resolvers, ParallelFeedback:mode=="y" || mode=="yes"}, Listen: listen}
 		if err := cfg.Validate(); err != nil {
 			return err
 		}
