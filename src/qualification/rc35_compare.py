@@ -10,7 +10,7 @@ import statistics
 import subprocess
 import tempfile
 import time
-from rc35_trace_evidence import evidence, compact
+from rc35_trace_evidence import evidence as collect_trace_evidence, compact
 
 def write(path, value):
     path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
@@ -160,7 +160,7 @@ def trial(provider, worker, dest, mode, delay, duration, duplex, label, capture,
             data = {}
         summary = summarize(data, code, duplex, ceiling)
         if trace_evidence:
-            trace = evidence(state/"state",data.get("Phases") or [])
+            trace = collect_trace_evidence(state/"state",data.get("Phases") or [])
             write(dest/"trace_evidence.json",trace)
             summary["trace_evidence"] = compact(trace)
         if error: summary["harness_error"] = error

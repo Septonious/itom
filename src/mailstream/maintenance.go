@@ -189,7 +189,10 @@ func (p *mailPipe) collectPrefix(c *ReclamationCoordinator, folder string, targe
 	// current DATA, while unknown/large folders and failed accounts retain
 	// their conservative 4 MiB and 32-message retry policy.
 	pageBytes := int64(collectionPageBytes)
-	if whole && selected.NumMessages <= segmentAppends && len(messageLimits) > 0 && messageLimits[0] > collectionRetryMessages {
+	// Retired historical folders can predate the current matched bulk
+	// geometry. Keep the original 128-message inventory ceiling here;
+	// the active-generation UID proof in reclaim remains profile-exact.
+	if whole && selected.NumMessages <= 128 && len(messageLimits) > 0 && messageLimits[0] > collectionRetryMessages {
 		pageBytes = collectionFirstPageBytes
 	}
 	owned, deferred, fence, removed, e := mutationPageBounded(rows, target.UID, pageBytes, messageLimits...)

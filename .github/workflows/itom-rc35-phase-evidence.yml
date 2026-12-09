@@ -1,4 +1,4 @@
-name: RC35 S - phase-aligned carrier and grant evidence
+name: RC35 S - phase-aligned carrier and grant evidence (trace export repair)
 on:
   push:
     branches: [dev/itom-v170-rc35]

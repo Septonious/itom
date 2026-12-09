@@ -84,7 +84,14 @@ func (p *bulkPacer) ready(n int, rate float64, now time.Time) bool {
 		}
 		p.started, p.bytes = deadline, 0
 	}
-	quantum := max(maxBulkMailPlain, min(4*maxBulkMailPlain, int(rate*0.008)))
+	// A larger encoded envelope is not permission to double the initial
+	// burst on a measured slow or guarded link. Preserve the legacy
+	// pacing quantum in that regime regardless of negotiated geometry.
+	plain := maxBulkMailPlain
+	if p.guarded || rate < 2_500_000 {
+		plain = maxMailPlain
+	}
+	quantum := max(plain, min(4*plain, int(rate*0.008)))
 	if p.bytes+n <= quantum {
 		return true
 	}
