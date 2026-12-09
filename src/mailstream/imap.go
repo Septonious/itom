@@ -510,7 +510,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 			}
 		}
 	} else if matched && priority && !feedback && !recovery && !negotiation && len(body) <= 4096+13+headerSize+16 {
-		order = l.idleInteractiveOrder(start, peerAllowed, exclude)
+		order = l.rc35InteractiveOrder(start, peerAllowed, exclude)
 	}
 	work := mailWork{body: bytes.Clone(body), control: priority, feedback: feedback, recovery: recovery, charge: len(body)*3/2 + 512}
 	failed := 0
