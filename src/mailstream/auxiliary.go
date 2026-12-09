@@ -19,6 +19,8 @@ const (
 
 // AuxiliaryStatus contains only non-secret local carrier observations.
 type AuxiliaryStatus struct {
+	FeedbackAdmissible bool `json:"feedback_admissible"`
+	LastExchangeError string `json:"last_exchange_error,omitempty"`
 	WireTxBytes uint64 `json:"wire_tx_bytes"`
 	WireRxBytes uint64 `json:"wire_rx_bytes"`
 	FeedbackCopies DNSFeedbackStats `json:"feedback_copies"`
