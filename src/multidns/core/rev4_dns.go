@@ -124,7 +124,7 @@ func decodeRev4RPC(b []byte, session uint64, packetSeq uint32) (frame, error) {
 		return frame{}, errRev4Packet
 	}
 	f := frame{Op: b[0], Session: session, Stream: binary.BigEndian.Uint32(b[1:5]), Seq: binary.BigEndian.Uint32(b[5:9]), Ack: binary.BigEndian.Uint32(b[9:13]), Nonce: uint64(packetSeq), Data: b[13:]}
-	if f.Op != opProbe && f.Op != opTune && (f.Op < opOpen || f.Op > opFlush || f.Stream == 0) {
+	if f.Op != opProbe && f.Op != opTune && f.Op != opFeedbackExchange && (f.Op < opOpen || f.Op > opFlush || f.Stream == 0) {
 		return frame{}, errRev4Packet
 	}
 	return f, nil
