@@ -78,3 +78,32 @@ func TestRC5FeedbackBatchPublishesOneChargedContainer(t *testing.T) {
 		t.Fatal("lost packet attribution")
 	}
 }
+
+func TestRC35ReceiveOnlyBulkUsesFeedbackWriter(t *testing.T) {
+    ctx:=context.Background()
+    id:=SessionID{1}
+    l:=&IMAPLink{ctx:ctx,attached:id}
+    a:=&mailAccountState{link:l,id:id,ready:true,fast:make(chan mailWork,8),
+        interactive:make(chan mailWork,8),feedbackQueue:make(chan mailWork,8),
+        controlWriter:&mailPipe{interactiveTags:make(chan struct{},2)}}
+    l.accounts=[]*mailAccountState{a}
+    l.lastInboundBulk.Store(time.Now().UnixNano())
+    if l.lastBulk.Load()!=0 {t.Fatal("not a receive-only case")}
+    if err:=l.SendFeedback(ctx,header(sealed,id,1));err!=nil {t.Fatal(err)}
+    if len(a.feedbackQueue)!=1 || len(a.fast)!=0 || len(a.interactive)!=0 {t.Fatal("receive-only feedback was not isolated")}
+    l.lastInboundBulk.Store(time.Now().Add(-time.Second).UnixNano())
+    if err:=l.SendFeedback(ctx,header(sealed,id,2));err!=nil {t.Fatal(err)}
+    if len(a.fast)!=1 || len(a.feedbackQueue)!=1 {t.Fatal("quiet fallback path changed")}
+}
+
+func TestRC35UnpublishedReceiptMergeBounded(t *testing.T) {
+    batch:=make([]uint64,0,maxReceiptEntries)
+    for i:=1;i<=maxReceiptEntries;i++ {
+        var added bool
+        batch,added=mergeUnpublishedReceipt(batch,uint64(i))
+        if !added {t.Fatal("lost exact receipt",i)}
+        if next,duplicate:=mergeUnpublishedReceipt(batch,uint64(i));duplicate || len(next)!=i {t.Fatal("duplicate consumed a slot",i)}
+    }
+    if next,added:=mergeUnpublishedReceipt(batch,99999);added || len(next)!=maxReceiptEntries {t.Fatal("receipt cap exceeded")}
+    for i,seq:=range batch {if seq!=uint64(i+1) {t.Fatal("receipt identity changed")}}
+}

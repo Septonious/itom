@@ -319,6 +319,12 @@ type receiptRequest struct {
 	bulk     bool
 }
 
+// Keep exact receipt identities; a duplicate does not consume another slot.
+func mergeUnpublishedReceipt(batch []uint64, seq uint64) ([]uint64, bool) {
+	if slices.Contains(batch, seq) || len(batch) >= maxReceiptEntries { return batch, false }
+	return append(batch, seq), true
+}
+
 func (s *Session) receiptLoop() {
 	timer := time.NewTimer(time.Hour)
 	if !timer.Stop() {
@@ -391,9 +397,13 @@ func (s *Session) receiptLoop() {
 	}
 	for {
 		input := s.receipts
-		if wire != nil {
-			input = nil
-		} // freeze the encrypted batch during retry
+		// ErrCapacity on plain IMAP means no carrier accepted the ciphertext.
+		// Keep collecting exact receipts up to the existing wire cap instead
+		// of freezing a tiny batch while the receive loop builds queue debt.
+		// A DNS-owned/fallback batch is already removed from this accumulator.
+		carrier, plainMail := s.link.(*IMAPLink)
+		canMerge := plainMail && !carrier.auxConfigured()
+		if len(batch) >= maxReceiptEntries || (wire != nil && !canMerge) { input = nil }
 		select {
 		case <-s.ctx.Done():
 			return
@@ -415,7 +425,13 @@ func (s *Session) receiptLoop() {
 				deadline = minTime(deadline, now.Add(2*time.Millisecond))
 				timer.Reset(max(0, time.Until(deadline)))
 			}
-			batch = append(batch, request.sequence)
+			var added bool
+			batch, added = mergeUnpublishedReceipt(batch, request.sequence)
+			if added && wire != nil {
+				// Seal a changed, never-admitted batch with a fresh nonce. Never
+				// mutate ciphertext owned by a carrier or DNS fallback.
+				wire, dnsPlain = nil, nil
+			}
 			if len(batch) == maxReceiptEntries {
 				if !timer.Stop() {
 					select {
@@ -792,8 +808,12 @@ func (s *Session) receiveLoop() {
 				s.seen[seq%replaySlots], s.seenValid[seq%replaySlots] = seq, true
 				s.highest = max(s.highest, seq)
 			}
+			bulkReceipt := f.kind == frameData && len(f.data) > 4096
+			if bulkReceipt && !fromDNS {
+				if carrier, ok := s.link.(*IMAPLink); ok { carrier.lastInboundBulk.Store(time.Now().UnixNano()) }
+			}
 			select {
-			case s.receipts <- receiptRequest{sequence: seq, bulk: f.kind == frameData && len(f.data) > 4096}:
+			case s.receipts <- receiptRequest{sequence: seq, bulk: bulkReceipt}:
 			case <-s.ctx.Done():
 				return
 			}

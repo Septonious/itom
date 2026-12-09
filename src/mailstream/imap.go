@@ -151,6 +151,7 @@ type IMAPLink struct {
 	adaptiveAccounts    atomic.Bool  // encrypted controller capability for this generation
 	accountCeiling      atomic.Int32 // authenticated committed grant ceiling for the current generation
 	lastBulk            atomic.Int64
+	lastInboundBulk     atomic.Int64 // authenticated receive-side bulk; feedback needs service in either direction
 	lastInteractive     atomic.Int64
 	reclaimer           *ReclamationCoordinator
 	ctx                 context.Context
@@ -396,8 +397,12 @@ func (l *IMAPLink) SendFeedback(ctx context.Context, body []byte) error {
 // sooner; a slow provider needs more coalescing to avoid spending its limited
 // command budget on tiny APPENDs. The 16-packet cap, the 2ms idle window,
 // and immediate interactive DATA are unchanged.
+func (l *IMAPLink) recentFeedbackBulk() int64 {
+	return max(l.lastBulk.Load(), l.lastInboundBulk.Load())
+}
+
 func (l *IMAPLink) feedbackCoalesceDelay() time.Duration {
-	last := l.lastBulk.Load()
+	last := l.recentFeedbackBulk()
 	if last == 0 || time.Since(time.Unix(0, last)) >= 300*time.Millisecond {
 		return 2 * time.Millisecond
 	}
@@ -547,7 +552,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		} // preserve control and retirement capacity
 		// Only established duplex feedback uses the independent bounded queue.
 		// Quiet/bootstrapping traffic keeps its original publication path.
-		lastBulk := l.lastBulk.Load()
+		lastBulk := l.recentFeedbackBulk()
 		separateFeedback := feedback && a.feedbackQueue != nil && lastBulk != 0 && time.Since(time.Unix(0, lastBulk)) < 300*time.Millisecond
 		independent := matched && priority && (!feedback || separateFeedback) && !recovery && a.controlWriter != nil && !a.parking.Load() && a.interactive != nil
 		available := a.ready && !a.failed && !a.writerRecovering && (!a.reclaiming.Load() || independent) && (priority || a.id != (SessionID{}) && a.writer != nil && !a.parking.Load() && !a.bulkBlocked) && a.spent+a.queuedBytes+work.charge <= budget
