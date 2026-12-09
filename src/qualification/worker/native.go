@@ -153,3 +153,12 @@ func startPerformanceClient(ctx context.Context, p servercfg.Profile, dir, front
 	app.SetRouteTable([]tcpip.Route{{Destination: subnet, NIC: 1}})
 	return &nativePerformanceClient{client, app, pair[1], buffers}, nil
 }
+
+func (c *nativePerformanceClient) BeginPathProbeCapture() bool {
+ if v,ok:=any(c.client).(pathCaptureClient);ok {return v.BeginPathProbeCapture()}
+ return false
+}
+func (c *nativePerformanceClient) EndPathProbeCapture() string {
+ if v,ok:=any(c.client).(pathCaptureClient);ok {return v.EndPathProbeCapture()}
+ return "{}"
+}
