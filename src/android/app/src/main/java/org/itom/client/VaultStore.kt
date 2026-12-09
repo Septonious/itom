@@ -107,6 +107,22 @@ class VaultStore(private val context: Context) {
             .put("Diagnostics", v.settings.diagnosticsEnabled)
             .put("SampleAccountRTT", v.settings.diagnosticsEnabled).toString())
     } }
+    /** Minimal in-memory secret handoff for a disconnected DNS-only test. */
+    suspend fun dnsDiagnosticRuntime(profileId: String, revision: Long): String = withContext(Dispatchers.IO) { lock.withLock {
+        val v = document ?: throw DomainError("VAULT_UNAVAILABLE")
+        demand(v.revision == revision, "CONFIG_CHANGED")
+        val p = v.profiles.singleOrNull { it.profileId == profileId } ?: throw DomainError("PROFILE_MISSING")
+        demand(profileId !in v.incompleteProfileIds, "PROFILE_INCOMPLETE")
+        val dns = p.dnsTransport ?: throw DomainError("DNS_TRANSPORT_MISSING")
+        val key = java.util.Base64.getDecoder().decode(v.keys.getValue(p.encryptionKeyRef).pskBase64)
+        try {
+            org.json.JSONObject()
+                .put("uid", p.userId)
+                .put("key", key.joinToString("") { "%02x".format(it.toInt() and 255) })
+                .put("dns_transport", org.json.JSONObject(Codec.json.encodeToString(DNSTransport.serializer(), dns)))
+                .toString()
+        } finally { key.fill(0) }
+    } }
     /** First configured account, independent of enabled transport subset. */
     suspend fun messengerRuntime(profileId: String, revision: Long): String = withContext(Dispatchers.IO) { lock.withLock {
         val v = document ?: throw DomainError("VAULT_UNAVAILABLE")
