@@ -19,6 +19,11 @@ import (
 
 type Protector interface{ Protect(fd int) bool }
 type Stats struct {
+	WireAttempts uint64 `json:"wire_attempts"`
+	WireQPSLimit int `json:"wire_qps_limit"`
+	LocalPacingCancels uint64 `json:"local_pacing_cancels"`
+	AuthenticatedAgeMS int64 `json:"authenticated_age_ms"`
+	LastSocketError string `json:"last_socket_error,omitempty"`
 	WireQueries uint64 `json:"wire_queries"`
 	WireReplies uint64 `json:"wire_replies"`
 	SessionSeconds float64 `json:"session_seconds"`
@@ -50,6 +55,9 @@ type Stats struct {
 	Streams    int64  `json:"streams"`
 }
 type Client struct {
+	wirePacer wirePacer
+	wireAttempts, localPacingCancels atomic.Uint64
+	lastSocketError atomic.Pointer[string]
 	wireQueries, wireReplies atomic.Uint64
 	readGuard                                   receiveGuard
 	replayReplies, invalidEnvelopes, invalidDNS atomic.Uint64
@@ -196,7 +204,19 @@ func (c *Client) Close() {
 	c.proxies.Range(func(key, value any) bool { key.(net.Conn).Close(); return true })
 }
 func (c *Client) Stats() Stats {
-	return Stats{WireQueries: c.wireQueries.Load(), WireReplies: c.wireReplies.Load(), SessionSeconds: time.Since(c.started).Seconds(), DataBudget: cap(c.dataSlots), DataInFlight: len(c.dataSlots), ReadInFlight: len(c.readSlots), ActiveUploads: c.activeUploads.Load(), UploadPayloadBytes: c.uploadSize, LoadedRTTLimitMS: c.Profile.LoadedRTTLimitMS, TransportVersion: c.transportVersion(), PeerUploadWindow: c.peerUploadWindow.Load(), Hedges: c.hedges.Load(), DataHedges: c.dataHedges.Load(), ControlHedges: c.controlHedges.Load(), Exchanges: c.exchanges.Load(), Timeouts: c.timeouts.Load(), DNSErrors: c.dnsErrors.Load(), InvalidReplies: c.invalidReplies.Load(), SocketErrors: c.socketErrors.Load(), NetworkChanges: c.networkChanges.Load(), Queries: c.queries.Load(), Replies: c.replies.Load(), Retries: c.retries.Load(), Waits: c.waits.Load(), Uploaded: c.uploaded.Load(), Downloaded: c.downloaded.Load(), Streams: c.streams.Load()}
+	age := int64(-1)
+	c.rev4Mu.Lock()
+	if c.rev4 != nil {
+		if at := c.rev4.lastReply.Load(); at > 0 {
+			age = max(0, time.Since(time.Unix(0, at)).Milliseconds())
+		}
+	}
+	c.rev4Mu.Unlock()
+	lastError := ""
+	if v := c.lastSocketError.Load(); v != nil {
+		lastError = *v
+	}
+	return Stats{WireAttempts: c.wireAttempts.Load(), WireQPSLimit: c.Profile.EmbeddedWireQPS, LocalPacingCancels: c.localPacingCancels.Load(), AuthenticatedAgeMS: age, LastSocketError: lastError, WireQueries: c.wireQueries.Load(), WireReplies: c.wireReplies.Load(), SessionSeconds: time.Since(c.started).Seconds(), DataBudget: cap(c.dataSlots), DataInFlight: len(c.dataSlots), ReadInFlight: len(c.readSlots), ActiveUploads: c.activeUploads.Load(), UploadPayloadBytes: c.uploadSize, LoadedRTTLimitMS: c.Profile.LoadedRTTLimitMS, TransportVersion: c.transportVersion(), PeerUploadWindow: c.peerUploadWindow.Load(), Hedges: c.hedges.Load(), DataHedges: c.dataHedges.Load(), ControlHedges: c.controlHedges.Load(), Exchanges: c.exchanges.Load(), Timeouts: c.timeouts.Load(), DNSErrors: c.dnsErrors.Load(), InvalidReplies: c.invalidReplies.Load(), SocketErrors: c.socketErrors.Load(), NetworkChanges: c.networkChanges.Load(), Queries: c.queries.Load(), Replies: c.replies.Load(), Retries: c.retries.Load(), Waits: c.waits.Load(), Uploaded: c.uploaded.Load(), Downloaded: c.downloaded.Load(), Streams: c.streams.Load()}
 }
 func (c *Client) StatsJSON() string {
 	c.adaptiveMu.Lock()
@@ -256,6 +276,10 @@ func (c *Client) race(ctx context.Context, f frame, group int) (frame, error) {
 		// decide whether an ordered stream can escape a lost primary packet.
 		targets = []string{primary, ""}
 		hedgeDelay = c.hedgeDelay(primary, f.Op, f.isBulk())
+		// Avoid redundant idle read polls in the hybrid auxiliary carrier.
+		if c.Profile.EmbeddedWireQPS > 0 && f.Op == opRead && !f.isBulk() {
+			targets = targets[:1]
+		}
 	}
 	backupNow := make(chan struct{})
 	var startBackups sync.Once
@@ -479,6 +503,13 @@ func (c *Client) rpcACK(ctx context.Context, f frame, base int, ack func() uint3
 					if c.Profile.Adaptive {
 						idleWaits++
 						delay = time.Duration(20<<min(3, idleWaits-1)) * time.Millisecond
+						if c.Profile.EmbeddedWireQPS > 0 {
+							base := 100
+							if !f.Feedback {
+								base = 150
+							}
+							delay = time.Duration(base<<min(2, idleWaits-1)) * time.Millisecond
+						}
 					}
 					// Idle head reads live for minutes. Re-evaluate their
 					// placement instead of pinning them to yesterday's best path.
@@ -640,6 +671,9 @@ func (s *Conn) group(seq uint32, op byte) int {
 // server's 64-chunk reorder/credit limit and the client's shared request budget.
 func (s *Conn) window(operation ...byte) int {
 	base := s.client.Profile.Window
+	if s.client.Profile.EmbeddedWireQPS > 0 && (len(operation) == 0 || operation[0] == opRead) {
+		base = min(base, 2)
+	}
 	if !s.client.Profile.Adaptive {
 		return base
 	}
@@ -648,6 +682,9 @@ func (s *Conn) window(operation ...byte) int {
 		op = operation[0]
 	}
 	ceiling := 64
+	if s.client.Profile.EmbeddedWireQPS > 0 && op == opRead {
+		ceiling = 4
+	}
 	if op == opWrite {
 		ceiling = max(64, s.writeLimit)
 	}
