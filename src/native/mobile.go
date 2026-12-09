@@ -322,6 +322,14 @@ func (c *Client) Close() {
 		c.dns.Close()
 	}
 }
+// Fast UI read avoids marshaling the full transport and resolver snapshot.
+func (c *Client) LiveRTT() int64 {
+ if p:=c.currentPool();p!=nil {
+  if r,ok:=p.(interface{LiveRTT() int64});ok {return r.LiveRTT()}
+ }
+ return 0
+}
+
 func (c *Client) Stats() string {
 	s := tunnel.Stats{TotalLines: c.expectedLines}
 	pool := c.currentPool()
