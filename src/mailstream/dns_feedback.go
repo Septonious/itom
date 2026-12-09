@@ -230,8 +230,11 @@ func (s *Session) queueDNSReceiptConfirmation(seq uint64) {
 func (s *Session) takeDNSFeedback(limit int) []byte {
 	s.feedbackMu.Lock()
 	defer s.feedbackMu.Unlock()
+	if len(s.feedbackConfirmations)==0 && len(s.feedbackQueue)==0 {return nil}
 	now:=time.Now()
-	var out []byte
+	var storage [feedbackCompactMax]byte
+	out:=storage[:0]
+	limit=min(limit,len(storage))
 	count:=0
 	pack:=func(queue []dnsFeedbackCopy) []dnsFeedbackCopy {
 		keep:=queue[:0]
@@ -259,7 +262,8 @@ func (s *Session) takeDNSFeedback(limit int) []byte {
 		clear(s.feedbackQueue);s.feedbackQueue=s.feedbackQueue[:0]
 	} else {s.feedbackQueue=pack(s.feedbackQueue)}
 	if len(out)>0 {s.feedbackActivity.Store(now.UnixNano())}
-	return out
+	// The returned batch is independent of the stack and retained queue.
+	return append([]byte(nil),out...)
 }
 
 // Only the already MAC-verified, UID/session-bound exchange service calls
