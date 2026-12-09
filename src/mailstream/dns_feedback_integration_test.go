@@ -113,9 +113,9 @@ func TestHybridFeedbackAuthenticatedCopies(t *testing.T) {
 	for i:=0;i<8;i++ {
 		echo("during authenticated DNS feedback",4096)
 		time.Sleep(100*time.Millisecond)
-		if session.DNSFeedbackStats().Received>0 && peer.DNSFeedbackStats().Received>0 {break}
+		if session.DNSFeedbackStats().MailAvoided>0 && peer.DNSFeedbackStats().MailAvoided>0 {break}
 	}
-	waitCondition(t,ctx,func()bool{return session.DNSFeedbackStats().Received>0 && peer.DNSFeedbackStats().Received>0})
+	waitCondition(t,ctx,func()bool{return session.DNSFeedbackStats().MailAvoided>0 && peer.DNSFeedbackStats().MailAvoided>0})
 	if authority.Stats().WireTxBytes==0 || monitor.Status().WireTxBytes==0 || monitor.Status().WireQPSLimit!=24 {
 		t.Fatal("wire budget telemetry missing")
 	}
@@ -127,5 +127,5 @@ func TestHybridFeedbackAuthenticatedCopies(t *testing.T) {
 	if session.Err() != nil {
 		t.Fatal(session.Err())
 	}
-	t.Logf("feedback copies received in both directions; DNS=%+v", monitor.Status())
+	t.Logf("feedback mail publication avoided in both directions; DNS=%+v", monitor.Status())
 }
