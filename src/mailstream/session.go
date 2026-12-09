@@ -386,6 +386,7 @@ func (s *Session) receiptLoop() {
 				delay := 2 * time.Millisecond
 				if request.bulk {
 					delay = 8 * time.Millisecond
+					if s.dnsFeedbackFresh() {delay=12*time.Millisecond}
 				}
 				deadline = now.Add(delay)
 				timer.Reset(delay)
