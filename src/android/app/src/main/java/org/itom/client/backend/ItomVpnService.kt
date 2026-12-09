@@ -355,7 +355,10 @@ class ItomVpnService : VpnService() {
                 val dnsMetrics = stats.optJSONObject("DNS")
                 val dnsConfigured = config.profile.dnsTransport != null
                 val dnsAge = stats.optLong("SampledAtMS") - (dnsMetrics?.optLong("probe_sampled_at_ms") ?: 0L)
-                val dnsRTT = dnsMetrics?.optInt("probe_rtt_ms")?.takeIf { it > 0 && dnsAge in 0L..1500L && dnsMetrics.optString("state") in setOf("ready", "degraded") }
+                val dnsRTT = if (dnsConfigured && dnsMetrics?.optString("state") in setOf("ready", "degraded")) {
+                    if (dnsMetrics?.optString("mode") in setOf("feedback", "coexistence")) dnsMetrics?.optInt("probe_rtt_ms")?.takeIf { it > 0 && dnsAge in 0L..1500L }
+                    else dnsMetrics?.optInt("rtt_ms")?.takeIf { it > 0 }
+                } else null
                 val lines = stats.optJSONArray("Lines")
                 var mailUp = 0L; var mailDown = 0L
                 if (lines != null) for (i in 0 until lines.length()) {
@@ -366,7 +369,7 @@ class ItomVpnService : VpnService() {
                 val acceptedMetrics = backend.machine.sample(g, Metrics((down - previousDown).coerceAtLeast(0) * 8000 / elapsed,
                     (up - previousUp).coerceAtLeast(0) * 8000 / elapsed,
                     stats.optInt("RTTMillis").takeIf { (active > 0 || dnsReady) && it > 0 },
-                    stats.getInt("TCP"), active, stats.getInt("TotalLines"), kindOf(physical?.let { capabilities[it] }), degraded, dnsConfigured, dnsRTT, dnsMetrics?.optLong("wire_upload_bps")?.coerceAtLeast(0) ?: 0L, dnsMetrics?.optLong("wire_download_bps")?.coerceAtLeast(0) ?: 0L, mailUp, mailDown, stats.optInt("ConfiguredAccounts") > 0), stats.toString(), now)
+                    stats.getInt("TCP"), active, stats.getInt("TotalLines"), kindOf(physical?.let { capabilities[it] }), degraded, dnsConfigured, dnsRTT, if (dnsConfigured && dnsMetrics?.optString("state") in setOf("ready", "degraded")) dnsMetrics?.optLong("wire_upload_bps")?.coerceAtLeast(0) ?: 0L else 0L, if (dnsConfigured && dnsMetrics?.optString("state") in setOf("ready", "degraded")) dnsMetrics?.optLong("wire_download_bps")?.coerceAtLeast(0) ?: 0L else 0L, mailUp, mailDown, stats.optInt("ConfiguredAccounts") > 0), stats.toString(), now)
                 if (!acceptedMetrics && backend.snapshot.value.generation == g) networkEvent("invalid_metrics_sample", selectedUnderlying.get())
                 previous = now; previousDown = down; previousUp = up
                 if (!rebinding && now - lastTransportHealthCheck >= 5000 && !restartForNetwork.get()) {
