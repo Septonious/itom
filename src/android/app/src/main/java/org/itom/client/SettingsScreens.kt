@@ -113,7 +113,7 @@ import org.itom.domain.*
             OptionRow("Logs and tracing", config.settings.diagnosticsEnabled, onDiagnosticsChanged,
                 subtitle = if (config.settings.diagnosticsEnabled) "Recording transport events" else "Last connection saved")
         }
-        DNSDiagnosticPanel(config, session, vault, onMessage)
+        val dnsConfigured = (config.profiles.find { it.profileId == session.profileId } ?: config.selected)?.dnsTransport != null
         StatusLabel(phaseName(session.phase), phaseColor(session.phase))
         LiveLatencyPanel(session)
         val view = remember(observation) { TransportDiagnostics.parse(observation) }
@@ -123,12 +123,20 @@ import org.itom.domain.*
             SmallNote("Streams using an account can overlap and include opening or closing streams. Account speeds include transport overhead and duplicate deliveries.")
         }
         if (assignedLines.isEmpty()) SmallNote("Account metrics appear when you connect.")
-        var showAccounts by rememberSaveable { mutableStateOf(false) }
-        if (assignedLines.isNotEmpty()) {
-            TextButton(onClick = { showAccounts = !showAccounts }, modifier = Modifier.fillMaxWidth()) {
-                UiLabel(if (showAccounts) "Hide IMAP accounts" else "Show IMAP accounts (${assignedLines.size})")
+        var dnsTab by rememberSaveable { mutableStateOf(false) }
+        if (dnsConfigured) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!dnsTab) Button(onClick = { dnsTab = false }, modifier = Modifier.weight(1f)) { Text("IMAP") }
+                else OutlinedButton(onClick = { dnsTab = false }, modifier = Modifier.weight(1f)) { Text("IMAP") }
+                if (dnsTab) Button(onClick = { dnsTab = true }, modifier = Modifier.weight(1f)) { Text("DNS") }
+                else OutlinedButton(onClick = { dnsTab = true }, modifier = Modifier.weight(1f)) { Text("DNS") }
             }
-            if (showAccounts) assignedLines.forEach { line -> TransportLine(config, session, line) }
+        }
+        if (dnsConfigured && dnsTab) {
+            ResolverDiagnostics(session)
+            DNSDiagnosticPanel(config, session, vault, onMessage)
+        } else {
+            assignedLines.forEach { line -> TransportLine(config, session, line) }
         }
         // The export button already identifies the archive; no duplicate subtitle.
         GradientButton("Export full diagnostics", onClick = {
