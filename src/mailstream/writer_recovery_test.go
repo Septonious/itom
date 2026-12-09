@@ -109,7 +109,7 @@ type idleNoopStall struct {
 	imapserver.Session
 	armed                          *atomic.Bool
 	stalled                        *atomic.Int32
-	seenAppend, appended, selected bool
+	seenUploadData, appended, selected bool
 }
 
 func (s *idleNoopStall) Select(name string, options *imap.SelectOptions) (*imap.SelectData, error) {
@@ -120,13 +120,18 @@ func (s *idleNoopStall) Select(name string, options *imap.SelectOptions) (*imap.
 	return d, e
 }
 func (s *idleNoopStall) Append(name string, r imap.LiteralReader, options *imap.AppendOptions) (*imap.AppendData, error) {
-	s.seenAppend, s.appended = true, true
+	// Select the actual client DATA publisher, not any writer belonging
+	// to either endpoint. The fixture checks this writer's own NOOP result.
+	if len(name) == 16 && name[4:8] == "-DU-" && name[14] == '-' {
+		s.seenUploadData = true
+	}
+	s.appended = true
 	return s.Session.Append(name, r, options)
 }
 func (s *idleNoopStall) Poll(w *imapserver.UpdateWriter, allow bool) error {
 	appended := s.appended
 	s.appended = false
-	if !s.selected && s.seenAppend && !appended && s.armed.Load() && s.stalled.CompareAndSwap(0, 1) {
+	if !s.selected && s.seenUploadData && !appended && s.armed.Load() && s.stalled.CompareAndSwap(0, 1) {
 		time.Sleep(7 * time.Second)
 		return io.ErrUnexpectedEOF
 	}
@@ -186,8 +191,9 @@ func TestWriterKeepaliveTimeoutDuringVideoRecovers(t *testing.T) {
 	armed.Store(true)
 	a := client.accounts[0]
 	a.mu.Lock()
-	control, data := a.control, a.data
+	control, data, oldWriter := a.control, a.data, a.writer
 	a.mu.Unlock()
+	if oldWriter == nil { t.Fatal("client DATA writer missing after verified burst") }
 	duration := 95 * time.Second
 	if os.Getenv("ITOM_VIDEO_SOAK") == "1" {
 		duration = 185 * time.Second
@@ -208,12 +214,12 @@ func TestWriterKeepaliveTimeoutDuringVideoRecovers(t *testing.T) {
 		}
 		segments++
 		a.mu.Lock()
-		failed, reconnects, sameReaders := a.failed, a.writerReconnects, a.control == control && a.data == data
+		failed, reconnects, sameReaders, replaced := a.failed, a.writerReconnects, a.control == control && a.data == data, a.writer != nil && a.writer != oldWriter
 		a.mu.Unlock()
 		if failed || !sameReaders {
 			t.Fatal("keepalive retired account or reset selected readers", client.Snapshot())
 		}
-		if reconnects > 0 && recoveredAt.IsZero() {
+		if reconnects > 0 && replaced && recoveredAt.IsZero() {
 			recoveredAt = time.Now()
 		}
 		if !recoveredAt.IsZero() && time.Since(recoveredAt) > 5*time.Second && (os.Getenv("ITOM_VIDEO_SOAK") != "1" || time.Since(started) > 180*time.Second) {
@@ -223,6 +229,9 @@ func TestWriterKeepaliveTimeoutDuringVideoRecovers(t *testing.T) {
 	}
 	if stalled.Load() != 1 || recoveredAt.IsZero() {
 		t.Fatalf("real keepalive timeout was not repaired: stalled=%d snapshot=%+v", stalled.Load(), client.Snapshot())
+	}
+	if noop := oldWriter.lastNoop.Load(); noop == nil || noop.OK || noop.DurationUS < int64((4*time.Second)/time.Microsecond) || noop.DurationUS > int64((7*time.Second)/time.Microsecond) {
+		t.Fatalf("targeted DATA writer did not record bounded failed NOOP: %+v", noop)
 	}
 	if m := client.Snapshot(); m.Failed != 0 || m.Writers != 1 || m.ControlWriters != 1 || m.Data != 1 {
 		t.Fatal("four lines not restored", m)

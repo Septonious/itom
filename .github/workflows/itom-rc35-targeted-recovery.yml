@@ -1,0 +1,37 @@
+name: RC35 Y - targeted writer recovery
+on:
+  push:
+    branches: [dev/itom-v170-rc35]
+    paths: ['.github/workflows/itom-rc35-targeted-recovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  writer-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [default, baseline, previously-failed]
+    env:
+      GOMAXPROCS: '2'
+      PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - working-directory: src/mailstream
+        shell: bash
+        run: |
+          tags=itom_rc35_controller,itom_rc35_bulk512,itom_rc35_service_tail,itom_rc35_ack_batch,itom_rc35_empty_first,itom_rc35_startup,itom_rc35_background_receipts
+          case "$PROFILE" in
+            baseline) export GOFLAGS="-tags=$tags" ;;
+            previously-failed) export GOFLAGS="-tags=$tags,itom_rc35_fast_start,itom_rc35_recovery_publisher" ;;
+          esac
+          go test -mod=readonly -race -v -p=1 -count=2 -timeout=10m . -run '^(TestWriterKeepaliveTimeoutDuringVideoRecovers|TestIdleWriterEOFDoesNotPermanentlyRetireAccount)$'
