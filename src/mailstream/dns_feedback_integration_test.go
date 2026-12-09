@@ -132,7 +132,7 @@ func testHybridFeedbackMode(t *testing.T,parallel,recoverDNS bool) {
 	}
 	waitCondition(t,ctx,delivered)
 	if parallel && (session.DNSFeedbackStats().MailAvoided!=0 || peer.DNSFeedbackStats().MailAvoided!=0 || session.DNSFeedbackStats().MailFallback!=0 || peer.DNSFeedbackStats().MailFallback!=0) {t.Fatal("parallel mode created speculative mail suppression or fallback debt")}
-	if authority.Stats().WireTxBytes==0 || monitor.Status().WireTxBytes==0 || monitor.Status().WireQPSLimit!=24 {
+	if authority.Stats().WireTxBytes==0 || monitor.Status().WireTxBytes==0 || monitor.Status().WireQPSLimit!=feedbackWireQPS {
 		t.Fatal("wire budget telemetry missing")
 	}
 	beforeOutage:=monitor.Status()
