@@ -131,6 +131,7 @@ func (s *Session) confirmDNSReceipt(seq uint64) {
 	if _,ok:=s.feedbackReceipts[seq];ok {
 		delete(s.feedbackReceipts,seq)
 		s.feedbackConfirmed.Add(1)
+		s.feedbackMailAvoided.Add(1)
 	}
 }
 
@@ -229,8 +230,9 @@ type DNSFeedbackStats struct {
 	Dropped uint64 `json:"dropped"`
 	Confirmed uint64 `json:"confirmed"`
 	MailFallback uint64 `json:"mail_fallback"`
+	MailAvoided uint64 `json:"mail_avoided"`
 }
 func (s *Session) DNSFeedbackStats() DNSFeedbackStats {
 	return DNSFeedbackStats{Offered:s.feedbackOffered.Load(),Received:s.feedbackReceived.Load(),
-		Dropped:s.feedbackDropped.Load(),Confirmed:s.feedbackConfirmed.Load(),MailFallback:s.feedbackFallback.Load()}
+		Dropped:s.feedbackDropped.Load(),Confirmed:s.feedbackConfirmed.Load(),MailFallback:s.feedbackFallback.Load(),MailAvoided:s.feedbackMailAvoided.Load()}
 }
