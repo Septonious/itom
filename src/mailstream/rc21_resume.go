@@ -57,7 +57,7 @@ func (w *deliveryWindow) needsBulkEpoch(now time.Time) bool {
 // Session dispatch must enforce the new-epoch limit before sending anything.
 // allowanceAt remains a view of the existing epoch for estimator arithmetic.
 func (w *deliveryWindow) publicationAllowanceAt(now time.Time) int {
-	if w.rc35 != nil && w.needsBulkEpoch(now) {return initialDeliveryWindow}
+	if w.rc35 != nil && w.needsBulkEpoch(now) {return w.rc35.initialWindow(now)}
 	if w.needsBulkEpoch(now) {
 		hint := w.resumeAt(now)
 		if hint.window > 0 { return hint.window }

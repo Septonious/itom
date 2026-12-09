@@ -1089,6 +1089,7 @@ type Snapshot struct {
  RC35ProviderCommandMS int64 `json:"rc35_provider_command_ms,omitempty"`
  RC35ProviderAccounts int `json:"rc35_provider_accounts,omitempty"`
  RC35PaceRaises uint64 `json:"rc35_pace_raises,omitempty"`
+ RC35StartupHints uint64 `json:"rc35_startup_hints,omitempty"`
 	DNSFeedback DNSFeedbackStats `json:"dns_feedback"`
 	BulkDeliveredBytes            uint64 `json:"bulk_delivered_bytes"`
 	InteractiveSampleAtMS         int64  `json:"interactive_sample_at_ms,omitempty"`
@@ -1145,6 +1146,7 @@ func (s *Session) Snapshot() Snapshot {
   snapshot.RC35ProviderCommandMS=c.provider.command.Milliseconds()
   snapshot.RC35ProviderAccounts=c.provider.accounts
   snapshot.RC35PaceRaises=c.raises
+  snapshot.RC35StartupHints=c.startupHints
  }
  snapshot.RelativeQueueGuardActive = now.Before(s.delivery.queueGuardUntil)
 	if !s.delivery.queueEvidenceAt.IsZero() {

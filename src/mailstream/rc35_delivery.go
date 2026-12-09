@@ -80,6 +80,8 @@ type rc35DeliveryController struct {
  cuts,raises uint64
  provider rc35ProviderObservation
  providerTailReceipts uint64
+ startupHintUnconfirmed bool
+ startupHints uint64
 }
 
 func rc35Lane(dns bool) int {if dns {return 1}; return 0}
@@ -90,7 +92,9 @@ func (c *rc35DeliveryController) begin(now time.Time) {
   c.lanes[i]=rc35ReceiptLane{controlBase:l.controlBase,controlMean:l.controlMean,controlAt:l.controlAt}
  }
  c.active=0
- c.window=initialDeliveryWindow
+ c.window=c.initialWindow(now)
+ c.startupHintUnconfirmed=c.window>initialDeliveryWindow
+ if c.startupHintUnconfirmed {c.startupHints++}
  c.rate,c.pace=0,0
  c.start,c.progress=now,now
  c.step,c.evidenceAt,c.healthyAt=time.Time{},time.Time{},time.Time{}
@@ -104,6 +108,7 @@ func (c *rc35DeliveryController) stalled(now time.Time, flight int) bool {
 }
 func (c *rc35DeliveryController) allowance(now time.Time, flight int) int {
  if c.stalled(now,flight) {return initialDeliveryWindow}
+ if c.startupHintUnconfirmed && c.providerCap(now)==0 {return initialDeliveryWindow}
  if cap:=c.providerCap(now);cap>0 {return max(initialDeliveryWindow,min(cap,c.window))}
  return max(initialDeliveryWindow,min(maxPendingBytes,c.window))
 }
@@ -129,6 +134,7 @@ func (c *rc35DeliveryController) receipt(n int, sample time.Duration, now time.T
  c.demand=c.demand||limited
  c.rateBound=max(c.rateBound,bound)
  if sample>0 {
+  c.startupHintUnconfirmed=false
   lane:=rc35Lane(dns)
   if c.active!=lane {
    // A route change is not queue inflation. Require fresh paired evidence.
