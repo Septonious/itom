@@ -1,0 +1,250 @@
+package mailstream
+
+import "time"
+
+// Experimental receipt-clocked controller. All fields are owned by Session.mu.
+// It does not change application credit, physical publication admission,
+// authentication, retransmission, mailbox bounds or the negotiated grant.
+const rc35RateMaximum = 32_000_000.0
+
+type rc35ReceiptLane struct {
+ controlBase,controlMean,bulkBase,bulkMean,fullBase time.Duration
+ controlAt,bulkAt time.Time
+ rounds [128]int
+ roundBytes int
+}
+
+func rc35Mean(old, sample time.Duration) time.Duration {
+ if old==0 {return sample}
+ return (7*old+sample)/8
+}
+
+func (l *rc35ReceiptLane) control(sample time.Duration, now time.Time) {
+ if sample<=0 {return}
+ if l.controlBase==0 || sample<l.controlBase {l.controlBase=sample}
+ l.controlMean=rc35Mean(l.controlMean,sample)
+ l.controlAt=now
+}
+
+func (l *rc35ReceiptLane) bulk(n int, sample time.Duration, full bool, now time.Time) {
+ if sample<=0 {return}
+ if l.bulkBase==0 || sample<l.bulkBase {l.bulkBase=sample}
+ l.bulkMean=rc35Mean(l.bulkMean,sample)
+ l.bulkAt=now
+ if !full {return}
+ bucket:=min(len(l.rounds)-1,int(sample/(25*time.Millisecond)))
+ l.rounds[bucket]+=n
+ l.roundBytes+=n
+ if l.roundBytes<initialDeliveryWindow {return}
+ left:=(l.roundBytes+1)/2
+ for i,n:=range l.rounds {
+  left-=n
+  if left<=0 {
+   round:=time.Duration(i+1)*25*time.Millisecond
+   if l.fullBase==0 || round<l.fullBase {l.fullBase=round}
+   break
+  }
+ }
+ clear(l.rounds[:])
+ l.roundBytes=0
+}
+
+func (l *rc35ReceiptLane) baseline() time.Duration {return max(l.bulkBase,l.fullBase)}
+
+func rc35Fresh(at, now time.Time, budget time.Duration) bool {
+ return !at.IsZero() && !now.Before(at) && now.Sub(at)<=budget
+}
+
+func (l *rc35ReceiptLane) evidence(now time.Time) (healthy,inflated bool) {
+ base:=l.baseline()
+ if base==0 || l.controlBase==0 ||
+  !rc35Fresh(l.controlAt,now,750*time.Millisecond) ||
+  !rc35Fresh(l.bulkAt,now,max(750*time.Millisecond,2*base)) {return false,false}
+ controlHigh:=l.controlMean>l.controlBase+max(50*time.Millisecond,l.controlBase/2)
+ bulkHigh:=l.bulkMean>base+max(80*time.Millisecond,base/3)
+ return !controlHigh&&!bulkHigh,controlHigh&&bulkHigh
+}
+
+type rc35DeliveryController struct {
+ lanes [2]rc35ReceiptLane // return route of an independently timed receipt: mail or DNS
+ active int
+ window int
+ rate,pace float64 // acknowledged carrier bytes/s, and separately selected pacing budget
+ start,progress,step,evidenceAt,healthyAt time.Time
+ acked int
+ rateBound float64
+ demand bool
+ valid bool
+ draining bool
+ cuts,raises uint64
+}
+
+func rc35Lane(dns bool) int {if dns {return 1}; return 0}
+
+func (c *rc35DeliveryController) begin(now time.Time) {
+ for i:=range c.lanes {
+  l:=&c.lanes[i]
+  c.lanes[i]=rc35ReceiptLane{controlBase:l.controlBase,controlMean:l.controlMean,controlAt:l.controlAt}
+ }
+ c.active=0
+ c.window=initialDeliveryWindow
+ c.rate,c.pace=0,0
+ c.start,c.progress=now,now
+ c.step,c.evidenceAt,c.healthyAt=time.Time{},time.Time{},time.Time{}
+ c.acked,c.rateBound=0,0
+ c.demand,c.valid,c.draining=false,false,false
+}
+
+func (c *rc35DeliveryController) stalled(now time.Time, flight int) bool {
+ return flight>0 && !c.progress.IsZero() &&
+  now.Sub(c.progress)>max(time.Second,4*c.lanes[c.active].baseline())
+}
+func (c *rc35DeliveryController) allowance(now time.Time, flight int) int {
+ if c.stalled(now,flight) {return initialDeliveryWindow}
+ return max(initialDeliveryWindow,min(maxPendingBytes,c.window))
+}
+func (c *rc35DeliveryController) pacing(now time.Time, flight int) float64 {
+ if c.stalled(now,flight) {return min(c.pace,1_000_000)}
+ return c.pace
+}
+
+func (c *rc35DeliveryController) observeControl(sample time.Duration, now time.Time, dns,sentDNS bool) {
+ // DNS-first forward control is not a measurement of the IMAP writer.
+ if !sentDNS {c.lanes[rc35Lane(dns)].control(sample,now)}
+}
+
+func (c *rc35DeliveryController) receipt(n int, sample time.Duration, now time.Time, dns bool, full,limited bool, bound float64) {
+ if c.start.IsZero() {c.begin(now)}
+ c.progress=now
+ c.acked+=n
+ c.demand=c.demand||limited
+ c.rateBound=max(c.rateBound,bound)
+ if sample>0 {
+  lane:=rc35Lane(dns)
+  if c.active!=lane {
+   // A route change is not queue inflation. Require fresh paired evidence.
+   c.evidenceAt,c.healthyAt=time.Time{},time.Time{}
+   c.active=lane
+  }
+  c.lanes[lane].bulk(n,sample,full,now)
+  c.valid=true
+ }
+ l:=&c.lanes[c.active]
+ healthy,inflated:=l.evidence(now)
+ if inflated {
+  if c.evidenceAt.IsZero() {c.evidenceAt=now}
+ } else {c.evidenceAt=time.Time{}}
+ if healthy {
+  if c.healthyAt.IsZero() {c.healthyAt=now}
+ } else {c.healthyAt=time.Time{}}
+
+ // Startup increases flight with delivered bytes, not a timer or advertised
+ // network speed. Growth requires actual waiting DATA and valid receipts.
+ if c.pace==0 && c.demand && sample>0 && !inflated {
+  c.window=min(maxPendingBytes,c.window+n)
+ }
+ elapsed:=now.Sub(c.start)
+ if elapsed<250*time.Millisecond {return}
+ observed:=float64(c.acked)/elapsed.Seconds()
+ if c.rateBound>0 {observed=min(observed,c.rateBound)}
+ observed=min(rc35RateMaximum,observed)
+ canStep:=c.step.IsZero()||now.Sub(c.step)>=500*time.Millisecond
+ if c.valid && c.rateBound>0 && observed>0 {
+  if c.rate==0 {c.rate=observed;c.pace=observed}
+  // Keep the demonstrated rate separate from the selected pacing budget.
+  // A low sample from our own limiter or a sparse application is not loss.
+  if observed>c.rate {c.rate=observed}
+  if canStep && !c.evidenceAt.IsZero() && now.Sub(c.evidenceAt)>=200*time.Millisecond {
+   c.pace=max(500_000,min(c.pace,observed)*.8)
+   c.draining=true
+   c.cuts++
+   c.step=now
+  } else if canStep && c.demand && healthy && !c.healthyAt.IsZero() && now.Sub(c.healthyAt)>=200*time.Millisecond {
+   if observed>=c.pace*.8 {
+    c.pace=min(rc35RateMaximum,max(observed,c.pace)*1.25)
+    c.raises++
+    c.step=now
+    c.draining=false
+   }
+  } else if !c.draining && c.pace<observed && !inflated {
+   c.pace=observed
+  }
+ }
+ base:=l.baseline()
+ if c.pace>0 && base>0 {
+  // Retain a measured full-body delivery round, including its receipt
+  // route, and a small bounded extra queue allowance. Never exceed credit.
+  horizon:=min(maxBulkDeliveryHorizon,base+50*time.Millisecond)
+  target:=max(initialDeliveryWindow,min(maxPendingBytes,int(c.pace*horizon.Seconds())))
+  if c.draining {c.window=min(c.window,target)
+  } else if c.demand && c.valid && !inflated {
+   // Do not increase by more than successfully acknowledged bytes.
+   c.window=min(max(c.window,target),c.window+c.acked)
+   // If startup was window-limited, permit bounded exploratory growth.
+   if healthy && c.window<=target && c.pace<rc35RateMaximum {
+    c.window=min(maxPendingBytes,c.window+min(c.acked,c.window/8))
+   }
+  } else if inflated {c.window=min(c.window,target)}
+ }
+ c.start,c.acked,c.rateBound=now,0,0
+ c.demand,c.valid=false,false
+}
+
+// Adapter preserves delivery/abandon accounting and compression-resistant
+// marks. No other transport or session state is changed by the experiment.
+func (w *deliveryWindow) rc35Sent(n int,now time.Time,bulk bool) deliveryMark {
+ w.flight+=n
+ if !bulk {return deliveryMark{}}
+ if w.bulkFlight==0 {
+  w.firstSent=now
+  if w.needsBulkEpoch(now) {
+   w.rc35.begin(now)
+   w.bulkEpochResets++
+   w.limited=false
+  }
+ }
+ w.bulkFlight+=n
+ at:=maxTimeStamp(w.deliveredAt,w.firstSent)
+ return deliveryMark{w.totalDelivered,at,w.firstSent,now}
+}
+
+func (w *deliveryWindow) observeReceiptControl(sample time.Duration, now time.Time, dns,sentDNS bool) {
+ if w.rc35==nil {w.observeInteractive(sample,now);return}
+ w.rc35.observeControl(sample,now,dns,sentDNS)
+ w.rc35Project(now)
+}
+
+func (w *deliveryWindow) deliveredReceipt(n int,sample time.Duration,now time.Time,bulk bool,m deliveryMark,dns,sentDNS bool) {
+ if w.rc35==nil {w.delivered(n,sample,now,bulk,m);return}
+ w.flight-=n
+ if !bulk {w.observeReceiptControl(sample,now,dns,sentDNS);return}
+ full:=w.limited&&w.bulkFlight>=initialDeliveryWindow/2
+ w.bulkFlight=max(0,w.bulkFlight-n)
+ w.totalDelivered+=uint64(n)
+ bound:=0.0
+ if !m.sent.IsZero() {
+  interval:=max(m.sent.Sub(m.firstSent),now.Sub(m.deliveredAt))
+  if interval>0 && w.totalDelivered>=m.delivered {bound=float64(w.totalDelivered-m.delivered)/interval.Seconds()}
+  w.firstSent=maxTimeStamp(w.firstSent,m.sent)
+ }
+ w.deliveredAt,w.last=now,now
+ previous:=w.rc35.start
+ w.rc35.receipt(n,sample,now,dns,full,w.limited,bound)
+ if w.rc35.start.After(previous) {w.limited=false}
+ w.rc35Project(now)
+}
+
+// Project the selected lane and actual controller decisions into existing
+// diagnostics. Legacy guard/cap functions are not the decision makers here.
+func (w *deliveryWindow) rc35Project(now time.Time) {
+ c:=w.rc35
+ l:=&c.lanes[c.active]
+ w.base,w.bulkRTT,w.saturatedBase,w.bulkSampleAt=l.bulkBase,l.bulkMean,l.fullBase,l.bulkAt
+ w.controlBase,w.controlRTT,w.controlAt=l.controlBase,l.controlMean,l.controlAt
+ w.rate,w.limit=c.rate,c.window
+ w.horizon=min(maxBulkDeliveryHorizon,l.baseline()+50*time.Millisecond)
+ w.queueEvidenceAt=c.evidenceAt
+ if c.draining {w.queueGuardUntil=now.Add(500*time.Millisecond)} else {w.queueGuardUntil=time.Time{}}
+ w.relativeGuardActivations=c.cuts
+ w.pacer.guarded=c.draining
+}

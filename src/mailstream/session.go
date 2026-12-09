@@ -133,6 +133,7 @@ func newSession(parent context.Context, link Link, cipher *cipherPair, server bo
 	s.feedbackWake=make(chan struct{},1)
 	s.feedbackLimit.Store(feedbackCompactMax)
 	s.delivery.adaptive = true // Both directions use compression-safe bulk feedback.
+	if _, ok := link.(*IMAPLink); rc35ControllerExperiment && ok { s.delivery.rc35=&rc35DeliveryController{} }
 	s.closedStreams = map[uint32]*terminalStream{}
 	s.lastInbound.Store(time.Now().UnixNano())
 	// Sequence zero was the authenticated READY/READY_ACK. It must never
@@ -566,6 +567,7 @@ func (s *Session) dispatchLoop() {
 			if selected.kind == frameData && !selected.priority {
 				at := time.Now()
 				if !s.delivery.pacer.ready(len(selected.wire), s.delivery.pacingRate(at), at) {
+					if s.delivery.rc35!=nil { s.delivery.rc35.demand=true }
 					// Priority traffic was sorted first and remains immediate.
 					s.mu.Unlock()
 					break
@@ -740,12 +742,12 @@ func (s *Session) receiveLoop() {
 						if p.attempts == 1 {
 							sample = time.Since(p.sent)
 						}
-						s.delivery.delivered(len(p.wire), sample, time.Now(), !p.priority, p.deliveryMark)
+						s.delivery.deliveredReceipt(len(p.wire), sample, time.Now(), !p.priority, p.deliveryMark, fromDNS, p.dnsFirst)
 					}
 					if p.attempts == 1 && !p.sent.IsZero() {
 						sample := time.Since(p.sent)
 						if p.kind == framePing || p.kind == framePong {
-							s.delivery.observeInteractive(sample, time.Now())
+							s.delivery.observeReceiptControl(sample, time.Now(), fromDNS, p.dnsFirst)
 						}
 						if s.rtt == 0 {
 							s.rtt, s.variation = sample, sample/2

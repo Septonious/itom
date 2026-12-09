@@ -12,6 +12,7 @@ type deliveryMark struct {
 }
 
 type deliveryWindow struct {
+	rc35 *rc35DeliveryController // isolated experimental controller, session-mutex-owned
 	resume resumeHint
 	resumeAtTime time.Time
 	bulkSampleAt time.Time // latest unambiguous DATA RTT observation
@@ -65,6 +66,7 @@ func maxTimeStamp(a, b time.Time) time.Time {
 }
 
 func (w *deliveryWindow) allowanceAt(now time.Time) int {
+	if w.rc35 != nil { return w.rc35.allowance(now,w.bulkFlight) }
 	// Never release a whole historical flight during the resume probe.
 	if w.newBulkEpoch {
 		if w.resumeValid(now) { return w.resume.window }
@@ -369,6 +371,7 @@ func (s *Session) abandonStream(stream uint32) {
 // Capture delivery state at first publication. The initial flight of a fresh
 // burst starts a new sending interval, excluding application-idle time.
 func (w *deliveryWindow) sent(n int, now time.Time, bulk bool) deliveryMark {
+	if w.rc35 != nil { return w.rc35Sent(n,now,bulk) }
 	w.flight += n
 	if !bulk || !w.adaptive {
 		return deliveryMark{}

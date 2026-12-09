@@ -14,6 +14,10 @@ type bulkPacer struct {
 }
 
 func (w *deliveryWindow) pacingRate(now time.Time) float64 {
+	if w.rc35 != nil {
+		if w.needsBulkEpoch(now) {return 0}
+		return w.rc35.pacing(now,w.bulkFlight)
+	}
 	if w.needsBulkEpoch(now) {
 		return w.resumeAt(now).rate
 	}
