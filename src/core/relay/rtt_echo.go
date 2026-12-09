@@ -22,10 +22,10 @@ func OpenRTTEcho(ctx context.Context, scope byte) net.Conn {
 		defer peer.Close()
 		stop:=context.AfterFunc(ctx,func(){_ = peer.Close()})
 		defer stop()
-		_ = peer.SetDeadline(time.Now().Add(45*time.Second))
+		_ = peer.SetDeadline(time.Now().Add(75*time.Second))
 		var reply [1+RTTNonceBytes]byte
 		reply[0]=scope
-		for range 32 {
+		for range 64 {
 			if _,err:=io.ReadFull(peer,reply[1:]);err!=nil {return}
 			if n,err:=peer.Write(reply[:]);err!=nil || n!=len(reply) {return}
 		}
