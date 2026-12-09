@@ -580,8 +580,9 @@ func (s *Session) dispatchLoop() {
 				return s.link.Send(s.ctx, wire, priority)
 			}
 			var err error
-			lease:=s.dnsFeedbackLease(selected.kind)
-			dnsFirst:=selected.attempts==0 && len(selected.feedbackPlain)>0 && s.offerDNSFeedback(selected.kind,next.sequence,selected.feedbackPlain,wire)
+			var lease time.Duration
+			if selected.attempts==0 && len(selected.feedbackPlain)>0 {lease=s.offerDNSFeedbackLease(selected.kind,next.sequence,selected.feedbackPlain,wire)}
+			dnsFirst:=lease>0
 			if !dnsFirst {
 				if selected.dnsFirst {s.cancelDNSFeedback(next.sequence)}
 				if carrier,ok:=s.link.(*IMAPLink);ok {err=carrier.sendHybrid(s.ctx,wire,selected.kind,priority,selected.attempts==0,mail)} else {err=mail()}
