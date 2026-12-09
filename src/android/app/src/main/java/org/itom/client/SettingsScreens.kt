@@ -115,14 +115,14 @@ import org.itom.domain.*
         }
         val dnsConfigured = (config.profiles.find { it.profileId == session.profileId } ?: config.selected)?.dnsTransport != null
         StatusLabel(phaseName(session.phase), phaseColor(session.phase))
-        LiveLatencyPanel(session)
+        LiveLatencyPanel(session, dnsConfigured)
         val view = remember(observation) { TransportDiagnostics.parse(observation) }
         val assignedLines = remember(observation) { view.assignedLines }
         if (assignedLines.isNotEmpty()) {
             SmallNote("TCP connections: ${view.root.field("TCP") ?: "—"}, Tunnel streams: ${view.root.field("TransportStreams") ?: "—"}")
             SmallNote("Streams using an account can overlap and include opening or closing streams. Account speeds include transport overhead and duplicate deliveries.")
         }
-        if (assignedLines.isEmpty()) SmallNote("Account metrics appear when you connect.")
+        if (assignedLines.isEmpty() && (!dnsConfigured || session.metrics.imapConfigured)) SmallNote("Account metrics appear when you connect.")
         var dnsTab by rememberSaveable { mutableStateOf(false) }
         if (dnsConfigured) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
