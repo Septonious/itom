@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -217,7 +218,7 @@ func (c *Client) recordEnd(addr string, elapsed time.Duration, size int, op byte
 		return
 	}
 	h.InFlight = max(0, h.InFlight-1)
-	if canceled || c.Profile.ProtocolVersion == 4 && len(generation) > 0 && generation[0] != c.networkChanges.Load() {
+	if canceled || errors.Is(err, errLocalDNSPacing) || c.Profile.ProtocolVersion == 4 && len(generation) > 0 && generation[0] != c.networkChanges.Load() {
 		return
 	}
 	h.Checked = time.Now()
