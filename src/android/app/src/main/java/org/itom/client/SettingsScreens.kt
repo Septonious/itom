@@ -122,7 +122,7 @@ import org.itom.domain.*
         }
         if (assignedLines.isEmpty()) SmallNote("Account metrics appear when you connect.")
         assignedLines.forEach { line -> TransportLine(config, session, line) }
-        SmallNote("The full archive includes a state snapshot and available trace files. Turn on tracing to record transport events.")
+        // The export button already identifies the archive; no duplicate subtitle.
         GradientButton("Export full diagnostics", onClick = {
             zipReport = currentReport()
             zipProfile = session.profileId ?: config.selectedProfileId
