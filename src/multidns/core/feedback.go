@@ -29,7 +29,7 @@ func FeedbackRecordLimit(p Profile) int {
 // secondary reliable stream, retry loop or independent logical delivery state.
 func (c *Client) ExchangeFeedback(ctx context.Context, session [16]byte, lease byte, record []byte) ([]byte, error) {
 	if c.Profile.ProtocolVersion != 4 || !c.Profile.Embedded || c.Profile.EmbeddedWireQPS <= 0 ||
-		session == ([16]byte{}) || lease>24 || lease>0 && lease<12 || len(record) > FeedbackRecordLimit(c.Profile) {
+		session == ([16]byte{}) || lease>24 || lease>0 && lease<12 || len(record) > c.feedbackRecordLimit {
 		return nil, fmt.Errorf("invalid feedback exchange")
 	}
 	data := append(append(append([]byte(nil), session[:]...),lease),record...)
