@@ -416,7 +416,11 @@ func (s *Session) receiptLoop() {
 				delay := 2 * time.Millisecond
 				if request.bulk {
 					delay = 8 * time.Millisecond
-					if s.dnsFeedbackFresh() {delay=12*time.Millisecond}
+					if s.dnsFeedbackFresh() {delay=12*time.Millisecond} else if rc35AckBatchEnabled {
+                        s.mu.Lock()
+                        if c:=s.delivery.rc35;c!=nil {delay=rc35ReceiptBatchDelay(c.provider,now,delay)}
+                        s.mu.Unlock()
+                    }
 				}
 				deadline = now.Add(delay)
 				timer.Reset(delay)

@@ -80,6 +80,17 @@ def summarize(data, exitcode, duplex):
                 "min_10s_post_ramp_mbps": min((sum(rates[i:i+20])/20 for i in range(10, len(rates)-19)
                     if (i+20)/2 <= min(p.get("elapsed_seconds",0),p.get("send_seconds",0))), default=None)}
         out["phases"].append(phase)
+    # Capture selected controller fields from the actual diagnostics without
+    # dumping account identifiers or resolver configuration into the CI log.
+    def counters(node, path=""):
+        found = {}
+        if isinstance(node, dict):
+            for k,v in node.items():
+                key = f"{path}.{k}" if path else k
+                if k.startswith("rc35_") and isinstance(v,(int,float)): found[key]=v
+                elif isinstance(v,dict): found.update(counters(v,key))
+        return found
+    out["controller_counters"] = counters(data.get("diagnostics") or {})
     provider = data.get("Provider") or {}
     out["provider_service"] = {k:provider.get(k) for k in ("append_visibility_us_sum","append_tagged_us_sum","append_service_samples","appended_body_bytes","append_sizes","append_by_class")}
     # Development screen, not an alternative to home_gate.py.
@@ -162,7 +173,7 @@ def main():
     parser.add_argument("--dns-rtt", type=int, default=6)
     parser.add_argument("--service-ms", type=int, choices=[0,40,120])
     parser.add_argument("--bulk-profile", choices=["legacy","bulk512"], default="legacy")
-    parser.add_argument("--controller", choices=["legacy","receipt-clocked","service-aware"], default="legacy")
+    parser.add_argument("--controller", choices=["legacy","receipt-clocked","service-aware","service-batch"], default="legacy")
     parser.add_argument("--tag-ms", type=int, default=0)
     parser.add_argument("--duration", type=int, default=15)
     parser.add_argument("--repeats", type=int, default=3)
@@ -187,8 +198,9 @@ def main():
         provider, worker = (Path(bins)/n for n in ("provider","worker"))
         for name,path in (("provider",provider),("worker",worker)):
             enabled = []
-            if a.controller in ("receipt-clocked","service-aware"): enabled.append("itom_rc35_controller")
-            if a.controller == "service-aware": enabled.append("itom_rc35_service_tail")
+            if a.controller in ("receipt-clocked","service-aware","service-batch"): enabled.append("itom_rc35_controller")
+            if a.controller in ("service-aware","service-batch"): enabled.append("itom_rc35_service_tail")
+            if a.controller == "service-batch": enabled.append("itom_rc35_ack_batch")
             if a.bulk_profile == "bulk512": enabled.append("itom_rc35_bulk512")
             tags = ["-tags="+",".join(enabled)] if enabled else []
             subprocess.run(["go","build","-trimpath","-mod=readonly",*tags,"-o",str(path),"./"+name],
