@@ -12,7 +12,7 @@ import (
 	"itom.local/core/relay"
 )
 
-const exitProbeFreshness = 8*time.Second
+const exitProbeFreshness = 3*time.Second
 
 type ExitProbeSnapshot struct {
 	ProbeSnapshot
