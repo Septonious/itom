@@ -185,6 +185,9 @@ func TestHybridPublicationPolicy(t *testing.T) {
 	for _, i := range []int{0, feedbackLanes} {
 		a, b := net.Pipe()
 		defer b.Close()
+		// Drain actual writes so a queued feedback record cannot hold the
+		// test lane indefinitely after its writer has dequeued it.
+		go io.Copy(io.Discard, b)
 		if e := aux.Bind(i, a); e != nil {
 			t.Fatal(e)
 		}
@@ -198,14 +201,17 @@ func TestHybridPublicationPolicy(t *testing.T) {
 	if e := l.sendHybrid(ctx, wire, frameReceipt, true, true, mail); e != nil || calls != 1 {
 		t.Fatal("feedback not duplicated", e, calls)
 	}
-	// Feedback might still be queued; wait for its owner to take it.
+	// Wait for the complete priority record to be scheduled and the
+	// actual interactive admission budget to become available.
 	wait, stop := context.WithTimeout(ctx, time.Second)
 	defer stop()
 	waitCondition(t, wait, func() bool {
 		aux.mu.Lock()
 		defer aux.mu.Unlock()
 		aux.refreshBudgetLocked(time.Now())
-		return len(aux.queues[AuxiliaryFeedback]) == 0 && aux.budget.tokens >= float64(recordCharge(wire))
+		return len(aux.queues[AuxiliaryFeedback]) == 0 && aux.feedbackWaiting == 0 &&
+			aux.feedbackScheduled >= uint64(recordCharge(wire)) && aux.budget.dataRate > 0 &&
+			aux.budget.availableData() >= float64(aux.dataPending+recordCharge(wire))
 	})
 	if e := l.sendHybrid(ctx, wire, frameData, true, true, mail); e != nil || calls != 1 {
 		t.Fatal("fresh data not DNS-first", e, calls)
