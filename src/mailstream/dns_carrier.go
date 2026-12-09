@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"slices"
@@ -271,19 +272,22 @@ func engineQuality(engine *md.Client, total int) AuxiliaryStatus {
 	data, reads, up, down := engine.EmbeddedCapacityLimits()
 	quality := healthyPaths(engine.HealthSnapshot(), total, data, reads, up, down)
 	stats := engine.Stats()
+	applyDNSStats(&quality, stats)
+	if stats.WireQPSLimit > 0 {
+		// Directional upper bounds; the physical query ledger is shared.
+		quality.CapacityBPS = min(quality.CapacityBPS, int64(stats.WireQPSLimit)*int64(up)*8)
+		quality.RXCapacityBPS = min(quality.RXCapacityBPS, int64(stats.WireQPSLimit)*int64(down)*8)
+	}
+	return quality
+}
+
+func applyDNSStats(quality *AuxiliaryStatus, stats md.Stats) {
 	quality.WireQueries, quality.WireReplies = stats.WireQueries, stats.WireReplies
 	quality.Timeouts, quality.DNSErrors = stats.Timeouts, stats.DNSErrors
 	quality.InvalidReplies, quality.SocketErrors, quality.Retries = stats.InvalidReplies, stats.SocketErrors, stats.Retries
 	quality.WireAttempts, quality.WireQPSLimit = stats.WireAttempts, stats.WireQPSLimit
 	quality.AuthControlRTTMS, quality.AuthReadRTTMS = stats.AuthControlRTTMS, stats.AuthReadRTTMS
 	quality.LocalPacingCancels, quality.AuthenticatedAgeMS, quality.LastSocketError = stats.LocalPacingCancels, stats.AuthenticatedAgeMS, stats.LastSocketError
-	if stats.WireQPSLimit > 0 {
-		// These are optimistic directional upper bounds, not measured goodput.
-		// All reads, writes and control operations share the one query ledger.
-		quality.CapacityBPS = min(quality.CapacityBPS, int64(stats.WireQPSLimit)*int64(up)*8)
-		quality.RXCapacityBPS = min(quality.RXCapacityBPS, int64(stats.WireQPSLimit)*int64(down)*8)
-	}
-	return quality
 }
 func (c *DNSCarrier) supervise() {
 	total := len(c.profile.ResolverPool())
@@ -332,6 +336,10 @@ func (c *DNSCarrier) supervise() {
 			}
 		} else {
 			last.FailureReason = "resolver_discovery_failed"
+			var discovery *md.ResolverDiscoveryError
+			if errors.As(err, &discovery) {
+				applyDNSStats(&last, discovery.Snapshot)
+			}
 			if retrying {
 				break
 			}
