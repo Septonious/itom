@@ -33,7 +33,7 @@ func (u *UI) RunExit() error {
 		return err
 	}
 	for {
-		fmt.Fprintln(u.Out, "ITOM exit manager\n1. Set up exit\n2. Start exit\n3. Stop exit\n4. Export configuration\n0. Quit")
+		fmt.Fprintln(u.Out, "ITOM exit manager\n1. Set up exit\n2. Start exit\n3. Stop exit\n4. Export configuration\n5. Update exit from newest ITOM .bin in /tmp\n0. Quit")
 		choice, err := u.ask("Selection")
 		if err != nil {
 			return err
@@ -57,6 +57,8 @@ func (u *UI) RunExit() error {
 					err = json.NewEncoder(u.Out).Encode(c)
 				}
 			}
+		case "5":
+			err = InstallLatestExitUpload(u.Out)
 		default:
 			err = errors.New("enter a menu number")
 		}
