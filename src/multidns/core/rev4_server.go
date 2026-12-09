@@ -146,6 +146,7 @@ func (s *Server) helloRev4(raw []byte, now time.Time) ([]byte, error) {
 	if e != nil {
 		return nil, e
 	}
+	keys.Send.AuthOnly,keys.Receive.AuthOnly=s.feedbackExchange!=nil,s.feedbackExchange!=nil
 	send, e := wire.NewSender(keys.Send)
 	if e != nil {
 		return nil, e
@@ -159,7 +160,9 @@ func (s *Server) helloRev4(raw []byte, now time.Time) ([]byte, error) {
 }
 
 func (s *Server) exchangeRev4(raw []byte, now time.Time) ([]byte, error) {
-	if len(raw) < wire.Overhead+rev4RPCHeader || len(raw) > wire.MaxPlaintext+wire.Overhead {
+	minimum:=rev4RPCHeader
+	if s.feedbackExchange!=nil {minimum=1+feedbackSessionBytes}
+	if len(raw) < wire.Overhead+minimum || len(raw) > wire.MaxPlaintext+wire.Overhead {
 		return nil, errRev4Packet
 	}
 	id, e := identity.ParseHeader(raw[:identity.HeaderSize])
