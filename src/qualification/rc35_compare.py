@@ -196,8 +196,10 @@ def main():
     parser.add_argument("--account-ceiling", type=int, choices=[0,8], default=0)
     parser.add_argument("--duration", type=int, default=15)
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--require-minimum", action="store_true", help="fail if any complete development screen misses minimum performance")
     parser.add_argument("--profiles", choices=["all","ideal","low-rtt"], default="all")
     a = parser.parse_args()
+    if a.repeats < 1 or a.duration < 1: parser.error("positive repeats and duration required")
     if a.tag_ms < 0 or a.tag_ms > 1000: parser.error("--tag-ms must be 0..1000")
     source = a.source.resolve()
     out = a.output.resolve()
@@ -248,7 +250,17 @@ def main():
                     manifest["runs"].append({"name":label,**result})
                     write(out/"manifest.json",manifest)
                     print(label,json.dumps(result),flush=True)
-    return 0 if all(r["complete"] for r in manifest["runs"]) else 1
+    runs = manifest["runs"]
+    manifest["development_verdict"] = {
+        "expected": len(profiles)*a.repeats*2,
+        "completed": sum(r["complete"] is True for r in runs),
+        "minimum_passes": sum(r["minimum_screen"] is True for r in runs),
+        "ideal_passes": sum(r["ideal_screen"] is True for r in runs),
+        "minimum_all": len(runs)==len(profiles)*a.repeats*2 and all(r["minimum_screen"] is True for r in runs),
+    }
+    write(out/"manifest.json",manifest)
+    print("development_verdict",json.dumps(manifest["development_verdict"]),flush=True)
+    return 0 if runs and all(r["complete"] for r in runs) and (not a.require_minimum or manifest["development_verdict"]["minimum_all"]) else 1
 
 if __name__ == "__main__":
     raise SystemExit(main())

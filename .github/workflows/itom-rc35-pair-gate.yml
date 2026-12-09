@@ -1,0 +1,20 @@
+name: RC35 AA - matched performance gate assertions
+on:
+  push:
+    branches: [dev/itom-v170-rc35]
+    paths: ['src/qualification/rc35_pair_gate.py','src/qualification/test_rc35_pair_gate.py','.github/workflows/itom-rc35-pair-gate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gate-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src/qualification
+          persist-credentials: false
+      - working-directory: src/qualification
+        run: |
+          python3 -m py_compile rc35_compare.py rc35_pair_gate.py
+          python3 -m unittest -v test_home_gate.py test_rc35_pair_gate.py test_rc35_trace_evidence.py
