@@ -32,6 +32,8 @@ type ResolverSettings struct {
 	RXWorkers int `json:"rx_workers,omitempty"`
 }
 type Profile struct {
+	// Local hybrid safety ceiling; not transmitted or user profile data.
+	EmbeddedWireQPS int `json:"-"`
 	// Embedded is an owner-local operational policy, not profile or wire data.
 	Embedded bool `json:"-"`
 	ProtocolVersion  int                         `json:"protocol_version,omitempty"`
