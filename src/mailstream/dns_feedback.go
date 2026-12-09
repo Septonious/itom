@@ -267,6 +267,30 @@ func (s *Session) acceptDNSFeedback(body []byte) error {
 	}
 }
 
+// Only records in a failed exchange lose their speculative waiting period.
+// A different outstanding record retains its own original bounded deadline.
+func (s *Session) failDNSFeedbackBatch(body []byte) {
+	records,err:=decodeDNSFeedback(body)
+	if err!=nil || len(records)==0 {return}
+	now:=time.Now()
+	s.publicationMu.Lock()
+	defer s.publicationMu.Unlock()
+	s.mu.Lock()
+	for _,r:=range records {
+		if len(r.plain)==0 {continue}
+		if p:=s.pending[r.seq];p!=nil && p.dnsFirst {p.dnsDeadline=now}
+	}
+	if s.changed!=nil {s.notifyLocked()}
+	s.mu.Unlock()
+	s.feedbackMu.Lock()
+	for _,r:=range records {
+		if len(r.plain)==0 {continue}
+		if p,ok:=s.feedbackReceipts[r.seq];ok {p.deadline=now;s.feedbackReceipts[r.seq]=p}
+	}
+	s.feedbackMu.Unlock()
+	s.feedbackFailedBatch.Add(1)
+}
+
 // The ordinary receipt owner services these bounded fallback obligations.
 // No secondary stream ARQ or goroutine waits on an individual DNS record.
 func (s *Session) flushDNSReceiptFallbacks(mail func([]byte)error) error {
@@ -321,8 +345,10 @@ type DNSFeedbackStats struct {
 	LeaseMS int64 `json:"lease_ms"`
 	Parallel bool `json:"parallel"`
 	ParallelOffered uint64 `json:"parallel_offered"`
+	FailedBatches uint64 `json:"failed_batches"`
+	LocalReceivePressure uint64 `json:"local_receive_pressure"`
 }
 func (s *Session) DNSFeedbackStats() DNSFeedbackStats {
 	return DNSFeedbackStats{Offered:s.feedbackOffered.Load(),Received:s.feedbackReceived.Load(),
-		Dropped:s.feedbackDropped.Load(),Confirmed:s.feedbackConfirmed.Load(),MailFallback:s.feedbackFallback.Load(),MailAvoided:s.feedbackMailAvoided.Load(),Bypassed:s.feedbackBypassed.Load(),Expired:s.feedbackExpired.Load(),LeaseMS:s.feedbackLeaseMS.Load(),Parallel:s.feedbackParallel.Load(),ParallelOffered:s.feedbackParallelOffered.Load()}
+		Dropped:s.feedbackDropped.Load(),Confirmed:s.feedbackConfirmed.Load(),MailFallback:s.feedbackFallback.Load(),MailAvoided:s.feedbackMailAvoided.Load(),Bypassed:s.feedbackBypassed.Load(),Expired:s.feedbackExpired.Load(),LeaseMS:s.feedbackLeaseMS.Load(),Parallel:s.feedbackParallel.Load(),ParallelOffered:s.feedbackParallelOffered.Load(),FailedBatches:s.feedbackFailedBatch.Load(),LocalReceivePressure:s.feedbackLocalPressure.Load()}
 }
