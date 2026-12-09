@@ -84,6 +84,9 @@ type rc35DeliveryController struct {
  startupHints uint64
  fastStartupUntil time.Time
  fastStartupHints uint64
+ discoveryEpoch time.Time
+ discoveryFastSteps uint64
+ discoveryEpochCuts uint64
 }
 
 func rc35Lane(dns bool) int {if dns {return 1}; return 0}
@@ -104,6 +107,8 @@ func (c *rc35DeliveryController) begin(now time.Time) {
  if c.startupHintUnconfirmed {c.startupHints++}
  c.rate,c.pace=0,0
  c.start,c.progress=now,now
+ c.discoveryEpoch=now
+ c.discoveryEpochCuts=c.cuts
  c.step,c.evidenceAt,c.healthyAt=time.Time{},time.Time{},time.Time{}
  c.acked,c.rateBound=0,0
  c.demand,c.pacingLimited,c.valid,c.draining=false,false,false,false
@@ -186,12 +191,15 @@ func (c *rc35DeliveryController) receipt(n int, sample time.Duration, now time.T
   if providerCap>0 {ceiling=providerCap}
   if c.window<ceiling {c.window=min(ceiling,c.window+n)}
  }
+ fastDiscovery:=c.fastDiscovery(now,healthy,inflated)
+ interval,stepInterval:=250*time.Millisecond,500*time.Millisecond
+ if fastDiscovery {interval,stepInterval=125*time.Millisecond,250*time.Millisecond}
  elapsed:=now.Sub(c.start)
- if elapsed<250*time.Millisecond {return}
+ if elapsed<interval {return}
  observed:=float64(c.acked)/elapsed.Seconds()
  if c.rateBound>0 {observed=min(observed,c.rateBound)}
  observed=min(rc35RateMaximum,observed)
- canStep:=c.step.IsZero()||now.Sub(c.step)>=500*time.Millisecond
+ canStep:=c.step.IsZero()||now.Sub(c.step)>=stepInterval
  if c.valid && c.rateBound>0 && observed>0 {
   if c.rate==0 {c.rate=observed;c.pace=max(c.pace,observed)}
   // Sparse samples and the controller's own limiter do not prove loss.
@@ -219,11 +227,13 @@ func (c *rc35DeliveryController) receipt(n int, sample time.Duration, now time.T
     gain:=1.15
     ready:=observed>=c.pace*.8||c.pacingLimited
     if healthy && !c.healthyAt.IsZero() && now.Sub(c.healthyAt)>=200*time.Millisecond {gain=1.30}
+    if fastDiscovery {gain=1.45}
     if canStep && ready {
      next:=min(rc35RateMaximum,2*c.rate,c.pace*gain)
      if next>c.pace {
       c.pace=next
       c.raises++
+      if fastDiscovery {c.discoveryFastSteps++}
       c.step=now
      }
     }

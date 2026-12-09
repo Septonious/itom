@@ -1110,6 +1110,7 @@ type Snapshot struct {
  RC35ProviderAccounts int `json:"rc35_provider_accounts,omitempty"`
  RC35PaceRaises uint64 `json:"rc35_pace_raises,omitempty"`
  RC35StartupHints uint64 `json:"rc35_startup_hints,omitempty"`
+ RC35DiscoveryFastSteps uint64 `json:"rc35_discovery_fast_steps,omitempty"`
  RC35FastStartupHints uint64 `json:"rc35_fast_startup_hints,omitempty"`
 	DNSFeedback DNSFeedbackStats `json:"dns_feedback"`
 	BulkDeliveredBytes            uint64 `json:"bulk_delivered_bytes"`
@@ -1168,6 +1169,7 @@ func (s *Session) Snapshot() Snapshot {
   snapshot.RC35ProviderAccounts=c.provider.accounts
   snapshot.RC35PaceRaises=c.raises
   snapshot.RC35StartupHints=c.startupHints
+  snapshot.RC35DiscoveryFastSteps=c.discoveryFastSteps
   snapshot.RC35FastStartupHints=c.fastStartupHints
  }
  snapshot.RelativeQueueGuardActive = now.Before(s.delivery.queueGuardUntil)
