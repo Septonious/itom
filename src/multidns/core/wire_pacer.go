@@ -14,26 +14,32 @@ var errLocalDNSPacing = errors.New("local DNS wire pacing canceled")
 
 type wirePacer struct {
 	mu sync.Mutex
-	next time.Time
+	last time.Time
 }
 
 func (p *wirePacer) wait(ctx, lifetime context.Context, qps int) error {
-	if qps <= 0 {
-		return ctx.Err()
-	}
-	interval := time.Second / time.Duration(qps)
+	return p.waitRate(ctx, lifetime, func() int { return qps })
+}
+
+func (p *wirePacer) waitRate(ctx, lifetime context.Context, rate func() int) error {
 	for {
 		if ctx.Err() != nil || lifetime.Err() != nil {
 			return errLocalDNSPacing
 		}
 		p.mu.Lock()
 		now := time.Now()
-		if !now.Before(p.next) {
-			p.next = now.Add(interval)
+		qps := rate()
+		if qps <= 0 {
 			p.mu.Unlock()
 			return nil
 		}
-		wait := p.next.Sub(now)
+		next := p.last.Add(time.Second / time.Duration(qps))
+		if !now.Before(next) {
+			p.last = now
+			p.mu.Unlock()
+			return nil
+		}
+		wait := next.Sub(now)
 		p.mu.Unlock()
 		timer := time.NewTimer(wait)
 		select {
