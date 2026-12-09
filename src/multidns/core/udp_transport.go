@@ -298,7 +298,7 @@ func (c *Client) exchangeDNSMeasured(ctx context.Context, m *dns.Msg, addr, netw
 	if len(operations) > 0 {
 		operation = operations[0]
 	}
-	if e := c.wirePacer.wait(ctx, c.ctx, c.Profile.EmbeddedWireQPS); e != nil {
+	if e := c.wirePacer.waitRate(ctx, c.ctx, c.WireQPSLimit); e != nil {
 		<-s.write
 		if c.Profile.EmbeddedWireQPS > 0 {
 			c.localPacingCancels.Add(1)
