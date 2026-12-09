@@ -21,6 +21,8 @@ type Protector interface{ Protect(fd int) bool }
 type Stats struct {
 	WireAttempts uint64 `json:"wire_attempts"`
 	WireQPSLimit int `json:"wire_qps_limit"`
+	AuthControlRTTMS int64 `json:"auth_control_rtt_ms"`
+	AuthReadRTTMS int64 `json:"auth_read_rtt_ms"`
 	LocalPacingCancels uint64 `json:"local_pacing_cancels"`
 	AuthenticatedAgeMS int64 `json:"authenticated_age_ms"`
 	LastSocketError string `json:"last_socket_error,omitempty"`
@@ -56,6 +58,8 @@ type Stats struct {
 }
 type Client struct {
 	wirePacer wirePacer
+	wireRate atomic.Int32
+	authControlRTTUS, authReadRTTUS atomic.Int64
 	wireAttempts, localPacingCancels atomic.Uint64
 	lastSocketError atomic.Pointer[string]
 	wireQueries, wireReplies atomic.Uint64
@@ -136,6 +140,7 @@ func NewClientContext(parent context.Context, p Profile, protector Protector) (*
 		globalBudget, readBudget = dataBudget+16, 160
 	}
 	c := &Client{started: time.Now(), Profile: p, dialer: &net.Dialer{Timeout: 10 * time.Second}, ctx: ctx, cancel: cancel, slots: make(chan struct{}, globalBudget), names: map[string]nameEntry{}, sockets: map[string]*resolverSocket{}}
+	c.wireRate.Store(int32(max(0, p.EmbeddedWireQPS)))
 	// Idle download polls must leave capacity for uploads and control requests.
 	c.readSlots = make(chan struct{}, readBudget)
 	c.dataSlots = make(chan struct{}, dataBudget)
@@ -216,7 +221,7 @@ func (c *Client) Stats() Stats {
 	if v := c.lastSocketError.Load(); v != nil {
 		lastError = *v
 	}
-	return Stats{WireAttempts: c.wireAttempts.Load(), WireQPSLimit: c.Profile.EmbeddedWireQPS, LocalPacingCancels: c.localPacingCancels.Load(), AuthenticatedAgeMS: age, LastSocketError: lastError, WireQueries: c.wireQueries.Load(), WireReplies: c.wireReplies.Load(), SessionSeconds: time.Since(c.started).Seconds(), DataBudget: cap(c.dataSlots), DataInFlight: len(c.dataSlots), ReadInFlight: len(c.readSlots), ActiveUploads: c.activeUploads.Load(), UploadPayloadBytes: c.uploadSize, LoadedRTTLimitMS: c.Profile.LoadedRTTLimitMS, TransportVersion: c.transportVersion(), PeerUploadWindow: c.peerUploadWindow.Load(), Hedges: c.hedges.Load(), DataHedges: c.dataHedges.Load(), ControlHedges: c.controlHedges.Load(), Exchanges: c.exchanges.Load(), Timeouts: c.timeouts.Load(), DNSErrors: c.dnsErrors.Load(), InvalidReplies: c.invalidReplies.Load(), SocketErrors: c.socketErrors.Load(), NetworkChanges: c.networkChanges.Load(), Queries: c.queries.Load(), Replies: c.replies.Load(), Retries: c.retries.Load(), Waits: c.waits.Load(), Uploaded: c.uploaded.Load(), Downloaded: c.downloaded.Load(), Streams: c.streams.Load()}
+	return Stats{WireAttempts: c.wireAttempts.Load(), WireQPSLimit: c.WireQPSLimit(), AuthControlRTTMS: c.authControlRTTUS.Load()/1000, AuthReadRTTMS: c.authReadRTTUS.Load()/1000, LocalPacingCancels: c.localPacingCancels.Load(), AuthenticatedAgeMS: age, LastSocketError: lastError, WireQueries: c.wireQueries.Load(), WireReplies: c.wireReplies.Load(), SessionSeconds: time.Since(c.started).Seconds(), DataBudget: cap(c.dataSlots), DataInFlight: len(c.dataSlots), ReadInFlight: len(c.readSlots), ActiveUploads: c.activeUploads.Load(), UploadPayloadBytes: c.uploadSize, LoadedRTTLimitMS: c.Profile.LoadedRTTLimitMS, TransportVersion: c.transportVersion(), PeerUploadWindow: c.peerUploadWindow.Load(), Hedges: c.hedges.Load(), DataHedges: c.dataHedges.Load(), ControlHedges: c.controlHedges.Load(), Exchanges: c.exchanges.Load(), Timeouts: c.timeouts.Load(), DNSErrors: c.dnsErrors.Load(), InvalidReplies: c.invalidReplies.Load(), SocketErrors: c.socketErrors.Load(), NetworkChanges: c.networkChanges.Load(), Queries: c.queries.Load(), Replies: c.replies.Load(), Retries: c.retries.Load(), Waits: c.waits.Load(), Uploaded: c.uploaded.Load(), Downloaded: c.downloaded.Load(), Streams: c.streams.Load()}
 }
 func (c *Client) StatsJSON() string {
 	c.adaptiveMu.Lock()
@@ -421,6 +426,7 @@ func (c *Client) race(ctx context.Context, f frame, group int) (frame, error) {
 			size := 0
 			if err == nil {
 				c.recordTransportSuccess(addr, attempt)
+				c.recordAuthenticatedTiming(f.Op, attempt.elapsed)
 			}
 			if err == nil && answer.Data[0] == statusOK {
 				if f.Op == opRead {
@@ -983,4 +989,47 @@ func (s *Conn) notifyActivity() {
 		close(s.activity)
 	}
 	s.activity = make(chan struct{})
+}
+
+func (c *Client) WireQPSLimit() int { return int(c.wireRate.Load()) }
+
+// Only reduce the owner's configured ceiling. Never increase it as a
+// reaction to loss or an outage; the carrier may elect to stop entirely.
+func (c *Client) LowerWireQPSLimit(limit int) int {
+	if c.Profile.EmbeddedWireQPS <= 0 {
+		return 0
+	}
+	limit = max(1, min(c.Profile.EmbeddedWireQPS, limit))
+	for {
+		old := c.wireRate.Load()
+		if old <= int32(limit) {
+			return int(old)
+		}
+		if c.wireRate.CompareAndSwap(old, int32(limit)) {
+			return limit
+		}
+	}
+}
+
+// Include authenticated empty/held reads in their own completion estimator.
+// Local admission delay is not part of the resolver RTT.
+func (c *Client) recordAuthenticatedTiming(op byte, elapsed time.Duration) {
+	if c.Profile.EmbeddedWireQPS <= 0 || elapsed <= 0 {
+		return
+	}
+	sample := max(int64(1), elapsed.Microseconds())
+	target := &c.authControlRTTUS
+	if op == opRead {
+		target = &c.authReadRTTUS
+	}
+	for {
+		old := target.Load()
+		next := sample
+		if old > 0 {
+			next = (7*old + sample) / 8
+		}
+		if target.CompareAndSwap(old, next) {
+			return
+		}
+	}
 }
