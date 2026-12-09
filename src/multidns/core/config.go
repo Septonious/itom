@@ -32,6 +32,8 @@ type ResolverSettings struct {
 	RXWorkers int `json:"rx_workers,omitempty"`
 }
 type Profile struct {
+	// Local UDP-only diagnostic feedback carrier; never profile wire data.
+	FeedbackOnly bool `json:"-"`
 	// Local hybrid safety ceiling; not transmitted or user profile data.
 	EmbeddedWireQPS int `json:"-"`
 	// Embedded is an owner-local operational policy, not profile or wire data.
