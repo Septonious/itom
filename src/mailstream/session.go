@@ -695,6 +695,9 @@ func (s *Session) dispatchLoop() {
 
 func (s *Session) receiveLoop() {
 	var dnsBatch []dnsFeedbackRecord
+    // Owned by this receive goroutine; only newly applied reverse bulk DATA
+    // is evidence of a contemporaneous bidirectional epoch.
+    var reverseBulkAt time.Time
 	for {
 		var plain,wire []byte
 		var seq uint64
@@ -760,11 +763,7 @@ func (s *Session) receiveLoop() {
                 if rc35ServiceTailEnabled && s.delivery.rc35!=nil {
                     c:=s.delivery.rc35
                     now:=time.Now()
-                    if rc35DiscoverySimplexEnabled {
-                        if l,ok:=s.link.(*IMAPLink);ok {
-                            if inbound:=l.lastInboundBulk.Load();inbound>0 {c.reverseBulkAt=time.Unix(0,inbound)}
-                        }
-                    }
+                    if rc35DiscoverySimplexEnabled {c.reverseBulkAt=reverseBulkAt}
                     if c.provider.at.IsZero()||now.Sub(c.provider.at)>=250*time.Millisecond {
                         if l,ok:=s.link.(*IMAPLink);ok {c.provider=l.rc35ProviderSample(s.cipher.id,now)}
                     }
@@ -851,6 +850,7 @@ func (s *Session) receiveLoop() {
 			}
 			bulkReceipt := f.kind == frameData && len(f.data) > 4096
 			if bulkReceipt && !fromDNS {
+                if rc35DiscoverySimplexEnabled && !duplicate {reverseBulkAt=time.Now()}
 				if carrier, ok := s.link.(*IMAPLink); ok { carrier.lastInboundBulk.Store(time.Now().UnixNano()) }
 			}
 			select {

@@ -15,8 +15,8 @@ func TestRC35DiscoverySimplexLatchesReverseBulk(t *testing.T) {
  at:=now.Add(250*time.Millisecond)
  c.provider=rc35ProviderObservation{at:at,tagged:40*time.Millisecond,command:8*time.Millisecond,accounts:8}
  c.lanes[0].controlMean=80*time.Millisecond
- c.reverseBulkAt=now.Add(-time.Second)
- if !c.fastDiscovery(at,true,false) {t.Fatal("old reverse burst blocked new epoch")}
+ c.reverseBulkAt=now.Add(-time.Millisecond)
+ if !c.fastDiscovery(at,true,false) {t.Fatal("prior sequential download blocked new upload epoch")}
  c.reverseBulkAt=now.Add(100*time.Millisecond)
  if c.fastDiscovery(at,true,false)||!c.discoveryDuplexBlocked||c.discoveryDuplexBlocks!=1{t.Fatal("duplex detection failed")}
  c.reverseBulkAt=time.Time{}

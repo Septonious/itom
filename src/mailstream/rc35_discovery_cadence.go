@@ -20,14 +20,14 @@ func (c *rc35DeliveryController) fastDiscovery(now time.Time, healthy,inflated b
   l.controlMean>0 && l.controlMean<=150*time.Millisecond
 }
 
-// Any real reverse DATA burst close to, or during, this epoch makes aggressive
+// Any newly applied reverse DATA during this epoch makes aggressive
 // discovery ineligible until the next idle epoch. A direction cannot restart
 // acceleration on a temporary gap between inbound envelopes. Control/ACKs
 // alone never set the inbound bulk observation.
 func (c *rc35DeliveryController) reverseBulkInEpoch() bool {
  if c.discoveryDuplexBlocked {return true}
  if c.reverseBulkAt.IsZero() || c.discoveryEpoch.IsZero() ||
-   c.reverseBulkAt.Before(c.discoveryEpoch.Add(-250*time.Millisecond)) {return false}
+   c.reverseBulkAt.Before(c.discoveryEpoch) {return false}
  c.discoveryDuplexBlocked=true
  c.discoveryDuplexBlocks++
  return true
