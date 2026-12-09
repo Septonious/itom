@@ -61,7 +61,7 @@ func newHandshake(psk []byte, identity string, id SessionID, client bool) (*hand
 	if len(psk) != 32 || len(identity) == 0 || len(identity) > 64 || id == (SessionID{}) {
 		return nil, ErrProtocol
 	}
-	prologue := append([]byte("ITOM-mailstream-v4\x00"+identity+"\x00"), id[:]...)
+	prologue := append([]byte("ITOM-mailstream-v4\x00"+identity+"\x00"+bulkProfilePrologue), id[:]...)
 	s, err := noise.NewHandshakeState(noise.Config{CipherSuite: noise.NewCipherSuite(noise.DH25519, noise.CipherChaChaPoly, noise.HashSHA256), Pattern: noise.HandshakeNN, Initiator: client, PresharedKey: psk, PresharedKeyPlacement: 0, Prologue: prologue})
 	if err != nil {
 		return nil, ErrAuth

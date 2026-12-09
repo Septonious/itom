@@ -84,7 +84,7 @@ func (p *bulkPacer) ready(n int, rate float64, now time.Time) bool {
 		}
 		p.started, p.bytes = deadline, 0
 	}
-	quantum := max(maxMailPlain, min(4*maxMailPlain, int(rate*0.008)))
+	quantum := max(maxBulkMailPlain, min(4*maxBulkMailPlain, int(rate*0.008)))
 	if p.bytes+n <= quantum {
 		return true
 	}

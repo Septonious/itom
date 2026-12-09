@@ -249,7 +249,7 @@ func newIMAPLink(ctx context.Context, identity string, accounts []MailAccount, c
 	l.retirements = make(chan Retirement, 64)
 	for _, config := range accounts {
 		life, stop := context.WithCancel(lifetime)
-		a := &mailAccountState{link: l, config: config, ctx: life, cancel: stop, stopped: make(chan struct{}), startupWake: make(chan struct{}, 1), interactive: make(chan mailWork, 16), feedbackQueue: make(chan mailWork, 16), fast: make(chan mailWork, 32), bulk: make(chan mailWork, 16)}
+		a := &mailAccountState{link: l, config: config, ctx: life, cancel: stop, stopped: make(chan struct{}), startupWake: make(chan struct{}, 1), interactive: make(chan mailWork, 16), feedbackQueue: make(chan mailWork, 16), fast: make(chan mailWork, 32), bulk: make(chan mailWork, maxBulkMailPackets)}
 		a.segments = map[segmentKey]*segmentRecord{}
 		a.remoteSegments = map[segmentKey]*segmentRecord{}
 		a.routes = map[uint32]uint32{}
@@ -620,7 +620,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 				// Fill by actual packet size, including bundle framing. TLS
 				// records are often much smaller than maxPayload; a fixed
 				// worst-case quantum left most client containers half empty.
-				quantum := maxMailPlain
+				quantum := maxBulkMailPlain
 				if l.bulkStartupBytes > 0 {
 					// Spread the unchanged first flight across ready accounts.
 					// Two large publication quanta left most writers idle
@@ -628,7 +628,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 					quantum = 64 << 10
 					l.bulkStartupBytes -= len(body)
 				}
-				if l.bulkPackets >= 16 || l.bulkBytes+len(body)+4+6 > quantum {
+				if l.bulkPackets >= maxBulkMailPackets || l.bulkBytes+len(body)+4+6 > quantum {
 					l.bulkAccount = (index + 1) % uint64(len(l.accounts))
 					l.bulkBytes, l.bulkPackets = 0, 0
 				}
@@ -1503,8 +1503,10 @@ func (a *mailAccountState) run() {
 			coalesce = time.NewTimer(delay)
 			coalesced = coalesce.C
 		}
+	plainLimit, packetLimit := maxMailPlain, 16
+		if !work.control { plainLimit, packetLimit = maxBulkMailPlain, maxBulkMailPackets }
 	collect:
-		for len(packets) < 16 && carry == nil {
+		for len(packets) < packetLimit && carry == nil {
 			var next mailWork
 			select {
 			case next = <-q:
@@ -1529,7 +1531,7 @@ func (a *mailAccountState) run() {
 				}
 				return
 			}
-			if next.feedback != work.feedback || next.recovery != work.recovery || batchBytes+4+len(next.body) > maxMailPlain || !work.control && firstID != nextID {
+			if next.feedback != work.feedback || next.recovery != work.recovery || batchBytes+4+len(next.body) > plainLimit || !work.control && firstID != nextID {
 				carry = &next
 				break collect
 			}
@@ -2216,6 +2218,8 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 					return ErrProtocol
 				}
 				var raw []byte
+				plainLimit, packetLimit := maxMailPlain, 16
+				if p.rotate != nil { plainLimit, packetLimit = maxBulkMailPlain, maxBulkMailPackets }
 				size := int64(-1)
 				for item := row.Next(); item != nil; item = row.Next() {
 					switch value := item.(type) {
@@ -2235,8 +2239,8 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 							return ErrProtocol
 						}
 						var err error
-						raw, err = readMailLiteral(value.Literal)
-						if err != nil || len(raw) > 2*maxMailPlain {
+						raw, err = readMailLiteralLimit(value.Literal, plainLimit)
+						if err != nil || len(raw) > 2*plainLimit {
 							p.conn.NetConn().Close()
 							cmd.Close()
 							return ErrCapacity
@@ -2254,7 +2258,7 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 					// can use the same byte-bounded fast collection as outgoing DATA.
 					p.consumedMIMEBytes.Add(int64(len(raw)))
 				}
-				packets, err := decodeMail(raw)
+				packets, err := decodeMailLimit(raw, plainLimit, packetLimit)
 				if err == nil {
 					for _, body := range packets {
 						if p.onPacket != nil {
@@ -2384,8 +2388,12 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 }
 
 func readMailLiteral(literal imap.LiteralReader) ([]byte, error) {
+	return readMailLiteralLimit(literal, maxMailPlain)
+}
+
+func readMailLiteralLimit(literal imap.LiteralReader, plainLimit int) ([]byte, error) {
 	n := literal.Size()
-	if n < 0 || n > 2*maxMailPlain {
+	if n < 0 || n > int64(2*plainLimit) {
 		return nil, ErrCapacity
 	}
 	raw := make([]byte, int(n))
@@ -2394,7 +2402,11 @@ func readMailLiteral(literal imap.LiteralReader) ([]byte, error) {
 }
 
 func decodeMail(raw []byte) ([][]byte, error) {
-	if len(raw) > 2*maxMailPlain {
+	return decodeMailLimit(raw, maxMailPlain, 16)
+}
+
+func decodeMailLimit(raw []byte, plainLimit, packetLimit int) ([][]byte, error) {
+	if len(raw) > 2*plainLimit {
 		return nil, ErrCapacity
 	}
 	var body []byte
@@ -2402,10 +2414,10 @@ func decodeMail(raw []byte) ([][]byte, error) {
 	if payload, canonical := bytes.CutPrefix(raw, []byte(ascii85MIMEHeader)); canonical {
 		// 'z' encodes a full zero word. Leave one word of headroom so
 		// Decode consumes trailing CRLF even for a maximum-size container.
-		size := min(maxMailPlain+4, 4*(len(payload)/5+2+bytes.Count(payload, []byte{'z'})))
+		size := min(plainLimit+4, 4*(len(payload)/5+2+bytes.Count(payload, []byte{'z'})))
 		buf := make([]byte, size)
 		n, consumed, decodeErr := ascii85.Decode(buf, payload, true)
-		if decodeErr != nil || consumed != len(payload) || n > maxMailPlain {
+		if decodeErr != nil || consumed != len(payload) || n > plainLimit {
 			return nil, ErrProtocol
 		}
 		body = buf[:n]
@@ -2417,8 +2429,8 @@ func decodeMail(raw []byte) ([][]byte, error) {
 			message.Header.Get("Subject") != "ITOM4" {
 			return nil, ErrProtocol
 		}
-		body, err = io.ReadAll(io.LimitReader(ascii85.NewDecoder(message.Body), maxMailPlain+1))
-		if err != nil || len(body) > maxMailPlain {
+		body, err = io.ReadAll(io.LimitReader(ascii85.NewDecoder(message.Body), plainLimit+1))
+		if err != nil || len(body) > plainLimit {
 			return nil, ErrProtocol
 		}
 	}
@@ -2432,7 +2444,7 @@ func decodeMail(raw []byte) ([][]byte, error) {
 		return nil, ErrProtocol
 	}
 	n := int(binary.BigEndian.Uint16(body[4:6]))
-	if n < 2 || n > 16 {
+	if n < 2 || n > packetLimit {
 		return nil, ErrProtocol
 	}
 	body = body[6:]

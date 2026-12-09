@@ -10,7 +10,7 @@ import (
 
 // Amortize audited metadata work over a larger bounded generation. This does
 // not batch interactive writes: each small packet is still published promptly.
-const segmentAppends = 128
+// segmentAppends is selected by the matched bulk profile.
 
 var errCollectionPartial = errors.New("MAILSTREAM_COLLECTION_PARTIAL")
 
