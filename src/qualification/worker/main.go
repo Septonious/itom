@@ -137,6 +137,7 @@ type result struct {
 	Stage                        string   `json:"stage"`
 	Error                        string   `json:"error,omitempty"`
 	StartupMS                    int64    `json:"startup_ms"`
+	ClientStartMS                int64    `json:"client_start_ms"`
 	IdleMS, LoadedMS, AfterMS    []float64
 	Phases                       []map[string]any
 	Provider                     any
@@ -418,6 +419,7 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	r.ClientStartMS = time.Since(started).Milliseconds()
 	defer client.Close()
 	defer func() { r.Diagnostics = json.RawMessage(client.Diagnostics()) }()
 	ready := time.NewTimer(45 * time.Second)
