@@ -1,0 +1,56 @@
+name: RC37 isolated fixture evidence and source export
+on:
+  push:
+    branches: [dev/itom-v170-rc37]
+    paths:
+      - '.github/workflows/itom-rc37-local-fixtures.yml'
+      - 'src/mailstream/**'
+      - 'src/core/**'
+      - 'src/native/**'
+      - 'src/multidns/**'
+      - 'src/qualification/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          git archive --format=zip --output="$RUNNER_TEMP/rc37-source.zip" HEAD src docs
+          git rev-parse HEAD > "$RUNNER_TEMP/SOURCE.txt"
+          cd "$RUNNER_TEMP"
+          sha256sum rc37-source.zip > SOURCE-SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc37-source-checkpoint
+          path: |
+            ${{ runner.temp }}/rc37-source.zip
+            ${{ runner.temp }}/SOURCE.txt
+            ${{ runner.temp }}/SOURCE-SHA256SUMS
+          if-no-files-found: error
+  existing-local-regressions:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [mailstream, core, native, multidns, qualification]
+    env:
+      GOMAXPROCS: '2'
+      GOFLAGS: '-tags=itom_rc35_controller,itom_rc35_bulk512,itom_rc35_service_tail,itom_rc35_ack_batch,itom_rc35_empty_first,itom_rc35_startup,itom_rc35_background_receipts,itom_rc37_fastlane'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - run: go test -mod=readonly -race -p=1 -count=1 -timeout=15m ./...
+        working-directory: src/${{ matrix.module }}
+      - run: go vet -mod=readonly ./...
+        working-directory: src/${{ matrix.module }}

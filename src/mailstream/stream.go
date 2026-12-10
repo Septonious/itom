@@ -18,7 +18,7 @@ const mailLatencyProbeTarget = "rtt.exit.itom.invalid:1"
 
 // The target is immutable after stream construction and before publication.
 type Stream struct {
-	mailProbe bool
+	mailProbe                                        bool
 	ctx                                              context.Context
 	cancel                                           context.CancelFunc
 	session                                          *Session
@@ -325,14 +325,15 @@ func (s *Stream) Write(p []byte) (int, error) {
 		// the control writer with bulk framing. An isolated small write
 		// still dispatches immediately; this test never waits or buffers.
 		now := time.Now()
-		if now.Sub(s.writeBurstAt) > 32*time.Millisecond {
+		sinceLastWrite := now.Sub(s.writeBurstAt)
+		if sinceLastWrite > streamBurstQuiet {
 			s.writeBurstBytes = 0
 		}
 		// TLS dynamic record sizing starts with several small records. They
 		// are one byte burst, not independent interactive requests to mirror.
 		// A quiet stream's first 4 KiB remains immediate; paced small messages
 		// reset the short burst counter and retain their interactive treatment.
-		priority := n <= 4096 && s.writeBurstBytes+n <= 4096 && now.Sub(s.bulkWriteCompleted) > 250*time.Millisecond
+		priority := streamWritePriority(n, s.writeBurstBytes, sinceLastWrite, now.Sub(s.bulkWriteCompleted))
 		err := s.session.send(ctx, frame{kind: frameData, stream: s.id, offset: offset, data: p[:n]}, priority)
 		cancel()
 		if err != nil {
@@ -361,6 +362,31 @@ func (s *Stream) Write(p []byte) (int, error) {
 	}
 	return written, nil
 }
+
+// streamBurstQuiet is the inter-write gap above which a stream is considered to
+// have gone quiet: bulk framing trailers arrive back-to-back within one burst,
+// so a write after this gap is a fresh request rather than a bulk continuation.
+const streamBurstQuiet = 32 * time.Millisecond
+
+// streamWritePriority decides whether a stream write takes the independent
+// interactive lane. A small write still only qualifies when it is not part of a
+// larger burst. The baseline rule also requires 250ms since the last bulk write,
+// which demotes genuine interactive requests that happen to follow bulk traffic
+// on the same stream (e.g. a keep-alive request after a large response). With
+// itom_rc37_fastlane, a small write that follows a quiet gap on the stream is
+// admitted to the interactive lane even inside that window: trailers never clear
+// the quiet gap (they share one <32ms burst), so this only promotes real
+// isolated requests and never reclassifies bulk framing.
+func streamWritePriority(n, burstBytes int, sinceLastWrite, sinceBulk time.Duration) bool {
+	if n > 4096 || burstBytes+n > 4096 {
+		return false
+	}
+	if sinceBulk > 250*time.Millisecond {
+		return true
+	}
+	return rc37FastlaneEnabled && sinceLastWrite > streamBurstQuiet
+}
+
 func (s *Stream) CloseWrite() error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
