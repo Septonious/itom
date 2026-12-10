@@ -1,0 +1,248 @@
+name: ITOM RC36 diagnostic packages and unchanged qualification
+on:
+  push:
+    branches: [field/itom-v170-rc36]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GOFLAGS: '-tags=itom_rc35_controller,itom_rc35_bulk512,itom_rc35_service_tail,itom_rc35_ack_batch,itom_rc35_empty_first,itom_rc35_startup,itom_rc35_background_receipts'
+  ITOM_PROFILE_TAGS: 'itom_rc35_controller,itom_rc35_bulk512,itom_rc35_service_tail,itom_rc35_ack_batch,itom_rc35_empty_first,itom_rc35_startup,itom_rc35_background_receipts'
+concurrency:
+  group: rc36-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  go-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [mailstream, core, native, multidns, qualification]
+    env:
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: '768MiB'
+      GOGC: '50'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Race-enabled full module regression
+        working-directory: src/${{ matrix.module }}
+        run: |
+          set -o pipefail
+          go test -mod=readonly -race -v -p=1 -count=1 -timeout=15m ./... | tee "$RUNNER_TEMP/rc36-${{ matrix.module }}.log"
+      - name: Wire budget allocation benchmark
+        if: matrix.module == 'multidns'
+        working-directory: src/multidns
+        run: |
+          set -o pipefail
+          go test -mod=readonly ./core -run '^TestEmbedded(WireBudgetNoHeap|DirectionalQueryBudget|FastDataReservation)$' -bench '^BenchmarkEmbeddedWireBudget$' -benchmem -count=3 | tee -a "$RUNNER_TEMP/rc36-multidns.log"
+      - name: Home gate regression tests
+        if: matrix.module == 'qualification'
+        working-directory: src/qualification
+        run: python3 -m unittest -v test_home_gate.py test_rc35_pair_gate.py test_rc35_trace_evidence.py
+      - name: Vet
+        working-directory: src/${{ matrix.module }}
+        run: go vet -mod=readonly ./...
+      - name: Repeat Stage P focused regressions
+        if: matrix.module == 'mailstream'
+        working-directory: src/mailstream
+        run: go test -mod=readonly -race -count=3 -timeout=10m . -run '^(TestRC35|TestRC34PathProbe|TestHybrid|TestRC5SeparateFeedback|TestRC5FeedbackBatch)'
+      - name: Repeat hybrid integration and aggregate budget tests
+        if: matrix.module == 'mailstream'
+        working-directory: src/mailstream
+        run: go test -mod=readonly -race -count=3 -timeout=6m . -run '^(TestControlCollection|TestAuxBudget|TestDNS|TestHybrid|TestAuthenticatedDNSGrant|TestCompact|TestClientDownloadAmortizesDelayedFetchWithoutWaitingForBatch|TestMeasuredBulkBurstLeavesInteractivePublicationImmediate|TestFreshHTTPSWhileBulkWindowShrinks|TestRC7ManagedClientNeverCreatesSharedControlFolders)'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc36-${{ matrix.module }}-regression
+          path: ${{ runner.temp }}/rc36-${{ matrix.module }}.log
+          if-no-files-found: warn
+  diagnostic-packages:
+    # Diagnostic build only. A successful build is not a qualification pass.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            src
+            docs
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v1.5.0-rc20
+          path: rc20-reference
+          sparse-checkout: testing/rc20/downloads
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify and bundle actual RC20 routing assets
+        run: python3 src/qualification/rc20_routing_data.py rc20-reference/testing/rc20/downloads/itom-1.5.0-rc20.apk rc20-reference/testing/rc20/downloads/SHA256SUMS src/android/app/src/main/assets/routing-data
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Build Linux ingress
+        working-directory: src/core
+        run: |
+          mkdir -p ../../dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -ldflags='-s -w' -o ../../dist/itom-1.7.0-rc36-linux-amd64.bin ./cmd/itom
+          ../../dist/itom-1.7.0-rc36-linux-amd64.bin version | grep -F 'itom-1-7-0-rc36'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+      - name: Ensure pinned Android SDK and NDK
+        run: |
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          install_package() {
+            local package="$1"
+            for attempt in 1 2 3; do
+              if "$manager" --sdk_root="$sdk" --channel=3 --install "$package"; then
+                return 0
+              fi
+              echo "SDK package $package failed (attempt $attempt)" >&2
+              sleep "$((attempt * 3))"
+            done
+            return 1
+          }
+          test -f "$sdk/platforms/android-29/android.jar" || install_package 'platforms;android-29'
+          test -f "$sdk/platforms/android-37.0/android.jar" || install_package 'platforms;android-37.0'
+          test -x "$sdk/build-tools/36.0.0/apksigner" || install_package 'build-tools;36.0.0'
+          ndk="$sdk/ndk/28.2.13676358"
+          if ! test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; then
+            if ! install_package 'ndk;28.2.13676358'; then
+              echo "SDK manager NDK installation failed; verifying official archive"
+              curl -fL --retry 5 --retry-all-errors --connect-timeout 20 \
+                https://dl.google.com/android/repository/repository2-3.xml -o "$RUNNER_TEMP/android-repository.xml"
+              python3 - "$RUNNER_TEMP/android-repository.xml" "$RUNNER_TEMP/ndk-metadata" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          def local(e): return e.tag.rsplit('}', 1)[-1]
+          for p in root.iter():
+              if local(p) != 'remotePackage' or p.get('path') != 'ndk;28.2.13676358':
+                  continue
+              for a in p.iter():
+                  if local(a) != 'archive':
+                      continue
+                  host = next((e.text for e in a if local(e) == 'host-os'), '')
+                  if host != 'linux':
+                      continue
+                  c = next(e for e in a if local(e) == 'complete')
+                  url = next(e.text for e in c if local(e) == 'url')
+                  checksum = next(e.text for e in c if local(e) == 'checksum')
+                  if url != 'android-ndk-r28c-linux.zip' or len(checksum) not in (40, 64):
+                      continue
+                  open(sys.argv[2], 'w').write(checksum + '\n')
+                  sys.exit(0)
+          sys.exit('Pinned NDK archive metadata not found')
+          PY
+              zip="$RUNNER_TEMP/android-ndk-r28c-linux.zip"
+              curl -fL --retry 5 --retry-all-errors --connect-timeout 20 \
+                https://dl.google.com/android/repository/android-ndk-r28c-linux.zip -o "$zip"
+              digest="$(cat "$RUNNER_TEMP/ndk-metadata")"
+              if [[ ${#digest} == 40 ]]; then
+                printf '%s  %s\n' "$digest" "$zip" | sha1sum -c
+              else
+                printf '%s  %s\n' "$digest" "$zip" | sha256sum -c
+              fi
+              unzip -q "$zip" -d "$RUNNER_TEMP"
+              mkdir -p "$sdk/ndk"
+              test ! -e "$ndk" || mv "$ndk" "$RUNNER_TEMP/ndk-incomplete"
+              mv "$RUNNER_TEMP/android-ndk-r28c" "$ndk"
+            fi
+          fi
+          test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          grep -E '^Pkg.Revision[[:space:]]*=[[:space:]]*28\.2\.13676358$' "$ndk/source.properties"
+          test -f "$sdk/platforms/android-29/android.jar"
+          test -f "$sdk/platforms/android-37.0/android.jar"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Compile matching ARM64 native AAR
+        working-directory: src/native
+        run: |
+          go test . -run '^TestCandidateTransportVersion$' -count=1
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          mkdir -p ../android/app/libs
+          gomobile bind -tags="$ITOM_PROFILE_TAGS" -trimpath -target=android/arm64 -androidapi=29 -javapkg=org.itom.nativecore -o ../android/app/libs/itom.aar .
+      - name: Build standard testing APK and run JVM tests
+        working-directory: src/android
+        run: gradle --no-daemon :domain:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Verify matched diagnostic pair
+        run: |
+          set -euo pipefail
+          cp src/android/app/build/outputs/apk/debug/app-debug.apk dist/itom-1.7.0-rc36-arm64-testing.apk
+          apk=dist/itom-1.7.0-rc36-arm64-testing.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" > dist/SIGNATURE.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | sed -n '1p' > dist/package-info.txt
+          grep -F "name='org.itom.client.testing'" dist/package-info.txt
+          grep -F "versionName='1.7.0-rc36-testing'" dist/package-info.txt
+          grep -F "versionCode='10744'" dist/package-info.txt
+          unzip -tq "$apk"
+          unzip -p "$apk" lib/arm64-v8a/libgojni.so > "$RUNNER_TEMP/rc36-native.so"
+          grep -aFq 'itom-1-7-0-rc36' "$RUNNER_TEMP/rc36-native.so"
+          go version -m dist/itom-1.7.0-rc36-linux-amd64.bin > dist/LINUX-BUILDINFO.txt
+          go version -m "$RUNNER_TEMP/rc36-native.so" > dist/ANDROID-BUILDINFO.txt
+          grep -F "$ITOM_PROFILE_TAGS" dist/LINUX-BUILDINFO.txt
+          grep -F "$ITOM_PROFILE_TAGS" dist/ANDROID-BUILDINFO.txt
+          printf '%s\n' "$GOFLAGS" > dist/PROFILE.txt
+          cp docs/RC36.md dist/CONFIGURATION.md
+          git rev-parse HEAD:src > dist/SOURCE-TREE.txt
+          echo "$GITHUB_SHA" > dist/SOURCE.txt
+          go version > dist/GO_VERSION
+          printf '%s\n' 'RC36 diagnostic-only candidate; startup, obsolete folder removal, field performance and repeated qualification remain unresolved. Not a stable release.' > dist/STATUS.txt
+          cd dist
+          sha256sum *.apk *.bin > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc36-unpromoted-build
+          path: dist/
+          if-no-files-found: error
+  path-qualification-screen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        route: [direct, encrypted]
+    env:
+      GOMAXPROCS: '2'
+      GOMEMLIMIT: '768MiB'
+      GOGC: '50'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: src
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Run existing home screen with production mail-path RTT evidence
+        working-directory: src/qualification
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "${{ matrix.route }}" == encrypted ]]; then args+=(--encrypted-exit); fi
+          python3 run_home.py "$RUNNER_TEMP/rc36-screen-${{ matrix.route }}" --screen --account-ceiling 8 --expected-revision itom-1-7-0-rc36 "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc36-screen-${{ matrix.route }}
+          path: ${{ runner.temp }}/rc36-screen-${{ matrix.route }}
+          if-no-files-found: warn
