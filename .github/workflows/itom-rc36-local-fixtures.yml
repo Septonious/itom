@@ -2,7 +2,13 @@ name: RC36 isolated fixture evidence and source export
 on:
   push:
     branches: [dev/itom-v170-rc36]
-    paths: ['.github/workflows/itom-rc36-local-fixtures.yml']
+    paths:
+      - '.github/workflows/itom-rc36-local-fixtures.yml'
+      - 'src/mailstream/**'
+      - 'src/core/**'
+      - 'src/native/**'
+      - 'src/multidns/**'
+      - 'src/qualification/**'
   workflow_dispatch:
 permissions:
   contents: read
