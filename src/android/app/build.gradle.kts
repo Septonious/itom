@@ -11,7 +11,7 @@ android {
     defaultConfig {
         applicationId = "org.itom.client"
         minSdk = 29; targetSdk = 37
-        versionCode = 10743; versionName = "1.7.0-rc35"
+        versionCode = 10746; versionName = "1.7.0-rc38"
         ndk { abiFilters.addAll(if (itomAbi == "arm64") listOf("arm64-v8a") else listOf("arm64-v8a", "armeabi-v7a")) }
         buildConfigField("String", "UI_BASELINE", "\"ui-rev21-stateful-slate\"")
         buildConfigField("int", "CONFIG_SCHEMA", "5")
