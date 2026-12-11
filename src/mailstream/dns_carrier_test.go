@@ -507,3 +507,23 @@ func TestCarrierModeRouting(t *testing.T) {
 		t.Fatalf("dns-only must fall back to mail: calls=%d mail=%d err=%v", a.calls, mailCalls, err)
 	}
 }
+
+func TestDeriveCarrierMode(t *testing.T) {
+	ready := AuxiliaryStatus{State: "ready", Total: 4, Healthy: 3, CapacityBPS: 1_000_000}
+	if m := DeriveCarrierMode(false, ready); m != CarrierHybrid {
+		t.Fatalf("healthy + not at floor should be hybrid, got %d", m)
+	}
+	if m := DeriveCarrierMode(true, ready); m != CarrierDNSOnly {
+		t.Fatalf("healthy + at floor should be dns-only, got %d", m)
+	}
+	for _, bad := range []AuxiliaryStatus{
+		{State: "degraded", Total: 4, Healthy: 3, CapacityBPS: 1_000_000}, // not ready
+		{State: "ready", Total: 4, Healthy: 1, CapacityBPS: 1_000_000},    // lost quorum
+		{State: "ready", Total: 4, Healthy: 3, CapacityBPS: 0},            // no capacity
+		{State: "ready", Total: 0, Healthy: 0, CapacityBPS: 1_000_000},    // no resolvers
+	} {
+		if m := DeriveCarrierMode(true, bad); m != CarrierIMAPOnly {
+			t.Fatalf("unhealthy DNS must force imap-only, got %d for %+v", m, bad)
+		}
+	}
+}

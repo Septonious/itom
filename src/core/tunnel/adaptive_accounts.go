@@ -140,6 +140,31 @@ type capacityState struct {
 	peerValid                     bool
 	baseline, ceiling, spareCount int
 	local, peer                   accountpolicy.Observation
+	mode, pendingMode             mailstream.CarrierMode
+	pendingSince                  time.Time
+}
+
+// updateMode debounces the per-client carrier mode: leaving Hybrid (protecting a
+// congested or DNS-dead client) takes effect within a tick, while returning to
+// Hybrid waits for the improvement to hold, so a 1-100 Mbps swing switches fast
+// without flapping.
+func (st *capacityState) updateMode(now time.Time, target mailstream.CarrierMode) mailstream.CarrierMode {
+	if target == st.mode {
+		st.pendingSince = time.Time{}
+		return st.mode
+	}
+	if target != st.pendingMode || st.pendingSince.IsZero() {
+		st.pendingMode, st.pendingSince = target, now
+		return st.mode
+	}
+	hold := 3 * time.Second
+	if st.mode == mailstream.CarrierHybrid {
+		hold = time.Second
+	}
+	if now.Sub(st.pendingSince) >= hold {
+		st.mode, st.pendingSince = target, time.Time{}
+	}
+	return st.mode
 }
 
 // Uses a separate ticker from grant ACKs and storage maintenance. No resize

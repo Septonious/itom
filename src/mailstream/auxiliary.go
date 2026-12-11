@@ -196,6 +196,22 @@ func (l *IMAPLink) tryAuxiliary(ctx context.Context, wire []byte, class Auxiliar
 
 func (l *IMAPLink) auxConfigured() bool { return l.auxiliary.get() != nil }
 
+// DeriveCarrierMode is the server's per-client decision. dns is the server's view
+// of that client's DNS lane, fed by the client's own capacity reports, so the
+// two endpoints judge health from the same evidence. A DNS lane that is not
+// ready (lost quorum, no capacity, or stale because the report rides the DNS
+// lane itself) forces IMAP-only; a mail path pinned at the congested floor with
+// a healthy DNS lane promotes DNS to primary; otherwise hybrid.
+func DeriveCarrierMode(atFloor bool, dns AuxiliaryStatus) CarrierMode {
+	if dns.State != "ready" || dns.Total < 1 || dns.Healthy < (dns.Total+1)/2 || dns.CapacityBPS <= 0 {
+		return CarrierIMAPOnly
+	}
+	if atFloor {
+		return CarrierDNSOnly
+	}
+	return CarrierHybrid
+}
+
 // SetCarrierMode records the server's routing decision for this client. It is
 // advisory to sendHybrid and never changes the authenticated session; mail
 // remains the fallback in every mode.

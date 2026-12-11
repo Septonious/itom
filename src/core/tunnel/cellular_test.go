@@ -59,3 +59,40 @@ func TestRC13ObserverResidualCreditAndDrain(t *testing.T) {
 		t.Fatal("draining delivery incorrectly demands expansion or is quiet", got)
 	}
 }
+
+// Mode debounce: switch away from Hybrid fast (protect a congested client),
+// return to Hybrid only after the improvement holds.
+func TestCarrierModeHysteresis(t *testing.T) {
+	var st capacityState
+	now := time.Unix(5000, 0)
+	// Default is Hybrid.
+	if m := st.updateMode(now, mailstream.CarrierHybrid); m != mailstream.CarrierHybrid {
+		t.Fatalf("default mode should be hybrid, got %d", m)
+	}
+	// Leaving Hybrid: first tick arms, second tick within the 1s hold confirms.
+	if m := st.updateMode(now, mailstream.CarrierDNSOnly); m != mailstream.CarrierHybrid {
+		t.Fatalf("first observation must not switch yet, got %d", m)
+	}
+	now = now.Add(1200 * time.Millisecond)
+	if m := st.updateMode(now, mailstream.CarrierDNSOnly); m != mailstream.CarrierDNSOnly {
+		t.Fatalf("sustained target should switch away from hybrid, got %d", m)
+	}
+	// Returning to Hybrid waits the longer 3s hold.
+	now = now.Add(time.Second)
+	st.updateMode(now, mailstream.CarrierHybrid) // arm
+	now = now.Add(1500 * time.Millisecond)
+	if m := st.updateMode(now, mailstream.CarrierHybrid); m != mailstream.CarrierDNSOnly {
+		t.Fatalf("recovery must not flip back before the hold, got %d", m)
+	}
+	now = now.Add(2 * time.Second)
+	if m := st.updateMode(now, mailstream.CarrierHybrid); m != mailstream.CarrierHybrid {
+		t.Fatalf("sustained recovery should return to hybrid, got %d", m)
+	}
+	// A target that does not persist is dropped (no flap).
+	now = now.Add(time.Second)
+	st.updateMode(now, mailstream.CarrierIMAPOnly) // arm
+	now = now.Add(200 * time.Millisecond)
+	if m := st.updateMode(now, mailstream.CarrierHybrid); m != mailstream.CarrierHybrid {
+		t.Fatalf("transient target must not switch, got %d", m)
+	}
+}
