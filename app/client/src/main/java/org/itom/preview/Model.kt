@@ -41,3 +41,42 @@ fun validRule(kind: String, value: String): Boolean {
         else -> false
     }
 }
+
+/** Display-only health classification. No network measurements are performed by the preview. */
+enum class PreviewNetwork(val label: String) { Wifi("Wi-Fi"), Cellular("Cellular") }
+enum class HealthLevel { Unknown, Good, Warning, Critical }
+enum class PreviewHealth(val label: String) { Healthy("Healthy"), Degraded("Degraded"), Critical("Critical") }
+
+fun rttHealth(milliseconds: Int?, network: PreviewNetwork): HealthLevel {
+    if(milliseconds == null || milliseconds < 0) return HealthLevel.Unknown
+    val green = if(network == PreviewNetwork.Wifi) 200 else 300
+    val red = if(network == PreviewNetwork.Wifi) 400 else 500
+    return when {
+        milliseconds < green -> HealthLevel.Good
+        milliseconds <= red -> HealthLevel.Warning
+        else -> HealthLevel.Critical
+    }
+}
+data class SocketCounts(val connected: Int, val allocated: Int?, val available: Int?) {
+    val label: String get() = "$connected / ${allocated ?: "—"} / ${available ?: "—"}"
+    val health: HealthLevel get() {
+        val n = allocated ?: return HealthLevel.Unknown
+        if(n <= 0 || connected < 0) return HealthLevel.Unknown
+        return when {
+            connected >= n -> HealthLevel.Good
+            connected.toLong() * 2 < n -> HealthLevel.Critical
+            else -> HealthLevel.Warning
+        }
+    }
+}
+fun previewRtt(tick: Int, network: PreviewNetwork, health: PreviewHealth): Int =
+    when(health) {
+        PreviewHealth.Healthy -> demoMetrics(tick).latency + if(network == PreviewNetwork.Cellular) 35 else 0
+        PreviewHealth.Degraded -> if(network == PreviewNetwork.Wifi) 300 else 400
+        PreviewHealth.Critical -> if(network == PreviewNetwork.Wifi) 450 else 550
+    }
+fun previewSockets(active: Boolean, health: PreviewHealth): SocketCounts =
+    if(!active) SocketCounts(0, null, null) else SocketCounts(
+        when(health) { PreviewHealth.Healthy -> 8; PreviewHealth.Degraded -> 6; PreviewHealth.Critical -> 3 },
+        8, 24
+    )
