@@ -569,10 +569,13 @@ that only shows up as a field miss). Opus 4.8 High is the scarce deep-reasoning
 resource; spend it on the *contracts and the review*, not on bulk typing that a
 faster model does well. GPT-6.2 Sol leads high-volume implementation; Astra runs
 breadth and parallel work. This matches the allocation in the ChatGPT
-architecture asset, with one refinement: **Opus also owns the Conductor stability
-*contract and design*, not only its review** — the 6-RC expansion regression is
-precisely the kind of invariant that must be specified by the deep model before
-anyone implements it.
+architecture asset, with two refinements: **Opus also owns the Conductor
+stability *contract and design*, not only its review** — the 6-RC expansion
+regression is precisely the kind of invariant that must be specified by the deep
+model before anyone implements it — and, **per user direction, Opus 4.8 High owns
+the UI/theme + diagnostic-visualization work** (§3.10) rather than Astra: the
+diagnostic surface is where the Conductor and estimator state is made legible, so
+the model that owns those contracts also shapes how they are shown.
 
 | Work item | Lead | Deep-reasoning owner / reviewer (Opus 4.8 High) |
 |---|---|---|
@@ -585,7 +588,7 @@ anyone implements it.
 | §3.7 Trace ring buffer + encoders | **GPT-6.2 Sol** | — self-contained |
 | §3.8 Messenger removal (inventory + migration) | **Astra** (mechanical inventory) | Opus reviews the ServerMessage-isolation boundary |
 | §3.9 Startup parallelization | Sol | Opus reviews ordering/cancellation |
-| §3.10 UI/theme + diagnostic visuals + accessibility | **Astra** | — breadth |
+| §3.10 UI/theme + diagnostic visuals + accessibility | **Opus 4.8 High** | owns — per user direction; the diagnostic surface must read the Conductor/estimator state faithfully |
 | §5 Synthetic model + fixtures | **Astra** | Opus supplies the RC12/19/41 regression traces |
 | §4 Rust spike (isolated) | **Astra** | Opus signs off on any whole-product language change |
 | Final integration critique, accept/reject on pinned source | — | **Opus 4.8 High** |
