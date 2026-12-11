@@ -292,6 +292,19 @@ func TestAuthenticatedDNSGrant(t *testing.T) {
 	if err != nil || string(ids) != "a,b" || got == nil || got.Domain != cfg.Domain || len(got.Resolvers) != 2 {
 		t.Fatal("grant round trip", err)
 	}
+	if got.HybridData {
+		t.Fatal("HybridData must default off in the grant")
+	}
+	// The hybrid DNS DATA opt-in is server-driven: a server that sets HybridData
+	// issues a grant carrying it, so the client attaches a data-capable carrier.
+	hybrid := &DNSConfig{Domain: cfg.Domain, Resolvers: cfg.Resolvers, HybridData: true}
+	hraw, err := encodeDNSGrant([]byte("a,b"), hybrid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, hgot, e := decodeDNSGrant(hraw); e != nil || hgot == nil || !hgot.HybridData {
+		t.Fatal("HybridData grant round trip", e)
+	}
 	_, got, err = decodeDNSGrant([]byte("a,b"))
 	if err != nil || got != nil {
 		t.Fatal("disabled config", err)

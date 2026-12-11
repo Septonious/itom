@@ -243,6 +243,19 @@ const hybridDNSWireQPS = 32
 const hybridDNSSilence = 1200 * time.Millisecond
 const hybridDNSOutage = 4 * time.Second
 
+// The authenticated-progress-lost teardown scales with observed control RTT, the
+// same reasoning as RC39's coexistence fix: a fixed 4 s outage tears down a
+// slow-but-alive engine on a high-RTT / near-dead-uplink link, and rebuilding
+// meets the same conditions (churn). Scale the outage with RTT (floored at the
+// 4 s base, capped), tear down only when the wire also shows death (lost quorum,
+// or socket / invalid-reply errors — generation-relative on a fresh engine), and
+// otherwise ride out on a still-delivering wire until a hard grace cap. During
+// the ride-out the lane stays degraded (zero capacity), so hybrid traffic uses
+// mail; the engine is not churned.
+const hybridDNSOutageRTTMultiple = 5
+const hybridDNSOutageCap = 20 * time.Second
+const hybridDNSLiveWireGrace = 25 * time.Second
+
 type DNSCarrier struct {
 	*PacketLanes
 	profile   md.Profile
@@ -509,8 +522,25 @@ func (c *DNSCarrier) runEngine(engine *md.Client, total, generation int, previou
 				quality.FailureReason = "authenticated_progress_lost"
 				quality.CapacityBPS, quality.RXCapacityBPS = 0, 0
 				c.SetStatus(quality)
-				if quality.AuthenticatedAgeMS >= hybridDNSOutage.Milliseconds() {
-					return quality
+				outage := hybridDNSOutage
+				if rtt := quality.AuthControlRTTMS; rtt > 0 {
+					if scaled := time.Duration(rtt) * time.Millisecond * hybridDNSOutageRTTMultiple; scaled > outage {
+						outage = scaled
+					}
+					if outage > hybridDNSOutageCap {
+						outage = hybridDNSOutageCap
+					}
+				}
+				if quality.AuthenticatedAgeMS >= outage.Milliseconds() {
+					// Tear down and rebuild only on real death evidence (lost
+					// quorum, or socket / invalid-reply errors) or after a hard
+					// grace cap. A still-delivering wire with clean counters rides
+					// out: the lane stays degraded (mail carries hybrid traffic)
+					// rather than churning generations on transient high-RTT loss.
+					wireAlive := quality.SocketErrors == 0 && quality.InvalidReplies == 0 && quality.Healthy >= (total+1)/2
+					if !wireAlive || quality.AuthenticatedAgeMS >= hybridDNSLiveWireGrace.Milliseconds() {
+						return quality
+					}
 				}
 				// Do not open more lanes during a period of missing responses.
 				continue
