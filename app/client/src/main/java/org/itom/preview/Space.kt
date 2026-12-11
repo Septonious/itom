@@ -73,15 +73,15 @@ private fun target(s:LinkState)=when(s){
         drawCircle(Brush.radialGradient(listOf(orbitTint.copy(alpha=.12f*lit),Color.Transparent),c,r*1.50f),r*1.50f,c)
         gasGiant(c,r,lit,failed,a,false)
         if(showDns) {
-            val p=c+Offset(cos(a+.64f)*orbit,sin(a+.64f)*orbit)
+            val p=c+Offset(cos(a)*orbit,sin(a)*orbit)
             gasGiant(p,r*.22f,dnsLight.value,dnsError.value,a+1.6f,true)
         }
     }
 }
 private fun DrawScope.gasGiant(c:Offset,r:Float,light:Float,error:Float,phase:Float,small:Boolean) {
     val dark=Color(0xFF101A18)
-    val green=Color(0xFF427A44)
-    val mint=Color(0xFFB5E5A0)
+    val green=if(small) Color(0xFF398462) else Color(0xFF427A44)
+    val mint=if(small) Color(0xFFA3E3BF) else Color(0xFFB5E5A0)
     val crimson=Color(0xFF8C2632)
     val redHighlight=Color(0xFFFF9C85)
     val base=lerp(dark,lerp(green,crimson,error),light)
@@ -90,21 +90,22 @@ private fun DrawScope.gasGiant(c:Offset,r:Float,light:Float,error:Float,phase:Fl
     drawCircle(Brush.radialGradient(listOf(highlight.copy(alpha=.13f*light),Color.Transparent),c,r*1.15f),r*1.15f,c)
     clipPath(shape) {
         drawCircle(Brush.radialGradient(listOf(lerp(base,highlight,.28f),base,Color(0xFF0B1110)),c-Offset(r*.32f,r*.40f),r*1.85f),r,c)
-        rotate(-13f,pivot=c) {
-            val count=if(small) 9 else 17
+        rotate(if(small) 8f else -13f,pivot=c) {
+            val count=if(small) 13 else 17
             for(i in 0 until count) {
                 val y=c.y-r+2*r*i/(count-1)
-                val width=r*if(i%3==0).15f else .07f
+                val width=r*(if(small) { if(i%4==0) .16f else .045f } else if(i%3==0) .15f else .07f)
                 val band=Path()
-                val wave=if(small)r*.035f else r*.055f
+                val wave=if(small)r*.014f else r*.055f
                 for(j in 0..28) {
                     val x=c.x-r*1.2f+j*r*2.4f/28
                     val u=(x-c.x)/r
-                    val yy=y+r*.09f*(1-u*u)+wave*sin(u*4f+phase*.75f+i*.91f)+wave*.32f*cos(u*9f-phase+i)
+                    val yy=if(small) y+r*.18f*(1-u*u)+wave*sin(u*2.7f-phase*.44f+i*.55f) else y+r*.09f*(1-u*u)+wave*sin(u*4f+phase*.75f+i*.91f)+wave*.32f*cos(u*9f-phase+i)
                     if(j==0)band.moveTo(x,yy) else band.lineTo(x,yy)
                 }
-                val tint=if(i%3==0) highlight else lerp(base,Color(0xFF050C09),.65f)
-                drawPath(band,tint.copy(alpha=if(i%3==0).19f+.24f*light else .20f+.15f*light),style=Stroke(width,cap=StrokeCap.Round))
+                val bright=if(small) i%4==0 else i%3==0
+                val tint=if(bright) highlight else lerp(base,Color(0xFF050C09),if(small).48f else .65f)
+                drawPath(band,tint.copy(alpha=if(bright).19f+.24f*light else .20f+.15f*light),style=Stroke(width,cap=StrokeCap.Round))
                 if(!small&&i%3==0) drawPath(band,highlight.copy(alpha=.12f+.10f*light),style=Stroke(r*.012f,cap=StrokeCap.Round))
             }
             if(!small) {
