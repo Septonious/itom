@@ -246,7 +246,7 @@ func (a *sessionAdmission) capacityTick(id string, s *mailstream.Session, mail m
 	state.baseline, state.ceiling, state.spareCount = base, limit, len(spare)
 	var d accountpolicy.Decision
 	if !valid || report.Sequence <= state.lastPeerSeq {
-		d = state.controller.NoNewPeer(now, len(grant), limit, !valid)
+		d = state.controller.NoNewPeer(now, len(grant), limit, !valid, local)
 	} else {
 		state.lastPeerSeq = report.Sequence
 		d = state.controller.Decide(now, len(grant), base, limit, local, peer, false)

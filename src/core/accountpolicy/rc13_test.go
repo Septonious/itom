@@ -79,7 +79,7 @@ func TestRC13TrialRejectsStaleAndResourceFaults(t *testing.T) {
 			for i := 1; i <= 9; i++ {
 				at := now.Add(time.Duration(i) * time.Second)
 				if mode == "expired" || mode == "unchanged" {
-					d = p.NoNewPeer(at, 12, 15, mode == "expired")
+					d = p.NoNewPeer(at, 12, 15, mode == "expired", l)
 				} else {
 					if mode != "no-new-quality" {
 						l.QualityAtMS, r.QualityAtMS = at.UnixMilli(), at.UnixMilli()

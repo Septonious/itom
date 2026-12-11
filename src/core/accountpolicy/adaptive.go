@@ -198,6 +198,32 @@ func (p *Controller) clearTrial() {
 	p.trialLocalQuality, p.trialPeerQuality = 0, 0
 }
 
+// congestionShed sheds below baseline toward IMAPMinimum once congestion with
+// no progress has been sustained. The caller supplies the congestion signal, so
+// both the fresh-peer path (Decide) and the stale-peer path (NoNewPeer) feed the
+// same wall-clock timer: a saturated uplink that has stalled peer reporting
+// still relieves itself. ok=false means defer to the normal decision.
+func (p *Controller) congestionShed(now time.Time, current int, congested bool) (Decision, bool) {
+	if congested {
+		if p.congestedSince.IsZero() {
+			p.congestedSince = now
+		}
+	} else {
+		p.congestedSince = time.Time{}
+	}
+	if p.congestedSince.IsZero() || now.Sub(p.congestedSince) < congestedShedWait || now.Sub(p.changedAt) < 3*time.Second {
+		return Decision{}, false
+	}
+	if current > IMAPMinimum {
+		p.changedAt = now
+		p.cooldown = now.Add(20 * time.Second)
+		return Decision{max(IMAPMinimum, current-max(1, (current-IMAPMinimum+1)/2)), "CONGESTED_SHED"}, true
+	}
+	// At the floor and still congested: the mail path cannot clear the backlog.
+	// Hold IMAP here and let the carrier layer make DNS primary.
+	return Decision{current, "CONGESTED_FLOOR"}, true
+}
+
 func (p *Controller) rollback(now time.Time, ceiling int, reason string) Decision {
 	from := p.trialFrom
 	p.Abort(now)
@@ -258,15 +284,6 @@ func (p *Controller) Decide(now time.Time, current, baseline, ceiling int, local
 		}
 	} else {
 		p.quietSince = time.Time{}
-	}
-	// A congested link starves the bilateral quality that p.bad needs, so the
-	// counter cannot be trusted here; track congestion by wall clock instead.
-	if bad && !progress {
-		if p.congestedSince.IsZero() {
-			p.congestedSince = now
-		}
-	} else {
-		p.congestedSince = time.Time{}
 	}
 	rate := local.Rate + peer.Rate
 	queue := local.Queue + peer.Queue
@@ -335,18 +352,10 @@ func (p *Controller) Decide(now time.Time, current, baseline, ceiling int, local
 		return Decision{min(baseline, current+max(2, current/2)), "RESTORE_BASELINE"}
 	}
 	// Sustained congestion with no progress: shed below the initial entitlement
-	// toward the IMAP minimum. Freshness-independent (see congestedSince), so it
-	// still acts when a saturated uplink has stalled bilateral reporting.
-	// RESTORE_BASELINE climbs back once the link is healthy again.
-	if !p.congestedSince.IsZero() && now.Sub(p.congestedSince) >= congestedShedWait && now.Sub(p.changedAt) >= 3*time.Second {
-		if current > IMAPMinimum {
-			p.changedAt = now
-			p.cooldown = now.Add(20 * time.Second)
-			return Decision{max(IMAPMinimum, current-max(1, (current-IMAPMinimum+1)/2)), "CONGESTED_SHED"}
-		}
-		// At the floor and still congested: the mail path cannot clear the
-		// backlog. Hold IMAP here and let the carrier layer make DNS primary.
-		return Decision{current, "CONGESTED_FLOOR"}
+	// toward the IMAP minimum. A stuck queue (backlog not draining) is the local
+	// evidence that survives a saturated uplink; peer congestion corroborates it.
+	if d, ok := p.congestionShed(now, current, !progress && (bad || (local.Rate == 0 && local.Queue > 0))); ok {
+		return d
 	}
 	if demand && progress && fresh && !severe && current < ceiling && !now.Before(p.cooldown) && now.Sub(p.changedAt) >= 2*time.Second {
 		fast := healthy && p.healthy >= 2
@@ -394,7 +403,7 @@ func (p *Controller) Decide(now time.Time, current, baseline, ceiling int, local
 
 // NoNewPeer never grows a grant on missing/repeated reports. A committed
 // trial has a wall-clock deadline even if the peer stops sending entirely.
-func (p *Controller) NoNewPeer(now time.Time, current, ceiling int, expired bool) Decision {
+func (p *Controller) NoNewPeer(now time.Time, current, ceiling int, expired bool, local Observation) Decision {
 	reason := "PEER_UNCHANGED"
 	if expired {
 		reason = "PEER_EXPIRED"
@@ -402,6 +411,11 @@ func (p *Controller) NoNewPeer(now time.Time, current, ceiling int, expired bool
 		p.demandSince = time.Time{}
 	}
 	if p.trialTarget == 0 {
+		// A stuck local queue is congestion evidence that does not need a fresh
+		// peer, so the shed still fires while peer reports are missing/expired.
+		if d, ok := p.congestionShed(now, current, !local.Progress && local.Rate == 0 && local.Queue > 0); ok {
+			return d
+		}
 		return Decision{current, reason}
 	}
 	if current != p.trialTarget {

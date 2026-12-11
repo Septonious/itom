@@ -42,7 +42,7 @@ func TestRC13FieldFirstProposal(t *testing.T) {
 		p.RememberLocal(at, x.Local)
 		var d Decision
 		if x.Reason == "WAIT_FRESH_PEER" {
-			d = p.NoNewPeer(at, 8, 15, !x.Peer.Fresh)
+			d = p.NoNewPeer(at, 8, 15, !x.Peer.Fresh, x.Local)
 		} else {
 			d = p.Decide(at, 8, 8, 15, x.Local, x.Peer, false)
 		}

@@ -160,31 +160,50 @@ func TestRC12SupersededTrialAndIdleReturn(t *testing.T) {
 	}
 }
 
-// Worst-case cellular: sustained congestion with no progress and stale (not
-// fresh) bilateral reports. The controller must shed below the initial baseline
-// to the IMAP minimum and then signal CONGESTED_FLOOR for DNS promotion.
-func TestCongestedShedsToIMAPMinimumThenSignalsFloor(t *testing.T) {
+// Worst-case cellular: a saturated uplink has stalled peer reporting, so every
+// cycle routes through NoNewPeer (the field showed PEER_EXPIRED/PEER_UNCHANGED).
+// The stuck local queue must still drive the shed to the IMAP minimum and then
+// CONGESTED_FLOOR, even though Decide is never called. This is the exact gap the
+// earlier Decide-only version missed.
+func TestCongestedShedsViaStalePeerPath(t *testing.T) {
 	p := Controller{}
 	now := time.Now()
-	o := Observation{Congested: true, Ready: 8, Queue: 200}
+	// Uplink choked: no progress, zero send rate, a backlog that will not drain.
+	stuck := Observation{Ready: 8, Queue: 200, Rate: 0}
 	current := 8
 	var last Decision
 	sawShed := false
 	for i := 0; i <= 20; i++ {
-		last = p.Decide(now.Add(time.Duration(i)*time.Second), current, 8, 15, o, o, false)
+		last = p.NoNewPeer(now.Add(time.Duration(i)*time.Second), current, 15, true, stuck)
 		if last.Reason == "CONGESTED_SHED" {
 			sawShed = true
 		}
 		current = last.Target
 	}
 	if !sawShed {
-		t.Fatal("never shed below baseline under sustained congestion")
+		t.Fatal("stale-peer path never shed below baseline under a stuck queue")
 	}
 	if current != IMAPMinimum {
 		t.Fatalf("expected to settle at IMAP minimum %d, got %d", IMAPMinimum, current)
 	}
 	if last.Reason != "CONGESTED_FLOOR" {
 		t.Fatalf("expected CONGESTED_FLOOR at the floor, got %q", last.Reason)
+	}
+}
+
+// An expired peer with a draining queue (progress, nonzero rate) is not
+// congestion and must not shed.
+func TestStalePeerWithProgressDoesNotShed(t *testing.T) {
+	p := Controller{}
+	now := time.Now()
+	moving := Observation{Ready: 8, Queue: 50, Rate: 1_000_000, Progress: true}
+	current := 8
+	for i := 0; i <= 20; i++ {
+		d := p.NoNewPeer(now.Add(time.Duration(i)*time.Second), current, 15, true, moving)
+		if d.Target < 8 {
+			t.Fatalf("shed a progressing link to %d (%s)", d.Target, d.Reason)
+		}
+		current = d.Target
 	}
 }
 
