@@ -1,0 +1,22 @@
+# ITOM 2.0 Stage I — UI preview
+
+Standalone Kotlin/Compose project. Installs as org.itom.client.preview alongside
+the old ITOM client. It contains no INTERNET permission, VPN service, native AAR,
+IMAP or DNS implementation. Connection states and rates are explicitly simulated.
+Profiles, selected profile, ordered rules, per-app policies, appearance and
+connection preferences persist locally. Import recognizes an ITOM link only
+to open a placeholder profile editor; no secret is retained or decoded.
+The app policy selector queries launchable applications only when opened.
+
+Build: from app/ run gradle :client:testDebugUnitTest :client:lintDebug
+:client:assembleDebug with Java 17, Gradle 9.3.1 and SDK 37.0.
+The UI workflow verifies package identity, APK signature, archive integrity,
+and absence of native libraries or network/VPN permissions. No transport
+qualification is claimed. Visual/device checks and full Russian translation
+remain separate acceptance work; English fallback is intentional for the first
+preview. No existing source or release branch is changed.
+
+Stage I decisions: independent preview identity, dark/light/system palette,
+four destinations and diagnostics, local-only state, no real credentials.
+Review: check cancellation, removal of an active profile, persistence,
+no networking privileges, screen scrolling and explicit demo labels.

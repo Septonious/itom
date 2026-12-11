@@ -1,0 +1,35 @@
+package org.itom.preview
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Only preview metadata is persisted. Import strings and secrets are never retained. */
+class Store(context: Context) {
+    private val storage = context.getSharedPreferences("ui_preview_v1", Context.MODE_PRIVATE)
+    fun read(): LocalData = runCatching {
+        val raw = storage.getString("state", null) ?: return LocalData()
+        val o = JSONObject(raw)
+        val p = o.optJSONObject("prefs") ?: JSONObject()
+        val profiles = o.optJSONArray("profiles") ?: JSONArray()
+        val rules = o.optJSONArray("rules") ?: JSONArray()
+        val apps = o.optJSONObject("apps") ?: JSONObject()
+        val entries = (0 until profiles.length()).map { profiles.getJSONObject(it) }.map { Profile(it.getString("id"), it.getString("name"), it.getString("endpoint")) }
+        val selection = o.optString("selected").takeIf { id -> entries.any { it.id == id } } ?: entries.firstOrNull()?.id.orEmpty()
+        LocalData(entries, selection,
+            (0 until rules.length()).map { rules.getJSONObject(it) }.map { Rule(it.getString("id"), it.getString("kind"), it.getString("value"), Policy.valueOf(it.getString("policy"))) },
+            apps.keys().asSequence().associateWith { Policy.valueOf(apps.getString(it)) },
+            Policy.valueOf(o.optString("default", "VPN")),
+            Preferences(p.optString("theme","System"), p.optString("language","System"),p.optBoolean("motion",true),p.optBoolean("trace"),p.optBoolean("udp",true),p.optBoolean("autoConnect")))
+    }.getOrElse { LocalData() }
+
+    fun write(data: LocalData) {
+        val p = data.prefs
+        val o = JSONObject().put("selected",data.selected).put("default",data.defaultPolicy.name)
+            .put("profiles", JSONArray(data.profiles.map { JSONObject().put("id",it.id).put("name",it.name).put("endpoint",it.endpoint) }))
+            .put("rules",JSONArray(data.rules.map { JSONObject().put("id",it.id).put("kind",it.kind).put("value",it.value).put("policy",it.policy.name) }))
+            .put("apps", JSONObject(data.apps.mapValues { it.value.name }))
+            .put("prefs",JSONObject().put("theme",p.theme).put("language",p.language).put("motion",p.motion).put("trace",p.trace).put("udp",p.udp).put("autoConnect",p.autoConnect))
+        storage.edit().putString("state",o.toString()).apply()
+    }
+}
