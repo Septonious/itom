@@ -1,12 +1,11 @@
 # ITOM 2.0 — Full Engine Rework: Architecture & Structural Plan
 
-Status: **validated draft** · Base revision: `itom-1-7-0-rc41` (`cc871c9`) · 1.9.0 is **skipped**; this supersedes the 1.9.0 incremental plan.
+Status: **final development plan · ChatGPT/Codex** · Base revision: `itom-1-7-0-rc41` (`cc871c9`) · 1.9.0 is **skipped**; this supersedes the 1.9.0 incremental plan.
 
 2.0 is a **full rework of the engine**, not another release candidate. Six RCs of
 patch-on-patch have proven that the problems are structural: the fix is a clean
 core built from first principles, reusing only the field-hardened *protocol*
-pieces and deleting the accreted control machinery. Every quantitative claim
-below cites a source constant or a measurement.
+pieces and deleting the accreted control machinery. Historical figures are inherited from the project reports. Treat them as regression targets until the corresponding raw records are replayed.
 
 **Companion assets (reconciled).** Two ChatGPT-authored docs on the `rc41` branch
 are inputs and are cited inline: `docs/ITOM-1.9.0-architecture.md` (multi-device
@@ -30,24 +29,27 @@ account controller will not expand under load.
 | RC19 | 220/207 Mbps home; wifi 100/170 @ 137 ms | expanded 8→10→12 *late*; "trial/cooldown cycles present" |
 | RC41 | **64/80 Mbps @ 201 ms on a 500 Mbps line** | **pinned at 8 all load window, 11/15 s in `COOLDOWN`, 7 spare accounts idle, 9 MB queue** |
 
-The mechanism (RC41 live trace): expansion is gated on `!now.Before(p.cooldown)`
-(`adaptive.go:360`); every +2 trial rolls back and re-arms a 20 s cooldown via
-`rollback()`→`Abort()` (`adaptive.go:438`). But the *root* cause is that account
-count, carrier mode, congestion shed and pacing live in **separate modules**
-(`accountpolicy/adaptive.go`, `mailstream/{auxiliary,aux_budget,latency_scheduler,
-pacing}.go`, the `rc35_*` set, `tunnel/cellular.go`), each with its own cooldown
-and congestion signal. They deadlock. You cannot patch a conflict out of a system
-whose conflict *is* its structure — hence a rework.
+The RC41 report describes repeatedly cancelled expansion trials. The
+historical implementation spreads account count, carrier mode, congestion
+response and pacing across `accountpolicy/adaptive.go`, mailstream policy
+files and `tunnel/cellular.go`. A rollback can start a 20 s cooldown.
+Use the reports to reproduce these conditions and test causality. Compare
+the [RC12 controller](field-1.7.0-rc12.md) and [RC19 pacing changes](field-1.7.0-rc19.md)
+with the scenarios in §5.
 
-### 0.2 The DNS carrier never carried, and was throttled so it couldn't
-RC41 ran `CarrierMode:1` (IMAP-only) for **199/200** samples; the DNS lane was
-`mode:"feedback"`, `capacity_bps:0`, zero data lanes — `hybrid_data` ungranted.
-And even granted, the hybrid data lane is pinned at `hybridDNSWireQPS = 32`
-(`dns_carrier.go:241`), ~1.5% of the `EmbeddedMaxQueryRate ≈ 2056 q/s` ceiling:
-~31 kbps↑/197 kbps↓. A **10 ms-RTT, 32/35-healthy** path sat idle while every
-byte crawled through IMAP at 245 ms exit RTT.
+### 0.2 DNS eligibility and capacity
 
-### 0.3 UDP is dropped entirely
+The supplied RC41 summary reports IMAP-only routing in 199/200 samples,
+feedback mode and zero data lanes despite 32/35 reachable resolvers.
+The [RC41 manager change](RC41.md) exposes the server grant. Verify configuration,
+authenticated grant, actual service rate and data use separately. Resolver
+responses alone establish neither admission nor sustainable capacity.
+A 32 query/s limit is about 1.56% of a theoretical 2,056 query/s ceiling.
+At 121 useful bytes per query it permits at most 30,976 useful bits/s up
+before retries and control costs. Validate the applicable mode and payload
+size before attributing a field result to that limit.
+
+### 0.3 General UDP is blocked in RC41
 `native/mobile.go:560` closes every non-DNS UDP flow (`LocalPort != 53`); RC41
 shows `UDPBlocked: 1420`. Gaming, WebRTC, QUIC/HTTP-3 and VoIP cannot traverse
 ITOM at all.
@@ -186,8 +188,7 @@ records and reopen rather than claim continuity.
 and the hottest of 15 mailboxes then holds ≥11 device-account pairs. So most
 devices stay **DNS-first** or share mailbox actors; raising a config ceiling
 cannot change the provider budget. Size DNS-only and mail-backed admission
-*separately* against measured provider capacity. (Owner: Opus — epoch/ownership/
-replay boundary.)
+*separately* against measured provider capacity. See §7 for review ownership.
 
 ### 4.2 The Conductor — one controller, built right *(keystone)*
 Each tick (adaptive 250 ms–1 s; faster when conditions move):
@@ -196,19 +197,24 @@ Each tick (adaptive 250 ms–1 s; faster when conditions move):
    AdmitRealtime}` as a pure function of the model + bounded hysteresis;
 3. apply atomically. No module outside the Conductor holds a cooldown.
 
-**Expansion, fixed at the root** — the design that ends the 6-RC regression:
-```
-target_accounts = clamp( ceil(demand_BDP / per_account_BDP),
-                         floor = IMAP_min, ceiling = min(configured, 20_cap) )
-demand_BDP      = measured_rate × measured_RTT
-```
-A **growing queue with non-zero rate is an unambiguous expand signal** (the exact
-RC41 state). Hysteresis is a short dwell (≤2 ticks) and a rate-limit on *shrink*
-only — **never a 20 s lockout on growth**. At a ≤15–20 ceiling and ≤5 users,
-over-shoot is cheap: bias to expand first, trim slowly. The cellular **shed to a
-4-account floor** is kept, but fires on genuine loss/RTT-inflation, not on queue
-depth (which on a fat pipe means *under*-provisioning). The two signals are
-distinguished by loss/RTT inflation, never by queue length alone.
+**Expansion evidence.** For each direction use a fresh saturated delivery rate
+in bits/s and a same-path RTT floor in seconds. Their product divided by eight
+is the observed bandwidth-delay product in bytes. At 64 Mbps and 200 ms that
+is 1.6 MB. The reported RC41 queue of 9 MB would take 1.125 s to drain at
+that rate with zero arrivals. This illustrates the cost of waiting and does
+not establish the cause of the backlog.
+
+Treat fresh, rising backlog during sustained delivery as demand evidence.
+The Conductor checks loss, RTT inflation, capacity and available leases before
+expansion. A growing queue can also indicate a saturated radio. Never infer
+required accounts by dividing the current rate by itself per account, which
+would reproduce the current count. Compare demand including queued work with
+independent per-account delivery evidence, try a bounded increment within two
+ticks on healthy paths and verify the resulting useful rate and queue delay.
+Reduce pacing first on credible congestion. Require sustained evidence before
+closing accounts, respect the configured floor (four on constrained cellular
+links when available) and drain existing traffic. A sparse model holds the
+current allocation. A single spike cannot initiate a close/reopen cycle.
 
 Validate against recorded history as fixtures: RC12 (no-expand), RC19
 (late-expand), RC41 (cooldown-trap). The reworked Conductor must expand under
@@ -224,16 +230,15 @@ Elastic, high latency; the Conductor sets account count and pacer.
 - **Graduate the 32 q/s cap.** `hybridDNSWireQPS` becomes a Conductor-controlled
   rate that climbs from a safe floor toward the sustained ceiling under
   `EmbeddedFastDataAllowance` (which already sizes to the live estimate) and
-  verified delivery — never a jump to 2056. *This single change turns DNS from a
-  feedback channel into a data carrier.*
+  verified delivery — never a jump to 2056.
 - **Budget** (`embedded_wire_budget.go`): 5/10 Mbps up/down sustained ceilings,
   500 kbps internal reserve, 512 B DNS size, 96 B wire overhead, ≈2056 q/s
   ceiling. Strict priority `control > interactive > realtime-bulk`, admission
   gated per flow.
 - **Control-over-DNS (adopt, DNS-healthy only):** control clocks the whole
   transport; over IMAP it pays a mail round-trip (field interactive-receipt
-  115 ms, bulk 191 ms, exit 245 ms), over DNS ~10–70 ms — a 3–20× RTT cut that
-  directly lifts throughput and the median. *Cadence-sensitive:* 20 clients at
+  115 ms, bulk 191 ms, exit 245 ms), over DNS ~10–70 ms — a potential reduction that
+  needs paired measurements under load. *Cadence-sensitive:* 20 clients at
   50 ms cadence spend 534/650 kbps (over the 500 kbps reserve), so keep idle
   cadence low, coalesce reports, ramp only for real work, and drop the redundant
   IMAP copy during a live ack lease. Failover to IMAP is **Conductor-owned and
@@ -241,25 +246,31 @@ Elastic, high latency; the Conductor sets account count and pacer.
   control must not strand.
 
 ### 4.4 Packet classifier + UDP *(new)*
-At tun ingress, before carrier assignment. **Unblock UDP** (delete the
-`LocalPort != 53` drop). Decide **once per flow**, cache by 5-tuple, O(1), no DPI:
+Classify IP and transport headers at ingress. Normalize both directions to
+one five-tuple per session. Use protocol, remote port, size, timing and
+directional traffic balance. These are service-class hints. Encrypted media
+and a bulk transfer sharing a port may be indistinguishable. Payload content
+is outside the classifier contract.
 
-| Signal | Source | Cost |
+| Class | Initial evidence and transition | Decision boundary |
 |---|---|---|
-| L4 proto, dst port | IP/L4 header | free |
-| first-packet size | first datagram | free |
-| rate / inter-arrival | 2–3 timestamps | 1 counter |
+| RT | Small datagrams, media or game traffic | Respect directional realtime admission and explicit UDP policy |
+| Mice | Short TCP exchanges and tentative QUIC | Use available interactive admission |
+| Bulk | Sustained large asymmetric transfers | Prefer mail, one demotion for the lifetime of a tracked flow |
+| Control | Generated by the session | Reserved separately, never inferred from app ports |
 
-Rule table (explicit, per-row tested): UDP :3478/5349 STUN/TURN, small game
-ports, RTP-like, QUIC-small → **realtime**; ACK/OPEN/DNS/first-short-request →
-**interactive**; large/sustained/QUIC-bulk/uploads → **bulk**; unknown → start
-interactive, demote on a rate crossing (one reclassification per flow). realtime/
-interactive → DNS iff Conductor says healthy + `AdmitRealtime`; else elastic TCP→
-IMAP, inelastic realtime best-effort/**dropped with a typed reason** (a 200 ms
-IMAP path cannot serve a game). Fragment tunnel-required UDP with authenticated
-IDs, bounded reassembly, expiry, atomic datagram at delivery (QUIC 1200 B Initial
-needs ≥10 upload chunks). Misclassification degrades safely (wrong→bulk never
-corrupts, only adds latency).
+The Conductor publishes a versioned routing plan. Both endpoints enforce
+its permissions. The reflector treats the four-bit downstream hint as
+subordinate to current policy. A switch gap reduces reordering risk, with
+sequence handling at the session layer. Revocation overrides stickiness.
+Use bounded state, expire old flows and define a conservative fallback on
+table exhaustion. On a network change retire the old generation before
+accepting new observations or route decisions.
+
+The native UDP path still needs atomic datagram delivery, authenticated
+fragment identifiers, bounded reassembly and expiry. A 1,200 B QUIC Initial
+requires at least ten pieces with a 121 B useful upload budget. Account for
+every piece in the scheduler. Emit a typed reason for policy refusals.
 
 **UDP allowance is a togglable app setting** (default on, one-line explanation);
 off restores today's drop and shows as an imposed restriction in diagnostics.
@@ -310,14 +321,33 @@ No compatibility with ≤1.x; the matched fleet upgrades together.
 - Revisit 128-container generations downward for the ≤20-device scale.
 
 ### 4.7 Passive estimators — zero added load
-No active probes (today's ExitProbe 718 + DNS probe 9619 samples are load and
-battery). Derive the whole `NetworkModel` from traffic that already flows: RTT
-from receipt/ACK and DNS query→response pairs; bandwidth from delivered-bytes/
-interval; loss from retransmit counters + RTT inflation. Tag each observation
-with route/direction/phase/generation; dedupe by operation; sparse → "unknown"
-(cannot justify expansion). A single minimal keepalive per carrier only when
-idle. The estimator is a pure fold over existing counters on the Conductor tick —
-**zero extra packets**, which is also a real battery win.
+The scheduler owns one estimator per session. Feed events through
+`Fold` and obtain a value snapshot with `Model(now)` every 250 ms–1 s.
+Keep observation and policy separate. The estimator has no sockets, timers
+or background workers. Only the transport may keep an idle carrier alive.
+The RC41 report counted 718 exit, 9,619 DNS and 31 ingress probe samples.
+
+| Evidence | Existing source and integration rule |
+|---|---|
+| Mail | `src/mailstream/session.go` exposes delivered bytes, outstanding bytes, flight/window, retries and smoothed receipt RTT. Tap individual receipts before smoothing. Convert cumulative counters to deltas within a generation. |
+| DNS | `src/multidns/core/client.go` exposes wire TX/RX bytes, queries, replies, timeouts, hedges and authenticated control/read latency. Count physical costs separately from unique successful deliveries. |
+| Direction | Record local send to corresponding completion on the same monotonic clock. For peer reports carry an already measured duration. A response to a read includes the request leg. Leave unsupported directions unknown and never halve RTT. |
+| Queue | Distinguish backlog, in-flight bytes and window pressure. Queue delay inferred from RTT inflation can include radio and provider delays. |
+| Capacity | Calculate useful bits per elapsed second. Refresh sustainable capacity during saturation, age it through lighter traffic and expire it after inactivity. Verified DNS service QPS and lane availability limit grants alongside the profile budget. |
+
+Deduplicate logical completions by operation within route, direction and
+generation. Exclude ambiguous retry timing. Keep idle and loaded RTT
+distributions separate, report count, minimum, median, p95 and maximum with
+freshness and confidence. Reject old epochs on roam or restart. Bound memory
+independently of elapsed time and stream count. Fold in constant time and
+perform bounded work per path on each tick.
+
+Exercise a 30→200 ms deterioration within two ticks and slower recovery,
+asymmetric service, idle gaps, timeouts, missing lanes, duplicated replies,
+clock skew and rebind. Require zero estimator-originated sends. Saturation
+and growing backlog can support expansion. Only the Conductor may act on it.
+Reserve 500 kbps for control within the shared DNS budget before admitting
+additional app traffic. A lack of samples grants no additional capacity.
 
 ### 4.8 Diagnostics — togglable, zero-overhead, detailed
 Off = **one atomic-bool branch, zero allocation** (no map build, no formatting,
@@ -340,7 +370,7 @@ reachability but cannot restore an expired grant; if DNS is down, mail determine
 readiness. Split READY / expanding / fully-available. Target ≤2 s first byte
 (≤3 s where provider is slow), ≤5 s full warm; report cold/warm P50/P95/P99.
 
-### 4.10 UI & theme — full redesign *(Opus-owned, per user direction)*
+### 4.10 UI & theme — full redesign
 Keep the four-screen layout (Home, Profiles, Rules, Settings); remake the visual
 system. Near-black navy surfaces, restrained cyan/green accents, **gradients only
 in active/live areas**, translucent **liquid-glass** on the active card/nav (with
@@ -357,14 +387,14 @@ median/p95/max** + sample count, mail/DNS health, and a **plain-text reason for
 each imposed restriction** (account count + why, pacer rate, carrier mode, DNS
 budget headroom, UDP toggle state) — read straight from §4.8's structured trace.
 Trace toggle, **UDP-allowance toggle**, copyable summary, export progress.
-Follow the `dataviz` skill for the gauges/sparklines.
+Use labelled axes and units, and distinguish missing observations from zero.
 
 ---
 
 ## 5. Acceptance targets & test realism
 
 **Two verdicts on the same manifests:**
-- *2.0 acceptance:* ≥**150 Mbps** each direction, **≤200 ms** max app RTT, aiming
+- *2.0 acceptance on a 500/500 Mbps link with eight active accounts:* ≥**150 Mbps** each direction, **≤200 ms** max app RTT, aiming
   ~150 ms or lower; realtime (UDP/gaming/WebRTC/VoIP) traverses, interactive RTT
   over healthy DNS within ~2× raw link RTT.
 - *Strict (historical, unchanged):* >**200 Mbps** each direction on every
@@ -414,38 +444,35 @@ togglable trace ring.
 
 **Phase 6 — UI/theme + diagnostic visuals.** Depends on §4.8 structured trace.
 
-Each phase ships a matched APK+BIN, passes the hostile-model gate, and is **not
-"qualified" until a matched field capture agrees**. Cutover from the RC41 engine
+Field candidates require a matched APK+BIN, a passing hostile-network gate
+and a corresponding field capture for qualification. Cutover from the RC41 engine
 happens only after Phase 1–3 pass field.
 
 ---
 
-## 7. Work split — GPT-6.2 (Sol / Astra) vs Opus 4.8 High
+## 7. ChatGPT-only development and review
 
-Spend the deep model where a mistake is **expensive to reverse and hard to
-detect** (the RC41 class). Opus owns contracts + review; Sol leads high-volume
-implementation; Astra runs breadth. Per user direction, **Opus also owns the UI**.
+ChatGPT through Codex owns every phase, including architecture, implementation,
+testing, UI and release review. A single session can perform these roles in
+sequence. Keep one author for each shared contract at a time. Review a pinned
+revision in a separate context and record the commands, failures and remaining
+field gates with the checkpoint.
 
-| Work item | Lead | Opus 4.8 High (owner / reviewer) |
-|---|---|---|
-| §4.2 Conductor — stability contract, expansion invariant, epochs | **Opus** (design+contract) | owns; Sol implements to spec |
-| §4.5 Compact wire + key/nonce/counter/replay invariants | Sol | **Opus owns** auth/replay contract |
-| §4.1 Multi-device admission & lease ledgers | Sol | **Opus owns** ownership/epoch races |
-| §4.3 Control-over-DNS + atomic failover | Sol | **Opus owns** failover/data-loss boundary |
-| §4.7 Passive estimators | Sol | Opus reviews (feeds every decision) |
-| §4.4 Classifier + UDP | **Sol / Astra** | Opus spot-reviews the data-path touch |
-| §4.8 Trace ring + encoders | **Sol** | — self-contained |
-| §3 Messenger/`rc*_` deletion (inventory + migration) | **Astra** | Opus reviews ServerMessage isolation |
-| §4.9 Startup parallelization | Sol | Opus reviews ordering/cancellation |
-| §4.10 UI/theme + diagnostic visuals | **Opus** | owns — per user direction |
-| §5 Synthetic model + fixtures | **Astra** | Opus supplies RC12/19/41 traces |
-| §8 profiling spike to estimate `f` (no shipped Rust) | **Astra** | Opus signs off any whole-engine language change |
-| Final integration critique on pinned source | — | **Opus** |
+| Workstream | Required review before integration |
+|---|---|
+| Model, classifier and Conductor | Check age, generation, asymmetric load, admission revocation, expansion and recovery under replay |
+| Session, wire, identity and storage | Verify nonce uniqueness, replay rejection, lease races and verified reclamation across restart |
+| Carrier adapters, startup and failover | Check cancellation, resource limits and acknowledgement continuity under partial failure |
+| Android and diagnostics | Check the UDP setting, accessibility, trace-off costs, exported data and ServerMessage isolation after Messenger removal |
+| Qualification and release | Verify both artifacts use the same source, compare against RC41 and publish synthetic and field verdicts separately |
 
-Rule: **never split ownership of a live controller or wire contract across models
-concurrently.** Author and reviewer work from the same pinned source in separate
-contexts; promote by repeatable evidence. *(Split by task nature — depth/blast-
-radius vs throughput/breadth — not a benchmark of relative coding quality.)*
+Build the isolated Go module under `engine/` on a task branch based on
+`2.0-rework`. From that directory run `go test -race ./...`, `go vet ./...`
+and `go test -bench=. -benchmem ./...`. Run the packet simulator separately.
+It models traffic and carrier behavior. It cannot certify provider limits,
+Android energy use, or a matched transport release. Require actual RC12,
+RC19 and RC41 recordings for historical replay sign-off. Label scenarios
+reconstructed from summary metrics as synthetic.
 
 ---
 
@@ -492,7 +519,7 @@ tuning) with before/after battery numbers, idle measured separately from load.
 
 ---
 
-## 10. Open decisions (auto-decided, per standing instruction)
+## 10. Decisions
 
 1. **Release:** skip 1.9.0; ship **2.0 as a full engine rework**, flag-day wire,
    RC41 engine as rollback until field-gated.
