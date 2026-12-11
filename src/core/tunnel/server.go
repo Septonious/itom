@@ -261,13 +261,20 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 	if err != nil {
 		return err
 	}
-	// RC26 coexistence: no auxiliary publication or receive queue is bound
-	// to the mail session. The DNS-only service above is unchanged.
 	defer func() {
 		closeErr := link.Close()
 		result = errors.Join(result, closeErr)
 		_ = trace.record(map[string]any{"Event": "server_link_closed", "Revision": TransportRevision, "User": p.User.ID, "StorageCleanup": "UNVERIFIED_RETENTION_PRESERVED", "Failure": failureCode(closeErr), "SampledAtMS": time.Now().UnixMilli()})
 	}()
+	// Hybrid coexistence: bind the data carrier so the mail session can receive
+	// and send application DATA over DNS. Feedback-only profiles leave aux nil
+	// and keep the RC26 behavior (no auxiliary bound to the mail session). The
+	// link owns the carrier teardown via link.Close above.
+	if aux != nil {
+		if err := link.SetAuxiliary(aux); err != nil {
+			return err
+		}
+	}
 	monitor, stop := context.WithCancel(ctx)
 	defer stop()
 	joined := make(chan struct{})
@@ -319,7 +326,13 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 				if sess := current.Load(); sess != nil {
 					d, changed := admission.capacityTick(p.User.ID, sess, link.Snapshot(), now, &state)
 					priorMode := state.mode
-					mode := state.updateMode(now, mailstream.DeriveCarrierMode(d.Reason == "CONGESTED_FLOOR", link.AuxiliaryStatus()))
+					// The hybrid data carrier is not bound to the mail link (RC26
+					// coexistence), so DNS health lives on the authority carrier.
+					var dns mailstream.AuxiliaryStatus
+					if aux != nil {
+						dns = aux.Status()
+					}
+					mode := state.updateMode(now, mailstream.DeriveCarrierMode(d.Reason == "CONGESTED_FLOOR", dns))
 					link.SetCarrierMode(mode)
 					if changed || d.Reason != state.lastReason || mode != priorMode || state.peerSeq != 0 {
 						state.lastReason = d.Reason
