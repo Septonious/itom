@@ -92,7 +92,7 @@ private val ru = mapOf(
     "Allow UDP preference" to "Разрешить UDP", "Trace logging preference" to "Трассировка", "Copy summary" to "Копировать сводку", "Share summary" to "Поделиться сводкой", "Simulate failure" to "Симулировать ошибку", "Reset preview" to "Сбросить демо",
     "No destination rules" to "Нет правил назначения", "No profiles" to "Нет профилей", "Back" to "Назад", "System" to "Системная", "Dark" to "Тёмная", "Light" to "Светлая",
     "Destination" to "Назначение", "Domain" to "Домен", "Port" to "Порт", "CIDR" to "CIDR", "Type" to "Тип", "Policy" to "Политика", "Remove override" to "Сбросить правило",
-    "Applications" to "Приложения", "Automatic" to "Автоматически", "Configured" to "Настроенные", "All" to "Все", "Custom rules" to "Свои правила", "Server profiles" to "Профили серверов", "Profile details" to "Сведения о профиле", "Account health" to "Состояние аккаунтов", "Demo statistics" to "Демонстрационные данные", "Capacity estimate" to "Оценка пропускной способности", "Unknown" to "Неизвестно"
+    "Direct" to "Напрямую", "Blocking" to "Блокировка", "Russian sites" to "Российские сайты", "Russian IP addresses" to "Российские IP-адреса", "Russian applications" to "Российские приложения", "Automatic app detection" to "Автоопределение приложений", "Ads and trackers" to "Реклама и трекеры", "Malicious sites" to "Вредоносные сайты", "HaGeZi threat list" to "HaGeZi · список угроз", "Preview · datasets and routing inactive" to "Демо · маршрутизация и базы не активны", "Applications" to "Приложения", "Automatic" to "Автоматически", "Configured" to "Настроенные", "All" to "Все", "Custom rules" to "Свои правила", "Server profiles" to "Профили серверов", "Profile details" to "Сведения о профиле", "Account health" to "Состояние аккаунтов", "Demo statistics" to "Демонстрационные данные", "Capacity estimate" to "Оценка пропускной способности", "Unknown" to "Неизвестно"
 )
 @Composable private fun tr(s: String): String = if (LocalRussian.current) ru[s] ?: s else s
 
@@ -201,9 +201,9 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
 @Composable private fun Section(name: String) {
     Text(tr(name),Modifier.padding(top=10.dp,bottom=3.dp),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
 }
-@Composable private fun Panel(content: @Composable ColumnScope.() -> Unit) {
+@Composable private fun Panel(compact:Boolean=false,content: @Composable ColumnScope.() -> Unit) {
     Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.onSurface.copy(alpha=.18f)),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=.96f),contentColor=MaterialTheme.colorScheme.onSurface)) {
-        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
+        Column(Modifier.padding(horizontal=if(compact)14.dp else 16.dp,vertical=if(compact)10.dp else 16.dp),verticalArrangement=Arrangement.spacedBy(if(compact)0.dp else 8.dp),content=content)
     }
 }
 @Composable private fun ScrollPage(content: @Composable ColumnScope.() -> Unit) {
@@ -401,17 +401,17 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     val p=data.prefs
     val scheme=MaterialTheme.colorScheme
     ScrollPage {
-        Panel {
-            Text("Direct",fontSize=19.sp)
-            Toggle("Russian sites",p.directSites){update(data.copy(prefs=p.copy(directSites=it)))}
-            Toggle("Russian IP addresses",p.directIPs){update(data.copy(prefs=p.copy(directIPs=it)))}
-            Toggle("Russian applications",p.directApps){update(data.copy(prefs=p.copy(directApps=it)))}
+        Panel(compact=true) {
+            Text(tr("Direct"),fontSize=17.sp,modifier=Modifier.padding(bottom=3.dp))
+            RuleToggle("Russian sites","GeoSite · .ru / .рф",p.directSites){update(data.copy(prefs=p.copy(directSites=it)))}
+            RuleToggle("Russian IP addresses","GeoIP · IPv4 / IPv6",p.directIPs){update(data.copy(prefs=p.copy(directIPs=it)))}
+            RuleToggle("Russian applications","Automatic app detection",p.directApps){update(data.copy(prefs=p.copy(directApps=it)))}
         }
-        EntryCard(Mark.Apps,tr("Applications"),"${data.apps.size} explicit rules") {open(Page.Applications)}
-        Panel {
-            Text("Blocking",fontSize=19.sp)
-            Toggle("Ads and trackers",p.blockAds){update(data.copy(prefs=p.copy(blockAds=it)))}
-            Toggle("Malicious sites",p.blockThreats){update(data.copy(prefs=p.copy(blockThreats=it)))}
+        EntryCard(Mark.Apps,tr("Applications"),"${data.apps.count{it.value==Policy.Direct}} direct · ${data.apps.count{it.value==Policy.VPN}} VPN · ${data.apps.count{it.value==Policy.Block}} blocked") {open(Page.Applications)}
+        Panel(compact=true) {
+            Text(tr("Blocking"),fontSize=17.sp,modifier=Modifier.padding(bottom=3.dp))
+            RuleToggle("Ads and trackers","GeoSite · HaGeZi",p.blockAds){update(data.copy(prefs=p.copy(blockAds=it)))}
+            RuleToggle("Malicious sites","HaGeZi threat list",p.blockThreats){update(data.copy(prefs=p.copy(blockThreats=it)))}
         }
         Panel {
             Text(tr("Custom rules"),fontSize=19.sp)
@@ -426,7 +426,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                 }
             }
         }
-        Text("Unspecified applications use automatic handling. Unspecified traffic uses VPN. Preview only.",color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+        Text(tr("Preview · datasets and routing inactive"),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -539,6 +539,16 @@ private data class InstalledApp(val pkg:String,val label:String,val icon:ImageBi
     }
 }
 
+@Composable private fun RuleToggle(label:String,subtitle:String,checked:Boolean,change:(Boolean)->Unit) {
+    val scheme=MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(tr(label),fontSize=15.sp,color=scheme.onSurface)
+            Text(tr(subtitle),fontSize=11.sp,color=scheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+        Switch(checked,onCheckedChange=change,modifier=Modifier.semantics{contentDescription=label})
+    }
+}
 @Composable private fun Toggle(label:String,checked:Boolean,change:(Boolean)->Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){Text(tr(label),Modifier.weight(1f));Switch(checked,onCheckedChange=change,modifier=Modifier.semantics{contentDescription=label})}
 }
