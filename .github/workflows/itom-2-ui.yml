@@ -47,7 +47,22 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$apk" > dist/permissions.txt
           if grep -E 'android.permission.INTERNET|android.permission.BIND_VPN_SERVICE' dist/permissions.txt; then exit 1; fi
           unzip -tq "$apk"
-          if unzip -Z1 "$apk" | grep -q '^lib/'; then exit 1; fi
+          unzip -Z1 "$apk" | grep '^lib/' > dist/native-libraries.txt || true
+          if grep -Ev '^lib/[^/]+/libandroidx\.graphics\.path\.so
+          echo "$GITHUB_SHA" > dist/SOURCE.txt
+          (cd dist && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: itom-2.0-ui1-apk
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: itom-2.0-ui1-reports
+          path: app/client/build/reports/
+          if-no-files-found: warn
+ dist/native-libraries.txt; then exit 1; fi
           echo "$GITHUB_SHA" > dist/SOURCE.txt
           (cd dist && sha256sum *.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4

@@ -11,7 +11,8 @@ The app policy selector queries launchable applications only when opened.
 Build: from app/ run gradle :client:testDebugUnitTest :client:lintDebug
 :client:assembleDebug with Java 17, Gradle 9.3.1 and SDK 37.0.
 The UI workflow verifies package identity, APK signature, archive integrity,
-and absence of native libraries or network/VPN permissions. No transport
+and absence of transport native libraries or network/VPN permissions. Compose's
+standard graphics library is explicitly allowed. No transport
 qualification is claimed. Visual/device checks and full Russian translation
 remain separate acceptance work; English fallback is intentional for the first
 preview. No existing source or release branch is changed.

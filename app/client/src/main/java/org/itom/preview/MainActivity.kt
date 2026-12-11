@@ -89,7 +89,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     var state by remember { mutableStateOf(LinkState.Idle) }
     var tick by remember { mutableIntStateOf(0) }
     val dark = when(data.prefs.theme) { "Dark" -> true; "Light" -> false; else -> isSystemInDarkTheme() }
-    val russian = data.prefs.language == "Русский" || (data.prefs.language == "System" && Locale.getDefault().language == "ru")
+    val russian = data.prefs.language == "Русский" || (data.prefs.language == "System" && androidx.compose.ui.platform.LocalLocale.current.platformLocale.language == "ru")
     val update: (LocalData) -> Unit = { data = it; store.write(it) }
     LaunchedEffect(state) {
         if (state == LinkState.Starting) { delay(1200); state = LinkState.Connected }
