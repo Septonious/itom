@@ -159,3 +159,46 @@ func TestRC12SupersededTrialAndIdleReturn(t *testing.T) {
 		}
 	}
 }
+
+// Worst-case cellular: sustained congestion with no progress and stale (not
+// fresh) bilateral reports. The controller must shed below the initial baseline
+// to the IMAP minimum and then signal CONGESTED_FLOOR for DNS promotion.
+func TestCongestedShedsToIMAPMinimumThenSignalsFloor(t *testing.T) {
+	p := Controller{}
+	now := time.Now()
+	o := Observation{Congested: true, Ready: 8, Queue: 200}
+	current := 8
+	var last Decision
+	sawShed := false
+	for i := 0; i <= 20; i++ {
+		last = p.Decide(now.Add(time.Duration(i)*time.Second), current, 8, 15, o, o, false)
+		if last.Reason == "CONGESTED_SHED" {
+			sawShed = true
+		}
+		current = last.Target
+	}
+	if !sawShed {
+		t.Fatal("never shed below baseline under sustained congestion")
+	}
+	if current != IMAPMinimum {
+		t.Fatalf("expected to settle at IMAP minimum %d, got %d", IMAPMinimum, current)
+	}
+	if last.Reason != "CONGESTED_FLOOR" {
+		t.Fatalf("expected CONGESTED_FLOOR at the floor, got %q", last.Reason)
+	}
+}
+
+// A healthy link must never shed below its baseline entitlement.
+func TestHealthyTrafficHoldsBaseline(t *testing.T) {
+	p := Controller{}
+	now := time.Now()
+	o := Observation{Fresh: true, Healthy: true, Ready: 8, Quiet: true}
+	current := 8
+	for i := 0; i <= 30; i++ {
+		d := p.Decide(now.Add(time.Duration(i)*time.Second), current, 8, 15, o, o, false)
+		if d.Target < 8 {
+			t.Fatalf("healthy link shed below baseline to %d (%s)", d.Target, d.Reason)
+		}
+		current = d.Target
+	}
+}

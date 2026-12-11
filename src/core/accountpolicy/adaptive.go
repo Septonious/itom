@@ -7,6 +7,13 @@ import (
 
 const MinimumAccounts = 2
 
+// IMAPMinimum is the fewest accounts the IMAP carrier serves under sustained
+// congestion. Holding the full initial set on a saturated uplink adds IMAP
+// round-trip overhead instead of capacity, so the controller sheds toward this
+// floor. At the floor with congestion unrelieved the carrier layer promotes DNS
+// to primary (CONGESTED_FLOOR) until the mail path is viable again.
+const IMAPMinimum = 4
+
 // Baseline is the fair initial entitlement, not an instruction to tear down
 // established healthy lanes. Admission order is the server's configured order.
 func Baseline(n, position int, ceiling int) int {
@@ -132,14 +139,15 @@ type Decision struct {
 }
 
 const (
-	recentHealth  = 20 * time.Second
-	trialMinimum  = 3 * time.Second
-	trialDeadline = 8 * time.Second
+	recentHealth      = 20 * time.Second
+	trialMinimum      = 3 * time.Second
+	trialDeadline     = 8 * time.Second
+	congestedShedWait = 6 * time.Second
 )
 
 type Controller struct {
 	healthy, bad                                                   int
-	quietSince, changedAt, cooldown, demandSince                   time.Time
+	quietSince, changedAt, cooldown, demandSince, congestedSince   time.Time
 	localDemandSince                                               time.Time
 	localHealthyAt, peerHealthyAt                                  time.Time
 	localQuality, peerQuality, trialLocalQuality, trialPeerQuality int64
@@ -251,6 +259,15 @@ func (p *Controller) Decide(now time.Time, current, baseline, ceiling int, local
 	} else {
 		p.quietSince = time.Time{}
 	}
+	// A congested link starves the bilateral quality that p.bad needs, so the
+	// counter cannot be trusted here; track congestion by wall clock instead.
+	if bad && !progress {
+		if p.congestedSince.IsZero() {
+			p.congestedSince = now
+		}
+	} else {
+		p.congestedSince = time.Time{}
+	}
 	rate := local.Rate + peer.Rate
 	queue := local.Queue + peer.Queue
 	excess := max(local.ExcessMS, peer.ExcessMS)
@@ -316,6 +333,20 @@ func (p *Controller) Decide(now time.Time, current, baseline, ceiling int, local
 	if current < baseline && healthy && p.healthy >= 2 {
 		p.changedAt = now
 		return Decision{min(baseline, current+max(2, current/2)), "RESTORE_BASELINE"}
+	}
+	// Sustained congestion with no progress: shed below the initial entitlement
+	// toward the IMAP minimum. Freshness-independent (see congestedSince), so it
+	// still acts when a saturated uplink has stalled bilateral reporting.
+	// RESTORE_BASELINE climbs back once the link is healthy again.
+	if !p.congestedSince.IsZero() && now.Sub(p.congestedSince) >= congestedShedWait && now.Sub(p.changedAt) >= 3*time.Second {
+		if current > IMAPMinimum {
+			p.changedAt = now
+			p.cooldown = now.Add(20 * time.Second)
+			return Decision{max(IMAPMinimum, current-max(1, (current-IMAPMinimum+1)/2)), "CONGESTED_SHED"}
+		}
+		// At the floor and still congested: the mail path cannot clear the
+		// backlog. Hold IMAP here and let the carrier layer make DNS primary.
+		return Decision{current, "CONGESTED_FLOOR"}
 	}
 	if demand && progress && fresh && !severe && current < ceiling && !now.Before(p.cooldown) && now.Sub(p.changedAt) >= 2*time.Second {
 		fast := healthy && p.healthy >= 2
