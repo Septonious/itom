@@ -10,8 +10,8 @@ android {
         applicationId = "org.itom.client.preview"
         minSdk = 29
         targetSdk = 37
-        versionCode = 20001
-        versionName = "2.0.0-ui1"
+        versionCode = 20002
+        versionName = "2.0.0-ui2"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { compose = true }

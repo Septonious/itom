@@ -21,3 +21,5 @@ Stage I decisions: independent preview identity, dark/light/system palette,
 four destinations and diagnostics, local-only state, no real credentials.
 Review: check cancellation, removal of an active profile, persistence,
 no networking privileges, screen scrolling and explicit demo labels.
+
+UI2 adds a procedural green gas giant, independent optional DNS planet, starfield, animated navigation, settings subpages and local profile capability. Visual/device validation remains pending. DNS is a display-only flag; no transport is implemented.

@@ -1,10 +1,10 @@
 package org.itom.preview
 
-enum class LinkState { Idle, Starting, Connected, Failed }
+enum class LinkState { Idle, Starting, Connected, Stopping, Failed }
 enum class Policy { VPN, Direct, Block }
-data class Profile(val id: String, val name: String, val endpoint: String)
+data class Profile(val id: String, val name: String, val endpoint: String, val dnsConfigured: Boolean = false)
 data class Rule(val id: String, val kind: String, val value: String, val policy: Policy)
-data class Preferences(val theme: String = "System", val language: String = "System", val motion: Boolean = true, val trace: Boolean = false, val udp: Boolean = true, val autoConnect: Boolean = false)
+data class Preferences(val theme: String = "System", val language: String = "System", val motion: Boolean = true, val trace: Boolean = false, val udp: Boolean = true, val autoConnect: Boolean = false, val wifi: Boolean = true, val mobile: Boolean = true, val notifications: Boolean = true, val socks: Boolean = false, val socksPort: Int = 1080, val directSites: Boolean = true, val directIPs: Boolean = true, val directApps: Boolean = true, val blockAds: Boolean = true, val blockThreats: Boolean = true)
 data class LocalData(
     val profiles: List<Profile> = listOf(Profile("demo", "Primary", "Demo server")),
     val selected: String = "demo",
