@@ -17,6 +17,20 @@ const (
 	AuxiliaryBulk
 )
 
+// CarrierMode is the server's per-client routing decision for this generation.
+// Hybrid is the healthy default (mail primary, DNS fast-path + feedback).
+// DNSOnly promotes DNS to primary for application DATA while the client's mail
+// path is congested but its DNS lane is healthy; mail stays as fallback.
+// IMAPOnly forbids DATA on DNS when the client's DNS lane is not trustworthy.
+// The Session owns the switch; sendHybrid only reads it.
+type CarrierMode uint8
+
+const (
+	CarrierHybrid CarrierMode = iota
+	CarrierIMAPOnly
+	CarrierDNSOnly
+)
+
 // AuxiliaryStatus contains only non-secret local carrier observations.
 type ResolverDiagnostic struct {
  Endpoint string `json:"endpoint"`
@@ -182,6 +196,14 @@ func (l *IMAPLink) tryAuxiliary(ctx context.Context, wire []byte, class Auxiliar
 
 func (l *IMAPLink) auxConfigured() bool { return l.auxiliary.get() != nil }
 
+// SetCarrierMode records the server's routing decision for this client. It is
+// advisory to sendHybrid and never changes the authenticated session; mail
+// remains the fallback in every mode.
+func (l *IMAPLink) SetCarrierMode(m CarrierMode) { l.carrierMode.Store(uint32(m)) }
+
+// CarrierMode reports the mode sendHybrid is currently routing by.
+func (l *IMAPLink) CarrierMode() CarrierMode { return CarrierMode(l.carrierMode.Load()) }
+
 // These frames are bound to physical IMAP measurements or authenticated
 // account/storage negotiation. Keep them on their existing dedicated path.
 func auxiliaryEligible(kind byte) bool {
@@ -211,7 +233,8 @@ func carrierResult(ctx context.Context, mailErr, dnsErr error) error {
 // mail has no route, a healthy DNS carrier may carry it without opening a
 // second application connection.
 func (l *IMAPLink) sendHybrid(ctx context.Context, wire []byte, kind byte, priority, first bool, mail func() error) error {
-	if !l.auxConfigured() || !auxiliaryEligible(kind) {
+	mode := CarrierMode(l.carrierMode.Load())
+	if mode == CarrierIMAPOnly || !l.auxConfigured() || !auxiliaryEligible(kind) {
 		return mail()
 	}
 	// Application echo follows the same admitted interactive route as DATA.
@@ -220,9 +243,19 @@ func (l *IMAPLink) sendHybrid(ctx context.Context, wire []byte, kind byte, prior
 		dnsErr := l.tryAuxiliary(ctx, wire, AuxiliaryFeedback)
 		return carrierResult(ctx, mail(), dnsErr)
 	}
-	if priority && first {
-		if e := l.tryAuxiliary(ctx, wire, AuxiliaryInteractive); e == nil {
+	// DNSOnly promotes every DATA packet to the DNS lane first; hybrid keeps mail
+	// primary and only fast-paths an interactive first packet. Mail is the
+	// fallback in both: a failed DNS admission never strands the packet.
+	if mode == CarrierDNSOnly || (priority && first) {
+		class := AuxiliaryInteractive
+		if mode == CarrierDNSOnly && !priority {
+			class = AuxiliaryBulk
+		}
+		if e := l.tryAuxiliary(ctx, wire, class); e == nil {
 			return nil
+		}
+		if mode == CarrierDNSOnly {
+			return mail()
 		}
 	}
 	mailErr := mail()

@@ -461,3 +461,49 @@ func TestDNSInsufficientRecoveryLatchesOff(t *testing.T) {
 	}
 	t.Log("one of four real resolver endpoints survived: carrier latched off after retry")
 }
+
+// Server-decided carrier mode changes sendHybrid routing; mail stays the
+// fallback and Hybrid keeps the pre-existing behavior.
+func TestCarrierModeRouting(t *testing.T) {
+	ctx := context.Background()
+	a := &probePolicyAux{}
+	l := &IMAPLink{}
+	l.auxiliary.carrier = a
+	mailCalls := 0
+	mail := func() error { mailCalls++; return nil }
+	reset := func() { a.calls, mailCalls, a.err, a.class = 0, 0, nil, AuxiliaryFeedback }
+
+	// Hybrid: non-priority DATA is mail-first, DNS untouched.
+	l.SetCarrierMode(CarrierHybrid)
+	reset()
+	if err := l.sendHybrid(ctx, nil, frameData, false, false, mail); err != nil || a.calls != 0 || mailCalls != 1 {
+		t.Fatalf("hybrid non-priority should be mail-first: calls=%d mail=%d err=%v", a.calls, mailCalls, err)
+	}
+
+	// IMAPOnly: even priority first DATA never touches DNS.
+	l.SetCarrierMode(CarrierIMAPOnly)
+	reset()
+	if err := l.sendHybrid(ctx, nil, frameData, true, true, mail); err != nil || a.calls != 0 || mailCalls != 1 {
+		t.Fatalf("imap-only must not use DNS: calls=%d mail=%d err=%v", a.calls, mailCalls, err)
+	}
+
+	// DNSOnly: non-priority DATA goes DNS-first as bulk, no mail when admitted.
+	l.SetCarrierMode(CarrierDNSOnly)
+	reset()
+	if err := l.sendHybrid(ctx, nil, frameData, false, false, mail); err != nil || a.calls != 1 || a.class != AuxiliaryBulk || mailCalls != 0 {
+		t.Fatalf("dns-only bulk routing wrong: calls=%d class=%d mail=%d err=%v", a.calls, a.class, mailCalls, err)
+	}
+
+	// DNSOnly priority DATA goes DNS-first as interactive.
+	reset()
+	if err := l.sendHybrid(ctx, nil, frameData, true, true, mail); err != nil || a.calls != 1 || a.class != AuxiliaryInteractive || mailCalls != 0 {
+		t.Fatalf("dns-only interactive routing wrong: calls=%d class=%d mail=%d err=%v", a.calls, a.class, mailCalls, err)
+	}
+
+	// DNSOnly falls back to mail when the DNS lane refuses admission.
+	reset()
+	a.err = ErrCapacity
+	if err := l.sendHybrid(ctx, nil, frameData, false, false, mail); err != nil || a.calls != 1 || mailCalls != 1 {
+		t.Fatalf("dns-only must fall back to mail: calls=%d mail=%d err=%v", a.calls, mailCalls, err)
+	}
+}

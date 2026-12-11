@@ -150,6 +150,7 @@ type IMAPLink struct {
 	bootstrapOnce       sync.Once
 	auxiliary           auxBinding
 	adaptiveAccounts    atomic.Bool  // encrypted controller capability for this generation
+	carrierMode         atomic.Uint32 // server-decided CarrierMode for this client; 0 = CarrierHybrid
 	accountCeiling      atomic.Int32 // authenticated committed grant ceiling for the current generation
 	lastBulk            atomic.Int64
 	lastInboundBulk     atomic.Int64 // authenticated receive-side bulk; feedback needs service in either direction
