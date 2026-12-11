@@ -16,8 +16,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,11 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -69,12 +64,12 @@ class MainActivity : ComponentActivity() {
 }
 
 private val Mint = Color(0xFF35D995)
-private val Blue = Color(0xFF76D8BA)
-private val Dark = darkColorScheme(primary = Mint, onPrimary = Color(0xFF06251C), secondary = Blue,
-    background = Color(0xFF090D10), surface = Color(0xFF151B1E), surfaceContainer = Color(0xFF171E21),
-    surfaceVariant = Color(0xFF20292B), onSurface = Color(0xFFE6EDF3), onSurfaceVariant = Color(0xFFB2BDCA), error = Color(0xFFFF9DA7))
+private val SoftMint = Color(0xFF76D8BA)
+private val Dark = darkColorScheme(primary = Mint, onPrimary = Color(0xFF06251C), secondary = SoftMint,
+    background = Color(0xFF090D10), onBackground = Color(0xFFE6EDF3), surface = Color(0xFF151B1E), surfaceContainer = Color(0xFF171E21),
+    surfaceVariant = Color(0xFF20292B), onSurface = Color(0xFFE6EDF3), onSurfaceVariant = Color(0xFFB2BDCA), error = Color(0xFFFF9DA7), primaryContainer = Color(0xFF183D32), onPrimaryContainer = Color(0xFFD8F6E9), secondaryContainer = Color(0xFF253B33), onSecondaryContainer = Color(0xFFD8F6E9), tertiaryContainer = Color(0xFF273631), onTertiaryContainer = Color(0xFFE6EDF3), inverseSurface = Color(0xFFE6EDF3), inverseOnSurface = Color(0xFF15201C))
 private val Light = lightColorScheme(primary = Color(0xFF146B51), secondary = Color(0xFF235F98),
-    background = Color(0xFFF2F5F8), surface = Color.White, surfaceContainer = Color(0xFFE5EBF1), surfaceVariant = Color(0xFFDCE4EB), onSurface = Color(0xFF17212B))
+    background = Color(0xFFF2F5F8), onBackground = Color(0xFF17212B), surface = Color.White, surfaceContainer = Color(0xFFE5EBF1), surfaceVariant = Color(0xFFDCE4EB), onSurface = Color(0xFF17212B))
 
 private val LocalRussian = compositionLocalOf { false }
 private val ru = mapOf(
@@ -89,7 +84,7 @@ private val ru = mapOf(
     "Allow UDP preference" to "Разрешить UDP", "Trace logging preference" to "Трассировка", "About" to "О приложении", "Copy summary" to "Копировать сводку", "Share summary" to "Поделиться сводкой", "Simulate failure" to "Симулировать ошибку", "Reset preview" to "Сбросить демо",
     "No destination rules" to "Нет правил назначения", "No profiles" to "Нет профилей", "Back" to "Назад", "System" to "Системная", "Dark" to "Тёмная", "Light" to "Светлая",
     "Destination" to "Назначение", "Domain" to "Домен", "Port" to "Порт", "CIDR" to "CIDR", "Type" to "Тип", "Policy" to "Политика", "Remove override" to "Сбросить правило",
-    "Account health" to "Состояние аккаунтов", "Demo statistics" to "Демонстрационные данные", "Capacity estimate" to "Оценка пропускной способности", "Unknown" to "Неизвестно"
+    "Server profiles" to "Профили серверов", "Profile details" to "Сведения о профиле", "Account health" to "Состояние аккаунтов", "Demo statistics" to "Демонстрационные данные", "Capacity estimate" to "Оценка пропускной способности", "Unknown" to "Неизвестно"
 )
 @Composable private fun tr(s: String): String = if (LocalRussian.current) ru[s] ?: s else s
 
@@ -135,7 +130,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
         MaterialTheme(colorScheme = if (dark) Dark else Light) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 SpaceBackdrop(dark)
-                Scaffold(containerColor = Color.Transparent, bottomBar = {
+                Scaffold(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, bottomBar = {
                     GlassNavigation(tabs, selectedTab, data.prefs.motion && foreground) { page = it }
                 }) { padding ->
                     AnimatedContent(targetState=page, modifier=Modifier.fillMaxSize().padding(padding),
@@ -150,7 +145,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
                             Row(Modifier.fillMaxWidth().padding(top=10.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically) {
                                 if(screen !in tabs) IconButton(onClick={page=Page.Settings}) { Text("‹",fontSize=34.sp,color=MaterialTheme.colorScheme.primary) }
-                                Text(if(screen==Page.Home) "ITOM" else tr(screen.label),fontSize=30.sp,fontWeight=FontWeight.Normal,modifier=Modifier.weight(1f))
+                                Text(if(screen==Page.Home) "ITOM" else tr(screen.label),fontSize=30.sp,fontWeight=FontWeight.Normal,color=MaterialTheme.colorScheme.onSurface,modifier=Modifier.weight(1f))
                                 if(screen==Page.Home) TextButton(onClick={page=Page.Profiles}){Text(profile?.name ?: tr("Profiles"),maxLines=1,overflow=TextOverflow.Ellipsis)}
                             }
                             when(screen) {
@@ -183,7 +178,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
             tabs.forEach { p ->
                 val color by androidx.compose.animation.animateColorAsState(if(p==selected) scheme.primary else scheme.onSurfaceVariant,animationSpec=if(motion)tween(220) else snap(),label="nav tint")
                 Column(Modifier.weight(1f).fillMaxHeight().selectable(selected=p==selected,onClick={navigate(p)},role=Role.Tab),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
-                    Icon(when(p){Page.Home->Icons.Default.Home;Page.Profiles->Icons.Default.Favorite;Page.Rules->Icons.AutoMirrored.Filled.List;else->Icons.Default.Settings},contentDescription=null,tint=color,modifier=Modifier.size(24.dp))
+                    Glyph(when(p){Page.Home->Mark.Home;Page.Profiles->Mark.Server;Page.Rules->Mark.Routes;else->Mark.Settings},color,Modifier.size(24.dp))
                     Text(tr(p.label),fontSize=11.sp,color=color,maxLines=1)
                 }
             }
@@ -195,7 +190,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     Text(tr(name),Modifier.padding(top=10.dp,bottom=3.dp),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
 }
 @Composable private fun Panel(content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.onSurface.copy(alpha=.18f)),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=.91f))) {
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.onSurface.copy(alpha=.18f)),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=.96f),contentColor=MaterialTheme.colorScheme.onSurface)) {
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
     }
 }
@@ -203,51 +198,73 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom=18.dp),verticalArrangement=Arrangement.spacedBy(12.dp),content=content)
 }
 @Composable private fun StateLabel(state: LinkState) = tr(when(state) {LinkState.Idle->"Disconnected";LinkState.Starting->"Connecting";LinkState.Connected->"Connected (demo)";LinkState.Stopping->"Disconnecting";LinkState.Failed->"Failed (demo)"})
-@Composable private fun Home(data: LocalData,state: LinkState,dnsState:LinkState,tick: Int,foreground:Boolean,toggle:()->Unit,diagnostics:()->Unit) {
+@Composable private fun Home(data: LocalData,state: LinkState,dnsState:LinkState,tick:Int,foreground:Boolean,toggle:()->Unit,diagnostics:()->Unit) {
     val profile=data.profiles.firstOrNull{it.id==data.selected}
     val connected=state==LinkState.Connected
-    val accent=when(state){LinkState.Connected->MaterialTheme.colorScheme.primary;LinkState.Failed->MaterialTheme.colorScheme.error;else->MaterialTheme.colorScheme.onSurfaceVariant}
+    val scheme=MaterialTheme.colorScheme
+    val accent=when(state){LinkState.Connected->scheme.primary;LinkState.Failed->scheme.error;else->scheme.onSurface}
     val metric=demoMetrics(tick)
     val action=tr(if(connected) "Disconnect" else if(state==LinkState.Starting) "Cancel" else "Connect")
     val motion=data.prefs.motion && foreground
-    ScrollPage {
-        Box(Modifier.fillMaxWidth().height(300.dp),contentAlignment=Alignment.Center) {
-            OrbitScene(state,dnsState,profile?.dnsConfigured==true,motion,Modifier.fillMaxWidth().height(300.dp)
-                .semantics{contentDescription=action}.clickable(enabled=profile!=null && state!=LinkState.Stopping,role=Role.Button,onClick=toggle))
-        }
-        Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
-            AnimatedContent(targetState=state,transitionSpec={if(motion) fadeIn(tween(220)) togetherWith fadeOut(tween(160)) else EnterTransition.None togetherWith ExitTransition.None},label="status") { s ->
-                Text(StateLabel(s),color=accent,fontWeight=FontWeight.Normal,fontSize=26.sp)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact=maxHeight<540.dp
+        val tiny=maxHeight<410.dp
+        val gap=if(tiny)4.dp else if(compact)8.dp else 12.dp
+        Column(Modifier.fillMaxSize().padding(bottom=4.dp),verticalArrangement=Arrangement.spacedBy(gap)) {
+            // Reserve the bottom cards first. The orbit receives the remaining viewport, never a fixed height.
+            Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) {
+                OrbitScene(state,dnsState,profile?.dnsConfigured==true,motion,Modifier.fillMaxSize()
+                    .semantics{contentDescription=action}.clickable(enabled=profile!=null && state!=LinkState.Stopping,role=Role.Button,onClick=toggle))
             }
-            Text(when(state){LinkState.Connected->"%02d:%02d:%02d".format(Locale.ROOT,tick/3600,tick/60%60,tick%60);LinkState.Starting->"Tap to cancel";LinkState.Stopping->"Closing demo";LinkState.Failed->"Tap to retry";else->if(profile!=null)"Tap to connect" else tr("No profile selected")},color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
-            Text("UI preview · simulated connection",color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
-        }
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Text("Traffic",Modifier.weight(1f),color=MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(if(connected)"DEMO" else "IDLE",style=MaterialTheme.typography.labelMedium,color=accent)
-        }
-        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            Metric("↓  "+tr("Download"),if(connected)metric.down else 0.0,connected,tick,motion,Modifier.weight(1f))
-            Metric("↑  "+tr("Upload"),if(connected)metric.up else 0.0,connected,tick+3,motion,Modifier.weight(1f))
-        }
-        Panel {
-            Row(Modifier.fillMaxWidth().clickable(onClick=diagnostics,role=Role.Button),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-                Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){Text("RTT",style=MaterialTheme.typography.labelMedium);Text(if(connected)"${metric.latency} ms" else "—",fontFamily=FontFamily.Monospace)}
-                Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){Text("TCP streams",style=MaterialTheme.typography.labelMedium);Text(if(connected)"24" else "0",fontFamily=FontFamily.Monospace)}
-                Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){Text("IMAP sockets",style=MaterialTheme.typography.labelMedium);Text(if(connected)"8 / 8" else "0 / —",fontFamily=FontFamily.Monospace)}
+            Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
+                AnimatedContent(targetState=state,transitionSpec={if(motion) fadeIn(tween(220)) togetherWith fadeOut(tween(160)) else EnterTransition.None togetherWith ExitTransition.None},label="status") { s ->
+                    Text(StateLabel(s),color=accent,fontWeight=FontWeight.Normal,fontSize=if(compact)22.sp else 26.sp,maxLines=1)
+                }
+                Text(when(state){LinkState.Connected->"%02d:%02d:%02d".format(Locale.ROOT,tick/3600,tick/60%60,tick%60)+" · demo";LinkState.Starting->"Tap to cancel · demo";LinkState.Stopping->"Closing demo";LinkState.Failed->"Tap to retry · demo";else->if(profile!=null)"Tap to connect · demo" else tr("No profile selected")},color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=1)
+            }
+            if(!tiny) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                Text("Traffic",Modifier.weight(1f),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
+                Text(if(connected)"DEMO" else "IDLE",style=MaterialTheme.typography.labelMedium,color=accent)
+            }
+            Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                Metric(tr("Download"),if(connected)metric.down else 0.0,connected,tick,motion,compact,Mark.Down,Modifier.weight(1f))
+                Metric(tr("Upload"),if(connected)metric.up else 0.0,connected,tick+3,motion,compact,Mark.Up,Modifier.weight(1f))
+            }
+            Card(onClick=diagnostics,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),border=BorderStroke(1.dp,scheme.onSurface.copy(alpha=.21f)),
+                colors=CardDefaults.cardColors(containerColor=scheme.surface.copy(alpha=.96f),contentColor=scheme.onSurface)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=if(compact)10.dp else 14.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1.05f),horizontalAlignment=Alignment.CenterHorizontally){
+                        Text("RTT",style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant)
+                        Text(if(connected)"${metric.latency} ms" else "—",fontFamily=FontFamily.Monospace,fontSize=if(compact)15.sp else 17.sp,maxLines=1)
+                        if(profile?.dnsConfigured==true&&!tiny) Text(if(dnsState==LinkState.Connected)"DNS 42 ms" else "DNS —",style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant,maxLines=1)
+                    }
+                    Box(Modifier.width(1.dp).height(28.dp).background(scheme.onSurface.copy(alpha=.22f)))
+                    Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
+                        Text("TCP streams",style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant,maxLines=1)
+                        Text(if(connected)"24" else "0",fontFamily=FontFamily.Monospace,fontSize=if(compact)15.sp else 19.sp)
+                    }
+                    Box(Modifier.width(1.dp).height(28.dp).background(scheme.onSurface.copy(alpha=.22f)))
+                    Column(Modifier.weight(1.15f),horizontalAlignment=Alignment.CenterHorizontally){
+                        Text("IMAP sockets",style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant,maxLines=1)
+                        Text(if(connected)"8 / 8" else "0 / —",fontFamily=FontFamily.Monospace,fontSize=if(compact)15.sp else 19.sp,maxLines=1)
+                    }
+                }
             }
         }
     }
 }
-@Composable private fun Metric(name:String,value:Double,active:Boolean,tick:Int,motion:Boolean,modifier:Modifier=Modifier) {
+@Composable private fun Metric(name:String,value:Double,active:Boolean,tick:Int,motion:Boolean,compact:Boolean,mark:Mark,modifier:Modifier=Modifier) {
+    val scheme=MaterialTheme.colorScheme
     val v by animateFloatAsState(value.toFloat(),animationSpec=if(motion)tween(450) else snap(),label="rate")
-    Card(modifier,shape=RoundedCornerShape(24.dp),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.onSurface.copy(alpha=.18f)),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=.92f))) {
-        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-            Text(name,style=MaterialTheme.typography.labelMedium)
-            Row(verticalAlignment=Alignment.Bottom){Text(if(active)"%.1f".format(Locale.ROOT,v) else "0",fontFamily=FontFamily.Monospace,fontSize=27.sp,fontWeight=FontWeight.Normal,maxLines=1,modifier=Modifier.weight(1f));Text(if(active)"Mbps" else "kbps",style=MaterialTheme.typography.labelSmall)}
-            val tint=MaterialTheme.colorScheme.primary
-            val neutral=MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=.25f)
-            Canvas(Modifier.fillMaxWidth().height(22.dp)) {
+    Card(modifier,shape=RoundedCornerShape(24.dp),border=BorderStroke(1.dp,scheme.onSurface.copy(alpha=.21f)),colors=CardDefaults.cardColors(containerColor=scheme.surface.copy(alpha=.96f),contentColor=scheme.onSurface)) {
+        Column(Modifier.padding(if(compact)10.dp else 14.dp),verticalArrangement=Arrangement.spacedBy(if(compact)4.dp else 8.dp)){
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                Glyph(mark,scheme.onSurfaceVariant,Modifier.size(17.dp)); Text(name,style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant,maxLines=1)
+            }
+            Row(verticalAlignment=Alignment.Bottom){Text(if(active)"%.1f".format(Locale.ROOT,v) else "0",fontFamily=FontFamily.Monospace,fontSize=if(compact)22.sp else 27.sp,fontWeight=FontWeight.Normal,maxLines=1,modifier=Modifier.weight(1f));Text(if(active)"Mbps" else "kbps",style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant)}
+            val tint=scheme.primary
+            val neutral=scheme.onSurfaceVariant.copy(alpha=.25f)
+            Canvas(Modifier.fillMaxWidth().height(if(compact)14.dp else 22.dp)) {
                 if(!active)drawLine(neutral,Offset(0f,size.height*.8f),Offset(size.width,size.height*.8f),1.dp.toPx())
                 else for(i in 0 until 22) {
                     fun pt(j:Int)=Offset(size.width*j/22,size.height*(.5f+.20f*sin((j+tick)*.71f)+.10f*cos(j*1.7f)))
@@ -275,27 +292,66 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
 }
 @Composable private fun Profiles(data:LocalData,update:(LocalData)->Unit) {
     var editing by remember { mutableStateOf<Profile?>(null) }
+    var details by remember { mutableStateOf<Profile?>(null) }
     var deleting by remember { mutableStateOf<Profile?>(null) }
     var message by remember { mutableStateOf("") }
     val ctx=LocalContext.current
+    val scheme=MaterialTheme.colorScheme
+    val selected=data.profiles.firstOrNull{it.id==data.selected}
     ScrollPage {
-        Button(onClick={editing=Profile(UUID.randomUUID().toString(),"","")},modifier=Modifier.fillMaxWidth()){Text(tr("New profile"))}
-        OutlinedButton(onClick={
-            val raw=(ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
-            if(raw.startsWith("itom:",ignoreCase=true)&&raw.length<=65536){editing=Profile(UUID.randomUUID().toString(),"Imported profile","Imported server");message="Preview only: link credentials are not decoded or stored."}else message="Clipboard does not contain an ITOM link."
-        },modifier=Modifier.fillMaxWidth()){Text(tr("Import from clipboard"))}
-        if(message.isNotEmpty()) Text(message,color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
-        if(data.profiles.isEmpty()) Text(tr("No profiles"))
-        data.profiles.forEach { p ->
-            Panel {
-                Row(verticalAlignment=Alignment.CenterVertically) {Column(Modifier.weight(1f)){Text(p.name,fontWeight=FontWeight.SemiBold,fontSize=18.sp);Text(p.endpoint + if(p.dnsConfigured) " · IMAP + DNS" else " · IMAP",style=MaterialTheme.typography.bodySmall)};RadioButton(selected=p.id==data.selected,onClick={update(data.select(p.id))},modifier=Modifier.semantics{contentDescription="Select ${p.name}"})}
-                FlowActions {
-                    TextButton(onClick={editing=p}){Text(tr("Edit"))}
-                    TextButton(onClick={update(data.copy(profiles=data.profiles+p.copy(id=UUID.randomUUID().toString(),name=(p.name+" copy").take(64))))}){Text(tr("Duplicate"))}
-                    TextButton(onClick={deleting=p}){Text(tr("Delete"),color=MaterialTheme.colorScheme.error)}
+        Text(tr("Server profiles"),fontSize=18.sp,color=scheme.onSurface)
+        if(selected==null) Text(tr("No profiles"),color=scheme.onSurfaceVariant)
+        selected?.let { p ->
+            val shape=RoundedCornerShape(26.dp)
+            Column(Modifier.fillMaxWidth().clip(shape).background(Brush.linearGradient(listOf(scheme.primary.copy(alpha=.15f),scheme.surface.copy(alpha=.98f))))
+                .border(1.dp,scheme.primary.copy(alpha=.55f),shape).padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    IconMedallion(Mark.Server)
+                    Column(Modifier.weight(1f)){Text(p.name,fontSize=18.sp,color=scheme.onSurface,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        Text(p.endpoint + if(p.dnsConfigured) " · IMAP + DNS" else " · IMAP",style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant,maxLines=2)}
+                    Surface(shape=RoundedCornerShape(12.dp),color=scheme.primary.copy(alpha=.13f),contentColor=scheme.primary) {
+                        Text(tr("Selected"),Modifier.padding(horizontal=9.dp,vertical=6.dp),style=MaterialTheme.typography.labelMedium)
+                    }
+                }
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick={editing=p},modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text(tr("Edit"))}
+                    TextButton(onClick={details=p},modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text(tr("Profile details"),maxLines=2)}
                 }
             }
         }
+        val importShape=RoundedCornerShape(20.dp)
+        Box(Modifier.fillMaxWidth().heightIn(min=54.dp).clip(importShape)
+            .background(Brush.horizontalGradient(listOf(scheme.secondary,scheme.primary)))
+            .clickable(role=Role.Button,onClick={
+                val raw=(ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+                if(raw.startsWith("itom:",ignoreCase=true)&&raw.length<=65536){editing=Profile(UUID.randomUUID().toString(),"Imported profile","Imported server");message=""}
+                else message="Clipboard does not contain an ITOM link."
+            }),contentAlignment=Alignment.Center) {
+            Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Glyph(Mark.Add,scheme.onPrimary,Modifier.size(21.dp));Text(tr("Import from clipboard"),color=scheme.onPrimary,fontSize=16.sp)
+            }
+        }
+        if(message.isNotEmpty()) Text(message,color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+    }
+    details?.let{p->
+        AlertDialog(onDismissRequest={details=null},title={Text(tr("Profile details"))},text={
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text(p.name,fontWeight=FontWeight.SemiBold)
+                Text(p.endpoint,color=scheme.onSurfaceVariant)
+                Text(if(p.dnsConfigured)"IMAP + DNS · demo" else "IMAP · demo")
+                if(data.profiles.size>1) {
+                    HorizontalDivider()
+                    Text(tr("Server profiles"))
+                    data.profiles.forEach{other->
+                        Row(Modifier.fillMaxWidth().clickable { update(data.select(other.id));details=null }.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                            RadioButton(selected=other.id==data.selected,onClick={update(data.select(other.id));details=null})
+                            Text(other.name,Modifier.weight(1f))
+                        }
+                    }
+                }
+                TextButton(onClick={details=null;deleting=p}){Text(tr("Delete"),color=scheme.error)}
+            }
+        },confirmButton={TextButton(onClick={details=null}){Text(tr("Back"))}})
     }
     editing?.let { p ->
         var name by remember(p.id){mutableStateOf(p.name)}
@@ -309,12 +365,21 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
             }
         },confirmButton={TextButton(enabled=validName(name)&&endpoint.isNotBlank(),onClick={
             val next=p.copy(name=name.trim(),endpoint=endpoint.trim(),dnsConfigured=dns)
-            val items=if(data.profiles.any{it.id==p.id}) data.profiles.map{if(it.id==p.id)next else it} else data.profiles+next
-            update(data.copy(profiles=items,selected=data.selected.ifEmpty{p.id}));editing=null
+            val existing=data.profiles.any{it.id==p.id}
+            val items=if(existing) data.profiles.map{if(it.id==p.id)next else it} else data.profiles+next
+            update(data.copy(profiles=items,selected=if(existing)data.selected else p.id));editing=null
         }){Text(tr("Save"))}},dismissButton={TextButton(onClick={editing=null}){Text(tr("Cancel"))}})
     }
     deleting?.let{p->AlertDialog(onDismissRequest={deleting=null},title={Text(tr("Delete"))},text={Text(p.name)},confirmButton={TextButton(onClick={update(data.remove(p.id));deleting=null}){Text(tr("Delete"))}},dismissButton={TextButton(onClick={deleting=null}){Text(tr("Cancel"))}})}
 }
+
+@Composable private fun IconMedallion(mark:Mark) {
+    val scheme=MaterialTheme.colorScheme
+    Box(Modifier.size(46.dp).clip(CircleShape).background(scheme.primary.copy(alpha=.12f)).border(1.dp,scheme.primary.copy(alpha=.32f),CircleShape),contentAlignment=Alignment.Center){
+        Glyph(mark,scheme.primary,Modifier.size(25.dp))
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun FlowActions(content:@Composable FlowRowScope.()->Unit){FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp),content=content)}
 @Composable private fun PolicyChoice(policy:Policy,choose:(Policy)->Unit) {
@@ -387,21 +452,21 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
 @Composable private fun SettingsIndex(open:(Page)->Unit) {
     ScrollPage {
         val items=listOf(
-            Triple(Page.Networks,"Wi-Fi and mobile",Icons.Default.Settings),
-            Triple(Page.Dns,"Resolvers and fallback · preview",Icons.Default.Settings),
-            Triple(Page.Socks,"Local proxy preferences",Icons.Default.Settings),
-            Triple(Page.Notifications,"Display preferences",Icons.Default.Notifications),
-            Triple(Page.Diagnostics,"Metrics and trace export",Icons.AutoMirrored.Filled.List),
-            Triple(Page.Appearance,"Theme, language and motion",Icons.Default.Favorite),
-            Triple(Page.About,"ITOM 2.0 · UI preview",Icons.Default.Info))
+            Triple(Page.Networks,"Wi-Fi and mobile",Mark.Network),
+            Triple(Page.Dns,"Resolvers and fallback",Mark.Orbit),
+            Triple(Page.Socks,"Local proxy preferences",Mark.Port),
+            Triple(Page.Notifications,"Display preferences",Mark.Bell),
+            Triple(Page.Diagnostics,"Metrics and trace export",Mark.Pulse),
+            Triple(Page.Appearance,"Theme, language and motion",Mark.Spark),
+            Triple(Page.About,"ITOM 2.0 · UI preview",Mark.Info))
         items.forEach{(page,subtitle,icon)->
             val scheme=MaterialTheme.colorScheme
             Card(onClick={open(page)},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),
                 border=androidx.compose.foundation.BorderStroke(1.dp,scheme.onSurface.copy(alpha=.18f)),
-                colors=CardDefaults.cardColors(containerColor=scheme.surface.copy(alpha=.92f))) {
+                colors=CardDefaults.cardColors(containerColor=scheme.surface.copy(alpha=.96f),contentColor=scheme.onSurface)) {
                 Row(Modifier.padding(14.dp).heightIn(min=54.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                    Box(Modifier.size(46.dp).clip(CircleShape).background(scheme.primary.copy(alpha=.12f)).border(1.dp,scheme.primary.copy(alpha=.3f),CircleShape),contentAlignment=Alignment.Center){Icon(icon,contentDescription=null,tint=scheme.primary)}
-                    Column(Modifier.weight(1f)){Text(tr(page.label),fontSize=18.sp);Text(subtitle,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)}
+                    IconMedallion(icon)
+                    Column(Modifier.weight(1f)){Text(tr(page.label),fontSize=18.sp,color=scheme.onSurface);Text(subtitle,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)}
                     Text("›",fontSize=26.sp,color=scheme.onSurfaceVariant)
                 }
             }
@@ -439,7 +504,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                 Toggle("Animations",p.motion){save(p.copy(motion=it))}
             }
             else->{
-                Panel{Text("ITOM 2.0.0-ui2",fontSize=20.sp);Text("Stage I · standalone UI prototype");Text("No VPN service or real transport. Metrics and connection states are simulated.",style=MaterialTheme.typography.bodySmall)}
+                Panel{Text("ITOM 2.0.0-ui3",fontSize=20.sp);Text("Stage I · standalone UI prototype");Text("No VPN service or real transport. Metrics and connection states are simulated.",style=MaterialTheme.typography.bodySmall)}
                 TextButton(onClick={confirm=true},modifier=Modifier.fillMaxWidth()){Text(tr("Reset preview"),color=MaterialTheme.colorScheme.error)}
             }
         }
@@ -453,7 +518,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     val configured=data.profiles.firstOrNull{it.id==data.selected}?.dnsConfigured==true
     val active=state==LinkState.Connected
     val m=demoMetrics(tick)
-    val summary="ITOM 2.0.0-ui2\nUI preview only; no real connection\nIMAP: ${state.name}\nDNS: ${if(configured)dnsState.name else "Not configured"}\nProfiles: ${data.profiles.size}\nRules: ${data.rules.size}\nTrace preference: ${data.prefs.trace}\nNo real network measurements or credentials."
+    val summary="ITOM 2.0.0-ui3\nUI preview only; no real connection\nIMAP: ${state.name}\nDNS: ${if(configured)dnsState.name else "Not configured"}\nProfiles: ${data.profiles.size}\nRules: ${data.rules.size}\nTrace preference: ${data.prefs.trace}\nNo real network measurements or credentials."
     ScrollPage {
         Panel {Toggle("Logs and tracing",data.prefs.trace){update(data.copy(prefs=data.prefs.copy(trace=it)))}}
         Text(StateLabel(state),color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)

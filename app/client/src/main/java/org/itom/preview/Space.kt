@@ -62,14 +62,14 @@ private fun target(s:LinkState)=when(s){
     }
     Canvas(modifier) {
         val c=center
-        val r=size.minDimension*.31f
-        val orbit=size.minDimension*.425f
+        val r=size.minDimension*.32f
+        val orbit=size.minDimension*.405f
         val lit=light.value
         val failed=error.value
         val orbitTint=lerp(lerp(Color(0xFFBBC7C6),Color(0xFF56DB91),lit),Color(0xFFFF626A),failed)
         val a=phase.floatValue
-        drawCircle(orbitTint.copy(alpha=.22f),orbit,c,style=Stroke(.8.dp.toPx()))
-        drawCircle(orbitTint.copy(alpha=.10f),orbit*.96f,c,style=Stroke(.7.dp.toPx()))
+        drawCircle(orbitTint.copy(alpha=.34f),orbit,c,style=Stroke(1.1.dp.toPx()))
+        drawCircle(orbitTint.copy(alpha=.12f),orbit*.96f,c,style=Stroke(.7.dp.toPx()))
         drawCircle(Brush.radialGradient(listOf(orbitTint.copy(alpha=.12f*lit),Color.Transparent),c,r*1.50f),r*1.50f,c)
         gasGiant(c,r,lit,failed,a,false)
         if(showDns) {
