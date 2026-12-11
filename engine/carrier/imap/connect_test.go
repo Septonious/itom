@@ -27,6 +27,11 @@ func tlsFixture(t *testing.T) (TLSConfig, *atomic.Int32) {
 
 func tlsFixtureWith(t *testing.T, wrap func(imapserver.Session) imapserver.Session) (TLSConfig, *atomic.Int32) {
 	t.Helper()
+	return tlsFixtureWithCaps(t, wrap, protocol.CapSet{protocol.CapIMAP4rev1: {}, protocol.CapUIDPlus: {}})
+}
+
+func tlsFixtureWithCaps(t *testing.T, wrap func(imapserver.Session) imapserver.Session, caps protocol.CapSet) (TLSConfig, *atomic.Int32) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +64,7 @@ func tlsFixtureWith(t *testing.T, wrap func(imapserver.Session) imapserver.Sessi
 			session = wrap(session)
 		}
 		return session, nil, nil
-	}, Caps: protocol.CapSet{protocol.CapIMAP4rev1: {}, protocol.CapUIDPlus: {}}})
+	}, Caps: caps})
 	raw, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
