@@ -197,7 +197,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | sed -n '1p' > dist/package-info.txt
           grep -F "name='org.itom.client.testing'" dist/package-info.txt
           grep -F "versionName='1.7.0-rc41-testing'" dist/package-info.txt
-          grep -F "versionCode='10748'" dist/package-info.txt
+          grep -F "versionCode='10749'" dist/package-info.txt
           unzip -tq "$apk"
           unzip -p "$apk" lib/arm64-v8a/libgojni.so > "$RUNNER_TEMP/rc41-native.so"
           grep -aFq 'itom-1-7-0-rc41' "$RUNNER_TEMP/rc41-native.so"
