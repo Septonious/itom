@@ -26,6 +26,24 @@ type DNSProbeMonitor struct {
 const coexistenceProbeInterval = 2 * time.Second
 const coexistenceProbeTimeout = 1500 * time.Millisecond
 
+// The authenticated control exchange rides the same tunnel as data, so its
+// round-trip tracks the measured path RTT. A deadline tuned for a low-latency
+// link spuriously fires on a high-RTT path (cellular, or a path whose RTT is
+// momentarily inflated by a reconnection stall). Scale the per-exchange
+// deadline with the observed authenticated RTT, with a floor and a cap, so a
+// slow-but-alive path is not mistaken for a dead one.
+const coexistenceProbeRTTMultiple = 5
+const coexistenceProbeTimeoutCap = 6 * time.Second
+
+// A run of authenticated-exchange timeouts on a wire that is still delivering
+// replies with no socket or invalid-reply errors is not proof the engine is
+// dead: tearing it down and rebuilding meets the same conditions and churns
+// generations while the data plane was fine. Ride out such a streak, keeping
+// the engine serving data with authenticated feedback admission parked, and
+// concede a single rebuild only after the auth channel has been continuously
+// unavailable for this long on an otherwise-live wire.
+const authFeedbackGraceWindow = 25 * time.Second
+
 // Feedback is optional, but a temporary outage must never permanently latch it off.
 // A fresh engine uses the original physical ceiling. Retry after two seconds, with bounded exponential backoff; no retry is allowed after session or monitor closure.
 const feedbackRediscoveryInterval = 2 * time.Second
@@ -154,11 +172,17 @@ func (m *DNSProbeMonitor) run() {
 			stableState:="connecting"
 			var lastQuality time.Time
 			var lastAdmissible bool
+			var degradedSince time.Time
 			lastPublishedState:="connecting"
 			for m.ctx.Err() == nil {
 				started := time.Now()
 				localPressure:=false
-				ctx, cancel := context.WithTimeout(m.ctx, coexistenceProbeTimeout)
+				probeDeadline:=coexistenceProbeTimeout
+				if rtt:=engine.AuthenticatedControlRTTMS(); rtt>0 {
+					if scaled:=time.Duration(rtt)*time.Millisecond*coexistenceProbeRTTMultiple; scaled>probeDeadline {probeDeadline=scaled}
+					if probeDeadline>coexistenceProbeTimeoutCap {probeDeadline=coexistenceProbeTimeoutCap}
+				}
+				ctx, cancel := context.WithTimeout(m.ctx, probeDeadline)
 				if m.session==nil {
 					err = engine.Probe(ctx)
 				} else {
@@ -198,6 +222,7 @@ func (m *DNSProbeMonitor) run() {
 				s.EngineGeneration = generation
 				s.PreviousGeneration = previous
 				if err != nil {
+					if consecutive==0 {degradedSince=time.Now()}
 					failures++
 					consecutive++
 					good=0
@@ -209,6 +234,7 @@ func (m *DNSProbeMonitor) run() {
 					sampledAt=time.Now().UnixMilli()
 					rediscoveryDelay=feedbackRediscoveryInterval
 					consecutive = 0
+					degradedSince = time.Time{}
 					lastRTT = max(1, elapsed.Milliseconds())
 					s.FailureReason = ""
 					if localPressure {s.LastExchangeError="local_receive_capacity"}
@@ -224,7 +250,22 @@ func (m *DNSProbeMonitor) run() {
 				if refresh || s.State!=lastPublishedState || s.FeedbackAdmissible!=lastAdmissible || localPressure {
 					m.publish(s);lastPublishedState=s.State;lastAdmissible=s.FeedbackAdmissible
 				}
-				if consecutive>=3 {break}
+				if consecutive>=3 {
+					// A fresh engine starts these counters at zero, so they are
+					// generation-relative: nonzero socket or invalid-reply counts,
+					// or lost resolver quorum, are genuine death evidence that a
+					// rebuild can fix. A non-timeout auth failure (decrypt/auth kind)
+					// likewise warrants a fresh handshake. Pure timeouts on a wire
+					// that still holds quorum with clean counters are transient:
+					// ride them out until the auth channel has been down for the
+					// grace window, then concede one rebuild as a last resort.
+					kind:=s.LastExchangeError
+					transient:=kind==""||kind=="timeout"||kind=="local_pacing"
+					wireAlive:=s.SocketErrors==0 && s.InvalidReplies==0 &&
+						((m.session==nil && s.Healthy>=(total+1)/2) || (m.session!=nil && s.Healthy>0))
+					sustained:=!degradedSince.IsZero() && time.Since(degradedSince)>=authFeedbackGraceWindow
+					if sustained || !transient || !wireAlive {break}
+				}
 				if m.session!=nil && err==nil {
 					interval:=150*time.Millisecond
 					if m.session.dnsFeedbackActive() && m.session.dnsFeedbackFresh() {interval=10*time.Millisecond}

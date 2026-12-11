@@ -1,4 +1,4 @@
-name: ITOM RC38 embedded DNS transport 4.2.3
+name: ITOM RC39 embedded DNS transport 4.2.3
 on:
   push:
     branches: [dns-transport-4.2.3]
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: rc38-${{ github.ref }}-${{ github.sha }}
+  group: rc39-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   go-regression:
@@ -33,13 +33,13 @@ jobs:
         working-directory: src/${{ matrix.module }}
         run: |
           set -o pipefail
-          go test -mod=readonly -race -v -p=1 -count=1 -timeout=15m ./... | tee "$RUNNER_TEMP/rc38-${{ matrix.module }}.log"
+          go test -mod=readonly -race -v -p=1 -count=1 -timeout=15m ./... | tee "$RUNNER_TEMP/rc39-${{ matrix.module }}.log"
       - name: Wire budget allocation benchmark
         if: matrix.module == 'multidns'
         working-directory: src/multidns
         run: |
           set -o pipefail
-          go test -mod=readonly ./core -run '^TestEmbedded(WireBudgetNoHeap|DirectionalQueryBudget|FastDataReservation)$' -bench '^BenchmarkEmbeddedWireBudget$' -benchmem -count=3 | tee -a "$RUNNER_TEMP/rc38-multidns.log"
+          go test -mod=readonly ./core -run '^TestEmbedded(WireBudgetNoHeap|DirectionalQueryBudget|FastDataReservation)$' -bench '^BenchmarkEmbeddedWireBudget$' -benchmem -count=3 | tee -a "$RUNNER_TEMP/rc39-multidns.log"
       - name: Embedded transport envelope and auth-only regression
         if: matrix.module == 'multidns'
         working-directory: src/multidns
@@ -58,8 +58,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rc38-${{ matrix.module }}-regression
-          path: ${{ runner.temp }}/rc38-${{ matrix.module }}.log
+          name: rc39-${{ matrix.module }}-regression
+          path: ${{ runner.temp }}/rc39-${{ matrix.module }}.log
           if-no-files-found: warn
   diagnostic-packages:
     # Diagnostic build only. A successful build is not a qualification pass.
@@ -90,11 +90,11 @@ jobs:
         working-directory: src/core
         run: |
           mkdir -p ../../dist
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -ldflags='-s -w' -o ../../dist/itom-1.7.0-rc38-linux-amd64.bin ./cmd/itom
-          ../../dist/itom-1.7.0-rc38-linux-amd64.bin version | grep -F 'itom-1-7-0-rc38'
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -ldflags='-s -w' -o ../../dist/itom-1.7.0-rc39-linux-amd64.bin ./cmd/itom
+          ../../dist/itom-1.7.0-rc39-linux-amd64.bin version | grep -F 'itom-1-7-0-rc39'
       - name: Build Linux ingress arm64
         working-directory: src/core
-        run: CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -mod=readonly -trimpath -ldflags='-s -w' -o ../../dist/itom-1.7.0-rc38-linux-arm64.bin ./cmd/itom
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -mod=readonly -trimpath -ldflags='-s -w' -o ../../dist/itom-1.7.0-rc39-linux-arm64.bin ./cmd/itom
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -187,26 +187,26 @@ jobs:
       - name: Verify matched diagnostic pair
         run: |
           set -euo pipefail
-          cp src/android/app/build/outputs/apk/debug/app-debug.apk dist/itom-1.7.0-rc38-arm64-testing.apk
-          apk=dist/itom-1.7.0-rc38-arm64-testing.apk
+          cp src/android/app/build/outputs/apk/debug/app-debug.apk dist/itom-1.7.0-rc39-arm64-testing.apk
+          apk=dist/itom-1.7.0-rc39-arm64-testing.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" > dist/SIGNATURE.txt
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | sed -n '1p' > dist/package-info.txt
           grep -F "name='org.itom.client.testing'" dist/package-info.txt
-          grep -F "versionName='1.7.0-rc38-testing'" dist/package-info.txt
-          grep -F "versionCode='10746'" dist/package-info.txt
+          grep -F "versionName='1.7.0-rc39-testing'" dist/package-info.txt
+          grep -F "versionCode='10747'" dist/package-info.txt
           unzip -tq "$apk"
-          unzip -p "$apk" lib/arm64-v8a/libgojni.so > "$RUNNER_TEMP/rc38-native.so"
-          grep -aFq 'itom-1-7-0-rc38' "$RUNNER_TEMP/rc38-native.so"
-          cp docs/RC38.md dist/CONFIGURATION.md
+          unzip -p "$apk" lib/arm64-v8a/libgojni.so > "$RUNNER_TEMP/rc39-native.so"
+          grep -aFq 'itom-1-7-0-rc39' "$RUNNER_TEMP/rc39-native.so"
+          cp docs/RC39.md dist/CONFIGURATION.md
           git rev-parse HEAD:src > dist/SOURCE-TREE.txt
           echo "$GITHUB_SHA" > dist/SOURCE.txt
           go version > dist/GO_VERSION
-          printf '%s\n' 'RC38 diagnostic candidate; full qualification and field acceptance required.' > dist/STATUS.txt
+          printf '%s\n' 'RC39 diagnostic candidate; full qualification and field acceptance required.' > dist/STATUS.txt
           cd dist
           sha256sum *.apk *.bin > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: rc38-unpromoted-build
+          name: rc39-unpromoted-build
           path: dist/
           if-no-files-found: error
   path-qualification-screen:
@@ -235,10 +235,10 @@ jobs:
           set -euo pipefail
           args=()
           if [[ "${{ matrix.route }}" == encrypted ]]; then args+=(--encrypted-exit); fi
-          python3 run_home.py "$RUNNER_TEMP/rc38-screen-${{ matrix.route }}" --screen "${args[@]}"
+          python3 run_home.py "$RUNNER_TEMP/rc39-screen-${{ matrix.route }}" --screen "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rc38-screen-${{ matrix.route }}
-          path: ${{ runner.temp }}/rc38-screen-${{ matrix.route }}
+          name: rc39-screen-${{ matrix.route }}
+          path: ${{ runner.temp }}/rc39-screen-${{ matrix.route }}
           if-no-files-found: warn
