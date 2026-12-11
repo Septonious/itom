@@ -25,3 +25,5 @@ no networking privileges, screen scrolling and explicit demo labels.
 UI2 adds a procedural green gas giant, independent optional DNS planet, starfield, animated navigation, settings subpages and local profile capability. Visual/device validation remains pending. DNS is a display-only flag; no transport is implemented.
 
 UI3 fixes foreground contrast on transparent surfaces, uses a weighted fixed Home viewport, restores the selected server card and clipboard-only import, and introduces bespoke outline and adaptive twin-planet launcher icons. Other stored profiles remain selectable from Profile details. No transport code is included.
+
+UI4 final polish candidate: remove the global default policy from model and persistence (old key ignored), preserve explicit route records, use local per-application overrides with Automatic meaning unset, group custom rules, remove About, add a separate applications list with installed icons and search, revise DNS glyph, and separate launcher planets with a starfield. Automatic handling is a UI state, not implemented detection or routing.

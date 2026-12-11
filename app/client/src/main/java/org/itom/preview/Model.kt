@@ -10,7 +10,6 @@ data class LocalData(
     val selected: String = "demo",
     val rules: List<Rule> = emptyList(),
     val apps: Map<String, Policy> = emptyMap(),
-    val defaultPolicy: Policy = Policy.VPN,
     val prefs: Preferences = Preferences()
 ) {
     fun select(id: String) = if (profiles.any { it.id == id }) copy(selected = id) else this

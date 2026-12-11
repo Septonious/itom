@@ -19,6 +19,14 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -79,16 +87,16 @@ private val ru = mapOf(
     "Connect" to "Подключить", "Disconnect" to "Отключить", "Cancel" to "Отмена", "Download" to "Загрузка", "Upload" to "Отдача", "Latency" to "Задержка", "Network activity" to "Активность сети",
     "No profile selected" to "Профиль не выбран", "New profile" to "Новый профиль", "Import from clipboard" to "Импорт из буфера", "Name" to "Название", "Server label" to "Название сервера",
     "Save" to "Сохранить", "Edit" to "Изменить", "Delete" to "Удалить", "Duplicate" to "Дублировать", "Select" to "Выбрать", "Selected" to "Выбран",
-    "Default policy" to "Политика по умолчанию", "Destination rules" to "Правила назначения", "New rule" to "Новое правило", "App policies" to "Правила приложений", "Search apps" to "Поиск приложений",
+    "Destination rules" to "Правила назначения", "New rule" to "Новое правило", "App policies" to "Правила приложений", "Search apps" to "Поиск приложений",
     "Appearance" to "Оформление", "Theme" to "Тема", "Language" to "Язык", "Animations" to "Анимации", "Connection" to "Подключение", "Auto-connect preference" to "Автоподключение",
-    "Allow UDP preference" to "Разрешить UDP", "Trace logging preference" to "Трассировка", "About" to "О приложении", "Copy summary" to "Копировать сводку", "Share summary" to "Поделиться сводкой", "Simulate failure" to "Симулировать ошибку", "Reset preview" to "Сбросить демо",
+    "Allow UDP preference" to "Разрешить UDP", "Trace logging preference" to "Трассировка", "Copy summary" to "Копировать сводку", "Share summary" to "Поделиться сводкой", "Simulate failure" to "Симулировать ошибку", "Reset preview" to "Сбросить демо",
     "No destination rules" to "Нет правил назначения", "No profiles" to "Нет профилей", "Back" to "Назад", "System" to "Системная", "Dark" to "Тёмная", "Light" to "Светлая",
     "Destination" to "Назначение", "Domain" to "Домен", "Port" to "Порт", "CIDR" to "CIDR", "Type" to "Тип", "Policy" to "Политика", "Remove override" to "Сбросить правило",
-    "Server profiles" to "Профили серверов", "Profile details" to "Сведения о профиле", "Account health" to "Состояние аккаунтов", "Demo statistics" to "Демонстрационные данные", "Capacity estimate" to "Оценка пропускной способности", "Unknown" to "Неизвестно"
+    "Applications" to "Приложения", "Automatic" to "Автоматически", "Configured" to "Настроенные", "All" to "Все", "Custom rules" to "Свои правила", "Server profiles" to "Профили серверов", "Profile details" to "Сведения о профиле", "Account health" to "Состояние аккаунтов", "Demo statistics" to "Демонстрационные данные", "Capacity estimate" to "Оценка пропускной способности", "Unknown" to "Неизвестно"
 )
 @Composable private fun tr(s: String): String = if (LocalRussian.current) ru[s] ?: s else s
 
-private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"), Rules("Rules"), Settings("Settings"), Networks("VPN networks"), Dns("DNS"), Socks("SOCKS5"), Notifications("Notifications"), Appearance("Appearance"), Diagnostics("Diagnostics"), About("About") }
+private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"), Rules("Rules"), Settings("Settings"), Networks("VPN networks"), Dns("DNS"), Socks("SOCKS5"), Notifications("Notifications"), Appearance("Appearance"), Diagnostics("Diagnostics"), Applications("Applications"), CustomBlock("Block"), CustomVPN("VPN"), CustomDirect("Direct") }
 @Composable private fun PreviewApp(store: Store, foreground: Boolean) {
     var data by remember { mutableStateOf(store.read()) }
     var page by remember { mutableStateOf(Page.Home) }
@@ -124,8 +132,10 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
         else if(dnsState == LinkState.Starting) { delay(if(data.prefs.motion) 2500 else 350); dnsState = LinkState.Connected }
     }
     val tabs = listOf(Page.Home,Page.Profiles,Page.Rules,Page.Settings)
-    val selectedTab = if(page in tabs) page else Page.Settings
-    BackHandler(page != Page.Home) { page = if(page in tabs) Page.Home else Page.Settings }
+    val rulePages = setOf(Page.Applications,Page.CustomBlock,Page.CustomVPN,Page.CustomDirect)
+    val selectedTab = if(page in tabs) page else if(page in rulePages) Page.Rules else Page.Settings
+    fun back() { page = if(page in tabs) Page.Home else if(page in rulePages) Page.Rules else Page.Settings }
+    BackHandler(page != Page.Home) { back() }
     CompositionLocalProvider(LocalRussian provides russian) {
         MaterialTheme(colorScheme = if (dark) Dark else Light) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -144,17 +154,19 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                         },label="screen") { screen ->
                         Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
                             Row(Modifier.fillMaxWidth().padding(top=10.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically) {
-                                if(screen !in tabs) IconButton(onClick={page=Page.Settings}) { Text("‹",fontSize=34.sp,color=MaterialTheme.colorScheme.primary) }
+                                if(screen !in tabs) IconButton(onClick={back()}) { Text("‹",fontSize=34.sp,color=MaterialTheme.colorScheme.primary) }
                                 Text(if(screen==Page.Home) "ITOM" else tr(screen.label),fontSize=30.sp,fontWeight=FontWeight.Normal,color=MaterialTheme.colorScheme.onSurface,modifier=Modifier.weight(1f))
                                 if(screen==Page.Home) TextButton(onClick={page=Page.Profiles}){Text(profile?.name ?: tr("Profiles"),maxLines=1,overflow=TextOverflow.Ellipsis)}
                             }
                             when(screen) {
                                 Page.Home -> Home(data,state,dnsState,tick,foreground,{toggle()},{page=Page.Diagnostics})
                                 Page.Profiles -> Profiles(data,{ next -> if(next.selected!=data.selected || next.profiles.firstOrNull{it.id==next.selected}!=profile) { state=LinkState.Idle;dnsState=LinkState.Idle;tick=0 }; update(next) })
-                                Page.Rules -> Rules(data,update)
+                                Page.Rules -> Rules(data,update){page=it}
+                                Page.Applications -> ApplicationsPage(data,update)
+                                Page.CustomBlock,Page.CustomVPN,Page.CustomDirect -> CustomRules(data,update,when(screen){Page.CustomBlock->Policy.Block;Page.CustomDirect->Policy.Direct;else->Policy.VPN})
                                 Page.Settings -> SettingsIndex { page=it }
                                 Page.Diagnostics -> Diagnostics(data,state,dnsState,tick,update,{state=LinkState.Failed; if(dnsConfigured) dnsState=LinkState.Failed},{stop()})
-                                else -> SettingsDetail(screen,data,update,{state=LinkState.Idle;dnsState=LinkState.Idle;tick=0;update(LocalData());page=Page.Home})
+                                else -> SettingsDetail(screen,data,update)
                             }
                         }
                     }
@@ -385,63 +397,148 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
 @Composable private fun PolicyChoice(policy:Policy,choose:(Policy)->Unit) {
     FlowActions { Policy.entries.forEach { p->FilterChip(selected=p==policy,onClick={choose(p)},label={Text(p.name)}) } }
 }
-@Composable private fun Rules(data:LocalData,update:(LocalData)->Unit) {
-    var editing by remember{mutableStateOf<Rule?>(null)}
-    var search by remember{mutableStateOf("")}
-    var showApps by remember{mutableStateOf(false)}
-    val ctx=LocalContext.current
-    val applications=remember(showApps){if(!showApps) emptyList() else ctx.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0).map { it.activityInfo.packageName to it.loadLabel(ctx.packageManager).toString() }.distinctBy{it.first}.sortedBy{it.second.lowercase()}}
+@Composable private fun Rules(data:LocalData,update:(LocalData)->Unit,open:(Page)->Unit) {
+    val p=data.prefs
+    val scheme=MaterialTheme.colorScheme
     ScrollPage {
-        val p=data.prefs
-        Panel {Text("Direct",fontWeight=FontWeight.SemiBold);Toggle("Russian sites",p.directSites){update(data.copy(prefs=p.copy(directSites=it)))};Toggle("Russian IP addresses",p.directIPs){update(data.copy(prefs=p.copy(directIPs=it)))};Toggle("Russian applications",p.directApps){update(data.copy(prefs=p.copy(directApps=it)))}}
-        Panel {Text("Blocking",fontWeight=FontWeight.SemiBold);Toggle("Ads and trackers",p.blockAds){update(data.copy(prefs=p.copy(blockAds=it)))};Toggle("Malicious sites",p.blockThreats){update(data.copy(prefs=p.copy(blockThreats=it)))}}
-        Panel {Text(tr("Default policy"),fontWeight=FontWeight.SemiBold);PolicyChoice(data.defaultPolicy){update(data.copy(defaultPolicy=it))}}
-        Section("Destination rules")
-        Text("Local preview",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        Button(onClick={editing=Rule(UUID.randomUUID().toString(),"Domain","",Policy.VPN)},modifier=Modifier.fillMaxWidth()){Text(tr("New rule"))}
-        if(data.rules.isEmpty()) Text(tr("No destination rules"))
-        data.rules.forEachIndexed { index,r->
+        Panel {
+            Text("Direct",fontSize=19.sp)
+            Toggle("Russian sites",p.directSites){update(data.copy(prefs=p.copy(directSites=it)))}
+            Toggle("Russian IP addresses",p.directIPs){update(data.copy(prefs=p.copy(directIPs=it)))}
+            Toggle("Russian applications",p.directApps){update(data.copy(prefs=p.copy(directApps=it)))}
+        }
+        EntryCard(Mark.Apps,tr("Applications"),"${data.apps.size} explicit rules") {open(Page.Applications)}
+        Panel {
+            Text("Blocking",fontSize=19.sp)
+            Toggle("Ads and trackers",p.blockAds){update(data.copy(prefs=p.copy(blockAds=it)))}
+            Toggle("Malicious sites",p.blockThreats){update(data.copy(prefs=p.copy(blockThreats=it)))}
+        }
+        Panel {
+            Text(tr("Custom rules"),fontSize=19.sp)
+            listOf(Policy.Block to Page.CustomBlock,Policy.VPN to Page.CustomVPN,Policy.Direct to Page.CustomDirect).forEach { (policy,page) ->
+                val color=policyTint(policy)
+                val shape=RoundedCornerShape(18.dp)
+                Row(Modifier.fillMaxWidth().clip(shape).border(1.dp,scheme.onSurface.copy(alpha=.22f),shape)
+                    .clickable(role=Role.Button){open(page)}.padding(horizontal=14.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Text(policy.name,color=color,modifier=Modifier.weight(1f))
+                    Text("${data.rules.count{it.policy==policy}} rules",color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.width(10.dp));Text("›",color=scheme.onSurfaceVariant,fontSize=22.sp)
+                }
+            }
+        }
+        Text("Unspecified applications use automatic handling. Unspecified traffic uses VPN. Preview only.",color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable private fun policyTint(policy:Policy?):Color {
+    val scheme=MaterialTheme.colorScheme
+    return when(policy){Policy.Block->scheme.error;Policy.Direct->scheme.primary;Policy.VPN->scheme.onSurface;null->scheme.onSurfaceVariant}
+}
+private data class InstalledApp(val pkg:String,val label:String,val icon:ImageBitmap?)
+@Composable private fun ApplicationsPage(data:LocalData,update:(LocalData)->Unit) {
+    val ctx=LocalContext.current
+    val scheme=MaterialTheme.colorScheme
+    var search by remember{mutableStateOf("")}
+    var configuredOnly by remember{mutableStateOf(false)}
+    var installed by remember{mutableStateOf<List<InstalledApp>?>(null)}
+    LaunchedEffect(ctx) {
+        installed=withContext(Dispatchers.IO){
+            val pm=ctx.packageManager
+            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
+                .distinctBy{it.activityInfo.packageName}.map { entry ->
+                    val icon=runCatching{entry.loadIcon(pm).toBitmap(96,96).asImageBitmap()}.getOrNull()
+                    InstalledApp(entry.activityInfo.packageName,entry.loadLabel(pm).toString(),icon)
+                }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER){it.label})
+        }
+    }
+    val all=installed.orEmpty()
+    val shown=all.filter{(!configuredOnly||it.pkg in data.apps)&&(it.label.contains(search,true)||it.pkg.contains(search,true))}
+    Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(search,{search=it},modifier=Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(20.dp),
+            placeholder={Text(tr("Search apps"))},leadingIcon={Glyph(Mark.Search,scheme.onSurfaceVariant,Modifier.size(21.dp))},
+            trailingIcon={if(search.isNotEmpty())TextButton(onClick={search=""}){Text("×")}})
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            FilterChip(selected=!configuredOnly,onClick={configuredOnly=false},label={Text(tr("All"))},shape=RoundedCornerShape(20.dp))
+            FilterChip(selected=configuredOnly,onClick={configuredOnly=true},label={Text(tr("Configured"))},shape=RoundedCornerShape(20.dp))
+            Spacer(Modifier.weight(1f))
+            Text(if(installed==null)"…" else "${shown.size}",style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant)
+        }
+        if(installed==null) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){CircularProgressIndicator()}
+        else if(shown.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){Text("No matching applications",color=scheme.onSurfaceVariant)}
+        else LazyColumn(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=10.dp)){
+            items(shown,key={it.pkg}){app->
+                var menu by remember{mutableStateOf(false)}
+                val selected=data.apps[app.pkg]
+                val tint=policyTint(selected)
+                val shape=RoundedCornerShape(19.dp)
+                Row(Modifier.fillMaxWidth().clip(shape).background(scheme.surface.copy(alpha=.96f))
+                    .border(1.dp,if(selected==null)scheme.onSurface.copy(alpha=.13f) else tint.copy(alpha=.38f),shape)
+                    .clickable(role=Role.Button){menu=true}.padding(horizontal=12.dp,vertical=10.dp),
+                    horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){
+                        if(app.icon!=null) Image(app.icon,contentDescription=null,modifier=Modifier.fillMaxSize())
+                        else Glyph(Mark.Apps,scheme.onSurfaceVariant,Modifier.size(26.dp))
+                    }
+                    Column(Modifier.weight(1f)){
+                        Text(app.label,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        Text(app.pkg,color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    }
+                    Box {
+                        Surface(shape=RoundedCornerShape(14.dp),color=tint.copy(alpha=if(selected==null).08f else .14f),contentColor=tint){
+                            Row(Modifier.padding(horizontal=10.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+                                Text(tr(selected?.name ?: "Automatic"),style=MaterialTheme.typography.labelMedium,maxLines=1)
+                                Spacer(Modifier.width(6.dp));Text("⌄",fontSize=13.sp)
+                            }
+                        }
+                        DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                            listOf<Policy?>(null,Policy.VPN,Policy.Direct,Policy.Block).forEach{choice->
+                                DropdownMenuItem(text={Text(tr(choice?.name ?: "Automatic"),color=policyTint(choice))},onClick={
+                                    menu=false
+                                    update(data.copy(apps=if(choice==null)data.apps-app.pkg else data.apps+(app.pkg to choice)))
+                                },trailingIcon={if(choice==selected)Text("✓",color=scheme.primary)})
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+@Composable private fun CustomRules(data:LocalData,update:(LocalData)->Unit,policy:Policy) {
+    var editing by remember{mutableStateOf<Rule?>(null)}
+    val rules=data.rules.filter{it.policy==policy}
+    val scheme=MaterialTheme.colorScheme
+    ScrollPage {
+        rules.forEach { r->
             Panel{
-                Text("${index+1}  /  ${tr(r.kind)}",style=MaterialTheme.typography.labelMedium)
-                Text(r.value,fontWeight=FontWeight.SemiBold)
-                PolicyChoice(r.policy){p->update(data.copy(rules=data.rules.map{if(it.id==r.id)it.copy(policy=p)else it}))}
-                FlowActions{
-                    TextButton(enabled=index>0,onClick={update(data.moveRule(index,-1))}){Text("↑")}
-                    TextButton(enabled=index<data.rules.lastIndex,onClick={update(data.moveRule(index,1))}){Text("↓")}
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){
+                        Text(tr(r.kind),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
+                        Text(r.value,fontWeight=FontWeight.Medium)
+                    }
                     TextButton(onClick={editing=r}){Text(tr("Edit"))}
-                    TextButton(onClick={update(data.copy(rules=data.rules.filterNot{it.id==r.id}))}){Text(tr("Delete"))}
+                    TextButton(onClick={update(data.copy(rules=data.rules.filterNot{it.id==r.id}))}){Text(tr("Delete"),color=scheme.error)}
                 }
             }
         }
-        Panel{
-            Row(verticalAlignment=Alignment.CenterVertically){Text(tr("App policies"),Modifier.weight(1f),fontWeight=FontWeight.SemiBold);Switch(checked=showApps,onCheckedChange={showApps=it})}
-            if(showApps){OutlinedTextField(search,{search=it},label={Text(tr("Search apps"))},modifier=Modifier.fillMaxWidth(),singleLine=true)
-                applications.filter{it.second.contains(search,true)||it.first.contains(search,true)}.forEach{(pkg,name)->
-                    HorizontalDivider()
-                    Text(name,fontWeight=FontWeight.Medium)
-                    Text(pkg,style=MaterialTheme.typography.labelSmall)
-                    PolicyChoice(data.apps[pkg]?:data.defaultPolicy){update(data.copy(apps=data.apps+(pkg to it)))}
-                    if(pkg in data.apps) TextButton(onClick={update(data.copy(apps=data.apps-pkg))}){Text(tr("Remove override"))}
-                }
-            }
-        }
+        if(rules.isEmpty()) Text(tr("No destination rules"),color=scheme.onSurfaceVariant)
+        Button(onClick={editing=Rule(UUID.randomUUID().toString(),"Domain","",policy)},modifier=Modifier.fillMaxWidth().heightIn(min=50.dp),shape=RoundedCornerShape(18.dp)){Text(tr("New rule"))}
     }
     editing?.let{r->
         var kind by remember(r.id){mutableStateOf(r.kind)}
         var value by remember(r.id){mutableStateOf(r.value)}
-        var policy by remember(r.id){mutableStateOf(r.policy)}
         AlertDialog(onDismissRequest={editing=null},title={Text(tr("Destination"))},text={
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
                 FlowActions{listOf("Domain","CIDR","Port").forEach{k->FilterChip(selected=kind==k,onClick={kind=k},label={Text(tr(k))})}}
                 OutlinedTextField(value,{value=it.take(253)},label={Text(tr("Destination"))},singleLine=true,isError=value.isNotEmpty()&&!validRule(kind,value))
-                PolicyChoice(policy){policy=it}
             }
         },confirmButton={TextButton(enabled=validRule(kind,value),onClick={
-            val next=r.copy(kind=kind,value=value.trim(),policy=policy)
+            val next=r.copy(kind=kind,value=value.trim())
             update(data.copy(rules=if(data.rules.any{it.id==r.id}) data.rules.map{if(it.id==r.id)next else it} else data.rules+next));editing=null
         }){Text(tr("Save"))}},dismissButton={TextButton(onClick={editing=null}){Text(tr("Cancel"))}})
     }
 }
+
 @Composable private fun Toggle(label:String,checked:Boolean,change:(Boolean)->Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){Text(tr(label),Modifier.weight(1f));Switch(checked,onCheckedChange=change,modifier=Modifier.semantics{contentDescription=label})}
 }
@@ -449,33 +546,33 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     Text(tr(label),style=MaterialTheme.typography.labelMedium)
     FlowActions { values.forEach{v->FilterChip(selected=v==current,onClick={change(v)},label={Text(tr(v))})} }
 }
+@Composable private fun EntryCard(mark:Mark,title:String,subtitle:String,open:()->Unit) {
+    val scheme=MaterialTheme.colorScheme
+    Card(onClick=open,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),
+        border=BorderStroke(1.dp,scheme.onSurface.copy(alpha=.18f)),
+        colors=CardDefaults.cardColors(containerColor=scheme.surface.copy(alpha=.96f),contentColor=scheme.onSurface)) {
+        Row(Modifier.padding(14.dp).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+            IconMedallion(mark)
+            Column(Modifier.weight(1f)){Text(title,fontSize=18.sp,color=scheme.onSurface);Text(subtitle,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)}
+            Text("›",fontSize=26.sp,color=scheme.onSurfaceVariant)
+        }
+    }
+}
 @Composable private fun SettingsIndex(open:(Page)->Unit) {
     ScrollPage {
         val items=listOf(
             Triple(Page.Networks,"Wi-Fi and mobile",Mark.Network),
-            Triple(Page.Dns,"Resolvers and fallback",Mark.Orbit),
+            Triple(Page.Dns,"Resolvers and fallback",Mark.Dns),
             Triple(Page.Socks,"Local proxy preferences",Mark.Port),
             Triple(Page.Notifications,"Display preferences",Mark.Bell),
             Triple(Page.Diagnostics,"Metrics and trace export",Mark.Pulse),
-            Triple(Page.Appearance,"Theme, language and motion",Mark.Spark),
-            Triple(Page.About,"ITOM 2.0 · UI preview",Mark.Info))
-        items.forEach{(page,subtitle,icon)->
-            val scheme=MaterialTheme.colorScheme
-            Card(onClick={open(page)},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),
-                border=androidx.compose.foundation.BorderStroke(1.dp,scheme.onSurface.copy(alpha=.18f)),
-                colors=CardDefaults.cardColors(containerColor=scheme.surface.copy(alpha=.96f),contentColor=scheme.onSurface)) {
-                Row(Modifier.padding(14.dp).heightIn(min=54.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                    IconMedallion(icon)
-                    Column(Modifier.weight(1f)){Text(tr(page.label),fontSize=18.sp,color=scheme.onSurface);Text(subtitle,style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)}
-                    Text("›",fontSize=26.sp,color=scheme.onSurfaceVariant)
-                }
-            }
-        }
+            Triple(Page.Appearance,"Theme, language and motion",Mark.Spark))
+        items.forEach{(page,subtitle,icon)->EntryCard(icon,tr(page.label),subtitle){open(page)}}
     }
 }
-@Composable private fun SettingsDetail(screen:Page,data:LocalData,update:(LocalData)->Unit,reset:()->Unit) {
+
+@Composable private fun SettingsDetail(screen:Page,data:LocalData,update:(LocalData)->Unit) {
     val p=data.prefs
-    var confirm by remember{mutableStateOf(false)}
     fun save(next:Preferences)=update(data.copy(prefs=next))
     ScrollPage {
         when(screen){
@@ -503,13 +600,9 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                 Choice("Language",p.language,listOf("System","English","Русский")){save(p.copy(language=it))}
                 Toggle("Animations",p.motion){save(p.copy(motion=it))}
             }
-            else->{
-                Panel{Text("ITOM 2.0.0-ui3",fontSize=20.sp);Text("Stage I · standalone UI prototype");Text("No VPN service or real transport. Metrics and connection states are simulated.",style=MaterialTheme.typography.bodySmall)}
-                TextButton(onClick={confirm=true},modifier=Modifier.fillMaxWidth()){Text(tr("Reset preview"),color=MaterialTheme.colorScheme.error)}
-            }
+            else->Unit
         }
     }
-    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text(tr("Reset preview"))},text={Text("Delete local profiles, rules and preferences?")},confirmButton={TextButton(onClick={confirm=false;reset()}){Text(tr("Reset preview"))}},dismissButton={TextButton(onClick={confirm=false}){Text(tr("Cancel"))}})
 }
 
 @Composable private fun Diagnostics(data:LocalData,state:LinkState,dnsState:LinkState,tick:Int,update:(LocalData)->Unit,fail:()->Unit,reset:()->Unit) {
@@ -518,7 +611,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     val configured=data.profiles.firstOrNull{it.id==data.selected}?.dnsConfigured==true
     val active=state==LinkState.Connected
     val m=demoMetrics(tick)
-    val summary="ITOM 2.0.0-ui3\nUI preview only; no real connection\nIMAP: ${state.name}\nDNS: ${if(configured)dnsState.name else "Not configured"}\nProfiles: ${data.profiles.size}\nRules: ${data.rules.size}\nTrace preference: ${data.prefs.trace}\nNo real network measurements or credentials."
+    val summary="ITOM 2.0.0-ui4\nUI preview only; no real connection\nIMAP: ${state.name}\nDNS: ${if(configured)dnsState.name else "Not configured"}\nProfiles: ${data.profiles.size}\nRules: ${data.rules.size}\nTrace preference: ${data.prefs.trace}\nNo real network measurements or credentials."
     ScrollPage {
         Panel {Toggle("Logs and tracing",data.prefs.trace){update(data.copy(prefs=data.prefs.copy(trace=it)))}}
         Text(StateLabel(state),color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)

@@ -38,12 +38,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          apk=dist/itom-2.0.0-ui3.apk
+          apk=dist/itom-2.0.0-ui4.apk
           cp app/client/build/outputs/apk/debug/client-debug.apk "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > dist/package-info.txt
           grep -F "name='org.itom.client.preview'" dist/package-info.txt
-          grep -F "versionName='2.0.0-ui3'" dist/package-info.txt
+          grep -F "versionName='2.0.0-ui4'" dist/package-info.txt
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$apk" > dist/permissions.txt
           if grep -E 'android.permission.INTERNET|android.permission.BIND_VPN_SERVICE' dist/permissions.txt; then exit 1; fi
           unzip -tq "$apk"
@@ -53,12 +53,12 @@ jobs:
           (cd dist && sha256sum *.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: itom-2.0-ui3-apk
+          name: itom-2.0-ui4-apk
           path: dist/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: itom-2.0-ui3-reports
+          name: itom-2.0-ui4-reports
           path: app/client/build/reports/
           if-no-files-found: warn

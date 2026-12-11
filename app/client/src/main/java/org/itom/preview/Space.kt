@@ -62,8 +62,8 @@ private fun target(s:LinkState)=when(s){
     }
     Canvas(modifier) {
         val c=center
-        val r=size.minDimension*.32f
-        val orbit=size.minDimension*.405f
+        val r=size.minDimension*(if(showDns).30f else .32f)
+        val orbit=size.minDimension*.425f
         val lit=light.value
         val failed=error.value
         val orbitTint=lerp(lerp(Color(0xFFBBC7C6),Color(0xFF56DB91),lit),Color(0xFFFF626A),failed)
@@ -74,7 +74,7 @@ private fun target(s:LinkState)=when(s){
         gasGiant(c,r,lit,failed,a,false)
         if(showDns) {
             val p=c+Offset(cos(a)*orbit,sin(a)*orbit)
-            gasGiant(p,r*.22f,dnsLight.value,dnsError.value,a+1.6f,true)
+            gasGiant(p,r*.23f,dnsLight.value,dnsError.value,a+1.6f,true)
         }
     }
 }

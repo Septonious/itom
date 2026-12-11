@@ -19,13 +19,12 @@ class Store(context: Context) {
         LocalData(entries, selection,
             (0 until rules.length()).map { rules.getJSONObject(it) }.map { Rule(it.getString("id"), it.getString("kind"), it.getString("value"), Policy.valueOf(it.getString("policy"))) },
             apps.keys().asSequence().associateWith { Policy.valueOf(apps.getString(it)) },
-            Policy.valueOf(o.optString("default", "VPN")),
             Preferences(p.optString("theme","System"), p.optString("language","System"),p.optBoolean("motion",true),p.optBoolean("trace"),p.optBoolean("udp",true),p.optBoolean("autoConnect"), p.optBoolean("wifi",true), p.optBoolean("mobile",true),p.optBoolean("notifications",true),p.optBoolean("socks"),p.optInt("socksPort",1080),p.optBoolean("directSites",true),p.optBoolean("directIPs",true),p.optBoolean("directApps",true),p.optBoolean("blockAds",true),p.optBoolean("blockThreats",true)))
     }.getOrElse { LocalData() }
 
     fun write(data: LocalData) {
         val p = data.prefs
-        val o = JSONObject().put("selected",data.selected).put("default",data.defaultPolicy.name)
+        val o = JSONObject().put("selected",data.selected)
             .put("profiles", JSONArray(data.profiles.map { JSONObject().put("id",it.id).put("name",it.name).put("endpoint",it.endpoint).put("dnsConfigured",it.dnsConfigured) }))
             .put("rules",JSONArray(data.rules.map { JSONObject().put("id",it.id).put("kind",it.kind).put("value",it.value).put("policy",it.policy.name) }))
             .put("apps", JSONObject(data.apps.mapValues { it.value.name }))
