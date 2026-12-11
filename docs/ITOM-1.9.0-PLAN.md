@@ -497,9 +497,26 @@ menu**. Restyle `Theme.kt` + `UiComponents.kt`:
 
 ---
 
-## 4. Energy/CPU and the Rust question
+## 4. Language policy, energy/CPU, and the Rust question
 
-**Realistic evaluation — recommend: do NOT rewrite wholesale now.**
+**Language policy (decided): two languages, one boundary — not a mashup.**
+ITOM is **Go + Kotlin** and stays that way for 1.9.0.
+- **Go owns the whole engine** — transport, Conductor, both carriers, crypto,
+  server (~55k LOC) — compiled to a native library via gomobile/JNI.
+- **Kotlin owns the whole Android app** — Compose UI, `VpnService`, lifecycle
+  (~6.8k LOC). These are Android/JVM APIs; Go cannot own them.
+- There is exactly **one cross-language seam**, the gomobile/JNI line, and it
+  already exists. That is a clean two-layer design (the standard shape for an
+  Android app with a native core), not fragmentation.
+
+**No Rust in 1.9.0 — and no partial Rust ever.** Dropping a Rust unit beside Go
+behind JNI is precisely the three-language sprawl to avoid, and the Amdahl math
+below shows the payoff is ~1.1×. The *only* way Rust could enter is a **whole-
+engine replacement** (all of Go → Rust at once), evaluated as a **2.0 decision**
+after a measured energy audit — never a sprinkled-in codec or parser. The Android
+UI stays Kotlin/Compose regardless.
+
+**Energy/CPU — recommend the architectural wins now; defer any language change.**
 
 - *Scope:* ~55k LOC Go (core+mailstream+native) + 6.8k Kotlin, plus the pinned
   `go-imap`, the gomobile/JNI bridge, Noise, and `multidns`. A full Rust port is
@@ -513,13 +530,7 @@ menu**. Restyle `Theme.kt` + `UiComponents.kt`:
   radio/CPU cost; **batching wakeups** and **fewer goroutines** via the single
   Conductor loop cut scheduler churn; GC tuning (`GOGC`, ballast) is a one-line
   experiment. Measure these first.
-- *If a port happens:* stage it behind the gomobile boundary — move the hot core
-  (classifier, tun I/O, crypto, pacer) to a Rust library consumed via JNI/UniFFI,
-  keep the proven Go transport during transition, and **keep the Android UI in
-  Kotlin/Compose** regardless (porting the UI to Rust is a net loss). Gate the
-  decision on a measured energy audit, not before.
-
-**The math (why wholesale is a poor bet).** By Amdahl, max speedup is
+**The math (why even a wholesale port is a weak bet).** By Amdahl, max speedup is
 `1/(1−f+f/S)` for a replaceable fraction `f` at isolated speedup `S`. If `f=0.20`
 of time is in encoding/classification and `S=2`, the CPU-path gain is **1.11×**;
 if encoding is 2 ms of a 180 ms exchange, halving it saves 1 ms. Rust cannot
@@ -527,14 +538,12 @@ remove resolver or mailbox service time, which dominates. The GC-jitter benefit
 is real but bounded, and the plan's passive-estimator + single-loop changes
 capture much of the same tail-latency and wakeup win without a port.
 
-**If a prototype is tried**, scope it to one isolated unit (codec, datagram
-parser, or queue path) behind the gomobile boundary, and gate expansion on
-**measured noninferiority**: ≥20% lower transport CPU per delivered MB **or**
-≥10% lower energy on a controlled repeated session, with equivalent delivery,
-p95 within 5 ms and startup p95 within 100 ms of the Go build, on ≥5 paired
-trials per phone. Select a unit for porting only if it is ≥15% of transport CPU
-or dominates tail stalls in a repeatable profile. Keep Compose/Kotlin UI and the
-qualified Go transport regardless.
+**If a whole-engine 2.0 port is ever evaluated**, gate it on **measured
+noninferiority** of the complete Rust engine vs the Go engine: ≥20% lower
+transport CPU per delivered MB **or** ≥10% lower energy on a controlled repeated
+session, with equivalent delivery, p95 within 5 ms and startup p95 within 100 ms,
+on ≥5 paired trials per phone. A one-off profiling spike to *estimate* `f` (no
+shipped Rust, no new build dependency) is fine; shipping any partial Rust is not.
 
 **Action for 1.9.0:** an energy/CPU audit (probe removal + wakeup batching +
 GC tuning) with before/after battery numbers (Perfetto, one low- and one
@@ -590,7 +599,7 @@ the model that owns those contracts also shapes how they are shown.
 | §3.9 Startup parallelization | Sol | Opus reviews ordering/cancellation |
 | §3.10 UI/theme + diagnostic visuals + accessibility | **Opus 4.8 High** | owns — per user direction; the diagnostic surface must read the Conductor/estimator state faithfully |
 | §5 Synthetic model + fixtures | **Astra** | Opus supplies the RC12/19/41 regression traces |
-| §4 Rust spike (isolated) | **Astra** | Opus signs off on any whole-product language change |
+| §4 profiling spike to estimate `f` (no shipped Rust) | **Astra** | Opus signs off on any whole-engine 2.0 language change |
 | Final integration critique, accept/reject on pinned source | — | **Opus 4.8 High** |
 
 Rule: **never split ownership of a live controller or wire contract across models
@@ -637,9 +646,11 @@ Each phase ships matched APK+BIN, passes the hostile-model gate, and is **not
 
 ## 8. Open decisions (auto-decided, per standing instruction)
 
-1. **Rust:** deferred to a measured 2.0 decision; 1.9.0 does the energy audit
-   and the architectural energy wins instead. *(Recommendation, not a door
-   closed.)*
+1. **Language:** ITOM stays **Go (engine) + Kotlin (Android app)**, one JNI
+   boundary — no third language. **No Rust in 1.9.0 and no partial Rust ever**;
+   Rust could only ever replace the whole Go engine at once, as a measured 2.0
+   decision. 1.9.0 does the energy audit and the architectural energy wins
+   instead.
 2. **Control-over-DNS:** adopt, DNS-healthy only, Conductor-owned IMAP failover,
    IMAP feedback kept only as failover.
 3. **Classifier depth:** header/port/size/timing only — **no DPI** (overhead +
