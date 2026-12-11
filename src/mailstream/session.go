@@ -76,7 +76,8 @@ type Session struct {
 	grantVersion        uint64
 	grantAck            atomic.Uint64
 	grantRequests       chan grantRequest
-	grantRequestVersion uint64 // receive owner only
+	grantRequestVersion uint64      // receive owner only
+	lastGrantMode       CarrierMode // send owner only: carrier mode last sent on a grant frame
 	activeLimit         atomic.Int32
 	accountSetMu        sync.Mutex
 	accountSetVersion   uint64

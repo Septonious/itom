@@ -527,3 +527,20 @@ func TestDeriveCarrierMode(t *testing.T) {
 		}
 	}
 }
+
+func TestGrantFrameCarriesMode(t *testing.T) {
+	ids := []string{"a01", "a02", "a03"}
+	for _, m := range []CarrierMode{CarrierHybrid, CarrierIMAPOnly, CarrierDNSOnly} {
+		mode, got, err := decodeGrant(encodeGrant(m, ids))
+		if err != nil || mode != m || len(got) != 3 || got[0] != "a01" || got[2] != "a03" {
+			t.Fatalf("round-trip failed for mode %d: mode=%d ids=%v err=%v", m, mode, got, err)
+		}
+	}
+	// An out-of-range mode byte is rejected, not silently accepted.
+	if _, _, err := decodeGrant([]byte{9, 'a'}); err == nil {
+		t.Fatal("invalid mode byte accepted")
+	}
+	if _, _, err := decodeGrant(nil); err == nil {
+		t.Fatal("empty grant data accepted")
+	}
+}

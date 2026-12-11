@@ -12,6 +12,21 @@ type grantRequest struct {
 	ids     []string
 }
 
+// The grant frame carries the server's carrier-mode decision ahead of the
+// account id list, so a healthy client learns IMAP-only/DNS-only/hybrid on the
+// same authenticated channel that assigns its accounts. One leading byte; the
+// remainder is the existing comma-joined id string.
+func encodeGrant(mode CarrierMode, ids []string) []byte {
+	return append([]byte{byte(mode)}, []byte(strings.Join(ids, ","))...)
+}
+
+func decodeGrant(data []byte) (CarrierMode, []string, error) {
+	if len(data) < 1 || data[0] > byte(CarrierDNSOnly) {
+		return 0, nil, ErrProtocol
+	}
+	return CarrierMode(data[0]), strings.Split(string(data[1:]), ","), nil
+}
+
 func (l *IMAPLink) knownGrant(ids []string) (map[string]bool, error) {
 	if (l.adaptiveAccounts.Load() && len(ids) < 2) || len(ids) == 0 || len(ids) > len(l.accounts) || (l.accountCeiling.Load() > 0 && len(ids) > int(l.accountCeiling.Load())) {
 		return nil, ErrProtocol
@@ -71,10 +86,14 @@ func (s *Session) applyGrantFrame(f frame) error {
 		if s.server || s.grantRequests == nil {
 			return ErrProtocol
 		}
-		ids := strings.Split(string(f.data), ",")
+		mode, ids, err := decodeGrant(f.data)
+		if err != nil {
+			return err
+		}
 		if _, err := l.knownGrant(ids); err != nil {
 			return err
 		}
+		l.SetCarrierMode(mode)
 		if f.offset <= s.grantRequestVersion {
 			return nil
 		}
@@ -104,6 +123,7 @@ func (s *Session) updateGrant(ctx context.Context, ids []string) error {
 	if err != nil {
 		return err
 	}
+	mode := l.CarrierMode()
 	l.mu.Lock()
 	same := !l.grantChanging && len(l.stableGrant) == len(desired)
 	for name := range desired {
@@ -111,8 +131,10 @@ func (s *Session) updateGrant(ctx context.Context, ids []string) error {
 	}
 	l.mu.Unlock()
 	// A prior failed union must still be negotiated, even if it happens to
-	// equal the newest desired set. Do not skip an unacknowledged version.
-	if same && s.grantAck.Load() == s.grantVersion {
+	// equal the newest desired set. Do not skip an unacknowledged version. A
+	// mode change with an unchanged, acknowledged grant still needs one send so
+	// the client learns the new carrier mode; ensureActive is a no-op there.
+	if same && s.grantAck.Load() == s.grantVersion && mode == s.lastGrantMode {
 		return nil
 	}
 	if err = l.unionGrant(s.cipher.id, desired); err != nil {
@@ -140,9 +162,10 @@ func (s *Session) updateGrant(ctx context.Context, ids []string) error {
 	}
 	s.grantVersion++
 	version := s.grantVersion
-	if err = s.send(ctx, frame{kind: frameGrantUpdate, offset: version, data: []byte(strings.Join(ids, ","))}, true); err != nil {
+	if err = s.send(ctx, frame{kind: frameGrantUpdate, offset: version, data: encodeGrant(mode, ids)}, true); err != nil {
 		return err
 	}
+	s.lastGrantMode = mode
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
 	for s.grantAck.Load() < version {
