@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -224,9 +226,15 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
         val gap=if(tiny)4.dp else if(compact)8.dp else 12.dp
         Column(Modifier.fillMaxSize().padding(bottom=4.dp),verticalArrangement=Arrangement.spacedBy(gap)) {
             // Reserve the bottom cards first. The orbit receives the remaining viewport, never a fixed height.
-            Box(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) {
-                OrbitScene(state,dnsState,profile?.dnsConfigured==true,motion,Modifier.fillMaxSize()
-                    .semantics{contentDescription=action}.clickable(enabled=profile!=null && state!=LinkState.Stopping,role=Role.Button,onClick=toggle))
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) {
+                val diameter=minOf(maxWidth,maxHeight)
+                val interaction=remember { MutableInteractionSource() }
+                val pressed by interaction.collectIsPressedAsState()
+                val pressScale by animateFloatAsState(if(pressed&&motion).975f else 1f,animationSpec=if(motion)tween(150) else snap(),label="planet press")
+                OrbitScene(state,dnsState,profile?.dnsConfigured==true,motion,Modifier.size(diameter)
+                    .semantics{contentDescription=action}
+                    .clickable(interactionSource=interaction,indication=null,enabled=profile!=null && state!=LinkState.Stopping,role=Role.Button,onClick=toggle)
+                    .scale(pressScale))
             }
             Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
                 AnimatedContent(targetState=state,transitionSpec={if(motion) fadeIn(tween(220)) togetherWith fadeOut(tween(160)) else EnterTransition.None togetherWith ExitTransition.None},label="status") { s ->
