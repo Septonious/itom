@@ -7,8 +7,8 @@ import (
 
 func TestEmbeddedDirectionalQueryBudget(t *testing.T) {
 	for _,tc:=range []struct{up,down,want int}{
-		{160,608,1233},{256,608,1233},{384,608,976},{608,608,616},
-		{160,256,2343},{0,608,0},{608,0,0},
+		{160,608,2055},{256,608,2055},{384,608,1627},{608,608,1027},
+		{160,256,3906},{0,608,0},{608,0,0},
 	} {
 		got:=EmbeddedQueryRate(tc.up,tc.down)
 		if got!=tc.want {t.Fatalf("rate %d/%d = %d, want %d",tc.up,tc.down,got,tc.want)}
@@ -23,7 +23,7 @@ func TestEmbeddedFastDataReservation(t *testing.T) {
 		{400000,100000,100000,EmbeddedUploadBPS,400000,0},
 		{0,100000,100000,EmbeddedUploadBPS,0,0},
 		{3000000,200000,200000,EmbeddedUploadBPS,500000,2050000},
-		{9000000,200000,200000,EmbeddedDownloadBPS,500000,4300000},
+		{9000000,200000,200000,EmbeddedDownloadBPS,500000,6550000},
 	} {
 		reserve,data:=EmbeddedFastDataAllowance(tc.capacity,tc.now,tc.mean,tc.hard)
 		if reserve!=tc.reserve || data!=tc.data {t.Fatalf("%+v got reserve %d data %d",tc,reserve,data)}

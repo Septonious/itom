@@ -4,9 +4,16 @@ import "time"
 
 // Owner-local directional wire budgets. They are ceilings, never polling
 // targets. Charge DNS message bytes plus a conservative IP/UDP overhead.
+//
+// These are ITOM's conservative DNS-lane budgets, deliberately below the
+// transport's own 15 Mbps per-direction pacer (directionBytesPerSecond): the
+// transport keeps its 15 Mbps hard ceiling and may briefly use that headroom,
+// while ITOM meters what it offers through DNS to these totals. 500 kbps each
+// way is reserved for prioritized internal/feedback packets; the remainder (up
+// to the 75% cap in EmbeddedFastDataAllowance) carries real data.
 const (
-	EmbeddedUploadBPS = 3000000
-	EmbeddedDownloadBPS = 6000000
+	EmbeddedUploadBPS = 5000000
+	EmbeddedDownloadBPS = 10000000
 	EmbeddedInternalReserveBPS = 500000
 	EmbeddedWireOverhead = 96
 	EmbeddedDNSMaxSize = 512
