@@ -118,10 +118,10 @@ func (c *Client) raceTargets(g Group, bulk bool) []string {
 func (c *Client) healthSnapshot() []ResolverHealth {
 	c.adaptiveMu.Lock()
 	defer c.adaptiveMu.Unlock()
-	out := make([]ResolverHealth,0,len(c.health))
+	out := make([]ResolverHealth, 0, len(c.health))
 	for _, h := range c.health {
 		copy := *h
-		settings := c.Profile.ResolverSettings[h.Endpoint]
+		settings := c.resolverSettings(h.Endpoint)
 		copy.MTU = settings.MTU
 		if copy.MTU == 0 {
 			copy.MTU = 1232
@@ -330,7 +330,11 @@ func (c *Client) chooseGroup(base int, bulk bool, operation ...byte) int {
 	var weights []float64
 	var localWeights [100]float64
 	if bulk {
-		if n<=len(localWeights) {weights=localWeights[:n]} else {weights=make([]float64,n)}
+		if n <= len(localWeights) {
+			weights = localWeights[:n]
+		} else {
+			weights = make([]float64, n)
+		}
 	}
 	best := -1
 	bestCost := math.MaxFloat64
@@ -365,7 +369,9 @@ func (c *Client) chooseGroup(base int, bulk bool, operation ...byte) int {
 			}
 			candidate := rtt * (1 + float64(pending)/float64(capacity))
 			cost = math.Min(cost, candidate)
-			if !bulk {continue}
+			if !bulk {
+				continue
+			}
 			if throughput == 0 {
 				capacity := float64(chunkSize)
 				if len(operation) > 0 && operation[0] == opWrite {
@@ -379,7 +385,10 @@ func (c *Client) chooseGroup(base int, bulk bool, operation ...byte) int {
 			bestCost = cost
 			best = i
 		}
-		if bulk {weights[i]=rate;sum+=rate}
+		if bulk {
+			weights[i] = rate
+			sum += rate
+		}
 	}
 	if best < 0 {
 		return base % n

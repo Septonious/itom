@@ -117,8 +117,14 @@ func (c *Client) noteSocketError(err error) {
 
 // FeedbackFailureKind exposes only bounded error categories, never addresses.
 func FeedbackFailureKind(err error) string {
- if err==nil{return ""}
- if errors.Is(err,errLocalDNSPacing){return "local_pacing"}
- if errors.Is(err,context.Canceled){return "canceled"}
- return failureKind(err)
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, errLocalDNSPacing) {
+		return "local_pacing"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	return failureKind(err)
 }

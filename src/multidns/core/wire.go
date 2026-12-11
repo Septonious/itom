@@ -35,7 +35,13 @@ const (
 	opFlush              byte   = 8
 	queuedWriteACK       uint32 = 1
 	extendedUploadWindow uint32 = 2
-	largeUploadWindow           = 256
+	// largeUploadWindow is the selective-ACK reorder bound for an upgraded upload
+	// stream: the furthest a sender may run ahead of the oldest unacknowledged
+	// chunk, and thus the hard ceiling on a single upload flow's in-flight queries.
+	// Raised from 256 so one upload can scale across a large resolver pool (the
+	// per-stream window still only reaches this when summed write capacity allows).
+	// Both ends use this constant, so the reorder buffer stays symmetric.
+	largeUploadWindow = 512
 )
 
 var encoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
@@ -61,6 +67,7 @@ func downloadCapacity(p Profile) int {
 
 type frame struct {
 	Feedback   bool                   // local priority only; never serialized
+	readSize   int                    // local reply budget; never serialized
 	wake       func() <-chan struct{} // local activity notification; never serialized
 	foreground func() bool            // local head-of-line promotion; never serialized
 	Bulk       bool                   // local scheduler hint; never serialized
@@ -207,7 +214,7 @@ func xorPayload(data []byte, key string, nonce uint64) {
 func (c *Client) readCapacity() int {
 	mtu := 1232
 	for _, addr := range c.Profile.ResolverPool() {
-		if n := c.Profile.ResolverSettings[addr].MTU; n > 0 {
+		if n := c.resolverSettings(addr).MTU; n > 0 {
 			mtu = min(mtu, n)
 		}
 	}

@@ -1,10 +1,44 @@
-// Package wire implements the Rev4 authenticated packet envelope.
-// A separate session handshake supplies independent directional keys.
+// Package wire implements the Rev4.2 authenticated packet envelope.
+//
+// Rev4.1 dropped the AES-128-GCM confidentiality layer that RC10/RC11 inherited
+// from the donor envelope: tunnelled application traffic is already end-to-end
+// encrypted (TLS/QUIC), so a second cipher over the DNS payload only burned
+// per-frame CPU and eight bytes of tag the upload QNAME budget could not spare.
+// What the tunnel still needs is authenticity (no injection), anti-replay, and
+// request binding so a response cannot be lifted onto another query. Those are
+// preserved here with a truncated HMAC-SHA256 tag. A cheap per-packet XOR mask
+// keeps the wire bytes high-entropy so the payload does not present recognisable
+// protocol structure to a passive classifier — this is obfuscation, not
+// encryption, and provides no confidentiality on its own.
+//
+// Rev4.2 shrinks the per-frame header from sixteen bytes to eight. The donor
+// envelope prefixed every data frame with the full 12-byte compact identity
+// (UID + 64-bit session) purely so a receiver could match it; that match is
+// redundant with the per-session HMAC, which already fails closed on a frame
+// sealed under another session's key. The routing identity on the wire is
+// therefore reduced to a 4-byte session tag (the low word of the session id),
+// which the server indexes to find the right receiver before authenticating.
+// The 32-bit packet number (anti-replay sequence and response binding) is kept.
+// Overhead drops from 24 to 16 bytes per frame. This is, like the GCM removal,
+// an intentional, incompatible wire change: a Rev4.2 peer cannot interoperate
+// with a Rev4.1 (or GCM RC11) peer, which is why the transport version is bumped
+// in lock-step so a client and server negotiate the same revision before
+// exchanging data. Key derivation is unchanged — it never depended on the wire
+// header layout — so the handshake packets (hello/welcome/probe) are untouched.
+//
+// AuthOnly is an ITOM embedding mode (Context.AuthOnly, selected per transport
+// instance for the internal feedback carrier — never a packet flag). It keeps
+// the same 8-byte header (session tag + packet number), the same 8-byte tag
+// width and therefore the same 16-byte Overhead as the data envelope, so the
+// embedding's wire-budget accounting is identical. It differs in two ways: the
+// body is carried in the clear (feedback records are internal control, not
+// tunnelled user bytes, and the XOR mask would only add CPU), and the tag is a
+// truncated HMAC-SHA256 under a key derived through a distinct domain string, so
+// the plaintext-control key stream never overlaps the data key stream. Anti-
+// replay and request binding are unchanged.
 package wire
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
@@ -16,11 +50,12 @@ import (
 )
 
 const (
-	HeaderSize   = identity.HeaderSize + 4
-	TagSize      = 16
-	Overhead     = HeaderSize + TagSize
-	MaxPlaintext = 4096
-	replaySize   = 8192
+	SessionTagSize = 4                    // low word of the session id, server routing key
+	HeaderSize     = SessionTagSize + 4   // session tag(4) + packet number(4)
+	TagSize        = 8                    // truncated HMAC-SHA256
+	Overhead       = HeaderSize + TagSize // 16
+	MaxPlaintext   = 4096
+	replaySize     = 8192
 )
 
 var (
@@ -29,70 +64,119 @@ var (
 	ErrExhausted = errors.New("packet numbers exhausted; establish new keys")
 )
 
-// Each direction and session requires independently derived key material.
-// Slot remains part of handshake key derivation; it is not an envelope field.
+// SessionTag is the 4-byte on-wire routing key for a session. The server keeps a
+// tag -> session index so it can select the right receiver before running the
+// HMAC; the HMAC, not this tag, is what authenticates the frame. Sender and the
+// server's route index must agree on this derivation, so it lives here alone.
+func SessionTag(h identity.Header) uint32 { return uint32(h.Session) }
+
+// Each direction and session requires independently derived key material. Slot
+// remains part of handshake key derivation; it is not an envelope field. The
+// first 16 bytes of Key hold the per-direction secret the handshake derives
+// (previously the AES-128 key, now the HMAC and mask key); the derivation is
+// unchanged so a client and server that share a session stay in step.
 type Context struct {
-	// AuthOnly is a local, fixed service policy; never a packet flag.
-	// Plaintext control must never share the encrypted packet key domain.
-	AuthOnly bool
+	// AuthOnly selects the internal-feedback envelope: a fixed, local service
+	// policy for a whole transport instance, never a per-packet flag. Plaintext
+	// control must never share the data packet key stream, so it authenticates
+	// under a domain-separated key (see feedbackMACKey).
+	AuthOnly    bool
 	Slot        uint16
 	Identity    identity.Header
 	Key         [32]byte
 	NoncePrefix [8]byte
 }
 
-func makeAEAD(c Context) (cipher.AEAD, error) {
-	if c.Slot == 0 || !c.Identity.Valid() || c.Key == ([32]byte{}) {
-		return nil, ErrPacket
-	}
-	block, err := aes.NewCipher(c.Key[:16])
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
+func (c Context) valid() bool {
+	return c.Slot != 0 && c.Identity.Valid() && c.Key != [32]byte{}
 }
 
-func feedbackMACKey(c Context) ([32]byte,error) {
+// feedbackMACKey derives the internal-feedback authentication key from the shared
+// session key through a distinct domain string, so the plaintext-control MAC key
+// is independent of the data envelope's key. It fails closed on an incomplete
+// context, exactly as the data path's c.valid() does.
+func feedbackMACKey(c Context) ([32]byte, error) {
 	var key [32]byte
-	if c.Slot==0 || !c.Identity.Valid() || c.Key==([32]byte{}) {return key,ErrPacket}
-	m:=hmac.New(sha256.New,c.Key[:])
+	if c.Slot == 0 || !c.Identity.Valid() || c.Key == ([32]byte{}) {
+		return key, ErrPacket
+	}
+	m := hmac.New(sha256.New, c.Key[:])
 	m.Write([]byte("ITOM DNS internal feedback MAC v1\x00"))
 	m.Write(c.NoncePrefix[:])
-	copy(key[:],m.Sum(nil))
-	return key,nil
+	copy(key[:], m.Sum(nil))
+	return key, nil
 }
 
+// feedbackMAC authenticates header + plaintext body + the optional request
+// binding for the AuthOnly envelope. Binding is covered but never serialized,
+// matching the data tag's contract. The length prefix keeps a present and an
+// absent binding unambiguous.
 func feedbackMAC(key [32]byte, packet, binding []byte) []byte {
-	m:=hmac.New(sha256.New,key[:])
+	m := hmac.New(sha256.New, key[:])
 	m.Write([]byte{byte(len(binding))})
 	m.Write(binding)
 	m.Write(packet)
 	return m.Sum(nil)[:TagSize]
 }
 
-func nonce(prefix [8]byte, seq uint32) [12]byte {
-	var n [12]byte
-	copy(n[:8], prefix[:])
-	binary.BigEndian.PutUint32(n[8:], seq)
-	return n
+// mask is its own inverse: Seal applies it to the plaintext, Open re-applies it
+// to recover the plaintext. It is keyed by the per-direction secret, the nonce
+// prefix (distinct per direction/session) and the packet number, so no two
+// frames reuse a mask and the pattern never repeats across the stream.
+func mask(key [16]byte, prefix [8]byte, seq uint32, data []byte) {
+	if len(data) == 0 {
+		return
+	}
+	var seed [sha256.Size]byte
+	h := sha256.New()
+	h.Write([]byte("multidns/v4/dns/xor/v1\x00"))
+	h.Write(key[:])
+	h.Write(prefix[:])
+	var s [4]byte
+	binary.BigEndian.PutUint32(s[:], seq)
+	h.Write(s[:])
+	h.Sum(seed[:0])
+	for i := range data {
+		data[i] ^= seed[i%len(seed)]
+	}
+}
+
+// tag authenticates header + obfuscated payload + the optional request binding.
+// Binding is covered but never serialized: the sender and receiver each supply
+// the packet number of the query a response answers.
+func tag(key [16]byte, sealed, binding []byte) [sha256.Size]byte {
+	h := hmac.New(sha256.New, key[:])
+	h.Write(sealed)
+	h.Write(binding)
+	var out [sha256.Size]byte
+	h.Sum(out[:0])
+	return out
 }
 
 type Sender struct {
 	mu       sync.Mutex
-	identity identity.Header
+	authOnly bool
+	tag      uint32
 	prefix   [8]byte
-	aead     cipher.AEAD
-	macKey [32]byte
+	key      [16]byte
+	macKey   [32]byte
 	next     uint64
 }
 
 func NewSender(c Context) (*Sender, error) {
-	if c.AuthOnly {key,err:=feedbackMACKey(c);if err!=nil{return nil,err};return &Sender{identity:c.Identity,macKey:key},nil}
-	a, err := makeAEAD(c)
-	if err != nil {
-		return nil, err
+	if c.AuthOnly {
+		key, err := feedbackMACKey(c)
+		if err != nil {
+			return nil, err
+		}
+		return &Sender{authOnly: true, tag: SessionTag(c.Identity), prefix: c.NoncePrefix, macKey: key}, nil
 	}
-	return &Sender{identity: c.Identity, prefix: c.NoncePrefix, aead: a}, nil
+	if !c.valid() {
+		return nil, ErrPacket
+	}
+	s := &Sender{tag: SessionTag(c.Identity), prefix: c.NoncePrefix}
+	copy(s.key[:], c.Key[:16])
+	return s, nil
 }
 
 func (s *Sender) Seal(payload []byte) ([]byte, error) {
@@ -101,7 +185,7 @@ func (s *Sender) Seal(payload []byte) ([]byte, error) {
 
 // SealBound authenticates the request packet number for a response without
 // serializing an additional field. An exact retransmission reuses the already
-// sealed ciphertext; a fresh packet always receives a new nonce.
+// sealed ciphertext; a fresh packet always receives a new packet number.
 func (s *Sender) SealBound(payload, binding []byte) ([]byte, error) {
 	if len(payload) > MaxPlaintext || len(binding) != 0 && len(binding) != 4 {
 		return nil, ErrPacket
@@ -113,54 +197,66 @@ func (s *Sender) SealBound(payload, binding []byte) ([]byte, error) {
 	}
 	seq := uint32(s.next)
 	s.next++
-	b := make([]byte, HeaderSize, HeaderSize+len(payload)+TagSize)
-	binary.BigEndian.PutUint32(b[:4], uint32(s.identity.User))
-	binary.BigEndian.PutUint64(b[4:12], uint64(s.identity.Session))
-	binary.BigEndian.PutUint32(b[12:16], seq)
-	if s.aead==nil {b=append(b,payload...);return append(b,feedbackMAC(s.macKey,b,binding)...),nil}
-	n := nonce(s.prefix, seq)
-	var aad [HeaderSize + 4]byte
-	copy(aad[:], b)
-	copy(aad[HeaderSize:], binding)
-	return s.aead.Seal(b, n[:], payload, aad[:HeaderSize+len(binding)]), nil
+	b := make([]byte, HeaderSize+len(payload)+TagSize)
+	binary.BigEndian.PutUint32(b[:SessionTagSize], s.tag)
+	binary.BigEndian.PutUint32(b[SessionTagSize:HeaderSize], seq)
+	body := b[HeaderSize : HeaderSize+len(payload)]
+	copy(body, payload)
+	if s.authOnly {
+		// Internal feedback: authenticated but carried in the clear, under the
+		// domain-separated feedback key so it never shares the data key stream.
+		copy(b[HeaderSize+len(payload):], feedbackMAC(s.macKey, b[:HeaderSize+len(payload)], binding))
+		return b, nil
+	}
+	mask(s.key, s.prefix, seq, body)
+	// Encrypt-then-MAC: the tag covers the header and the obfuscated bytes as
+	// they appear on the wire, so tampering is caught before de-obfuscation.
+	t := tag(s.key, b[:HeaderSize+len(payload)], binding)
+	copy(b[HeaderSize+len(payload):], t[:TagSize])
+	return b, nil
 }
 
 type Receiver struct {
 	mu          sync.Mutex
-	identity    identity.Header
+	authOnly    bool
 	prefix      [8]byte
-	aead        cipher.AEAD
-	macKey [32]byte
+	key         [16]byte
+	macKey      [32]byte
 	highest     uint32
 	initialized bool
 	seen        [replaySize]uint64
 }
 
 func NewReceiver(c Context) (*Receiver, error) {
-	if c.AuthOnly {key,err:=feedbackMACKey(c);if err!=nil{return nil,err};return &Receiver{identity:c.Identity,macKey:key},nil}
-	a, err := makeAEAD(c)
-	if err != nil {
-		return nil, err
+	if c.AuthOnly {
+		key, err := feedbackMACKey(c)
+		if err != nil {
+			return nil, err
+		}
+		return &Receiver{authOnly: true, prefix: c.NoncePrefix, macKey: key}, nil
 	}
-	return &Receiver{identity: c.Identity, prefix: c.NoncePrefix, aead: a}, nil
+	if !c.valid() {
+		return nil, ErrPacket
+	}
+	r := &Receiver{prefix: c.NoncePrefix}
+	copy(r.key[:], c.Key[:16])
+	return r, nil
 }
 
 func (r *Receiver) Open(packet []byte) ([]byte, error) {
 	return r.OpenBound(packet, nil)
 }
 
-// Authenticate the complete envelope before altering replay state. The
-// packet receipt is distinct from acceptance/delivery of stream bytes.
+// OpenBound authenticates the complete envelope before altering replay state.
+// Packet receipt is distinct from acceptance/delivery of stream bytes. The
+// session tag that prefixes the frame is a routing hint only; it is covered by
+// the HMAC but never trusted on its own — a frame sealed under another session's
+// key fails the tag check regardless of the tag it carries.
 func (r *Receiver) OpenBound(packet, binding []byte) ([]byte, error) {
 	if len(packet) < Overhead || len(packet) > Overhead+MaxPlaintext || len(binding) != 0 && len(binding) != 4 {
 		return nil, ErrPacket
 	}
-	h, err := identity.ParseHeader(packet[:identity.HeaderSize])
-	if err != nil || h != r.identity {
-		return nil, ErrPacket
-	}
-	seq := binary.BigEndian.Uint32(packet[12:16])
-	n := nonce(r.prefix, seq)
+	seq := binary.BigEndian.Uint32(packet[SessionTagSize:HeaderSize])
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.initialized && seq <= r.highest && r.highest-seq >= replaySize {
@@ -171,22 +267,29 @@ func (r *Receiver) OpenBound(packet, binding []byte) ([]byte, error) {
 	if r.seen[slot] == marker {
 		return nil, ErrReplay
 	}
-	var aad [HeaderSize + 4]byte
-	copy(aad[:], packet[:HeaderSize])
-	copy(aad[HeaderSize:], binding)
-	var plain []byte
-	if r.aead==nil {
-		body:=packet[:len(packet)-TagSize]
-		if !hmac.Equal(packet[len(body):],feedbackMAC(r.macKey,body,binding)){return nil,ErrPacket}
-		plain=append([]byte(nil),body[HeaderSize:]...)
-	} else {
-		plain,err=r.aead.Open(nil,n[:],packet[HeaderSize:],aad[:HeaderSize+len(binding)])
-		if err!=nil{return nil,ErrPacket}
+	sealed := packet[:len(packet)-TagSize]
+	if r.authOnly {
+		if !hmac.Equal(feedbackMAC(r.macKey, sealed, binding), packet[len(packet)-TagSize:]) {
+			return nil, ErrPacket
+		}
+		if !r.initialized || seq > r.highest {
+			r.highest = seq
+			r.initialized = true
+		}
+		r.seen[slot] = marker
+		// AuthOnly body is carried in the clear; no mask to reverse.
+		return append([]byte(nil), sealed[HeaderSize:]...), nil
+	}
+	t := tag(r.key, sealed, binding)
+	if !hmac.Equal(t[:TagSize], packet[len(packet)-TagSize:]) {
+		return nil, ErrPacket
 	}
 	if !r.initialized || seq > r.highest {
 		r.highest = seq
 		r.initialized = true
 	}
 	r.seen[slot] = marker
+	plain := append([]byte(nil), sealed[HeaderSize:]...)
+	mask(r.key, r.prefix, seq, plain)
 	return plain, nil
 }

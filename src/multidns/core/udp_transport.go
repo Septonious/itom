@@ -19,7 +19,7 @@ type pendingDNS struct {
 	err      error
 }
 type resolverSocket struct {
-	owner *Client
+	owner   *Client
 	serial  chan struct{}
 	conn    net.Conn
 	mu      sync.Mutex
@@ -44,6 +44,7 @@ func (c *Client) ResetSockets() {
 	if c.Profile.ProtocolVersion == 4 {
 		c.adaptiveMu.Lock()
 		c.readGuard = receiveGuard{}
+		c.writeGuard = receiveGuard{}
 		for _, p := range c.paths {
 			p.probeFloor = 0
 			p.rx.minimum, p.rx.rtt, p.rx.variance = 0, 0, 0
@@ -165,7 +166,9 @@ func (s *resolverSocket) readLoop() {
 			if e == nil {
 				if s.owner != nil {
 					s.owner.wireReplies.Add(1)
-					if s.owner.Profile.FeedbackOnly {s.owner.wireRxBytes.Add(uint64(n+96))}
+					if s.owner.Profile.FeedbackOnly {
+						s.owner.wireRxBytes.Add(uint64(n + 96))
+					}
 					if s.owner.Profile.FeedbackOnly && n > 512 {
 						continue
 					}
@@ -285,14 +288,14 @@ func (c *Client) exchangeDNSMeasured(ctx context.Context, m *dns.Msg, addr, netw
 		}
 	}()
 	m = m.Copy()
-	if setting := c.Profile.ResolverSettings[addr]; setting.MTU > 0 {
+	if setting := c.resolverSettings(addr); setting.MTU > 0 {
 		m.SetEdns0(uint16(setting.MTU), false)
 	}
 	if c.Profile.FeedbackOnly {
 		if opt := m.IsEdns0(); opt != nil {
 			opt.SetUDPSize(512)
 		} else {
-			m.SetEdns0(512,false)
+			m.SetEdns0(512, false)
 		}
 		if network != "udp" || m.Len() > 512 {
 			return nil, fmt.Errorf("feedback DNS packet exceeds UDP policy"), p.done
@@ -317,8 +320,8 @@ func (c *Client) exchangeDNSMeasured(ctx context.Context, m *dns.Msg, addr, netw
 		// Reserve the full advertised response before sending each physical
 		// query, including retries, probes and hedges. No dependence on a
 		// rolling average or a trusted resolver's actual reply size.
-		packetRate := EmbeddedQueryRate(m.Len()+EmbeddedWireOverhead,EmbeddedMaxResponseCharge)
-		rate = func() int {return min(c.WireQPSLimit(),packetRate)}
+		packetRate := EmbeddedQueryRate(m.Len()+EmbeddedWireOverhead, EmbeddedMaxResponseCharge)
+		rate = func() int { return min(c.WireQPSLimit(), packetRate) }
 	}
 	if e := c.wirePacer.waitRate(ctx, c.ctx, rate); e != nil {
 		<-s.write
@@ -349,7 +352,9 @@ func (c *Client) exchangeDNSMeasured(ctx context.Context, m *dns.Msg, addr, netw
 	e = (&dns.Conn{Conn: s.conn}).WriteMsg(m)
 	if e == nil {
 		c.wireQueries.Add(1)
-		if c.Profile.FeedbackOnly {c.wireTxBytes.Add(uint64(m.Len()+96))}
+		if c.Profile.FeedbackOnly {
+			c.wireTxBytes.Add(uint64(m.Len() + 96))
+		}
 	}
 	<-s.write
 	if e != nil {

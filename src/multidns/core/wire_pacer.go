@@ -13,7 +13,7 @@ import (
 var errLocalDNSPacing = errors.New("local DNS wire pacing canceled")
 
 type wirePacer struct {
-	mu sync.Mutex
+	mu   sync.Mutex
 	last time.Time
 }
 

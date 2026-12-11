@@ -92,8 +92,8 @@ func (c *Client) dataCapacity(op byte) int {
 				continue
 			}
 			path := c.pathLocked(addr)
-			limit := path.limit
-			settings := c.Profile.ResolverSettings[addr]
+			limit := c.sharedPathLimitLocked(path)
+			settings := c.resolverSettings(addr)
 			if op == opRead {
 				if time.Now().Before(path.readRetryAt) || time.Now().Before(path.rx.retryAt) {
 					continue
@@ -106,7 +106,7 @@ func (c *Client) dataCapacity(op byte) int {
 					limit = min(limit, settings.RXWorkers)
 				}
 			} else {
-				limit = max(1, limit-path.reads)
+				limit = min(path.limit, max(1, limit-path.reads))
 				if path.preferTCP {
 					limit = min(limit, 4)
 				}
@@ -117,8 +117,12 @@ func (c *Client) dataCapacity(op byte) int {
 			capacity += limit
 		}
 	}
-	if op == opRead && c.Profile.ProtocolVersion == 4 {
-		capacity = min(capacity, c.receiveLimitLocked())
+	if c.Profile.ProtocolVersion == 4 {
+		if op == opRead {
+			capacity = min(capacity, c.receiveLimitLocked())
+		} else {
+			capacity = min(capacity, c.transmitLimitLocked())
+		}
 	}
 	return min(cap(c.dataSlots), capacity)
 }
@@ -137,5 +141,11 @@ func (c *Client) hedgeDelay(addr string, op byte, bulk bool) time.Duration {
 	} else if !bulk {
 		delay = max(20*time.Millisecond, delay/2)
 	}
+	// Bulk upload keeps the aggressive hedge. rc5 pushed it out to the stall
+	// boundary on the theory that these hedges were wasted wire; field traces
+	// disproved it. On a lossy Wi-Fi uplink the hedge is the fast loss recovery
+	// that keeps the ordered upload window advancing — without it a dropped chunk
+	// waits a full timeout and head-of-line-stalls the whole flow, collapsing
+	// in-flight. The few percent of duplicate wire buys far more than it costs.
 	return min(time.Second, max(20*time.Millisecond, delay))
 }

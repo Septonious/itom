@@ -19,22 +19,22 @@ import (
 
 type Protector interface{ Protect(fd int) bool }
 type Stats struct {
-	WireTxBytes uint64 `json:"wire_tx_bytes"`
-	WireRxBytes uint64 `json:"wire_rx_bytes"`
-	WireAttempts uint64 `json:"wire_attempts"`
-	WireQPSLimit int `json:"wire_qps_limit"`
-	AuthControlRTTMS int64 `json:"auth_control_rtt_ms"`
-	AuthReadRTTMS int64 `json:"auth_read_rtt_ms"`
-	LocalPacingCancels uint64 `json:"local_pacing_cancels"`
-	AuthenticatedAgeMS int64 `json:"authenticated_age_ms"`
-	LastSocketError string `json:"last_socket_error,omitempty"`
-	WireQueries uint64 `json:"wire_queries"`
-	WireReplies uint64 `json:"wire_replies"`
-	SessionSeconds float64 `json:"session_seconds"`
-	DataBudget     int     `json:"data_budget"`
-	DataInFlight   int     `json:"data_in_flight"`
-	ReadInFlight   int     `json:"read_in_flight"`
-	ActiveUploads  int64   `json:"active_uploads"`
+	WireTxBytes        uint64  `json:"wire_tx_bytes"`
+	WireRxBytes        uint64  `json:"wire_rx_bytes"`
+	WireAttempts       uint64  `json:"wire_attempts"`
+	WireQPSLimit       int     `json:"wire_qps_limit"`
+	AuthControlRTTMS   int64   `json:"auth_control_rtt_ms"`
+	AuthReadRTTMS      int64   `json:"auth_read_rtt_ms"`
+	LocalPacingCancels uint64  `json:"local_pacing_cancels"`
+	AuthenticatedAgeMS int64   `json:"authenticated_age_ms"`
+	LastSocketError    string  `json:"last_socket_error,omitempty"`
+	WireQueries        uint64  `json:"wire_queries"`
+	WireReplies        uint64  `json:"wire_replies"`
+	SessionSeconds     float64 `json:"session_seconds"`
+	DataBudget         int     `json:"data_budget"`
+	DataInFlight       int     `json:"data_in_flight"`
+	ReadInFlight       int     `json:"read_in_flight"`
+	ActiveUploads      int64   `json:"active_uploads"`
 
 	UploadPayloadBytes int    `json:"upload_payload_bytes"`
 	LoadedRTTLimitMS   int    `json:"loaded_rtt_limit_ms"`
@@ -58,20 +58,26 @@ type Stats struct {
 	Downloaded uint64 `json:"downloaded"`
 	Streams    int64  `json:"streams"`
 }
+
 // ResolverDiscoveryError retains transport counters even when discovery
 // cannot return a usable Client. No addresses or credentials are included.
-type ResolverDiscoveryError struct { Snapshot Stats }
+type ResolverDiscoveryError struct{ Snapshot Stats }
+
 func (e *ResolverDiscoveryError) Error() string { return "no healthy resolvers passed startup checks" }
 
 type Client struct {
-	wireTxBytes,wireRxBytes atomic.Uint64
-	wirePacer wirePacer
-	wireRate atomic.Int32
-	feedbackRecordLimit int // immutable after validated construction
-	authControlRTTUS, authReadRTTUS atomic.Int64
-	wireAttempts, localPacingCancels atomic.Uint64
-	lastSocketError atomic.Pointer[string]
-	wireQueries, wireReplies atomic.Uint64
+	wireTxBytes, wireRxBytes                    atomic.Uint64
+	wirePacer                                   wirePacer
+	wireRate                                    atomic.Int32
+	feedbackRecordLimit                         int // immutable after validated construction
+	authControlRTTUS, authReadRTTUS             atomic.Int64
+	wireAttempts, localPacingCancels            atomic.Uint64
+	lastSocketError                             atomic.Pointer[string]
+	wireQueries, wireReplies                    atomic.Uint64
+	orderedHedges                               int
+	txPacer, rxPacer                            directionPacer
+	admissionTimer                              *time.Timer
+	admissionWakeAt                             time.Time
 	readGuard                                   receiveGuard
 	replayReplies, invalidEnvelopes, invalidDNS atomic.Uint64
 	rev4Mu                                      sync.Mutex
@@ -81,10 +87,11 @@ type Client struct {
 	rev4RetryAt                                 time.Time
 	diagnostics                                 atomic.Bool
 	started                                     time.Time
-	leasedData, leasedReads                     int
+	leasedData, leasedReads, leasedWrites       int
+	writeGuard                                  receiveGuard
 
 	dataHedges, controlHedges atomic.Uint64
-	flowFlight                map[flowKey]int
+	flowCredits               map[flowKey]*flowCredit
 	activeReaders             map[uint32]time.Time
 	activeUploads             atomic.Int64
 
@@ -95,6 +102,12 @@ type Client struct {
 	socketsMu    sync.Mutex
 	sockets      map[string]*resolverSocket
 	socketsEpoch uint64
+
+	// qualified is a copy-on-write overlay of learned per-resolver settings that
+	// background qualification publishes atomically. Readers consult it before the
+	// static Profile. The pointed-to map is never mutated after it is stored, so
+	// hot-path reads are lock-free; writers build a new map and swap it in.
+	qualified atomic.Pointer[map[string]ResolverSettings]
 
 	adaptiveMu       sync.Mutex
 	groups           []Group
@@ -121,6 +134,7 @@ type Client struct {
 	exchanges, timeouts, dnsErrors, invalidReplies, socketErrors, networkChanges atomic.Uint64
 	hedges                                                                       atomic.Uint64
 	peerUploadWindow                                                             atomic.Uint32
+	networkKind                                                                  atomic.Int32
 
 	dialer     *net.Dialer
 	ctx        context.Context
@@ -141,19 +155,31 @@ func NewClientContext(parent context.Context, p Profile, protector Protector) (*
 		return nil, e
 	}
 	if p.FeedbackOnly {
-		p.EmbeddedWireQPS = min(EmbeddedMaxQueryRate, max(1,p.EmbeddedWireQPS))
+		p.EmbeddedWireQPS = min(EmbeddedMaxQueryRate, max(1, p.EmbeddedWireQPS))
 	}
 	ctx, cancel := context.WithCancel(parent)
 	globalBudget, readBudget, dataBudget := 128, 96, 120
 	if p.Adaptive {
-		// Only independent path credits grow: idle polls retain their global cap.
-		// A large pool must not inherit the same TX ceiling as four groups.
-		dataBudget = min(512, max(240, 64*len(p.ResolverPool())))
-		globalBudget, readBudget = dataBudget+16, 160
+		// Aggregate concurrency tracks pool size, not a flat ceiling. A larger
+		// healthy pool is allowed proportionally more in-flight exchanges, bounded
+		// for goroutine/memory safety. The per-path congestion controllers plus the
+		// directional aggregate guards (receiveGuard/writeGuard) keep this from
+		// flooding a recursor or a shared upstream: growth is earned per path, and
+		// sustained aggregate ACK-RTT excess cuts the directional budget.
+		// Sum each resolver's learned per-path ceiling (or the 64/48 heuristic
+		// when unprobed) so the aggregate tracks earned capacity rather than a
+		// flat multiple of pool size. Floors keep a small pool workable; caps
+		// stop a very large pool from over-committing memory.
+		dataSum, readSum := poolConcurrencyBudget(p)
+		dataBudget = min(2048, max(240, dataSum))
+		readBudget = min(1024, max(160, readSum))
+		globalBudget = dataBudget + 16
 	}
 	c := &Client{started: time.Now(), Profile: p, dialer: &net.Dialer{Timeout: 10 * time.Second}, ctx: ctx, cancel: cancel, slots: make(chan struct{}, globalBudget), names: map[string]nameEntry{}, sockets: map[string]*resolverSocket{}}
 	c.wireRate.Store(int32(max(0, p.EmbeddedWireQPS)))
-	if p.Embedded && p.ProtocolVersion==4 && p.EmbeddedWireQPS>0 { c.feedbackRecordLimit = FeedbackRecordLimit(p) }
+	if p.Embedded && p.ProtocolVersion == 4 && p.EmbeddedWireQPS > 0 {
+		c.feedbackRecordLimit = FeedbackRecordLimit(p)
+	}
 	// Idle download polls must leave capacity for uploads and control requests.
 	c.readSlots = make(chan struct{}, readBudget)
 	c.dataSlots = make(chan struct{}, dataBudget)
@@ -234,13 +260,15 @@ func (c *Client) Stats() Stats {
 	if v := c.lastSocketError.Load(); v != nil {
 		lastError = *v
 	}
-	return Stats{WireTxBytes:c.wireTxBytes.Load(),WireRxBytes:c.wireRxBytes.Load(),WireAttempts: c.wireAttempts.Load(), WireQPSLimit: c.WireQPSLimit(), AuthControlRTTMS: c.authControlRTTUS.Load()/1000, AuthReadRTTMS: c.authReadRTTUS.Load()/1000, LocalPacingCancels: c.localPacingCancels.Load(), AuthenticatedAgeMS: age, LastSocketError: lastError, WireQueries: c.wireQueries.Load(), WireReplies: c.wireReplies.Load(), SessionSeconds: time.Since(c.started).Seconds(), DataBudget: cap(c.dataSlots), DataInFlight: len(c.dataSlots), ReadInFlight: len(c.readSlots), ActiveUploads: c.activeUploads.Load(), UploadPayloadBytes: c.uploadSize, LoadedRTTLimitMS: c.Profile.LoadedRTTLimitMS, TransportVersion: c.transportVersion(), PeerUploadWindow: c.peerUploadWindow.Load(), Hedges: c.hedges.Load(), DataHedges: c.dataHedges.Load(), ControlHedges: c.controlHedges.Load(), Exchanges: c.exchanges.Load(), Timeouts: c.timeouts.Load(), DNSErrors: c.dnsErrors.Load(), InvalidReplies: c.invalidReplies.Load(), SocketErrors: c.socketErrors.Load(), NetworkChanges: c.networkChanges.Load(), Queries: c.queries.Load(), Replies: c.replies.Load(), Retries: c.retries.Load(), Waits: c.waits.Load(), Uploaded: c.uploaded.Load(), Downloaded: c.downloaded.Load(), Streams: c.streams.Load()}
+	return Stats{WireTxBytes: c.wireTxBytes.Load(), WireRxBytes: c.wireRxBytes.Load(), WireAttempts: c.wireAttempts.Load(), WireQPSLimit: c.WireQPSLimit(), AuthControlRTTMS: c.authControlRTTUS.Load() / 1000, AuthReadRTTMS: c.authReadRTTUS.Load() / 1000, LocalPacingCancels: c.localPacingCancels.Load(), AuthenticatedAgeMS: age, LastSocketError: lastError, WireQueries: c.wireQueries.Load(), WireReplies: c.wireReplies.Load(), SessionSeconds: time.Since(c.started).Seconds(), DataBudget: cap(c.dataSlots), DataInFlight: len(c.dataSlots), ReadInFlight: len(c.readSlots), ActiveUploads: c.activeUploads.Load(), UploadPayloadBytes: c.uploadSize, LoadedRTTLimitMS: c.Profile.LoadedRTTLimitMS, TransportVersion: c.transportVersion(), PeerUploadWindow: c.peerUploadWindow.Load(), Hedges: c.hedges.Load(), DataHedges: c.dataHedges.Load(), ControlHedges: c.controlHedges.Load(), Exchanges: c.exchanges.Load(), Timeouts: c.timeouts.Load(), DNSErrors: c.dnsErrors.Load(), InvalidReplies: c.invalidReplies.Load(), SocketErrors: c.socketErrors.Load(), NetworkChanges: c.networkChanges.Load(), Queries: c.queries.Load(), Replies: c.replies.Load(), Retries: c.retries.Load(), Waits: c.waits.Load(), Uploaded: c.uploaded.Load(), Downloaded: c.downloaded.Load(), Streams: c.streams.Load()}
 }
 func (c *Client) StatsJSON() string {
 	c.adaptiveMu.Lock()
 	spares := append([]string(nil), c.spares...)
 	queued := len(c.admissions)
 	guard := c.readGuard.snapshot(c.receiveLimitLocked())
+	writeGuard := c.writeGuard.snapshot(c.transmitLimitLocked())
+	rateDelayed := [2]uint64{c.rxPacer.delayed, c.txPacer.delayed}
 	oldestMS := 0.0
 	for _, a := range c.admissions {
 		oldestMS = max(oldestMS, float64(time.Since(a.started).Microseconds())/1000)
@@ -248,14 +276,17 @@ func (c *Client) StatsJSON() string {
 	c.adaptiveMu.Unlock()
 	b, _ := json.Marshal(struct {
 		Stats
-		Groups        []Group           `json:"groups"`
-		Resolvers     []ResolverHealth  `json:"resolvers"`
-		Spares        []string          `json:"spares"`
-		Queued        int               `json:"admission_queued"`
-		OldestMS      float64           `json:"oldest_admission_ms"`
-		ReceiveGuard  receiveGuardStats `json:"receive_guard"`
-		InvalidDetail invalidReplyStats `json:"invalid_reply_detail"`
-	}{c.Stats(), c.groupsSnapshot(), c.healthSnapshot(), spares, queued, oldestMS, guard, c.invalidReplyStats()})
+		Groups              []Group           `json:"groups"`
+		Resolvers           []ResolverHealth  `json:"resolvers"`
+		Spares              []string          `json:"spares"`
+		Queued              int               `json:"admission_queued"`
+		OldestMS            float64           `json:"oldest_admission_ms"`
+		ReceiveGuard        receiveGuardStats `json:"receive_guard"`
+		TransmitGuard       receiveGuardStats `json:"transmit_guard"`
+		ReceivePacingWaits  uint64            `json:"receive_pacing_waits,omitempty"`
+		TransmitPacingWaits uint64            `json:"transmit_pacing_waits,omitempty"`
+		InvalidDetail       invalidReplyStats `json:"invalid_reply_detail"`
+	}{c.Stats(), c.groupsSnapshot(), c.healthSnapshot(), spares, queued, oldestMS, guard, writeGuard, rateDelayed[0], rateDelayed[1], c.invalidReplyStats()})
 	return string(b)
 }
 func freshNonce() uint64 {
@@ -277,8 +308,24 @@ func (c *Client) race(ctx context.Context, f frame, group int) (frame, error) {
 		f frame
 		e error
 	}
-	groups := c.groupsSnapshot()
-	targets := c.raceTargets(groups[group%len(groups)], f.isBulk())
+	adaptiveData := c.Profile.Adaptive && (f.Op == opRead || f.Op == opWrite)
+	var targets []string
+	if !adaptiveData {
+		groups := c.groupsSnapshot()
+		targets = c.raceTargets(groups[group%len(groups)], f.isBulk())
+	}
+	bytes := 0
+	if c.Profile.ProtocolVersion == 4 {
+		switch f.Op {
+		case opWrite:
+			bytes = len(f.Data)
+		case opRead:
+			bytes = f.readSize
+			if bytes == 0 {
+				bytes = chunkSize
+			}
+		}
+	}
 	hedgeDelay := time.Duration(0)
 	if c.Profile.Adaptive && f.Op != opRead && f.Op != opWrite {
 		targets, hedgeDelay = c.controlTargets(targets)
@@ -288,9 +335,9 @@ func (c *Client) race(ctx context.Context, f frame, group int) (frame, error) {
 		hedgeDelay = 0
 	}
 	var primaryRelease func()
-	if c.Profile.Adaptive && (f.Op == opRead || f.Op == opWrite) {
+	if adaptiveData {
 		var primary string
-		primary, primaryRelease, e = c.acquirePriorityPath(ctx, targets, f.Op, f.Bulk, f.Stream, f.foreground, f.Feedback)
+		primary, primaryRelease, e = c.acquirePriorityPath(ctx, targets, f.Op, f.Bulk, f.Stream, f.foreground, bytes, f.Feedback)
 		if e != nil {
 			return frame{}, e
 		}
@@ -329,8 +376,9 @@ func (c *Client) race(ctx context.Context, f frame, group int) (frame, error) {
 			if index == 0 && primaryRelease != nil {
 				release = primaryRelease
 			} else if index > 0 && primaryRelease != nil {
-				addr, release, err = c.tryAlternative(targets[0], f.Op, f.Stream)
-			} else {
+				addr, release, err = c.tryAlternative(targets[0], f.Op, f.Stream, bytes,
+					c.Profile.ProtocolVersion == 4 && !f.isBulk())
+			} else if err = c.waitDirection(raceCtx, f.Op, bytes, f.isBulk()); err == nil {
 				release, err = c.acquirePath(raceCtx, addr, f.Op)
 			}
 			if err != nil {
@@ -451,6 +499,13 @@ func (c *Client) race(ctx context.Context, f frame, group int) (frame, error) {
 				} else if f.Op == opWrite {
 					size = len(f.Data)
 				}
+			}
+			if err == nil && f.Op == opRead && bytes > size {
+				c.adaptiveMu.Lock()
+				c.rxPacer.refill(time.Now())
+				c.rxPacer.bytes = min(directionBurst, c.rxPacer.bytes+float64(bytes-size))
+				c.wakeAdmissionsLocked()
+				c.adaptiveMu.Unlock()
 			}
 			// A tiny WAIT is not evidence that this path can carry large replies.
 			if attempt.fallback && f.Op == opRead && !errors.Is(err, errLocalDNSPacing) && (err != nil || size > 0) {
@@ -621,12 +676,13 @@ func (c *Client) dialContext(ctx context.Context, network, address string, feedb
 	if network == "udp" {
 		data = []byte("udp:" + address)
 	}
-	opened, e := c.rpc(ctx, frame{Op: opOpen, Stream: id, Seq: queuedWriteACK | extendedUploadWindow | uint32(c.readCapacity())<<8, Data: data}, base)
+	readSize := c.readCapacity()
+	opened, e := c.rpc(ctx, frame{Op: opOpen, Stream: id, Seq: queuedWriteACK | extendedUploadWindow | uint32(readSize)<<8, Data: data}, base)
 	if e != nil {
 		return nil, e
 	}
 	streamCtx, cancel := context.WithCancel(c.ctx)
-	s := &Conn{feedback: feedback, client: c, id: id, base: base, ctx: streamCtx, cancel: cancel, queuedACK: len(opened) == 1 && opened[0]&byte(queuedWriteACK) != 0}
+	s := &Conn{feedback: feedback, client: c, id: id, base: base, readSize: readSize, ctx: streamCtx, cancel: cancel, queuedACK: len(opened) == 1 && opened[0]&byte(queuedWriteACK) != 0}
 	s.writeLimit = 64
 	if s.queuedACK && opened[0]&byte(extendedUploadWindow) != 0 {
 		s.writeLimit = largeUploadWindow
@@ -661,6 +717,7 @@ type Conn struct {
 
 	queuedACK  bool
 	writeLimit int
+	readSize   int
 	readWake   chan struct{}
 	traffic    atomic.Uint64
 
@@ -672,6 +729,7 @@ type Conn struct {
 	readMu, writeMu, deadlineMu sync.Mutex
 	readDeadline, writeDeadline time.Time
 	readSeq                     atomic.Uint32
+	writeHead                   atomic.Uint32
 	headSeq                     atomic.Uint32 // next chunk required by ordered delivery
 	writeSeq                    uint32
 	reads                       chan readResult
@@ -704,24 +762,34 @@ func (s *Conn) window(operation ...byte) int {
 	if len(operation) > 0 {
 		op = operation[0]
 	}
-	ceiling := 64
-	if s.client.Profile.EmbeddedWireQPS > 0 && op == opRead {
-		ceiling = 4
-	}
-	if op == opWrite {
-		ceiling = max(64, s.writeLimit)
-	}
-	traffic := s.traffic.Load()
-	desired := base
-	if traffic >= 4096 {
-		desired = min(ceiling, base<<min(5, int(traffic/4096)))
-	}
 	capacity := max(1, s.client.dataCapacity(op))
 	peers := 1
 	if op == opWrite {
 		peers = max(1, int(s.client.activeUploads.Load()))
 	} else {
 		peers = s.client.readerCount()
+	}
+	// Reads keep the historical flat per-stream ceiling (download fans out across
+	// streams against the summed read budget). A single upload flow instead rides
+	// one stream, so clamping it to a flat window caps upload at one window's worth
+	// of in-flight queries no matter how many resolvers exist. Let the upload
+	// ceiling scale with the summed per-path write capacity — the upload analogue
+	// of the summed download budget — bounded by the selective-ACK reorder window
+	// (s.writeLimit, negotiated up to largeUploadWindow). Per-path AIMD still caps
+	// each resolver, so a small or lossy pool keeps a small window.
+	ceiling := 64
+	shiftCap := 5
+	if s.client.Profile.EmbeddedWireQPS > 0 && op == opRead {
+		ceiling = 4
+	}
+	if op == opWrite {
+		ceiling = max(64, s.writeLimit)
+		shiftCap = 8
+	}
+	traffic := s.traffic.Load()
+	desired := base
+	if traffic >= 4096 {
+		desired = min(ceiling, base<<min(shiftCap, int(traffic/4096)))
 	}
 	// Share a pool window across active flows, with two refill positions per
 	// flow. Previously every stream independently offered the entire pool budget.
@@ -769,7 +837,7 @@ func (s *Conn) prefetch() {
 				defer stop()
 				requestCtx = limited
 			}
-			f := frame{Op: opRead, Stream: s.id, Seq: seq,
+			f := frame{Op: opRead, Stream: s.id, Seq: seq, readSize: s.readSize,
 				Bulk: !s.feedback && s.traffic.Load() >= 4096 && seq != epoch, Feedback: s.feedback, wake: s.activityChannel}
 			if s.client.Profile.ProtocolVersion == 4 && f.Bulk {
 				// A queued speculative request may become the required head
@@ -899,6 +967,7 @@ func (s *Conn) Write(b []byte) (int, error) {
 	window := s.window(opWrite)
 	results := make(chan completion, largeUploadWindow)
 	pending := make(map[int]completion, window)
+	startSeq := s.writeSeq
 	next, acknowledged, completed, offset, total := 0, 0, 0, 0, 0
 	for offset < len(b) || acknowledged < next {
 		window = s.window(opWrite)
@@ -912,7 +981,14 @@ func (s *Conn) Write(b []byte) (int, error) {
 			offset += size
 			next++
 			go func() {
-				_, err := s.client.rpcACK(ctx, frame{Op: opWrite, Stream: s.id, Seq: seq, Data: data, Bulk: !s.feedback && len(b) > 1024 && s.traffic.Load() >= 4096, Feedback: s.feedback}, s.group(seq, opWrite), s.readSeq.Load)
+				// Rev4.2 upload frames omit the selective-ACK (download-only, and
+				// carried redundantly on opRead), keeping the RPC header at 7 bytes. The
+				// feedback scheduling class still rides as a local priority flag.
+				f := frame{Op: opWrite, Stream: s.id, Seq: seq, Data: data, Bulk: !s.feedback && len(b) > 1024 && s.traffic.Load() >= 4096, Feedback: s.feedback}
+				if s.client.Profile.ProtocolVersion == 4 && f.Bulk {
+					f.foreground = func() bool { return s.writeHead.Load() == seq }
+				}
+				_, err := s.client.rpc(ctx, f, s.group(seq, opWrite))
 				results <- completion{index, size, err}
 			}()
 		}
@@ -933,6 +1009,7 @@ func (s *Conn) Write(b []byte) (int, error) {
 			}
 			delete(pending, acknowledged)
 			acknowledged++
+			s.writeHead.Store(startSeq + uint32(acknowledged))
 			total += result.size
 			s.client.uploaded.Add(uint64(result.size))
 			s.traffic.Add(uint64(result.size))
@@ -1011,7 +1088,7 @@ func (s *Conn) notifyActivity() {
 func (c *Client) WireQPSLimit() int { return int(c.wireRate.Load()) }
 
 // Cheap hot-path timing access: avoid full diagnostics snapshots per record.
-func (c *Client) AuthenticatedControlRTTMS() int64 { return c.authControlRTTUS.Load()/1000 }
+func (c *Client) AuthenticatedControlRTTMS() int64 { return c.authControlRTTUS.Load() / 1000 }
 
 // Only reduce the owner's configured ceiling. Never increase it as a
 // reaction to loss or an outage; the carrier may elect to stop entirely.

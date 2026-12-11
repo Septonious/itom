@@ -193,7 +193,7 @@ func TestRev4QueuedHeadPromotion(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		_, release, err := c.acquirePriorityPath(ctx, []string{addr}, opRead, true, 1, func() bool { return head.Load() == 1 })
+		_, release, err := c.acquirePriorityPath(ctx, []string{addr}, opRead, true, 1, func() bool { return head.Load() == 1 }, 0, false)
 		done <- result{release, err}
 	}()
 	for {

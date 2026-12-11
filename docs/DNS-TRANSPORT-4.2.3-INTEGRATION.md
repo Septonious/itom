@@ -120,25 +120,42 @@ on mail, keeps bulk/large DATA on mail, and keeps internal/feedback eligible on
 DNS under the reserved budget. Switching is per-stream admission, not a session
 reconnect — so it is inherently "graceful, not a blunt drop of all accounts."
 
-Mapping the requested behaviour onto existing seams:
-- **Rapid degradation → divert new streams to DNS, stop new mail assignment:**
-  the quality observer drives account contraction and DNS-first admission; as mail
-  quality falls, new streams are admitted DNS-first and mail expansion is withheld.
-  Existing streams are **not** torn down (graceful).
-- **Mail drains → park unused accounts, keep 2 warm:** contraction to
-  `MinimumAccounts` once mail carries no active streams (§4).
-- **Very bad RTT / few-Mbps estimate → DNS primary:** `startDNSOnly` and the
-  hybrid mode selection already support a DNS-primary posture; the selection input
-  is the `capacityObserver` quality estimate. The concrete thresholds for
-  declaring "network too bad for IMAP" are a policy tuning (RTT and estimated-BPS
-  cutoffs with hysteresis to avoid flapping) — specified here as the one place to
-  set field-tuned numbers, deliberately left at the existing conservative defaults
-  until field data justifies a change (stability first).
+Mapping the requested behaviour onto existing seams, and stating precisely what
+is already wired vs. what remains a deliberate follow-up:
+
+- **Rapid degradation → divert new streams to DNS, stop new mail assignment
+  (WIRED):** the `capacityObserver` quality estimate drives account contraction
+  and DNS-first admission; as mail quality falls, new streams are admitted
+  DNS-first and mail expansion is withheld. Existing streams are **not** torn
+  down — switching is per-stream admission, not a session reconnect (graceful).
+- **Mail drains → park unused accounts, keep 2 warm (WIRED):** contraction toward
+  `accountpolicy.MinimumAccounts` once mail carries no active streams (§4). The
+  floor is never crossed, so two accounts stay warm.
+- **Ramp back on recovery (WIRED):** `EXPAND_TRIAL` / `RESTORE_BASELINE` only
+  expand once the observer reports good, fresh quality and `>= MinimumAccounts`
+  ready — "only expand once conditions are good again."
+- **Very bad RTT / few-Mbps estimate → DNS *primary* (PARTIAL — documented
+  follow-up):** `startDNSOnly` exists but is selected *statically*, only when a
+  profile has no mail accounts (`api.go`: `len(accounts) == 0`). There is **no**
+  automatic runtime transition that flips an account-bearing profile into a
+  DNS-primary posture when RTT is consistently bad. Wiring that is a focused
+  change with a clear shape — feed the observer's sustained-bad-RTT / low-BPS
+  verdict (it already samples both) into a mode latch that (a) stops new mail
+  stream assignment, (b) drains mail to the `MinimumAccounts` warm floor, (c)
+  routes all new streams through DNS, and (d) reverses only after a longer good
+  streak — reusing the graceful mechanisms above, adding only the latch and its
+  thresholds. It is **not** implemented in this change on purpose: the correct
+  RTT/BPS cutoffs and the anti-flap hysteresis are a field-data decision, and
+  flapping between carriers is precisely the stability risk the user's priorities
+  rank first. Implementing it blind, with guessed thresholds and no soak test,
+  would trade the stated priority (stability) for an unvalidated feature.
 
 Rationale for *not* hard-coding aggressive thresholds now: the user's priority is
 stability/reliability; flapping between carriers is the main risk. The existing
-demand/quiet/quality gates already provide hysteresis. Threshold tuning is a
-field-data decision, flagged, not guessed.
+demand/quiet/quality gates already provide hysteresis for the account lifecycle.
+The transport bump (this change) is the prerequisite and is self-contained; the
+DNS-primary latch is best landed as its own change once there is field RTT/BPS
+data to set its cutoffs. Flagged, not guessed.
 
 ## 6. What this branch deliberately does NOT do
 

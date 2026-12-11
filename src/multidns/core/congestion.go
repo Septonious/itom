@@ -28,6 +28,7 @@ type pathState struct {
 	nextSend                                time.Time
 	outcomes                                [128]bool
 	outcomePos, outcomeCount, outcomeLosses int
+	bulkParked                              bool
 	budgetCuts                              int
 	readRetryAt                             time.Time
 	readFailures                            int
@@ -113,7 +114,7 @@ func (c *Client) updateCapacityLocked(addr string, size int, op byte, err error,
 		// WAIT is not a congestion sample, but it can cautiously restore the
 		// startup floor when real queued work is starved after an old loss cut.
 		startup := min(c.pathCeiling(addr), max(2, min(8, c.Profile.Window)))
-		if (p.waiting > 0 || len(c.admissions) > 0) && p.limit < startup && now.Sub(p.lastCut) > time.Second && now.Sub(p.lastIdleGrowth) > 500*time.Millisecond {
+		if (c.Profile.ProtocolVersion != 4 || op == opWrite) && (p.waiting > 0 || len(c.admissions) > 0) && p.limit < startup && now.Sub(p.lastCut) > time.Second && now.Sub(p.lastIdleGrowth) > 500*time.Millisecond {
 			p.limit++
 			p.recoveries++
 			p.lastIdleGrowth = now
@@ -198,6 +199,7 @@ func (c *Client) updateCapacityLocked(addr string, size int, op byte, err error,
 			p.txVariance = .75*p.txVariance + .25*absFloat(rtt-p.txRTT)
 			p.txRTT = .875*p.txRTT + .125*rtt
 		}
+		c.observeTransmitDelayLocked(p, now, now.Add(-elapsed))
 		// A variance allowance cannot override the absolute loaded-RTT guard.
 		hard := c.writeRTTLimit()
 		if p.txRTT > hard && now.Sub(p.lastCut) > 200*time.Millisecond && !now.Add(-elapsed).Before(p.lastCut) {
@@ -210,7 +212,7 @@ func (c *Client) updateCapacityLocked(addr string, size int, op byte, err error,
 			c.wakeAdmissionsLocked()
 			return
 		}
-		threshold := min(hard, p.minRTT+max(float64(c.Profile.LatencyTargetMS), 4*p.txVariance))
+		threshold := min(hard, p.minRTT+max(c.writeDelayTargetMS(p), 4*p.txVariance))
 		if p.txRTT > threshold {
 			p.delaySamples++
 		} else {
@@ -242,8 +244,48 @@ func (c *Client) updateCapacityLocked(addr string, size int, op byte, err error,
 	}
 }
 
+// cellularBulkDelaySlack widens the soft delay-cut latency target for a clean
+// cellular bulk path. Cellular pairs a high, variable base RTT with deep carrier
+// buffers, so the default tight target reads baseline carrier latency as queue
+// growth and cuts the window of a path that is losing nothing, capping bulk
+// upload far below the link. Loss cuts and the absolute loaded-RTT guard still
+// bound it, and local app-side bufferbloat is bounded separately by the upload
+// receive-buffer cap, so tolerating more queueing here is a throughput win with
+// its downside contained.
+//
+// This slack is deliberately NOT extended to Wi-Fi. rc5 tried a ×2 Wi-Fi slack on
+// the theory that the Wi-Fi in-flight sawtooth was spurious cutting; field traces
+// disproved it. Wi-Fi uplink buffers are shallow, so the tight delay-cut was
+// holding the window just below the loss cliff (in-flight ~400); widening it let
+// the window overshoot to ~800, where the uplink drops a whole burst at once (a
+// single sample showed ~600 timeouts), and the ordered upload window then stalls.
+// The sawtooth was the controller working, not misfiring; Wi-Fi keeps the tight
+// target.
+const cellularBulkDelaySlack = 3.0
+
+// writeDelayTargetMS is the added latency, over a path's own baseline RTT, that
+// the soft delay cut tolerates before backing off. It is the configured latency
+// target except on a clean cellular bulk path, where it is widened.
+func (c *Client) writeDelayTargetMS(p *pathState) float64 {
+	target := float64(c.Profile.LatencyTargetMS)
+	if c.onCellular() && p.bulk > 0 && p.outcomeCount >= 32 && p.outcomeLosses*100 <= 2*p.outcomeCount {
+		target *= cellularBulkDelaySlack
+	}
+	return target
+}
+
+// A busy downloader can increase its read window independently. The larger
+// directional window determines the shared wire ceiling, while each direction
+// still has to earn its own credits.
+func (c *Client) sharedPathLimitLocked(p *pathState) int {
+	if c.Profile.ProtocolVersion == 4 {
+		return max(p.limit, c.readLimitLocked(p)+2)
+	}
+	return p.limit
+}
+
 func (c *Client) pathCeiling(addr string) int {
-	settings := c.Profile.ResolverSettings[addr]
+	settings := c.resolverSettings(addr)
 	if settings.TXWorkers > 0 && settings.RXWorkers > 0 {
 		return max(2, max(settings.TXWorkers, settings.RXWorkers))
 	}
@@ -273,4 +315,41 @@ func (p *pathState) observeOutcome(failed bool) {
 		p.outcomeLosses++
 	}
 	p.outcomePos = (p.outcomePos + 1) % len(p.outcomes)
+}
+
+// Recent send-loss fraction over the rolling outcome window, once enough samples
+// exist to be meaningful. Rate-limited resolvers surface here as sustained loss
+// even while their idle-load RTT stays low.
+func (c *Client) pathRecentLoss(p *pathState) float64 {
+	if p.outcomeCount < 32 {
+		return 0
+	}
+	return float64(p.outcomeLosses) / float64(p.outcomeCount)
+}
+
+// bulkLossGate is the recent-loss fraction past which a resolver is treated as
+// rate-limited and parked from bulk dispatch while clean paths can carry the
+// load. The congestion controller already treats sustained loss above ~4% as a
+// strong backoff signal; 12% is well clear of ARQ noise and marks a path whose
+// drops cost the shared window more than its goodput returns. bulkUnparkGate is
+// the lower edge of the hysteresis band: a parked path is only readmitted once
+// its loss falls under it, so a resolver that is lossy only when flooded does
+// not flap back in the moment parking lets its measured loss decay.
+const (
+	bulkLossGate   = 0.12
+	bulkUnparkGate = 0.08
+)
+
+// pathBulkParkedLocked latches whether a path is excluded from bulk dispatch,
+// with hysteresis around the loss gate, and returns the latched state.
+func (c *Client) pathBulkParkedLocked(p *pathState) bool {
+	loss := c.pathRecentLoss(p)
+	if p.bulkParked {
+		if loss < bulkUnparkGate {
+			p.bulkParked = false
+		}
+	} else if loss >= bulkLossGate {
+		p.bulkParked = true
+	}
+	return p.bulkParked
 }
