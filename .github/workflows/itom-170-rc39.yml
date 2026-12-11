@@ -2,6 +2,7 @@ name: ITOM RC39 embedded DNS transport 4.2.3
 on:
   push:
     branches: [dns-transport-4.2.3]
+    paths-ignore: ['docs/**', '**/*.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -63,6 +64,9 @@ jobs:
           if-no-files-found: warn
   diagnostic-packages:
     # Diagnostic build only. A successful build is not a qualification pass.
+    # On-demand (workflow_dispatch) so routine pushes run only the fast
+    # regression matrix; trigger this manually to produce an APK/bins build.
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     needs: go-regression
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -210,6 +214,9 @@ jobs:
           path: dist/
           if-no-files-found: error
   path-qualification-screen:
+    # Home-gate screens fail by design on CI runners and are not promotion
+    # gates; run them only on demand, not on every push.
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:

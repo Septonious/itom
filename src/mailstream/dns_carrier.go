@@ -26,6 +26,12 @@ type DNSConfig struct {
 	Domain    string   `json:"domain"`
 	Resolvers []string `json:"resolvers"`
 	ParallelFeedback bool `json:"parallel_feedback,omitempty"`
+	// HybridData, when set by the server grant, promotes the DNS lane in an
+	// account-bearing profile from feedback-only to a data-capable auxiliary
+	// carrier (NewDNSAuthority/NewDNSCarrier with hybrid=true). Default off:
+	// the DNS lane stays feedback-only and behaviour is unchanged. The existing
+	// sendHybrid policy routes eligible frames once a carrier is attached.
+	HybridData bool `json:"hybrid_data,omitempty"`
 }
 
 func dnsCredential(key []byte, uid, domain string) string {

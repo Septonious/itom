@@ -68,9 +68,16 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 				keys[u.ID] = key
 			}
 		}
-		if len(c.Accounts) > 0 {
+		switch {
+		case len(c.Accounts) > 0 && c.DNS.HybridData:
+			// Account-bearing profile with hybrid DNS DATA enabled: a full,
+			// data-capable authority in coexistence (hybrid) mode, not the
+			// feedback-only authority. The grant it issues carries HybridData,
+			// so the client attaches a data-capable carrier symmetrically.
+			authority, err = mailstream.NewDNSAuthority(ctx, c.DNS.DNSConfig, keys, true)
+		case len(c.Accounts) > 0:
 			authority, err = mailstream.NewDNSFeedbackAuthority(ctx, c.DNS.DNSConfig, keys)
-		} else {
+		default:
 			authority, err = mailstream.NewDNSAuthority(ctx, c.DNS.DNSConfig, keys, false)
 		}
 		for _, key := range keys {
@@ -162,7 +169,10 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 		}
 		go func() {
 			var aux *mailstream.PacketLanes
-			if authority != nil && len(c.Accounts) == 0 {
+			// Attach the data carrier for a DNS-only profile, or for an
+			// account-bearing profile when hybrid DNS DATA is enabled. A
+			// feedback-only authority returns no data carrier here.
+			if authority != nil && (len(c.Accounts) == 0 || c.DNS.HybridData) {
 				aux = authority.Carrier(u.ID)
 			}
 			done <- serveProfile(ctx, p, trace, traffic[u.ID], admission, reclaimer, log, managed, upstream, aux, authority)

@@ -342,7 +342,26 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 	dnsGrantMu.Lock()
 	grant := dnsGrant
 	dnsGrantMu.Unlock()
-	if grant != nil {
+	if grant != nil && grant.HybridData {
+		// Hybrid DNS DATA: attach a data-capable carrier to the mail link. Its
+		// receive stream joins the one authenticated dispatch, and the existing
+		// sendHybrid policy routes eligible frames (OPEN, bounded fast prefixes,
+		// feedback) across DNS and mail. Attach is non-blocking: DNS readiness
+		// never gates the verified mail primary, and sendHybrid falls back to
+		// mail until the carrier reports ready. The link owns the carrier and
+		// closes it (closeAuxiliary) on teardown.
+		carrier, e := mailstream.NewDNSCarrier(life, *grant, p.User.ID, key, o.DNSProtector, true)
+		if e == nil {
+			if e = link.SetAuxiliary(carrier); e == nil {
+				trace.event("dns_hybrid_carrier_started")
+			} else {
+				carrier.Close()
+				trace.event("dns_hybrid_carrier_attach_failure")
+			}
+		} else {
+			trace.event("dns_hybrid_carrier_start_failure")
+		}
+	} else if grant != nil {
 		monitor, e := mailstream.NewDNSFeedbackMonitor(life, *grant, p.User.ID, key, o.DNSProtector,session)
 		if e == nil {
 			client.dnsMonitor = monitor
