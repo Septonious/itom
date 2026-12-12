@@ -2,7 +2,9 @@
 
 **Stage 1 complete; Stage 2 in progress; Stage 3 deferred.** Updated 2026-12-12. This is the current repository navigation and handoff, not a release declaration.
 
-**Current task branch** — [Stage II admission and mailbox evidence](docs/stage2/admission.md) pins the tested engine at `f4cf48af` on `work-2.0-stage2-admission`. It builds on [baseline reconciliation](docs/stage2/baseline-reconciliation.md), [local mailbox evidence](docs/stage2/local-mailbox-evidence.md) and [evidence integrity](docs/stage2/evidence-integrity.md). The canonical source inventory below still describes the CP14 integration revision. Keep both histories intact.
+**Current task branch** — [Simultaneous cellular recovery](docs/stage2/cellular-recovery.md) pins the tested engine at `7c4ca0d6` on `work-2.0-stage2-cellular`. The responsive controller is an opt-in standalone candidate. It recovered service on the paired variable cellular fixture while increasing tail delay compared with prior pacing. Stage II qualification remains open.
+
+**Previous task branch** — [Stage II admission and mailbox evidence](docs/stage2/admission.md) pins the tested engine at `f4cf48af` on `work-2.0-stage2-admission`. It builds on [baseline reconciliation](docs/stage2/baseline-reconciliation.md), [local mailbox evidence](docs/stage2/local-mailbox-evidence.md) and [evidence integrity](docs/stage2/evidence-integrity.md). The canonical source inventory below still describes the CP14 integration revision. Keep both histories intact.
 
 ## 1. Start here
 
@@ -40,7 +42,7 @@ Exact CP14 engine tree `fec76237defdc6e3361e94abae8ee6e519ac726e` (66 files), pi
 
 Read [independent requalification](docs/stage2/independent-requalification.md) and [CP14 handoff](docs/stage2/cp14-handoff.md). CP14 passed 158 original tests, 20 short race repetitions and vet. Recheck passed 123 original tests, full and short race tests and vet. Both are reference/correctness results. CP14 fails six additional audit checks: account totals, two outage-boundary cases, retained timing freshness, redundant snapshot writes and strict paired-comparison accounting. The recheck fixes the first five but lacks CP14's strict paired-comparison component and other later evidence tools.
 
-This task branch includes the six audit corrections and selectively reconciles the flight controller with CP14's estimator and evidence tooling. Independent review remains open. Next exercise simultaneous cellular traffic and recovery while measuring queue-inclusive delay and retained charges. Do not infer end-to-end performance from virtual-link or local mailbox measurements. Complete production session, authorization, privacy, resource and lifecycle reviews remain outstanding, as do independent comparative evidence and field acceptance. Do not advance to Stage 3 before Stage 2 field acceptance.
+This task branch includes the six audit corrections and selectively reconciles the flight controller with CP14's estimator and evidence tooling. Independent review remains open. Next examine abrupt rate drops under independent schedules, retry and recovery across a full process restart, and competing grants. Keep the existing paired tests and the prior paced mode for comparison. Do not infer end-to-end performance from virtual-link or local mailbox measurements. Complete production session, authorization, privacy, resource and lifecycle reviews remain outstanding, as do independent comparative evidence and field acceptance. Do not advance to Stage 3 before Stage 2 field acceptance.
 
 ## 4. Working procedure
 
