@@ -26,6 +26,8 @@ type exchange struct {
 
 type segmentStats struct {
 	offered, received               uint64
+	inWindow, tail                  uint64
+	hops                            [2][2]uint64
 	samples, data, queued           []time.Duration
 	next                            [8]time.Duration
 	attempts                        int
@@ -46,7 +48,6 @@ type bidirectional struct {
 	now, quantum time.Duration
 	paced, fixed bool
 	phase        int
-	cost         [2]uint64
 	retry        [2]time.Duration
 }
 
@@ -71,7 +72,7 @@ func (b *bidirectional) send(t *testing.T, e *exchange) {
 	if e.observer {
 		key |= 1 << 46
 	}
-	b.cost[sender] += n
+	b.stats[e.phase][e.dir].hops[sender][leg] += n
 	v, err := b.links[sender].SubmitKeyed(b.seq, key, b.now, leg, n)
 	if err != nil || v.Incomplete {
 		t.Fatalf("link incomplete: %+v %v", v, err)
@@ -132,6 +133,15 @@ func (b *bidirectional) advance(t *testing.T) {
 		if e.hop == 2 && !e.observer {
 			// Sink credit belongs to the actual arrival interval.
 			s.received += e.n
+			// Phase-specific rates reject both warm-up carry-in and drain
+			// bytes, even though both still consume link service.
+			until := b.campaign.Workloads[e.phase].Until
+			if b.now < until {
+				s.inWindow += e.n
+				if b.now >= until-5*time.Second {
+					s.tail += e.n
+				}
+			}
 			b.bySecond[b.now/time.Second][e.dir] += e.n
 		}
 		if e.hop == 4 {

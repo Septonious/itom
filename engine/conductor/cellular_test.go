@@ -59,18 +59,21 @@ func (b *bidirectional) cellular(t *testing.T, mode policy) [2]cellResult {
 				t.Fatal("lost observation")
 			}
 			if w.Kind != "bulk" {
+				if mode == responsive {
+					t.Logf("PHASE seed=%d phase=%d kind=%s dir=%d attempted=%d lost=%d late=%d rtt=%+v offered=%d received=%d drain=%d",
+						b.campaign.Scenario.Seed, i, w.Kind, d, len(s.probes), r.lost, r.late, r.rtt, s.offered, s.received, s.received-s.inWindow)
+				}
 				continue
 			}
-			for sec := int(w.At / time.Second); sec < int(w.Until/time.Second); sec++ {
-				r.useful += b.bySecond[sec][d]
-				if sec >= int(w.Until/time.Second)-5 {
-					r.tail += b.bySecond[sec][d]
-				}
-			}
+			r.useful, r.tail = s.inWindow, s.tail
 			if r.tail == 0 {
 				t.Fatal("no recovery", d)
 			}
-			t.Logf("CELL seed=%d policy=%s dir=%d attempted=%d lost=%d late=%d rtt=%+v useful=%d tail=%d submitted=%d missing=%d unconfirmed=%d expired=%d clientTx=%d peerTx=%d", b.campaign.Scenario.Seed, mode, d, len(s.probes), r.lost, r.late, r.rtt, r.useful, r.tail, s.offered, s.missing, s.unconfirmed, s.expired, b.cost[0], b.cost[1])
+			t.Logf("CELL seed=%d policy=%s dir=%d attempted=%d lost=%d late=%d rtt=%+v useful=%d tail=%d "+
+				"submitted=%d missing=%d unconfirmed=%d expired=%d drain=%d clientTx=%d clientRx=%d peerTx=%d peerRx=%d",
+				b.campaign.Scenario.Seed, mode, d, len(s.probes), r.lost, r.late, r.rtt, r.useful, r.tail,
+				s.offered, s.missing, s.unconfirmed, s.expired, s.received-s.inWindow,
+				s.hops[0][q.Up], s.hops[0][q.Down], s.hops[1][q.Up], s.hops[1][q.Down])
 			t.Logf("OBS seed=%d policy=%s dir=%d samples=%v", b.campaign.Scenario.Seed, mode, d, s.probes)
 			results[d] = r
 		}
@@ -79,11 +82,14 @@ func (b *bidirectional) cellular(t *testing.T, mode policy) [2]cellResult {
 }
 
 func TestCellularSharedReturnPath(t *testing.T) {
-	last := int64(384)
-	if testing.Short() {
-		last = 2
-	}
-	for seed := int64(1); seed <= last; seed++ {
+	// Include the 64 later holdout draws in the permanent regression.
+	for seed := int64(1); seed <= 1064; seed++ {
+		if testing.Short() && seed > 2 {
+			break
+		}
+		if seed > 384 && seed <= 1000 {
+			continue
+		}
 		c, err := q.VariableCellularCampaign("plus", seed)
 		if err != nil {
 			t.Fatal(err)
@@ -101,8 +107,12 @@ func TestCellularSharedReturnPath(t *testing.T) {
 			}
 			for d, r := range results {
 				base := fixed[d]
-				if r.useful*10 < base.useful*7 || r.rtt.P95*2 >= base.rtt.P95 || (r.late+r.lost)*2 >= base.late+base.lost {
-					t.Errorf("cellular duplex regression seed=%d direction=%d service=%.3f p95=%v misses=%d reference=%+v", seed, d, float64(r.useful)/float64(base.useful), r.rtt.P95, r.late+r.lost, base)
+				// Enforce service over the full load and the last five seconds
+				// separately so backlog cannot mask stalled recovery.
+				if r.useful*10 < base.useful*7 || r.tail*10 < base.tail*7 ||
+					r.rtt.P95*2 >= base.rtt.P95 || (r.late+r.lost)*2 >= base.late+base.lost {
+					t.Errorf("cellular duplex regression seed=%d direction=%d service=%.3f tail=%.3f p95=%v misses=%d reference=%+v",
+						seed, d, float64(r.useful)/float64(base.useful), float64(r.tail)/float64(base.tail), r.rtt.P95, r.late+r.lost, base)
 				}
 			}
 		}
@@ -113,7 +123,7 @@ func TestCellularSharedReturnPath(t *testing.T) {
 // ticket cannot be settled twice by a delayed physical delivery.
 func TestCellularTimeoutOwnership(t *testing.T) {
 	for _, hop := range []int{1, 2, 3, 4} {
-		f, err := conductor.NewFlight(1, 0, conductor.Config{Accounts: 1, Unit: 1024, Ceiling: 1024, Target: homeTarget})
+		f, err := conductor.NewResponsiveFlight(1, 0, conductor.Config{Accounts: 1, Unit: 1024, Ceiling: 1024, Target: homeTarget})
 		if err != nil {
 			t.Fatal(err)
 		}
