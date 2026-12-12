@@ -3,9 +3,7 @@ package retention
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"time"
 
@@ -44,16 +42,17 @@ func decodeSnapshot(raw []byte) (Snapshot, error) {
 	if len(raw) == 0 || len(raw) > snapshotLimit {
 		return Snapshot{}, ErrState
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
 	var e envelope
-	if err := d.Decode(&e); err != nil {
+	if err := json.Unmarshal(raw, &e); err != nil {
 		return Snapshot{}, err
 	}
-	if err := d.Decode(new(any)); err != io.EOF {
+	if e.Version != 1 {
 		return Snapshot{}, ErrState
 	}
-	if e.Version != 1 {
+	// Only the exact v1 encoding produced by save is valid. Unmarshal alone
+	// accepts duplicate fields, alternate casing and malformed Unicode.
+	canonical, err := json.Marshal(e)
+	if err != nil || !bytes.Equal(raw, canonical) {
 		return Snapshot{}, ErrState
 	}
 	if err := validate(e.State); err != nil {
@@ -62,32 +61,50 @@ func decodeSnapshot(raw []byte) (Snapshot, error) {
 	return e.State, nil
 }
 
+// bbolt normally creates a missing database and initializes a zero-length
+// file. Restrict both behaviors to explicit exclusive provisioning. The
+// private parent directory must remain under the caller's control.
+func ledgerOpener(create bool) func(string, int, os.FileMode) (*os.File, error) {
+	return func(path string, flags int, mode os.FileMode) (*os.File, error) {
+		if create {
+			return os.OpenFile(path, flags|os.O_CREATE|os.O_EXCL, 0600)
+		}
+		before, err := os.Lstat(path)
+		if err != nil {
+			return nil, err
+		}
+		if !privateLedger(before) {
+			return nil, ErrState
+		}
+		f, err := os.OpenFile(path, flags&^os.O_CREATE, mode)
+		if err != nil {
+			return nil, err
+		}
+		opened, err := f.Stat()
+		if err != nil || !privateLedger(opened) || !os.SameFile(before, opened) {
+			_ = f.Close()
+			if err != nil {
+				return nil, err
+			}
+			return nil, ErrState
+		}
+		return f, nil
+	}
+}
+
+func privateLedger(info os.FileInfo) bool {
+	return info.Mode().IsRegular() && info.Mode().Perm()&0077 == 0 && info.Size() > 0
+}
+
 // OpenDiskStore never initializes or replaces an existing ledger on create,
 // and never treats a missing/corrupt snapshot as empty on restore. The path
 // must be in a private, already provisioned local directory. Only explicit
 // new-account provisioning may set create=true.
 func OpenDiskStore(path, account string, limits Limits, create bool, lockTimeout time.Duration) (*DiskStore, error) {
-	if path == "" || account == "" || len(account) > 256 || !validLimits(limits) || lockTimeout <= 0 {
+	if path == "" || !validIdentity(account, 256) || !validLimits(limits) || lockTimeout <= 0 {
 		return nil, ErrState
 	}
-	if create {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-		if err != nil {
-			return nil, err
-		}
-		if err = f.Close(); err != nil {
-			return nil, err
-		}
-	} else {
-		info, err := os.Lstat(path)
-		if err != nil {
-			return nil, err
-		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-			return nil, errors.New("ledger file not private and regular")
-		}
-	}
-	db, err := bbolt.Open(path, 0600, &bbolt.Options{Timeout: lockTimeout})
+	db, err := bbolt.Open(path, 0600, &bbolt.Options{Timeout: lockTimeout, OpenFile: ledgerOpener(create)})
 	if err != nil {
 		return nil, err
 	}

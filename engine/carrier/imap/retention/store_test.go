@@ -1,6 +1,8 @@
 package retention
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -129,4 +131,54 @@ func TestDiskStoreCloseFencesOwnershipEvidence(t *testing.T) {
 	defer r.Close()
 	_, e = r.Ledger().Eligible(slot)
 	must(t, e)
+}
+
+func TestRestorePreservesEmptyFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "empty.db")
+	must(t, os.WriteFile(path, nil, 0600))
+	if store, err := OpenDiskStore(path, "fixture", lim, false, time.Second); err == nil {
+		store.Close()
+		t.Fatal("restored empty database")
+	}
+	info, err := os.Stat(path)
+	must(t, err)
+	if info.Size() != 0 {
+		t.Fatalf("restore wrote %d bytes to an empty file", info.Size())
+	}
+}
+
+func TestIdentitySurvivesPersistence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bad.db")
+	if store, err := OpenDiskStore(path, "bad\xff", lim, true, time.Second); err == nil {
+		store.Close()
+		t.Fatal("created ledger with lossy account name")
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatal("invalid provisioning created a file")
+	}
+	l := open(t, lim)
+	for _, field := range []string{"session", "folder"} {
+		s := slot
+		s.Generation++
+		s.Folder = "fixture-2"
+		if field == "session" {
+			s.Session = "bad\xff"
+		} else {
+			s.Folder = "bad\xff"
+		}
+		reject(t, l.Open(s))
+	}
+}
+
+func TestSnapshotRejectsAmbiguousEncoding(t *testing.T) {
+	raw, err := json.Marshal(envelope{1, open(t, lim).Snapshot()})
+	must(t, err)
+	_, err = decodeSnapshot(raw)
+	must(t, err)
+	for _, bad := range []string{`"Version":0,"Version":1`, `"version":1`, `"Version":null,"Version":1`} {
+		changed := bytes.Replace(raw, []byte(`"Version":1`), []byte(bad), 1)
+		if _, err := decodeSnapshot(changed); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 const GenerationMessages = 128
@@ -63,8 +64,14 @@ type Ledger struct {
 func validLimits(l Limits) bool {
 	return l.Bytes > 0 && l.Reserve < l.Bytes && l.Slots > 0 && l.Slots <= 1024 && l.Records >= GenerationMessages && l.Records <= 1<<20
 }
+
+// JSON persistence replaces malformed UTF-8. Reject identities that would
+// change when a committed snapshot is restored.
+func validIdentity(id string, limit int) bool {
+	return id != "" && len(id) <= limit && utf8.ValidString(id)
+}
 func validSlot(s Slot) bool {
-	return s.Folder != "" && !strings.EqualFold(s.Folder, "INBOX") && len(s.Folder) <= 512 && s.Session != "" && len(s.Session) <= 256 && (s.Direction == "up" || s.Direction == "down") && s.Generation != 0 && s.Validity != 0
+	return validIdentity(s.Folder, 512) && !strings.EqualFold(s.Folder, "INBOX") && validIdentity(s.Session, 256) && (s.Direction == "up" || s.Direction == "down") && s.Generation != 0 && s.Validity != 0
 }
 func clone(s Snapshot) Snapshot {
 	out := s
@@ -76,7 +83,7 @@ func clone(s Snapshot) Snapshot {
 }
 
 func validate(s Snapshot) error {
-	if s.Account == "" || len(s.Account) > 256 || !validLimits(s.Limits) || s.Next == 0 || len(s.Generations) > s.Limits.Slots {
+	if !validIdentity(s.Account, 256) || !validLimits(s.Limits) || s.Next == 0 || len(s.Generations) > s.Limits.Slots {
 		return ErrState
 	}
 	folders := map[string]bool{}
