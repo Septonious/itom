@@ -1,0 +1,51 @@
+name: ITOM 2.0 Stage II qualification
+on:
+  push:
+    branches: [work-2.0-stage2-development]
+  pull_request:
+    branches: [work-2.0-stage2-development]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  standalone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            engine
+            src/core/third_party/go-imap
+            scripts/stage2
+            docs/stage2/experiments
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Fetch pinned dependencies
+        working-directory: engine
+        run: go mod download
+      - name: Run standalone qualification
+        env:
+          GOPROXY: 'off'
+        run: python3 scripts/stage2/qualify.py --out "$RUNNER_TEMP/stage2"
+      - name: Publish verdicts
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/stage2/report.md"; then
+            cat "$RUNNER_TEMP/stage2/report.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Stage II qualification incomplete. No report was produced.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage2-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/stage2
+          if-no-files-found: error
+          retention-days: 30
