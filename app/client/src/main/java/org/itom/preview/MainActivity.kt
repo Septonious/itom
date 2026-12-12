@@ -22,7 +22,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyColumn
@@ -49,7 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -60,7 +58,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import java.util.UUID
 import java.util.Locale
 
@@ -95,7 +92,7 @@ private val Dark = darkColorScheme(primary = Mint, onPrimary = Color(0xFF06251C)
 private val LocalRussian = compositionLocalOf { false }
 private val ru = mapOf(
     "Home" to "Главная", "Profiles" to "Профили", "Rules" to "Правила", "Settings" to "Настройки",
-    "Diagnostics" to "Диагностика", "UI preview • no network connection" to "Демонстрация интерфейса • без подключения",
+    "Diagnostics" to "Диагностика",
     "Active profile" to "Активный профиль", "Disconnected" to "Отключено", "Connecting" to "Подключение", 
     "Connect" to "Подключить", "Disconnect" to "Отключить", "Cancel" to "Отмена", "Download" to "Загрузка", "Upload" to "Отдача", "Latency" to "Задержка", "Network activity" to "Активность сети",
     "No profile selected" to "Профиль не выбран", "New profile" to "Новый профиль", "Import from clipboard" to "Импорт из буфера", "Name" to "Название", "Server label" to "Название сервера",
@@ -103,7 +100,7 @@ private val ru = mapOf(
     "Destination rules" to "Правила назначения", "New rule" to "Новое правило", "App policies" to "Правила приложений", "Search apps" to "Поиск приложений",
     "Connection" to "Подключение", "Auto-connect preference" to "Автоподключение",
     "Allow UDP preference" to "Разрешить UDP", "Trace logging preference" to "Трассировка", "Copy summary" to "Копировать сводку", "Share summary" to "Поделиться сводкой", 
-    "No destination rules" to "Нет правил назначения", "No profiles" to "Нет профилей", "Back" to "Назад", "System" to "Системная", "Dark" to "Тёмная", "Light" to "Светлая",
+    "No destination rules" to "Нет правил назначения", "No profiles" to "Нет профилей", "Back" to "Назад",
     "Destination" to "Назначение", "Domain" to "Домен", "Port" to "Порт", "CIDR" to "CIDR", "Type" to "Тип", "Policy" to "Политика", "Remove override" to "Сбросить правило",
     "Connected" to "Подключено", "Connection failed" to "Ошибка подключения", "Connection unavailable" to "Подключение недоступно", "Transport is not installed." to "Транспорт не установлен.", "Transport unavailable" to "Транспорт недоступен", "Select a profile" to "Выберите профиль", "Tap to cancel" to "Нажмите для отмены", "Tap to retry" to "Нажмите для повтора", "Import a server profile to get started." to "Импортируйте профиль сервера.", "Profile import requires the transport integration." to "Импорт требует интеграции транспорта.", "Clipboard does not contain an ITOM link." to "В буфере нет ссылки ITOM.", "Rules apply when the transport is available." to "Правила применяются после подключения транспорта.", "Auto-connect" to "Автоподключение", "Allow UDP" to "Разрешить UDP", "Export diagnostics" to "Экспорт диагностики", "Auto" to "Авто", "Block" to "Блок", "Close" to "Закрыть", "Edit rule" to "Изменить правило", "Rule type" to "Тип правила", "Profile" to "Профиль", "Server" to "Сервер", "Other profiles" to "Другие профили", "Delete profile" to "Удалить профиль", "Wi-Fi and mobile" to "Wi-Fi и мобильная сеть", "Resolvers and fallback" to "Резолверы и резерв", "Local proxy preferences" to "Параметры локального прокси", "Display preferences" to "Параметры уведомлений", "Metrics and trace export" to "Метрики и экспорт логов",
     "Direct" to "Напрямую", "Blocking" to "Блокировка", "Russian sites" to "Российские сайты", "Russian IP addresses" to "Российские IP-адреса", "Russian applications" to "Российские приложения", "Automatic app detection" to "Автоопределение приложений", "Ads and trackers" to "Реклама и трекеры", "Malicious sites" to "Вредоносные сайты", "HaGeZi threat list" to "HaGeZi · список угроз", "Applications" to "Приложения", "Automatic" to "Автоматически", "Configured" to "Настроенные", "All" to "Все", "Custom rules" to "Свои правила", "Server profiles" to "Профили серверов", "Profile details" to "Сведения о профиле", "Account health" to "Состояние аккаунтов", "Capacity estimate" to "Оценка пропускной способности", "Unknown" to "Неизвестно"
@@ -115,7 +112,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     var data by remember { mutableStateOf(store.read()) }
     var page by remember { mutableStateOf(Page.Home) }
     val orbitPhase = rememberSaveable { mutableFloatStateOf(0f) }
-    val connection = ConnectionPresentation()
+    val connection = remember { ConnectionPresentation() }
     var notice by remember { mutableStateOf(false) }
     val russian = androidx.compose.ui.platform.LocalLocale.current.platformLocale.language == "ru"
     val profile = data.profiles.firstOrNull { it.id == data.selected }
@@ -211,7 +208,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     val accent=when(state){LinkState.Connected->scheme.primary;LinkState.Failed->scheme.error;else->scheme.onSurface}
     val rtt=connection.rttMs
     val sockets=connection.sockets
-    val action=tr(if(connected) "Disconnect" else if(state==LinkState.Starting) "Cancel" else "Connect")
+    val action=tr(if(profile==null) "Select a profile" else if(connected) "Disconnect" else if(state==LinkState.Starting) "Cancel" else "Connect")
     val motion=foreground
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact=maxHeight<540.dp
@@ -289,6 +286,8 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     val ctx=LocalContext.current
     val scheme=MaterialTheme.colorScheme
     val selected=data.profiles.firstOrNull{it.id==data.selected}
+    val importUnavailable=tr("Profile import requires the transport integration.")
+    val importInvalid=tr("Clipboard does not contain an ITOM link.")
     ScrollPage {
         if(selected==null) Panel { Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){IconMedallion(Mark.Server);Column(Modifier.weight(1f)){Text(tr("No profiles"),fontSize=17.sp);Text(tr("Import a server profile to get started."),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)}} }
         selected?.let { p ->
@@ -314,8 +313,8 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
             .background(Brush.horizontalGradient(listOf(scheme.secondary,scheme.primary)))
             .clickable(role=Role.Button,onClick={
                 val raw=(ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
-                if(raw.startsWith("itom:",ignoreCase=true)&&raw.length<=65536){message=tr("Profile import requires the transport integration.")}
-                else message=tr("Clipboard does not contain an ITOM link.")
+                if(raw.startsWith("itom:",ignoreCase=true)&&raw.length<=65536){message=importUnavailable}
+                else message=importInvalid
             }),contentAlignment=Alignment.Center) {
             Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Glyph(Mark.Add,scheme.onPrimary,Modifier.size(21.dp));Text(tr("Import from clipboard"),color=scheme.onPrimary,fontSize=16.sp)

@@ -76,6 +76,11 @@ data class ConnectionPresentation(
     val streams:Int=0,
     val sockets:SocketCounts=SocketCounts(0,null,null)
 )
+fun orbitSpinning(main:LinkState,dns:LinkState,showDns:Boolean,visible:Boolean):Boolean =
+    visible && main!=LinkState.Stopping && main!=LinkState.Failed &&
+        (main==LinkState.Starting || main==LinkState.Connected ||
+         (showDns && (dns==LinkState.Starting || dns==LinkState.Connected)))
+
 fun advanceOrbit(phase:Float, elapsedNanos:Long, spinning:Boolean):Float =
     if(!spinning) phase else (phase + elapsedNanos.coerceIn(0L,50_000_000L)/1e9f*.16f)%(2f*kotlin.math.PI.toFloat())
 

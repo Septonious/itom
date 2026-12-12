@@ -48,7 +48,7 @@ private fun target(s:LinkState)=when(s){
 @Composable internal fun OrbitScene(main:LinkState,dns:LinkState,showDns:Boolean,motion:Boolean,phase:MutableFloatState,modifier:Modifier=Modifier) {
     val (light,error)=planetLight(main,motion)
     val (dnsLight,dnsError)=planetLight(dns,motion)
-    val spin=motion && (main==LinkState.Starting||main==LinkState.Connected||dns==LinkState.Starting||dns==LinkState.Connected)
+    val spin=orbitSpinning(main,dns,showDns,motion)
     LaunchedEffect(spin) {
         if(spin) {
             var last=0L

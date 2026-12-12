@@ -14,6 +14,14 @@ class PresentationTest {
         assertEquals(0,c.streams)
         assertEquals(HealthLevel.Unknown,c.sockets.health)
     }
+    @Test fun orbitalMotionUsesVisibleConnectionState() {
+        assertTrue(orbitSpinning(LinkState.Connected,LinkState.Connected,true,true))
+        assertTrue(orbitSpinning(LinkState.Starting,LinkState.Idle,false,true))
+        assertFalse(orbitSpinning(LinkState.Connected,LinkState.Connected,true,false))
+        assertFalse(orbitSpinning(LinkState.Stopping,LinkState.Connected,true,true))
+        assertFalse(orbitSpinning(LinkState.Failed,LinkState.Connected,true,true))
+        assertFalse(orbitSpinning(LinkState.Idle,LinkState.Connected,false,true))
+    }
     @Test fun orbitPreservesPhaseWhenStoppedAndResumes() {
         val start=advanceOrbit(1.2f,20_000_000L,true)
         assertEquals(start,advanceOrbit(start,1_000_000_000L,false),0f)
