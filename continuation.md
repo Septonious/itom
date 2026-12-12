@@ -7,11 +7,17 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Latest measured checkpoint
+
+[Home pacing review](docs/stage2/home-pacing.md) · [Local qualification](docs/stage2/results/abcff57dadbf.md) · [Tested code](https://github.com/Septonious/itom/commit/abcff57dadbfb2fe64d243103fc66838621419b8)
+
+The 11-case home sensitivity study passed with the original 200 ms ceiling. The 28 supplemental runs also passed, with only 1 ms of margin in one case. Cellular recovery, throughput and recorded latency matched the previous engine across the three schedules. The strict home median goal remains open. Production and field results are unassessed.
+
 ## Next checkpoint
 
-1. Confirm a clean checkout and compare its engine, fork and fixture IDs with the [last measured commit](docs/stage2/results/052a0e4cbb2c.md). Read the [prior cellular evaluation](docs/stage2/cellular-requalification.md) for the comparison and tradeoffs.
-2. Investigate sender wait and first-window pressure in the home sensitivity study. Standard home reaches exactly 200 ms. Three variants breach that limit. Keep the 11 cases, all deadlines, prior paced comparison and resource budgets intact. Check cellular loss and delay independently in each direction. The responsive controller remains opt-in.
-3. Run targeted tests during edits and the full `python3 scripts/stage2/qualify.py` on a clean checkpoint. Update the register in a following commit. Keep production integration, independent campaign evidence and field acceptance open until separately demonstrated.
+1. Confirm a clean checkout and match the engine, fork and fixture IDs to the [manifest](docs/stage2/results/abcff57dadbf.json). Use `d87639b0` for the previous pacing comparison. Preserve the existing timing fixtures, deadlines and resource bounds.
+2. Independently validate pacing with variable publication delay, changes in stream count and mixed window sizes across network transitions. Track sender wait, the light-load median, throughput and delayed recovery independently. Keep the responsive controller opt-in. The [prior cellular evaluation](docs/stage2/cellular-requalification.md) records the remaining sender delay.
+3. Run targeted tests during edits and the full `python3 scripts/stage2/qualify.py` on a clean checkpoint. Update the register in a following commit. Keep integration and field acceptance separate from standalone checks.
 
 ## Earlier handoffs
 

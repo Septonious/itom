@@ -6,12 +6,17 @@
 
 | Tested source | Evidence | Offline decision | Standalone promotion | Production integration | Field acceptance |
 |---|---|---|---|---|---|
+| [abcff57d](https://github.com/Septonious/itom/commit/abcff57dadbfb2fe64d243103fc66838621419b8) | [Local report](abcff57dadbf.md) · [Manifest](abcff57dadbf.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49037137507) | **PASS** · 11/11 sensitivity cases | Open | Unassessed | Unassessed |
 | [052a0e4c](https://github.com/Septonious/itom/commit/052a0e4cbb2cab1d55b9f9fa15c2eb6441410dce) | [Local report](052a0e4cbb2c.md) · [Manifest](052a0e4cbb2c.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49035032703) | **FAIL** · 3/11 sensitivity cases over 200 ms | Blocked | Unassessed | Unassessed |
 | `6a213ace` with study at `522e8513` | [Cellular and home comparison](../cellular-requalification.md) | Standard checks passed. Separate sensitivity study failed | Blocked | Unassessed | Unassessed |
 | `38c6d6b4` | [Subsystem audit](../codex-change-evaluation.md) · [handoff](../codex-handoff.md) | Subsystem evidence only | Open | Unassessed | Unassessed |
 | `8733238f` and `e87a5e7c` | [CP14 and independent recheck](../independent-requalification.md) | Original suites passed with additional audit gaps | Historical | Unassessed | Unassessed |
 
-## What to address next
+## Latest decision
+
+Retain [wide-window pacing](../home-pacing.md) for standalone development. All 19 offline checks passed. The worst home sensitivity case was 197.75 ms, and the slowest standard home window went from 242.745 to 242.483 Mbps. The strict median goal remains unmet. Match the cellular evidence and broaden independent timing schedules before promotion.
+
+## Previous decision at `052a0e4c`
 
 The local run passed 18 of 19 checks. It completed 253 top-level tests, eight fuzz seed suites, 20 short race repetitions and seven fuzz targets with 1,959,201 executions including repeats. The sensitivity check failed. The consolidated run preserves engine `b57d58235a7a6b8467008211dc784032fbfd264d`, fork `298b5a705cedb62ac6c6636608d72dcaaee6c286` and fixture tree `b96a053fa49b702c4e056274065b40e8e7b5628b`. The timing failures predate the workflow change. Its full command now includes the previously separate sensitivity study.
 
