@@ -58,13 +58,9 @@ func GateRecovery(s Scenario, e Evidence, maxRecovery time.Duration, p ScenarioP
 	}
 	r.ExpectedTimeouts = full.ExpectedTimeouts
 	var before, scheduledAfter bool
-	outageProbes := 0
 	at := map[string]time.Duration{}
 	for _, q := range s.Probes {
 		at[q.ID] = q.At
-		if allow(q) {
-			outageProbes++
-		}
 		if q.Deadline <= r.From {
 			before = true
 		}
@@ -72,14 +68,16 @@ func GateRecovery(s Scenario, e Evidence, maxRecovery time.Duration, p ScenarioP
 			scheduledAfter = true
 		}
 	}
-	if r.ExpectedTimeouts != outageProbes {
-		return r, errors.New("successful probe entirely within total outage")
-	}
 	if !before || !scheduledAfter || r.ExpectedTimeouts == 0 {
 		return r, errors.New("missing pre-outage, outage or recovery evidence")
 	}
 	var first time.Duration
 	for _, v := range e.Probes {
+		// Deadlines govern timeout allowances. A later deadline cannot
+		// explain a successful exchange while both directions are down.
+		if !v.TimedOut && v.Sent >= r.From && v.Completed <= r.Until {
+			return r, errors.New("successful probe entirely within total outage")
+		}
 		if !v.TimedOut && at[v.ID] >= r.Until && v.Completed <= r.Until+maxRecovery && (first == 0 || v.Completed < first) {
 			first = v.Completed
 		}
