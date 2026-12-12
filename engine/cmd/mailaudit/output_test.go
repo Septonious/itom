@@ -17,3 +17,15 @@ func TestReportOutputFailure(t *testing.T) {
 		t.Fatalf("output failure returned %d", got)
 	}
 }
+
+type shortOutput struct{}
+
+func (shortOutput) Write(p []byte) (int,error) {
+	return len(p)/2,nil
+}
+
+func TestReportOutputFailureShortWrite(t *testing.T) {
+	if got:=check(strings.NewReader("{}"),shortOutput{});got!=2 {
+		t.Fatalf("incomplete report returned %d",got)
+	}
+}

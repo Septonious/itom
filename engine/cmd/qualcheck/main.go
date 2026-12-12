@@ -3,12 +3,12 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 
+	"itom.local/engine/internal/reportio"
 	"itom.local/engine/internal/strictjson"
 	"itom.local/engine/qualification"
 )
@@ -36,7 +36,7 @@ func check(in io.Reader, out io.Writer) int {
 	report := response{Version: 1}
 	fail := func(err error) int {
 		report.Error = err.Error()
-		if json.NewEncoder(out).Encode(report) != nil {
+		if reportio.Encode(out, report) != nil {
 			return 2
 		}
 		return 1
@@ -61,7 +61,7 @@ func check(in io.Reader, out io.Writer) int {
 		return fail(err)
 	}
 	report.Passed = true
-	if err := json.NewEncoder(out).Encode(report); err != nil {
+	if err := reportio.Encode(out, report); err != nil {
 		return 2
 	}
 	return 0

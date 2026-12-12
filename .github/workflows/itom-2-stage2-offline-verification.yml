@@ -6,6 +6,7 @@ on:
       - 'engine/cmd/**'
       - 'engine/qualification/**'
       - 'engine/internal/strictjson/**'
+      - 'engine/internal/reportio/**'
       - '.github/workflows/itom-2-stage2-offline-verification.yml'
 permissions:
   contents: read
@@ -28,10 +29,10 @@ jobs:
           go-version: '1.27.1'
           cache: false
       - name: Targeted manifest and output failure regressions
-        run: go test -mod=readonly -count=1 -v -run 'TestManifest|TestReportOutputFailure' ./cmd/qualmanifest ./cmd/qualcheck ./cmd/mailaudit
+        run: go test -mod=readonly -count=1 -v -run 'TestManifest|TestReportOutputFailure|TestEncode' ./internal/reportio ./cmd/qualmanifest ./cmd/qualcheck ./cmd/mailaudit
       - name: Offline verifier suite
-        run: go test -mod=readonly -count=1 -cover ./qualification ./internal/strictjson ./cmd/qualmanifest ./cmd/qualcheck ./cmd/mailaudit
+        run: go test -mod=readonly -count=1 -cover ./qualification ./internal/strictjson ./internal/reportio ./cmd/qualmanifest ./cmd/qualcheck ./cmd/mailaudit
       - name: Offline race regression
-        run: go test -mod=readonly -race -short -count=3 ./qualification ./internal/strictjson ./cmd/qualmanifest ./cmd/qualcheck ./cmd/mailaudit
+        run: go test -mod=readonly -race -short -count=3 ./qualification ./internal/strictjson ./internal/reportio ./cmd/qualmanifest ./cmd/qualcheck ./cmd/mailaudit
       - name: Static analysis
-        run: go vet -mod=readonly ./qualification ./internal/strictjson ./cmd/qualmanifest ./cmd/qualcheck ./cmd/mailaudit
+        run: go vet -mod=readonly ./qualification ./internal/strictjson ./internal/reportio ./cmd/qualmanifest ./cmd/qualcheck ./cmd/mailaudit

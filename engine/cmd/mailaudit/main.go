@@ -2,9 +2,9 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
+	"itom.local/engine/internal/reportio"
 	"itom.local/engine/internal/strictjson"
 	"itom.local/engine/qualification"
 	"os"
@@ -22,7 +22,7 @@ type response struct {
 func check(in io.Reader, out io.Writer) int {
 	r := response{}
 	emit := func(code int) int {
-		if json.NewEncoder(out).Encode(r) != nil {
+		if reportio.Encode(out, r) != nil {
 			return 2
 		}
 		return code
