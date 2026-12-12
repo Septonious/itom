@@ -58,6 +58,7 @@ type lane struct {
 	mode         admissionMode
 	refill       time.Duration
 	paceRTT      time.Duration // latest verified service in this nonempty flight
+	noOverlap    time.Duration // remaining conservative pacing time
 	sent         uint64
 	work         [maxAccounts][slots]pending
 	used, limit  uint64
@@ -203,7 +204,7 @@ func (f *Flight) Finish(t Ticket, at time.Duration, result estimate.Outcome) err
 		s.VerifiedBytes += p.bytes
 		s.Verified++
 		if l.mode == paced {
-			l.paceRTT = at - p.start
+			l.recordPace(f.cfg, at-p.start)
 		}
 		if at-p.start > f.cfg.Target {
 			s.Late++
@@ -231,6 +232,7 @@ func (f *Flight) Finish(t Ticket, at time.Duration, result estimate.Outcome) err
 	l.used -= p.bytes
 	if l.used == 0 {
 		l.paceRTT = 0
+		l.noOverlap = 0
 	}
 	*p = pending{}
 	f.last = at
@@ -311,6 +313,7 @@ func (f *Flight) Tick(epoch uint64, now time.Duration) (Plan, error) {
 		}
 		l.pressureLate = 0
 		l.sample = Sample{}
+		l.agePace(plan.Span)
 	}
 	f.last = now
 	f.tick = now

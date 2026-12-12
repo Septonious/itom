@@ -172,7 +172,7 @@ func TestWideFlightPacingAndDrain(t *testing.T) {
 			t.Fatal("changed debt or opposite direction")
 		}
 		e, g := grant(154*ms), grant(154*ms)
-		if _, retry, err := f.BeginPaced(1, up, 1, 1, 154*ms); err != ErrBusy || retry != 154*ms+135*ms/32 {
+		if _, retry, err := f.BeginPaced(1, up, 1, 1, 154*ms); err != ErrBusy || retry != 154*ms+150*ms*95/(100*32) {
 			t.Fatal("expected overlap from verified receipt", retry, err)
 		}
 		finish(t, f, d, 165*ms, estimate.Measured)
@@ -207,5 +207,40 @@ func TestPacingWindowBoundaries(t *testing.T) {
 	l.paceRTT = 100 * ms
 	if got := l.pacingInterval(cfg); got != 10*ms {
 		t.Fatal("elevated floor", got)
+	}
+}
+
+func TestWideFlightOverlapNeedsConsecutiveEvidence(t *testing.T) {
+	cfg := Config{Accounts: 8, Unit: 64 << 10, Ceiling: 4 << 20, Target: 200 * ms}
+	l := lane{limit: cfg.Ceiling}
+	l.recordPace(cfg, 157*ms)
+	l.recordPace(cfg, 150*ms)
+	l.sample.Limited = true
+	if got := l.pacingInterval(cfg); got != 138*ms/32 || l.noOverlap != 0 {
+		t.Fatal("single slow completion suppressed overlap", got, l.noOverlap)
+	}
+	l.recordPace(cfg, 157*ms)
+	l.recordPace(cfg, 158*ms)
+	l.recordPace(cfg, 150*ms)
+	if got := l.pacingInterval(cfg); got != 150*ms/32 {
+		t.Fatal("missing conservative interval", got)
+	}
+	for range 4 {
+		l.agePace(MaxTick)
+	}
+	if got := l.pacingInterval(cfg); got != 138*ms/32 {
+		t.Fatal("expired hold still affects pacing", got)
+	}
+	l.recordPace(cfg, 170*ms)
+	l.recordPace(cfg, 170*ms)
+	l.agePace(MaxTick + 1)
+	if l.paceRTT != 0 || l.noOverlap != 0 {
+		t.Fatal("stale timing after missed tick")
+	}
+	l.limit = 16 * cfg.Unit
+	l.recordPace(cfg, 170*ms)
+	l.recordPace(cfg, 170*ms)
+	if l.noOverlap != 0 || l.pacingInterval(cfg) != 3937500*time.Nanosecond {
+		t.Fatal("constrained window changed")
 	}
 }

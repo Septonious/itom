@@ -45,22 +45,50 @@ func (r *responseFloor) next(span, target time.Duration) time.Duration {
 
 const pacingBatches = 32
 
-// A full window sent before the first receipts creates a gap in which
-// newly ready work waits for credit. Spread the first window over 80% of
-// target. With verified service, leave 10% of the observed turnaround for
-// overlap. Revert to startup spacing when the turnaround uses that budget.
-// Keep the original minimum spacing and never bank unused time.
+func minimumInterval(target time.Duration) time.Duration {
+	return max(time.Nanosecond, target*63/(100*pacingBatches))
+}
+
+// Two consecutive verified turnarounds within one batch of the startup
+// budget leave little room for a service change. Temporarily remove overlap.
+// A lone slow receipt can change the next interval but cannot arm the hold.
+func (l *lane) recordPace(cfg Config, elapsed time.Duration) {
+	edge := max(0, cfg.Target*4/5-minimumInterval(cfg.Target))
+	if l.limit >= pacingBatches*cfg.Unit && min(l.paceRTT, elapsed) > edge {
+		l.noOverlap = 4 * time.Second
+	}
+	l.paceRTT = elapsed
+}
+
+func (l *lane) agePace(span time.Duration) {
+	if span > MaxTick {
+		l.paceRTT = 0
+		l.noOverlap = 0
+		return
+	}
+	l.noOverlap = max(0, l.noOverlap-span)
+}
+
+// Spread the initial flight over 80% of target. For faster verified service
+// overlap 5% of the turnaround, or 8% once credit has bound this tick.
+// The byte cap still takes precedence over every pacing decision.
 func (l *lane) pacingInterval(cfg Config) time.Duration {
-	base := max(time.Nanosecond, cfg.Target*63/(100*pacingBatches))
+	base := minimumInterval(cfg.Target)
 	if l.threshold <= cfg.Target {
-		// Below one whole unit per batch, interval scaling would slow
-		// recovery on small windows. Keep their existing cadence.
 		if l.limit < pacingBatches*cfg.Unit {
 			return base
 		}
 		span := cfg.Target * 4 / 5
-		if l.paceRTT > 0 && l.paceRTT < span {
-			span = l.paceRTT * 9 / 10
+		if l.paceRTT == 0 || l.paceRTT >= span {
+			return max(base, span/pacingBatches)
+		}
+		span = l.paceRTT
+		if l.noOverlap == 0 {
+			fraction := 95
+			if l.sample.Limited {
+				fraction = 92
+			}
+			span = span * time.Duration(fraction) / 100
 		}
 		return max(base, span/pacingBatches)
 	}
