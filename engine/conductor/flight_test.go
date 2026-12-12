@@ -197,3 +197,36 @@ func TestFlightHotPathAllocation(t *testing.T) {
 		t.Fatalf("%v allocations", got)
 	}
 }
+
+func TestOnlyOnTimeProgressCanRestoreBudget(t *testing.T) {
+	// Completions already counted as overdue cannot create new pressure,
+	// but neither can they establish recovery.
+	l := lane{limit: 2048}
+	cfg := Config{Accounts: 2, Unit: 1024, Ceiling: 4096, Target: 200 * ms}
+	for i := 0; i < 8; i++ {
+		if l.decide(Sample{Verified: 4, Late: 4, Limited: true}, MinTick, cfg) != Hold {
+			t.Fatal("late recovery")
+		}
+	}
+	for i := 0; i < 2; i++ {
+		l.decide(Sample{Verified: 4, VerifiedBytes: 4096, Overdue: 1, Limited: true}, MinTick, cfg)
+	}
+	if l.limit != 3072 {
+		t.Fatal("one stalled completion froze healthy paths", l.limit)
+	}
+}
+
+func TestPressureKeepsRecentServiceAndBoundedReserve(t *testing.T) {
+	cfg := Config{Accounts: 8, Unit: 16 << 10, Ceiling: 256 << 10, Target: 200 * ms}
+	l := lane{limit: cfg.Ceiling}
+	s := Sample{Verified: 10, VerifiedBytes: 160 << 10, Late: 10, NewPressure: 10}
+	if l.decide(s, MinTick, cfg) != Protect || l.limit != 144<<10 {
+		t.Fatal(l.limit)
+	}
+	for i := 0; i < 4; i++ {
+		l.decide(Sample{Timeouts: 4, NewPressure: 4}, MinTick, cfg)
+	}
+	if l.limit != 64<<10 {
+		t.Fatal(l.limit)
+	}
+}

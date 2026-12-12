@@ -215,19 +215,37 @@ func (l *lane) decide(s Sample, span time.Duration, cfg Config) Reason {
 	slow := s.NewPressure > 0 && s.NewPressure >= (s.Verified+3)/4
 	cut := slow && (s.NewPressure >= 2 || l.previousSlow)
 	l.previousSlow = slow
-	if s.Late+s.Timeouts+s.Ambiguous != 0 || s.Overdue != 0 || !s.Limited || s.Verified == 0 {
+	// One previously signalled delay must not freeze unrelated paths
+	// while new verified deliveries continue to advance.
+	onTime := s.Verified - s.Late
+	if s.NewPressure != 0 || s.Timeouts != 0 || s.Ambiguous != 0 || s.Overdue > 1 || (s.Overdue == 1 && onTime < 2) || !s.Limited || onTime == 0 {
 		l.healthy = 0
 	} else if l.healthy < 4 {
+		// Require two busy clean windows or four sparsely sampled ones.
 		l.healthy++
+		if onTime >= 4 {
+			l.healthy++
+		}
 	}
 	if cut && l.limit > cfg.Unit {
-		l.limit = max(cfg.Unit, l.limit/2)
+		// One window of observed service is a drain budget, not an
+		// estimate of spare capacity. Keep useful work moving after a cut.
+		drain := uint64(min(float64(l.limit), float64(s.VerifiedBytes)*float64(cfg.Target)/float64(span)))
+		// One unit of rounding slack keeps whole messages schedulable.
+		// On small units allow progress around individual delayed replies.
+		// Bound this reserve to 64 KiB regardless of account count.
+		reserve := min(uint64(min(4, cfg.Accounts))*cfg.Unit, 64<<10)
+		next := max(l.limit/2, drain+cfg.Unit, reserve)
+		if next >= l.limit {
+			return Hold
+		}
+		l.limit = next
 		l.previousSlow = false
 		return Protect
 	}
-	if l.healthy == 4 && l.limit < cfg.Ceiling {
+	if l.healthy >= 4 && l.limit < cfg.Ceiling {
 		l.healthy = 0
-		l.limit = min(cfg.Ceiling, l.limit+max(cfg.Unit, l.limit/4))
+		l.limit = min(cfg.Ceiling, l.limit+max(cfg.Unit, l.limit/2))
 		return Recover
 	}
 	return Hold
