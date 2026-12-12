@@ -4,6 +4,7 @@ package conductor
 
 import (
 	"errors"
+	"math"
 	"time"
 
 	"itom.local/engine/estimate"
@@ -42,7 +43,18 @@ type pending struct {
 	start     time.Duration
 	signalled bool
 }
+type admissionMode uint8
+
+const (
+	unset admissionMode = iota
+	immediate
+	paced
+)
+
 type lane struct {
+	mode         admissionMode
+	refill       time.Duration
+	sent         uint64
 	work         [maxAccounts][slots]pending
 	used, limit  uint64
 	sample       Sample
@@ -76,30 +88,72 @@ func NewFlight(epoch uint64, at time.Duration, cfg Config) (*Flight, error) {
 // Retry only when a completion or a policy change can free space. All times
 // are scheduler offsets on one monotonic clock, including callback processing.
 func (f *Flight) Begin(epoch uint64, d estimate.Direction, path int, n uint64, at time.Duration) (Ticket, error) {
+	ticket, _, err := f.admit(epoch, d, path, n, at, immediate)
+	return ticket, err
+}
+
+// BeginPaced returns an absolute monotonic retry offset on a pacing hold.
+// ErrBusy with zero offset requires completion or a policy change instead.
+// The caller owns the timer. The first grant fixes the admission mode for
+// that direction until rebind, preventing unpaced calls bypassing the budget.
+func (f *Flight) BeginPaced(epoch uint64, d estimate.Direction, path int, n uint64, at time.Duration) (Ticket, time.Duration, error) {
+	return f.admit(epoch, d, path, n, at, paced)
+}
+
+func (f *Flight) admit(epoch uint64, d estimate.Direction, path int, n uint64, at time.Duration, mode admissionMode) (Ticket, time.Duration, error) {
 	if epoch != f.epoch {
-		return Ticket{}, ErrEpoch
+		return Ticket{}, 0, ErrEpoch
 	}
 	if d > estimate.Download || path < 0 || path >= f.cfg.Accounts || n == 0 || n > f.cfg.Unit || at < f.last || f.seq == ^uint64(0) {
-		return Ticket{}, ErrInput
+		return Ticket{}, 0, ErrInput
+	}
+	l := &f.lanes[d]
+	if l.mode != unset && l.mode != mode {
+		return Ticket{}, 0, ErrInput
+	}
+	// Spread a full budget over 63% of the target latency. These are
+	// fixture-calibrated parameters, independent of the number of paths.
+	const batches = 32
+	interval := max(time.Nanosecond, f.cfg.Target*63/(100*batches))
+	if mode == paced && at > math.MaxInt64-interval {
+		return Ticket{}, 0, ErrInput
 	}
 	f.last = at
-	l := &f.lanes[d]
 	if l.used >= l.limit || n > l.limit-l.used {
 		l.sample.Limited = true
-		return Ticket{}, ErrBusy
+		return Ticket{}, 0, ErrBusy
+	}
+	// Allow at least one unit even after a cut or on a small grant.
+	// Time spent idle never accumulates additional batches.
+	if mode == paced && at < l.refill && l.sent+n > max(f.cfg.Unit, l.limit/batches) {
+		return Ticket{}, l.refill, ErrBusy
 	}
 	for i := range l.work[path] {
 		p := &l.work[path][i]
 		if p.id != 0 {
 			continue
 		}
+		l.mode = mode
+		if mode == paced {
+			if at >= l.refill {
+				l.sent = 0
+				// Keep the cadence through small scheduler delays. Reset after
+				// a larger slip so a stalled owner cannot bank a burst.
+				if l.refill != 0 && at-l.refill <= interval/4 {
+					l.refill += interval
+				} else {
+					l.refill = at + interval
+				}
+			}
+			l.sent += n
+		}
 		f.seq++
 		*p = pending{id: f.seq, bytes: n, start: at}
 		l.used += n
-		return Ticket{f, epoch, f.seq, d, path, i}, nil
+		return Ticket{f, epoch, f.seq, d, path, i}, 0, nil
 	}
 	// A busy account alone is not evidence that the aggregate limit binds.
-	return Ticket{}, ErrBusy
+	return Ticket{}, 0, ErrBusy
 }
 
 // Finish settles scheduler work exactly once. Measured requires verified
