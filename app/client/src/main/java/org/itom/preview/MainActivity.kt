@@ -219,6 +219,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     val motion=foreground
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact=maxHeight<540.dp
+        val narrow=maxWidth<310.dp
         val tiny=maxHeight<410.dp
         val gap=if(tiny)4.dp else if(compact)8.dp else 12.dp
         Column(Modifier.fillMaxSize().padding(bottom=4.dp),verticalArrangement=Arrangement.spacedBy(gap)) {
@@ -247,7 +248,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
             Card(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),border=BorderStroke(1.dp,scheme.onSurface.copy(alpha=.21f)),
                 colors=CardDefaults.cardColors(containerColor=scheme.surface.copy(alpha=.96f),contentColor=scheme.onSurface)) {
                 val dnsConfigured=profile?.dnsConfigured==true
-                val valueSize=if(compact || maxWidth<310.dp) 12.sp else 14.sp
+                val valueSize=if(compact || narrow) 12.sp else 14.sp
                 val headerStyle=MaterialTheme.typography.labelMedium.copy(lineHeight=18.sp)
                 val valueHeight=20.sp
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)
