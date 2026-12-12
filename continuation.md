@@ -16,22 +16,24 @@ Updated 2026-12-12. Stage 1 is accepted by the project owner. Stage 2 is in prog
 | Storage safety contract | [REWRITE.md](https://github.com/Septonious/itom/blob/cc871c95b4157c7ad113532da1eb2c8fbb792a04/src/mailstream/REWRITE.md) |
 | Stage 1 accepted UI8 | `d8f1077379455fe2b3fa1015a1bb369ad1f571b4`; [CI run](https://github.com/Septonious/itom/actions/runs/48906568952) |
 | Stage 1 acceptance record | `a9fc28524ef007dfe54202cb84ab81f75edb507a` on `work-2.0-ui` |
-| Stage 2 last pushed source | Checkpoint 5, `f0fb0f5b09c31a0d8f1e690159894f1a91a0a71b` on `work-2.0-stage2-imap-qualification` (before this documentation-only handoff) |
-| Stage 2 latest tested source | **Checkpoint 14**, local archive only; checkpoints 6–14 are not in the repository |
+| Stage 2 published parent | CP5 `f0fb0f5b`, then the [recheck](docs/ITOM-2.0-stage2-recheck.md) and [fixed-grant controller](docs/ITOM-2.0-stage2-flight.md) through `9fa85199` |
+| Stage 2 working source | Continue from the verified tip of `work-2.0-stage2-recheck`. The owner confirmed the CP6–14 archives are unavailable. Recovery is optional. |
 
 Use an isolated worktree on the existing Stage 2 branch or a new task branch following the revised AGENTS.md naming convention. Do not merge or push to main, dev, the integration branch or the rollback branch without explicit owner approval. Do not open a PR automatically. Keep conventional, focused checkpoint commits with test evidence; use [skip ci] for documentation-only checkpoints. Recheck actual remote HEAD rather than trusting this table indefinitely.
 
-## 2. Recover the actual checkpoint before editing
+## 2. Published baseline and optional archive recovery
 
-A fresh Git checkout does **not** contain checkpoint 14. The owner must make the following conversation artifacts available to the Codex workspace. The current chat's sandbox paths and file IDs are not repository files and are not assumed accessible from a separate session.
+Use the Git history and reproducible test results on this branch for new checkpoints. Do not wait for or request CP14 again. Treat its handoff as a list of claims to verify independently. Reimplement missing behavior with new tests where necessary. No CP14 test counts transfer to the current source.
+
+If the following historical assets ever surface, verify their hashes before comparing them in a separate directory.
 
 - `itom-stage2-checkpoint-14.zip`, SHA-256 `119eab89b4f98a650b5e875188b9b4534b70e21990a41c3b7ffa827dc99584be`.
 - `itom-stage2-checkpoint-14-handoff.md`, SHA-256 `fe1e1a850a394dec058ced1a6377387c473692298d116b1e6bf1b20c09f8bdeb`.
-- Offline Go 1.27.1 linux-amd64 toolchain archive, historically named `ITOM-Go-1.27.1-offline-linux-amd64(8).tar`, SHA-256 `4ef012186c8d1cd078f60ce37fa16823af4ee20c4faf779d583ee28bc7519fba`. Verify its inner manifest as well. If missing, report the missing asset rather than substituting an unverified dependency or pretending it was recovered.
+- Offline Go 1.27.1 linux-amd64 toolchain archive, historically named `ITOM-Go-1.27.1-offline-linux-amd64(8).tar`, SHA-256 `4ef012186c8d1cd078f60ce37fa16823af4ee20c4faf779d583ee28bc7519fba`. Verify its inner manifest as well. This historical archive is separate from the locally installed Go 1.27.1 toolchain.
 
 The source ZIP has a top-level `itom-stage2-checkpoint-14/` directory, with `engine/`, `src/core/third_party/go-imap/`, `evidence/`, README and SHA256SUMS. Verify the archive before extraction, extract into a staging directory, and from the extracted root run `sha256sum -c SHA256SUMS`. All 294 entries were rechecked during this handoff. Inspect the diff against the last pushed source before importing any changes. Preserve existing unrelated repository files and the pinned dependency tree. Never replace the entire legacy src tree with this partial archive.
 
-Go module: `itom.local/engine`; Go 1.27.1; module replacement points at the verified local go-imap fork. The bbolt reference backend is pinned at v1.4.3. Use the recovered toolchain and offline module cache; set GOTOOLCHAIN=local, GOPROXY=off, GOSUMDB=off for reproducibility with verified assets. The previous chat's /tmp environment script is not portable. Run tests in the recovered standalone module, with its adjacent vendor path intact:
+Go module: `itom.local/engine`; Go 1.27.1; module replacement points at the verified local go-imap fork. The bbolt reference backend is pinned at v1.4.3. Use Go 1.27.1 and the offline module cache; set GOTOOLCHAIN=local, GOPROXY=off, GOSUMDB=off for reproducibility with verified assets. The previous chat's /tmp environment script is not portable. Run tests in the published standalone module, with its adjacent vendor path intact:
 
 ```sh
 go version
@@ -62,7 +64,7 @@ Other reconciliations:
 
 This document changes sequencing and records review conclusions; it does not overwrite the original plans or authorize changes to the rollback source.
 
-## 4. What is actually present in checkpoint 14
+## 4. Historical CP14 inventory, unverified on this branch
 
 | Subsystem | Actual tested work | Remaining limitation |
 |---|---|---|
@@ -78,7 +80,7 @@ This document changes sequencing and records review conclusions; it does not ove
 
 Checkpoint 14 changes: reject missing/empty database restoration without initializing a replacement; require private regular file and descriptor identity; explicit exclusive create; reject invalid UTF-8 account identities. The directory must still be trusted. This does not certify recovery from arbitrary corruption.
 
-Verified previous results: **158 top-level passing tests**, nine test packages ×20 short race repetitions, go vet pass. The 294-entry source/evidence manifest passed this handoff's checksum recheck. Coverage: IMAP 85.5%, retention 88.9%, mailaudit CLI 79.2%, qualcheck CLI 76.9%, conductor evidence 92.5%, estimator 93.9%, strict JSON 91.1%, qualification 90.3%, session 90.0%. Raw records and logs are under evidence/checkpoint14 and earlier checkpoint directories.
+Historical handoff results only include **158 top-level passing tests**, nine test packages ×20 short race repetitions, go vet pass. The 294-entry source/evidence manifest passed this handoff's checksum recheck. Coverage: IMAP 85.5%, retention 88.9%, mailaudit CLI 79.2%, qualcheck CLI 76.9%, conductor evidence 92.5%, estimator 93.9%, strict JSON 91.1%, qualification 90.3%, session 90.0%. Raw records and logs are under evidence/checkpoint14 and earlier checkpoint directories.
 
 Local ordinary-mailbox audit examples (24,000 planned literal bytes): complete 24,000 verified; ambiguous APPEND 9,502 verified and 14,498 uncertain; stopped 218 verified, 1,954 written/unread and 21,828 not attempted. The later audit replays are not new independent trials. No throughput/RTT improvement against historical RCs has been demonstrated.
 
@@ -88,7 +90,7 @@ Do not confuse the increasing test count with an end-to-end readiness percentage
 
 Recommended immediate work, in order:
 
-- **Recovery gate:** recover the ZIP, verify manifests and dependency pin, inspect source differences, reproduce baseline tests. Record exact source provenance and checkpoint evidence. Do not start again from the stale CP5 checkout or discard the cumulative local work.
+- **Baseline gate.** Verify the current Git commit, local fork, module versions and test results. Keep evidence for each new checkpoint. The earlier unarchived work is outside this baseline.
 - **Correctness gate:** review existing module interfaces, error handling, identity/authorization, resource limits, cancellation, session teardown, storage accounting and recovery. Exercise only isolated local fixtures or explicitly authorized test infrastructure. Keep failure tests and verify no false successful state. Preserve the established safety contracts and avoid destructive provider operations.
 - **Measurement gate:** collect independent, receiver-verified observations for ordinary local mailbox operations, check measurement scope, timestamps and provenance; keep an auditable distinction between replayed data, synthetic records and collected data. Validate that evidence tools reject missing or inconsistent samples, and document the outstanding end-to-end coverage. Do not fabricate historical trace inputs.
 - **Architecture review gate:** assess the unimplemented session/engine/controller interfaces against the revised design and the actual tests. Record secure integration prerequisites and unresolved requirements separately. Do not equate reference data structures with a completed runtime.
@@ -113,4 +115,4 @@ The historical plan's DNS and realtime acceptance criteria belong to Stage 3, no
 
 For each continuation checkpoint: identify the actual parent and changes, record tests and failed/aborted runs, preserve raw logs and fixture identities, distinguish correctness from throughput/latency results, record scope and limitations, and package a manifest. Commit only verified changes on the authorized task branch. Review changes in a separate context when possible.
 
-Stage 1 remains **COMPLETE**. Stage 2 is **IN PROGRESS**. Stage 3 is **DEFERRED**. There is no background job implied by this handoff. The next session must obtain the verified source before doing further development.
+Stage 1 remains **COMPLETE**. Stage 2 is **IN PROGRESS**. Stage 3 is **DEFERRED**. There is no background job implied by this handoff. Follow the published baseline in section 2.
