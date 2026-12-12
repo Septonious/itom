@@ -101,7 +101,8 @@ type SendStatus struct {
 func (s *SendCredit) Status() SendStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	available := s.window - (s.next - s.consumed)
+	// Credit cannot extend beyond the representable absolute byte offset.
+	available := min(s.window-(s.next-s.consumed), ^uint64(0)-s.next)
 	if s.reset {
 		available = 0
 	}
