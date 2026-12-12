@@ -10,6 +10,13 @@ import (
 	"time"
 )
 
+// fixtureText reconstructs a message locally at each endpoint so that the
+// reader depends only on the operation ID and the declared body size.
+func fixtureText(id, bodyBytes int) []byte {
+    line := append(bytes.Repeat([]byte{byte('a' + id%26)}, 62), '\r', '\n')
+    return sizeExperimentMessage(bytes.Repeat(line, bodyBytes/64), id)
+}
+
 // TestLoopbackConcurrentMailboxEvidence exercises only ordinary synthetic
 // text messages against the in-process TLS fixture. References are passed by
 // the test harness, not a production protocol. No external provider, packet
@@ -52,12 +59,6 @@ func TestLoopbackConcurrentMailboxEvidence(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// Both sides reconstruct the expected ordinary text from a fixed ID.
-			// The reader never receives the writer's body from the harness.
-			messageFor := func(id int) []byte {
-				line := append(bytes.Repeat([]byte{byte('a' + id%26)}, 62), '\r', '\n')
-				return sizeExperimentMessage(bytes.Repeat(line, bodyBytes/64), id)
-			}
 			type record struct {
 				id int
 				ref Reference
@@ -85,7 +86,7 @@ func TestLoopbackConcurrentMailboxEvidence(t *testing.T) {
 					<-startGate
 					for j := 0; j < perPair; j++ {
 						id := i*perPair+j
-						msg := messageFor(id)
+						msg := fixtureText(id, bodyBytes)
 						started := time.Now()
 						ref, err := writer.Append(ctx, "INBOX", msg)
 						if err != nil {
@@ -112,7 +113,7 @@ func TestLoopbackConcurrentMailboxEvidence(t *testing.T) {
 							fail(fmt.Errorf("reader message %d: %w", r.id, err))
 							return
 						}
-						if !bytes.Equal(got, messageFor(r.id)) {
+						if !bytes.Equal(got, fixtureText(r.id, bodyBytes)) {
 							fail(fmt.Errorf("reader message %d: content mismatch", r.id))
 							return
 						}
