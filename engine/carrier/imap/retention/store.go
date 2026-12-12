@@ -102,13 +102,13 @@ func decodeSnapshot(raw []byte) (Snapshot, error) {
 		canonical, err = json.Marshal(envelope{1, e.State})
 	case 2:
 		canonical, err = encodeCanonicalState(e.State)
-		if err != nil || !bytes.Equal(raw, canonical) {
-			return Snapshot{}, fmt.Errorf("snapshot checksum or canonical encoding mismatch: %w", ErrState)
-		}
 	default:
 		return Snapshot{}, ErrState
 	}
 	if err != nil || !bytes.Equal(raw, canonical) {
+		if e.Version == 2 {
+			return Snapshot{}, fmt.Errorf("snapshot checksum or canonical encoding mismatch: %w", ErrState)
+		}
 		return Snapshot{}, ErrState
 	}
 	if err := validate(e.State); err != nil {

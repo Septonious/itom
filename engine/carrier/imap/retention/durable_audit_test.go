@@ -158,3 +158,32 @@ func TestAuditMaximumMetadataShape(t *testing.T){
 	if !reflect.DeepEqual(got,state){t.Fatal("maximum supported metadata did not round-trip")}
 	t.Logf("LOCAL max_metadata slots=%d records=%d canonical_bytes=%d",slots,records,len(raw))
 }
+
+func TestAuditLocalRemovalClearsMetadata(t *testing.T) {
+	l := open(t, lim)
+	complete(t, l, slot, false)
+	second := slot
+	second.Generation++
+	second.Folder = "fixture-second"
+	must(t, l.Open(second))
+	complete(t, l, second, false)
+	// Exercise the existing in-memory fixture contract only; no external I/O.
+	c, err := l.Eligible(second)
+	must(t, err)
+	must(t, l.Release(EmptyAudit{c, second.Validity, 0, true}))
+	if len(l.s.Generations) != 1 || l.s.Generations[0].Slot != slot {
+		t.Fatal("unrelated generation changed")
+	}
+	backing := l.s.Generations[:cap(l.s.Generations)]
+	for _, g := range backing[1:] {
+		if g.Slot != (Slot{}) || g.Records != nil || g.Retired {
+			t.Fatal("obsolete generation metadata still reachable")
+		}
+	}
+	c, err = l.Eligible(slot)
+	must(t, err)
+	must(t, l.Release(EmptyAudit{c, slot.Validity, 0, true}))
+	if l.s.Generations != nil || l.Snapshot().Generations != nil {
+		t.Fatal("empty generation storage retained")
+	}
+}

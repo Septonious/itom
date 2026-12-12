@@ -5,6 +5,7 @@ package retention
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -397,7 +398,12 @@ func (l *Ledger) Release(a EmptyAudit) error {
 		}
 		for i := range s.Generations {
 			if s.Generations[i].Slot == c.Slot {
-				s.Generations = append(s.Generations[:i], s.Generations[i+1:]...)
+				// Delete clears the obsolete backing-array element so it cannot
+				// keep retired record storage reachable after local removal.
+				s.Generations = slices.Delete(s.Generations, i, i+1)
+				if len(s.Generations) == 0 {
+					s.Generations = nil
+				}
 				return nil
 			}
 		}
