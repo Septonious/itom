@@ -88,3 +88,34 @@ func TestVirtualLinkDeterminismAndInputBounds(t *testing.T) {
 		t.Fatal(r, e)
 	}
 }
+
+func TestMatchedLossDrawAcrossDifferentQueues(t *testing.T) {
+	phases := []LinkPhase{{At: 0, UpBPS: 8_000_000, DownBPS: 8_000_000, LossPPM: 500_000}}
+	a, b := linkFixture(t, phases), linkFixture(t, phases)
+	if _, err := b.SubmitKeyed(1, 0, 0, Up, 64); err == nil {
+		t.Fatal("zero key accepted")
+	}
+	lost := 0
+	for i := uint64(1); i <= 100; i++ {
+		x, err := a.Submit(i, 0, Up, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = b.SubmitKeyed(2*i-1, 1000+i, 0, Up, 1024); err != nil {
+			t.Fatal(err)
+		}
+		y, err := b.SubmitKeyed(2*i, i, 0, Up, 64)
+		if err != nil || y.Start <= x.Start || y.ID != 2*i || y.Dropped != x.Dropped {
+			t.Fatal(x, y, err)
+		}
+		if x.Dropped {
+			lost++
+		}
+	}
+	if lost == 0 || lost == 100 {
+		t.Fatal("missing outcome")
+	}
+	if _, err := b.SubmitKeyed(200, 201, 0, Up, 64); err == nil {
+		t.Fatal("physical event ID reused")
+	}
+}

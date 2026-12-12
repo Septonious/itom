@@ -78,8 +78,16 @@ func (v *VirtualLink) lost(id uint64, dir Direction, ppm uint32) bool {
 // service; an outage consumes time but no service bits. Per-phase fractional
 // bits are conservatively rounded down at boundaries.
 func (v *VirtualLink) Submit(id uint64, at time.Duration, dir Direction, n uint64) (LinkResult, error) {
+	return v.SubmitKeyed(id, id, at, dir, n)
+}
+
+// SubmitKeyed separates physical submission order from a stable loss draw.
+// Matched workloads should use the same nonzero key for a logical hop, even
+// when unrelated traffic changes its position in the FIFO. The phase at
+// serialization still determines the probability applied to the draw.
+func (v *VirtualLink) SubmitKeyed(id, key uint64, at time.Duration, dir Direction, n uint64) (LinkResult, error) {
 	r := LinkResult{ID: id, Bytes: n}
-	if id == 0 || id <= v.lastID || at < 0 || at < v.lastAt || at >= v.duration || dir > Down || n == 0 || n > 64<<20 {
+	if key == 0 || id == 0 || id <= v.lastID || at < 0 || at < v.lastAt || at >= v.duration || dir > Down || n == 0 || n > 64<<20 {
 		return r, errors.New("invalid fixture event")
 	}
 	v.lastAt = at
@@ -110,7 +118,7 @@ func (v *VirtualLink) Submit(id uint64, at time.Duration, dir Direction, n uint6
 			v.next[dir] = cursor
 			r.Serialized = cursor
 			r.Arrival = cursor + p.RawRTT/2
-			r.Dropped = v.lost(id, dir, p.LossPPM)
+			r.Dropped = v.lost(key, dir, p.LossPPM)
 			r.Incomplete = r.Arrival > v.duration
 			return r, nil
 		}
