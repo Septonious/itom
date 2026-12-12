@@ -114,6 +114,11 @@ private val Dark = darkColorScheme(primary = Mint, onPrimary = Color(0xFF06251C)
 
 private val LocalRussian = compositionLocalOf { false }
 private val ru = mapOf(
+    "Use VPN on Wi-Fi networks" to "VPN в сетях Wi-Fi", "Use VPN on mobile networks" to "VPN в мобильных сетях",
+    "Connect automatically" to "Автоматическое подключение", "Permit UDP traffic" to "Разрешить трафик UDP",
+    "Share VPN with hotspot devices" to "VPN для устройств точки доступа", "Block traffic if VPN fails" to "Блокировать трафик при сбое VPN",
+    "Check internet availability" to "Проверять доступность интернета", "Resume when restrictions return" to "Возобновить при ограничениях",
+    "Preferences only · engine unavailable" to "Только настройки · движок недоступен",
     "Home" to "Главная", "Profiles" to "Профили", "Rules" to "Правила", "Settings" to "Настройки",
     "Diagnostics" to "Диагностика", "Network" to "Сеть", "Hotspot traffic through VPN" to "Трафик точки доступа через VPN", "VPN kill switch" to "Блокировка без VPN", "Saved preferences · enforcement unavailable" to "Настройки сохранены · защита недоступна", "Network monitoring" to "Мониторинг сети", "Pause on normal networks" to "Пауза в обычной сети", "Notification layout" to "Вид уведомления", "No internet" to "Нет интернета", "Whitelists" to "Белые списки", "Normal" to "Обычная сеть", "Uncertain" to "Не определено",
     "Active profile" to "Активный профиль", "Disconnected" to "Отключено", "Connecting" to "Подключение", 
@@ -272,29 +277,33 @@ private val LocalUiMotion = compositionLocalOf { false }
             Card(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),border=BorderStroke(1.dp,scheme.onSurface.copy(alpha=.21f)),
                 colors=CardDefaults.cardColors(containerColor=scheme.surface.copy(alpha=.96f),contentColor=scheme.onSurface)) {
                 val dnsConfigured=profile?.dnsConfigured==true
-                val valueSize=if(compact || narrow) 12.sp else 14.sp
-                val headerStyle=MaterialTheme.typography.labelMedium.copy(lineHeight=18.sp)
-                val valueHeight=20.sp
+                val valueSize=if(compact || narrow) 14.sp else 16.sp
+                val rttSize=if(narrow)13.sp else valueSize
+                val valueHeight=if(compact || narrow)16.sp else 18.sp
+                val headerStyle=MaterialTheme.typography.labelMedium.copy(
+                    fontSize=if(narrow)11.sp else 13.sp,lineHeight=16.sp)
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)
                     .padding(horizontal=8.dp,vertical=if(compact)10.dp else 12.dp),
-                    verticalAlignment=Alignment.Top) {
-                    Column(Modifier.weight(1.25f),horizontalAlignment=Alignment.CenterHorizontally,
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1.3f),horizontalAlignment=Alignment.CenterHorizontally,
                         verticalArrangement=Arrangement.spacedBy(3.dp)) {
                         Text(if(dnsConfigured)"RTT" else "IMAP RTT",style=headerStyle,color=scheme.onSurfaceVariant,maxLines=1)
-                        TransportRtt(if(dnsConfigured)"IMAP" else null,rtt,connection.network,valueSize,valueHeight)
-                        if(dnsConfigured) TransportRtt("DNS",connection.dnsRttMs,connection.network,valueSize,valueHeight)
+                        Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                            TransportRtt(if(dnsConfigured)"IMAP" else null,rtt,connection.network,rttSize,valueHeight)
+                            if(dnsConfigured) TransportRtt("DNS",connection.dnsRttMs,connection.network,rttSize,valueHeight)
+                        }
                     }
                     Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical=4.dp).background(scheme.onSurface.copy(alpha=.22f)))
-                    Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally,
+                    Column(Modifier.weight(1.05f),horizontalAlignment=Alignment.CenterHorizontally,
                         verticalArrangement=Arrangement.spacedBy(3.dp)) {
                         Text(tr("TCP streams"),style=headerStyle,color=scheme.onSurfaceVariant,maxLines=1)
-                        Text(connection.streams.toString(),fontFamily=FontFamily.Monospace,fontSize=valueSize,lineHeight=valueHeight,maxLines=1)
+                        Text(connection.streams.toString(),fontFamily=FontFamily.Monospace,fontSize=if(narrow)16.sp else 19.sp,lineHeight=22.sp,maxLines=1)
                     }
                     Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical=4.dp).background(scheme.onSurface.copy(alpha=.22f)))
                     Column(Modifier.weight(1.45f),horizontalAlignment=Alignment.CenterHorizontally,
                         verticalArrangement=Arrangement.spacedBy(3.dp)) {
                         Text(tr("IMAP sockets"),style=headerStyle,color=scheme.onSurfaceVariant,maxLines=1)
-                        Text(sockets.label,color=healthColor(sockets.health),fontFamily=FontFamily.Monospace,fontSize=valueSize,lineHeight=valueHeight,maxLines=1)
+                        Text(sockets.label,color=healthColor(sockets.health),fontFamily=FontFamily.Monospace,fontSize=if(sockets.label.length>12)13.sp else valueSize,lineHeight=20.sp,maxLines=1)
                     }
                 }
             }
@@ -705,24 +714,28 @@ private data class InstalledApp(val pkg:String,val label:String,val icon:ImageBi
         when(screen){
             Page.Networks->{
                 Panel(compact=true) {
-                    Toggle("Wi-Fi",p.wifi){if(it||p.mobile)save(p.copy(wifi=it))}
-                    Toggle("Mobile",p.mobile){if(it||p.wifi)save(p.copy(mobile=it))}
+                    RuleToggle("Wi-Fi","Use VPN on Wi-Fi networks",p.wifi){if(it||p.mobile)save(p.copy(wifi=it))}
+                    RuleToggle("Mobile","Use VPN on mobile networks",p.mobile){if(it||p.wifi)save(p.copy(mobile=it))}
                     HorizontalDivider(Modifier.padding(vertical=4.dp),color=MaterialTheme.colorScheme.onSurface.copy(alpha=.13f))
-                    Toggle("Auto-connect",p.autoConnect){save(p.copy(autoConnect=it))}
-                    Toggle("Allow UDP",p.udp){save(p.copy(udp=it))}
+                    RuleToggle("Auto-connect","Connect automatically",p.autoConnect){save(p.copy(autoConnect=it))}
+                    RuleToggle("Allow UDP","Permit UDP traffic",p.udp){save(p.copy(udp=it))}
                 }
                 Panel(compact=true) {
-                    Toggle("Hotspot traffic through VPN",p.hotspotThroughVpn){save(p.copy(hotspotThroughVpn=it))}
-                    Toggle("VPN kill switch",p.killSwitch){save(p.copy(killSwitch=it))}
-                    Text(tr("Saved preferences · enforcement unavailable"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    RuleToggle("Hotspot traffic through VPN","Share VPN with hotspot devices",p.hotspotThroughVpn){save(p.copy(hotspotThroughVpn=it))}
+                    RuleToggle("VPN kill switch","Block traffic if VPN fails",p.killSwitch){save(p.copy(killSwitch=it))}
                 }
                 Panel(compact=true) {
-                    Toggle("Network monitoring",p.monitorNetwork){save(p.copy(monitorNetwork=it,pauseOnNormal=if(it)p.pauseOnNormal else false))}
-                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)){Text(tr("Pause on normal networks"));Text("Preference only · engine unavailable",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-                        Switch(checked=p.pauseOnNormal,onCheckedChange={save(p.copy(pauseOnNormal=it))},enabled=p.monitorNetwork)
+                    RuleToggle("Network monitoring","Check internet availability",p.monitorNetwork){save(p.copy(monitorNetwork=it,pauseOnNormal=if(it)p.pauseOnNormal else false))}
+                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("Pause on normal networks"),fontSize=15.sp,lineHeight=18.sp,color=MaterialTheme.colorScheme.onSurface)
+                            Text(tr("Resume when restrictions return"),fontSize=11.sp,lineHeight=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        }
+                        Switch(checked=p.pauseOnNormal,onCheckedChange={save(p.copy(pauseOnNormal=it))},enabled=p.monitorNetwork,
+                            modifier=Modifier.semantics{contentDescription="Pause on normal networks"})
                     }
                 }
+                Text(tr("Preferences only · engine unavailable"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Page.Dns->Panel {
                 val profile=data.profiles.firstOrNull{it.id==data.selected}
