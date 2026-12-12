@@ -2,7 +2,9 @@
 
 **Stage 1 complete; Stage 2 in progress; Stage 3 deferred.** Updated 2026-12-13. This is the current repository navigation and handoff, not a release declaration.
 
-**Current continuation: [Stage II intermediary Codex handoff](docs/stage2/codex-handoff.md).** Use branch `work-2.0-stage2-imap-adapter-audit`, containing the cumulative lifecycle, estimator, session data, retention and IMAP adapter audits. Last tested source `38c6d6b449abc215330bbfdfda333df60f5443ba`; exact engine tree `50d1f7b3001b0a2651f2a008d8ff093656f78848`. The handoff documents are later documentation-only changes. See [consolidated evaluation](docs/stage2/codex-change-evaluation.md) and exact-revision CI links. Codex will conduct the next refinement steps. Do not create a replacement packet classifier here.
+**Current checkpoint** — [Independent Stage II rerun and cellular integration](docs/stage2/cellular-requalification.md) on `work-2.0-stage2-cellular-requalification`. Tested engine `6a213ace`, supplementary home study `522e8513`. Both standard offline suites passed. Three home sensitivity cases exceeded 200 ms. Review sender wait and first-window pressure before promotion. Stage II remains open.
+
+**Prior handoff: [Stage II intermediary Codex handoff](docs/stage2/codex-handoff.md).** The prior branch `work-2.0-stage2-imap-adapter-audit` contains the cumulative lifecycle, estimator, session data, retention and IMAP adapter audits. Last tested source `38c6d6b449abc215330bbfdfda333df60f5443ba`; exact engine tree `50d1f7b3001b0a2651f2a008d8ff093656f78848`. The handoff documents are later documentation-only changes. See [consolidated evaluation](docs/stage2/codex-change-evaluation.md) and exact-revision CI links. Do not create a replacement packet classifier here.
 
 **Cellular checkpoint.** [The local refinement](docs/stage2/cellular-refinement.md) at `0c25cf86` was replayed on the handoff as `d52b945b`. This preserves the opt-in controller and its original evidence separately from requalification.
 
@@ -50,7 +52,7 @@ The earlier reconciliation branch includes the six audit corrections and selecti
 
 ## 4. Working procedure
 
-Keep `2.0-rework` as the integration baseline. For follow-up, use a separate task branch from the current Codex handoff branch and preserve its exact tested engine tree and evidence. Never force-push or overwrite the archived checkpoints. Pin the source revision, use the matching Go 1.27.1 toolchain and local verified dependency tree. Tests are offline/local fixtures. Run from `engine/`:
+Keep `2.0-rework` as the integration baseline. For follow-up, use a separate task branch from the current checkpoint branch and preserve its exact tested engine tree and evidence. Never force-push or overwrite the archived checkpoints. Pin the source revision, use the matching Go 1.27.1 toolchain and local verified dependency tree. Tests are offline/local fixtures. Run from `engine/`:
 
 ```sh
 go mod verify
