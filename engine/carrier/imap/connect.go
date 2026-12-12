@@ -31,7 +31,7 @@ func ConnectTLS(ctx context.Context, cfg TLSConfig, username, password string) (
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(bounded, "tcp", cfg.Address)
 	if err != nil {
-		return nil, err
+		return nil, connectionContextError(bounded, err)
 	}
 	success := false
 	var client *imapclient.Client
@@ -61,15 +61,17 @@ func ConnectTLS(ctx context.Context, cfg TLSConfig, username, password string) (
 	defer disarm()
 	secure := tls.Client(conn, &tls.Config{ServerName: cfg.ServerName, RootCAs: cfg.RootCAs, MinVersion: tls.VersionTLS12})
 	if err := secure.HandshakeContext(bounded); err != nil {
-		return nil, err
+		return nil, connectionContextError(bounded, err)
 	}
 	client = imapclient.New(secure, nil)
 	// The connection's closure unblocks the decoder and login on all errors.
 	if err := client.WaitGreeting(); err != nil {
-		return nil, err
+		return nil, connectionContextError(bounded, err)
 	}
 	if err := client.Login(username, password).Wait(); err != nil {
-		return nil, errors.New("IMAP authentication failed")
+		// Never expose a server-supplied authentication response as a
+		// credential diagnostic. Cancellation is a separate local outcome.
+		return nil, connectionContextError(bounded, errors.New("IMAP authentication failed"))
 	}
 	disarm()
 	if err := bounded.Err(); err != nil {
@@ -84,4 +86,11 @@ func ConnectTLS(ctx context.Context, cfg TLSConfig, username, password string) (
 	}
 	success = true
 	return mailbox, nil
+}
+
+func connectionContextError(ctx context.Context, fallback error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fallback
 }

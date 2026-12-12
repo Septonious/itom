@@ -64,13 +64,17 @@ func (m *Mailbox) Close() error {
 	return nil
 }
 
+// The operation timeout includes time spent waiting for ownership. A
+// waiter that expires before admission never closes the active connection.
 func (m *Mailbox) operate(ctx context.Context, f func() error) error {
-	if err := ctx.Err(); err != nil {
+	bounded, cancel := context.WithTimeout(ctx, m.timeout)
+	defer cancel()
+	if err := bounded.Err(); err != nil {
 		return err
 	}
 	select {
-	case <-ctx.Done():
-		return ctx.Err()
+	case <-bounded.Done():
+		return bounded.Err()
 	case <-m.done:
 		return ErrClosed
 	case m.token <- struct{}{}:
@@ -81,11 +85,9 @@ func (m *Mailbox) operate(ctx context.Context, f func() error) error {
 		return ErrClosed
 	default:
 	}
-	if err := ctx.Err(); err != nil {
+	if err := bounded.Err(); err != nil {
 		return err
 	}
-	bounded, cancel := context.WithTimeout(ctx, m.timeout)
-	defer cancel()
 	deadline, _ := bounded.Deadline()
 	if err := m.conn.SetDeadline(deadline); err != nil {
 		_ = m.Close()
