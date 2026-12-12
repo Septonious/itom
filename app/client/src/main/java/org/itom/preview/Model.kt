@@ -95,3 +95,24 @@ fun previewAppPolicy(packageName: String, label: String, autoRussian: Boolean, o
     val brands = setOf("яндекс", "вконтакте", "сбербанк", "госуслуги", "т-банк", "rutube", "rustore", "wildberries", "ozon", "одноклассники")
     return if(pkg in packages || prefixes.any(pkg::startsWith) || brands.any { name == it || name.startsWith("$it:") || name.startsWith("$it ") }) Policy.Direct else Policy.VPN
 }
+
+/** The UI preflight never interprets a credential or claims a profile was imported. */
+enum class ActionFeedback(val label:String,val error:Boolean) {
+    EmptyClipboard("Clipboard is empty",true),
+    InvalidLink("Invalid link",true),
+    ClipboardUnavailable("Clipboard unavailable",true),
+    ImportUnavailable("Import unavailable",true),
+    Copied("Copied",false),
+    CopyFailed("Copy failed",true)
+}
+
+fun classifyImport(raw:String?):ActionFeedback {
+    if(raw.isNullOrBlank()) return ActionFeedback.EmptyClipboard
+    if(raw.length>65536) return ActionFeedback.InvalidLink
+    val candidate=raw.trim()
+    if(!candidate.startsWith("itom:",ignoreCase=true)) return ActionFeedback.InvalidLink
+    val payload=candidate.substring(5).removePrefix("//")
+    if(payload.isBlank()||payload.any{it.isWhitespace()||it.isISOControl()}) return ActionFeedback.InvalidLink
+    // Actual link parsing and authentication belong to the future integrated engine.
+    return ActionFeedback.ImportUnavailable
+}

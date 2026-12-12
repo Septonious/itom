@@ -30,6 +30,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -102,7 +106,7 @@ private val ru = mapOf(
     "Allow UDP preference" to "Разрешить UDP", "Trace logging preference" to "Трассировка", "Copy summary" to "Копировать сводку", "Share summary" to "Поделиться сводкой", 
     "No destination rules" to "Нет правил назначения", "No profiles" to "Нет профилей", "Back" to "Назад",
     "Destination" to "Назначение", "Domain" to "Домен", "Port" to "Порт", "CIDR" to "CIDR", "Type" to "Тип", "Policy" to "Политика", "Remove override" to "Сбросить правило",
-    "Connected" to "Подключено", "Connection failed" to "Ошибка подключения", "Connection unavailable" to "Подключение недоступно", "Transport is not installed." to "Транспорт не установлен.", "Transport unavailable" to "Транспорт недоступен", "Select a profile" to "Выберите профиль", "Tap to cancel" to "Нажмите для отмены", "Tap to retry" to "Нажмите для повтора", "Import a server profile to get started." to "Импортируйте профиль сервера.", "Profile import requires the transport integration." to "Импорт требует интеграции транспорта.", "Clipboard does not contain an ITOM link." to "В буфере нет ссылки ITOM.", "Rules apply when the transport is available." to "Правила применяются после подключения транспорта.", "Auto-connect" to "Автоподключение", "Allow UDP" to "Разрешить UDP", "Export diagnostics" to "Экспорт диагностики", "Auto" to "Авто", "Block" to "Блок", "Close" to "Закрыть", "Edit rule" to "Изменить правило", "Rule type" to "Тип правила", "Profile" to "Профиль", "Server" to "Сервер", "Other profiles" to "Другие профили", "Delete profile" to "Удалить профиль", "Wi-Fi and mobile" to "Wi-Fi и мобильная сеть", "Resolvers and fallback" to "Резолверы и резерв", "Local proxy preferences" to "Параметры локального прокси", "Display preferences" to "Параметры уведомлений", "Metrics and trace export" to "Метрики и экспорт логов",
+    "Invalid link" to "Неверная ссылка", "Clipboard is empty" to "Буфер обмена пуст", "Clipboard unavailable" to "Буфер обмена недоступен", "Import unavailable" to "Импорт недоступен", "Copied" to "Скопировано", "Copy failed" to "Не удалось скопировать", "Service" to "Сервис", "Unavailable" to "Недоступен", "Local port" to "Локальный порт", "Traffic" to "Трафик", "Connected" to "Подключено", "Connection failed" to "Ошибка подключения", "Connection unavailable" to "Подключение недоступно", "Transport is not installed." to "Транспорт не установлен.", "Transport unavailable" to "Транспорт недоступен", "Select a profile" to "Выберите профиль", "Tap to cancel" to "Нажмите для отмены", "Tap to retry" to "Нажмите для повтора", "Import a server profile to get started." to "Импортируйте профиль сервера.", "Auto-connect" to "Автоподключение", "Allow UDP" to "Разрешить UDP", "Export diagnostics" to "Экспорт диагностики", "Auto" to "Авто", "Block" to "Блок", "Close" to "Закрыть", "Edit rule" to "Изменить правило", "Rule type" to "Тип правила", "Profile" to "Профиль", "Server" to "Сервер", "Other profiles" to "Другие профили", "Delete profile" to "Удалить профиль", "Wi-Fi and mobile" to "Wi-Fi и мобильная сеть", "Resolvers and fallback" to "Резолверы и резерв", "Local proxy preferences" to "Параметры локального прокси", "Display preferences" to "Параметры уведомлений", "Metrics and trace export" to "Метрики и экспорт логов",
     "Direct" to "Напрямую", "Blocking" to "Блокировка", "Russian sites" to "Российские сайты", "Russian IP addresses" to "Российские IP-адреса", "Russian applications" to "Российские приложения", "Automatic app detection" to "Автоопределение приложений", "Ads and trackers" to "Реклама и трекеры", "Malicious sites" to "Вредоносные сайты", "HaGeZi threat list" to "HaGeZi · список угроз", "Applications" to "Приложения", "Automatic" to "Автоматически", "Configured" to "Настроенные", "All" to "Все", "Custom rules" to "Свои правила", "Server profiles" to "Профили серверов", "Profile details" to "Сведения о профиле", "Account health" to "Состояние аккаунтов", "Capacity estimate" to "Оценка пропускной способности", "Unknown" to "Неизвестно"
 )
 @Composable private fun tr(s: String): String = if (LocalRussian.current) ru[s] ?: s else s
@@ -231,8 +235,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                 Text(tr(when(state){LinkState.Connected->"Connected";LinkState.Starting->"Tap to cancel";LinkState.Stopping->"Disconnecting";LinkState.Failed->"Tap to retry";else->if(profile!=null)"Transport unavailable" else "Select a profile"}),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=1)
             }
             if(!tiny) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Text("Traffic",Modifier.weight(1f),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
-                Text(StateLabel(state),style=MaterialTheme.typography.labelMedium,color=accent)
+                Text(tr("Traffic"),Modifier.weight(1f),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
             }
             Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                 Metric(tr("Download"),connection.downloadMbps,motion,compact,Mark.Down,Modifier.weight(1f))
@@ -282,12 +285,9 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     var editing by remember { mutableStateOf<Profile?>(null) }
     var details by remember { mutableStateOf<Profile?>(null) }
     var deleting by remember { mutableStateOf<Profile?>(null) }
-    var message by remember { mutableStateOf("") }
     val ctx=LocalContext.current
     val scheme=MaterialTheme.colorScheme
     val selected=data.profiles.firstOrNull{it.id==data.selected}
-    val importUnavailable=tr("Profile import requires the transport integration.")
-    val importInvalid=tr("Clipboard does not contain an ITOM link.")
     ScrollPage {
         if(selected==null) Panel { Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){IconMedallion(Mark.Server);Column(Modifier.weight(1f)){Text(tr("No profiles"),fontSize=17.sp);Text(tr("Import a server profile to get started."),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)}} }
         selected?.let { p ->
@@ -308,19 +308,21 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                 }
             }
         }
-        val importShape=RoundedCornerShape(20.dp)
-        Box(Modifier.fillMaxWidth().heightIn(min=54.dp).clip(importShape)
-            .background(Brush.horizontalGradient(listOf(scheme.secondary,scheme.primary)))
-            .clickable(role=Role.Button,onClick={
-                val raw=(ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
-                if(raw.startsWith("itom:",ignoreCase=true)&&raw.length<=65536){message=importUnavailable}
-                else message=importInvalid
-            }),contentAlignment=Alignment.Center) {
-            Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                Glyph(Mark.Add,scheme.onPrimary,Modifier.size(21.dp));Text(tr("Import from clipboard"),color=scheme.onPrimary,fontSize=16.sp)
+        FeedbackButton(
+            label=tr("Import from clipboard"),
+            mark=Mark.Add,
+            feedbackLabel={tr(it)},
+            action={
+                runCatching {
+                    val clipboard=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clip=clipboard.primaryClip
+                    val raw=if(clip!=null&&clip.itemCount>0) clip.getItemAt(0).text?.toString() else null
+                    // Do not dereference arbitrary clipboard URIs or retain clipboard contents.
+                    if(clip!=null&&clip.itemCount>0&&raw==null) ActionFeedback.InvalidLink
+                    else classifyImport(raw)
+                }.getOrElse { ActionFeedback.ClipboardUnavailable }
             }
-        }
-        if(message.isNotEmpty()) Text(message,color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
+        )
     }
     details?.let{p->
         PreviewModal(tr("Profile details"),{details=null},actions={
@@ -380,6 +382,49 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     }
 }
 
+/** A transient result belongs to the triggering control. Repeated taps restart its timer. */
+@Composable private fun FeedbackButton(label:String,feedbackLabel:@Composable (String)->String,action:()->ActionFeedback,mark:Mark?=null,outlined:Boolean=false) {
+    val scheme=MaterialTheme.colorScheme
+    var feedback by remember { mutableStateOf<ActionFeedback?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    val shake=remember { Animatable(0f) }
+    val interaction=remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if(pressed).98f else 1f,tween(130),label="feedback press")
+    val error=feedback?.error==true
+    val result=feedback
+    val currentLabel=if(result!=null) feedbackLabel(result.label) else label
+    val start by animateColorAsState(if(error)Color(0xFFB83B4E) else if(outlined)scheme.surface else scheme.secondary,tween(140),label="feedback start")
+    val end by animateColorAsState(if(error)Color(0xFFE06472) else if(outlined)scheme.surface else scheme.primary,tween(140),label="feedback end")
+    val ink by animateColorAsState(if(error)Color.White else if(outlined)scheme.onSurface else scheme.onPrimary,tween(140),label="feedback ink")
+    LaunchedEffect(attempt) {
+        if(feedback!=null){
+            shake.snapTo(0f)
+            if(error) {
+                shake.animateTo(0f,keyframes{durationMillis=280; 0f at 0; -1f at 55; 1f at 110; -.6f at 165; .4f at 220; 0f at 280})
+                shake.snapTo(0f)
+            }
+            delay(if(error)1500L else 1000L)
+            feedback=null
+        }
+    }
+    val shape=RoundedCornerShape(16.dp)
+    Box(Modifier.fillMaxWidth().heightIn(min=if(outlined)48.dp else 54.dp)
+        .offset(x=(shake.value*3f).dp).scale(scale).clip(shape)
+        .background(Brush.horizontalGradient(listOf(start,end)))
+        .then(if(outlined)Modifier.border(1.dp,scheme.onSurface.copy(alpha=.24f),shape) else Modifier)
+        .semantics{liveRegion=LiveRegionMode.Polite;stateDescription=currentLabel}
+        .clickable(interactionSource=interaction,indication=null,role=Role.Button,onClick={feedback=action();attempt++}),
+        contentAlignment=Alignment.Center) {
+        AnimatedContent(targetState=currentLabel,transitionSpec={fadeIn(tween(130)) togetherWith fadeOut(tween(90))},label="button label"){
+            Row(Modifier.padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                if(mark!=null && it==label) Glyph(mark,ink,Modifier.size(21.dp))
+                Text(it,color=ink,fontSize=15.sp,lineHeight=18.sp,maxLines=2,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+            }
+        }
+    }
+}
+
 @Composable private fun PreviewModal(title:String,dismiss:()->Unit,actions:@Composable RowScope.()->Unit,content:@Composable ColumnScope.()->Unit) {
     val scheme=MaterialTheme.colorScheme
     Dialog(onDismissRequest=dismiss) {
@@ -434,7 +479,6 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                 }
             }
         }
-        Text(tr("Rules apply when the transport is available."),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
         EntryCard(Mark.Apps,tr("Applications"),"${data.apps.count{it.value==Policy.Direct}} direct · ${data.apps.count{it.value==Policy.VPN}} VPN · ${data.apps.count{it.value==Policy.Block}} blocked") {open(Page.Applications)}
     }
 }
@@ -531,7 +575,7 @@ private data class InstalledApp(val pkg:String,val label:String,val icon:ImageBi
                 }
             }
         }
-        if(rules.isEmpty()) Text(tr("No destination rules"),color=scheme.onSurfaceVariant)
+        if(rules.isEmpty()) Panel(compact=true) { Text(tr("No destination rules"),modifier=Modifier.padding(vertical=4.dp),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium) }
         Button(onClick={editing=Rule(UUID.randomUUID().toString(),"Domain","",policy)},modifier=Modifier.fillMaxWidth().heightIn(min=50.dp),shape=RoundedCornerShape(18.dp)){Text(tr("New rule"))}
     }
     editing?.let{r->
@@ -612,13 +656,14 @@ private data class InstalledApp(val pkg:String,val label:String,val icon:ImageBi
             Page.Dns->Panel {
                 val profile=data.profiles.firstOrNull{it.id==data.selected}
                 Text(tr(if(profile?.dnsConfigured==true)"Configured" else "Not configured"),fontSize=19.sp)
-                Text(tr("DNS transport is not installed."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalDivider(color=MaterialTheme.colorScheme.onSurface.copy(alpha=.13f))
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(tr("Service"),Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium);Text(tr("Unavailable"),color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)}
             }
             Page.Socks->Panel {
-                Toggle("SOCKS5 preference",p.socks){save(p.copy(socks=it))}
-                Text("Local port",style=MaterialTheme.typography.labelMedium)
-                Text(p.socksPort.toString(),fontFamily=FontFamily.Monospace)
-                Text(tr("Proxy service unavailable."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Toggle("SOCKS5",p.socks){save(p.copy(socks=it))}
+                HorizontalDivider(color=MaterialTheme.colorScheme.onSurface.copy(alpha=.13f))
+                Row(Modifier.fillMaxWidth().heightIn(min=36.dp),verticalAlignment=Alignment.CenterVertically){Text(tr("Local port"),Modifier.weight(1f));Text(p.socksPort.toString(),fontFamily=FontFamily.Monospace)}
+                Row(Modifier.fillMaxWidth().heightIn(min=36.dp),verticalAlignment=Alignment.CenterVertically){Text(tr("Service"),Modifier.weight(1f));Text(tr("Unavailable"),color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)}
             }
             Page.Notifications->Panel {Toggle("Connection notifications",p.notifications){save(p.copy(notifications=it))}}
             else->Unit
@@ -631,7 +676,7 @@ private data class InstalledApp(val pkg:String,val label:String,val icon:ImageBi
     val scheme=MaterialTheme.colorScheme
     var tab by remember{mutableStateOf("IMAP")}
     val configured=data.profiles.firstOrNull{it.id==data.selected}?.dnsConfigured==true
-    val summary="ITOM 2.0.0-ui7\nTransport unavailable\nIMAP: ${connection.state.name}\nDNS: ${if(configured)connection.dnsState.name else "Not configured"}\nProfiles: ${data.profiles.size}\nRules: ${data.rules.size}\nTrace preference: ${data.prefs.trace}\nNo network measurements available."
+    val summary="ITOM 2.0.0-ui8\nTransport unavailable\nIMAP: ${connection.state.name}\nDNS: ${if(configured)connection.dnsState.name else "Not configured"}\nProfiles: ${data.profiles.size}\nRules: ${data.rules.size}\nTrace preference: ${data.prefs.trace}\nNo network measurements available."
     ScrollPage {
         Panel(compact=true) {Toggle(tr("Logs and tracing"),data.prefs.trace){update(data.copy(prefs=data.prefs.copy(trace=it)))}}
         Panel {
@@ -648,7 +693,9 @@ private data class InstalledApp(val pkg:String,val label:String,val icon:ImageBi
         } else Panel {Text("DNS");Text(StateLabel(connection.dnsState),color=scheme.onSurfaceVariant)}
         Panel {Text(tr("Capacity estimate"),fontWeight=FontWeight.Medium);Text(tr("Unknown"),color=scheme.onSurfaceVariant)}
         Button(onClick={ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,summary),"ITOM"))},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(16.dp)){Text(tr("Export diagnostics"))}
-        OutlinedButton(onClick={(ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("ITOM",summary))},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(16.dp)){Text(tr("Copy summary"))}
+        FeedbackButton(label=tr("Copy summary"),feedbackLabel={tr(it)},outlined=true,action={
+            runCatching {(ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("ITOM",summary));ActionFeedback.Copied}.getOrElse{ActionFeedback.CopyFailed}
+        })
     }
 }
 
