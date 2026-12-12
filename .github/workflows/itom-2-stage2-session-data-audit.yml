@@ -33,9 +33,13 @@ jobs:
         run: go test -mod=readonly -race -short -count=10 ./session
       - name: Byte oracle fuzz
         run: go test -mod=readonly -run '^$' -fuzz '^FuzzDataAuditByteOracle$' -fuzztime=15s -parallel=2 ./session
+      - name: Send oracle fuzz
+        run: go test -mod=readonly -run '^$' -fuzz '^FuzzDataAuditSendOracle$' -fuzztime=15s -parallel=2 ./session
       - name: Existing overlap fuzz
         run: go test -mod=readonly -run '^$' -fuzz '^FuzzReceiveOverlap$' -fuzztime=10s -parallel=2 ./session
       - name: Full engine short regression
         run: go test -mod=readonly -short -count=1 ./...
+      - name: Local buffer benchmarks
+        run: go test -mod=readonly -run '^$' -bench '^BenchmarkReceive' -benchmem -benchtime=100ms ./session
       - name: Static analysis
         run: go vet -mod=readonly ./session
