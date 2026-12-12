@@ -4,7 +4,7 @@ enum class LinkState { Idle, Starting, Connected, Stopping, Failed }
 enum class Policy { VPN, Direct, Block }
 data class Profile(val id: String, val name: String, val endpoint: String, val dnsConfigured: Boolean = false)
 data class Rule(val id: String, val kind: String, val value: String, val policy: Policy)
-data class Preferences(val theme: String = "System", val language: String = "System", val motion: Boolean = true, val trace: Boolean = false, val udp: Boolean = true, val autoConnect: Boolean = false, val wifi: Boolean = true, val mobile: Boolean = true, val notifications: Boolean = true, val socks: Boolean = false, val socksPort: Int = 1080, val directSites: Boolean = true, val directIPs: Boolean = true, val directApps: Boolean = true, val blockAds: Boolean = true, val blockThreats: Boolean = true)
+data class Preferences(val trace: Boolean = false, val udp: Boolean = true, val autoConnect: Boolean = false, val wifi: Boolean = true, val mobile: Boolean = true, val notifications: Boolean = true, val socks: Boolean = false, val socksPort: Int = 1080, val directSites: Boolean = true, val directIPs: Boolean = true, val directApps: Boolean = true, val blockAds: Boolean = true, val blockThreats: Boolean = true)
 data class LocalData(
     val profiles: List<Profile> = listOf(Profile("demo", "Primary", "Demo server")),
     val selected: String = "demo",
@@ -80,3 +80,15 @@ fun previewSockets(active: Boolean, health: PreviewHealth): SocketCounts =
         when(health) { PreviewHealth.Healthy -> 8; PreviewHealth.Degraded -> 6; PreviewHealth.Critical -> 3 },
         8, 24
     )
+
+/** Preview only: reuse the historical package/brand heuristic for display, not actual routing. */
+fun previewAppPolicy(packageName: String, label: String, autoRussian: Boolean, override: Policy?): Policy {
+    if (override != null) return override
+    if (!autoRussian) return Policy.VPN
+    val pkg = packageName.lowercase(java.util.Locale.ROOT)
+    val name = label.trim().lowercase(java.util.Locale.ROOT)
+    val prefixes = listOf("ru.", "com.yandex.", "com.tinkoff.", "com.sberbank.", "com.vkontakte.", "com.vk.", "com.wildberries.", "com.avito.", "com.rustore.")
+    val packages = setOf("com.vkontakte.android", "com.vk.im", "ru.ok.android", "ru.oneme.app", "com.ozon.app.android", "com.wildberries.ru", "ru.rutube.app", "ru.sberbankmobile", "ru.vtb24.mobilebanking.android", "com.idamob.tinkoff.android", "ru.gosuslugi.gosuslugi")
+    val brands = setOf("яндекс", "вконтакте", "сбербанк", "госуслуги", "т-банк", "rutube", "rustore", "wildberries", "ozon", "одноклассники")
+    return if(pkg in packages || prefixes.any(pkg::startsWith) || brands.any { name == it || name.startsWith("$it:") || name.startsWith("$it ") }) Policy.Direct else Policy.VPN
+}

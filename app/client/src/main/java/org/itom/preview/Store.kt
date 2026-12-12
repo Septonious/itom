@@ -19,7 +19,7 @@ class Store(context: Context) {
         LocalData(entries, selection,
             (0 until rules.length()).map { rules.getJSONObject(it) }.map { Rule(it.getString("id"), it.getString("kind"), it.getString("value"), Policy.valueOf(it.getString("policy"))) },
             apps.keys().asSequence().associateWith { Policy.valueOf(apps.getString(it)) },
-            Preferences(p.optString("theme","System"), p.optString("language","System"),p.optBoolean("motion",true),p.optBoolean("trace"),p.optBoolean("udp",true),p.optBoolean("autoConnect"), p.optBoolean("wifi",true), p.optBoolean("mobile",true),p.optBoolean("notifications",true),p.optBoolean("socks"),p.optInt("socksPort",1080),p.optBoolean("directSites",true),p.optBoolean("directIPs",true),p.optBoolean("directApps",true),p.optBoolean("blockAds",true),p.optBoolean("blockThreats",true)))
+            Preferences(p.optBoolean("trace"),p.optBoolean("udp",true),p.optBoolean("autoConnect"), p.optBoolean("wifi",true), p.optBoolean("mobile",true),p.optBoolean("notifications",true),p.optBoolean("socks"),p.optInt("socksPort",1080),p.optBoolean("directSites",true),p.optBoolean("directIPs",true),p.optBoolean("directApps",true),p.optBoolean("blockAds",true),p.optBoolean("blockThreats",true)))
     }.getOrElse { LocalData() }
 
     fun write(data: LocalData) {
@@ -28,7 +28,7 @@ class Store(context: Context) {
             .put("profiles", JSONArray(data.profiles.map { JSONObject().put("id",it.id).put("name",it.name).put("endpoint",it.endpoint).put("dnsConfigured",it.dnsConfigured) }))
             .put("rules",JSONArray(data.rules.map { JSONObject().put("id",it.id).put("kind",it.kind).put("value",it.value).put("policy",it.policy.name) }))
             .put("apps", JSONObject(data.apps.mapValues { it.value.name }))
-            .put("prefs",JSONObject().put("theme",p.theme).put("language",p.language).put("motion",p.motion).put("trace",p.trace).put("udp",p.udp).put("autoConnect",p.autoConnect).put("wifi",p.wifi).put("mobile",p.mobile).put("notifications",p.notifications).put("socks",p.socks).put("socksPort",p.socksPort).put("directSites",p.directSites).put("directIPs",p.directIPs).put("directApps",p.directApps).put("blockAds",p.blockAds).put("blockThreats",p.blockThreats))
+            .put("prefs",JSONObject().put("trace",p.trace).put("udp",p.udp).put("autoConnect",p.autoConnect).put("wifi",p.wifi).put("mobile",p.mobile).put("notifications",p.notifications).put("socks",p.socks).put("socksPort",p.socksPort).put("directSites",p.directSites).put("directIPs",p.directIPs).put("directApps",p.directApps).put("blockAds",p.blockAds).put("blockThreats",p.blockThreats))
         storage.edit().putString("state",o.toString()).apply()
     }
 }

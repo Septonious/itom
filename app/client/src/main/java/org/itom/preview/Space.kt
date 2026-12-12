@@ -14,10 +14,9 @@ import kotlin.math.*
 import kotlin.random.Random
 
 private data class Star(val x:Float,val y:Float,val radius:Float,val alpha:Float,val spike:Boolean)
-@Composable internal fun SpaceBackdrop(dark:Boolean) {
+@Composable internal fun SpaceBackdrop() {
     val stars=remember { val random=Random(26); List(86) { i -> Star(random.nextFloat(),random.nextFloat(),.35f+random.nextFloat()*.8f,.12f+random.nextFloat()*.36f,i%19==0) } }
     Canvas(Modifier.fillMaxSize()) {
-        if(!dark)return@Canvas
         drawRect(Brush.radialGradient(listOf(Color(0xFF112A22).copy(alpha=.56f),Color.Transparent),center=Offset(size.width*.12f,size.height*.82f),radius=size.width*.9f))
         drawRect(Brush.radialGradient(listOf(Color(0xFF17272A).copy(alpha=.48f),Color.Transparent),center=Offset(size.width*.94f,size.height*.02f),radius=size.width*.85f))
         stars.forEach { s ->
