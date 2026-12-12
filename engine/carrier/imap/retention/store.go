@@ -34,31 +34,35 @@ type diskEnvelope struct {
 	State       Snapshot
 }
 
-func snapshotDigest(s Snapshot) (string, error) {
-	raw, err := json.Marshal(s)
+// encodeCanonicalState builds the same canonical envelope as json.Marshal
+// of diskEnvelope, but serializes State only once. The bytes are also the
+// checksum input. Keep field order and spelling stable for existing v2 files.
+func encodeCanonicalState(s Snapshot) ([]byte, error) {
+	state, err := json.Marshal(s)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	sum := sha256.Sum256(state)
+	const prefix = `{"Version":2,"StateSHA256":"`
+	const middle = `","State":`
+	size := len(prefix) + hex.EncodedLen(len(sum)) + len(middle) + len(state) + 1
+	if size > snapshotLimit {
+		return nil, ErrCapacity
+	}
+	raw := make([]byte, 0, size)
+	raw = append(raw, prefix...)
+	raw = hex.AppendEncode(raw, sum[:])
+	raw = append(raw, middle...)
+	raw = append(raw, state...)
+	raw = append(raw, '}')
+	return raw, nil
 }
 
 func encodeSnapshot(s Snapshot) ([]byte, error) {
 	if err := validate(s); err != nil {
 		return nil, err
 	}
-	digest, err := snapshotDigest(s)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := json.Marshal(diskEnvelope{Version: 2, StateSHA256: digest, State: s})
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) > snapshotLimit {
-		return nil, ErrCapacity
-	}
-	return raw, nil
+	return encodeCanonicalState(s)
 }
 
 // DiskStore is a reference durable backend using the existing project's bbolt
@@ -97,11 +101,10 @@ func decodeSnapshot(raw []byte) (Snapshot, error) {
 		}
 		canonical, err = json.Marshal(envelope{1, e.State})
 	case 2:
-		digest, digestErr := snapshotDigest(e.State)
-		if digestErr != nil || digest != e.StateSHA256 {
-			return Snapshot{}, fmt.Errorf("snapshot checksum mismatch: %w", ErrState)
+		canonical, err = encodeCanonicalState(e.State)
+		if err != nil || !bytes.Equal(raw, canonical) {
+			return Snapshot{}, fmt.Errorf("snapshot checksum or canonical encoding mismatch: %w", ErrState)
 		}
-		canonical, err = json.Marshal(e)
 	default:
 		return Snapshot{}, ErrState
 	}

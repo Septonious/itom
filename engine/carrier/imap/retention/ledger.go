@@ -313,6 +313,9 @@ func (l *Ledger) Retire(slot Slot) error {
 		if e != nil {
 			return e
 		}
+		if g.Retired {
+			return errUnchanged
+		}
 		if len(g.Records) != GenerationMessages {
 			return ErrEvidence
 		}

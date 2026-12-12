@@ -1,0 +1,7 @@
+# Stage II local retention resource audit
+
+Base: 3a12c98a3530fe357a76c8b7c27ddac831ce9cfa. Scope: offline ledger accounting and local durable snapshot representation. No provider commands, automatic collection, transport, policy, protocol, estimator or runtime changes.
+
+Repeated retirement of an already committed generation now returns the existing unchanged sentinel without persisting again. State and evidence requirements on first retirement are unchanged. Version 2 canonical JSON is assembled from a single state serialization and the digest of those exact bytes, instead of marshaling state twice. A test independently constructs the previous representation and verifies byte identity, including escaping, Unicode and nil/empty slices. Version 1 decode remains unchanged; version 2 canonical comparison and checksum rejection remain strict. Snapshot limits are retained.
+
+The resource stress model independently tracks byte totals, reserve separation, record counts, accepted IDs and durable writes across 128 seeds with 512 attempts each and periodic local restore. Additional tests cover uint64 limits, concurrent diagnostic snapshots, idempotent retirement under a failing persistence callback, and local canonical decoding fuzz. Encoder-only benchmarks compare the former encoding with the candidate at 128, 1,024 and 8,192 records. These measurements do not represent disk fsync, provider quota or production throughput. Verify exact-revision CI. The snapshot backend remains a reference implementation, not a production journal.
