@@ -33,13 +33,13 @@ jobs:
           "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --channel=3 'platforms;android-37.0' 'build-tools;36.0.0'
       - name: Test, lint, assemble
         working-directory: app
-        run: gradle --no-daemon :client:testDebugUnitTest :client:lintDebug :client:assembleDebug
+        run: gradle --no-daemon :client:testReleaseUnitTest :client:lintRelease :client:assembleRelease
       - name: Verify APK and package
         run: |
           set -euo pipefail
           mkdir -p dist
           apk=dist/itom-2.0.0-ui8.apk
-          cp app/client/build/outputs/apk/debug/client-debug.apk "$apk"
+          cp app/client/build/outputs/apk/release/client-release.apk "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > dist/package-info.txt
           grep -F "name='org.itom.client.preview'" dist/package-info.txt
@@ -47,6 +47,9 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$apk" > dist/permissions.txt
           if grep -E 'android.permission.INTERNET|android.permission.BIND_VPN_SERVICE' dist/permissions.txt; then exit 1; fi
           unzip -tq "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" > dist/signing-cert.txt
+          wc -c < "$apk" > dist/apk-size-bytes.txt
+          test -s app/client/build/outputs/mapping/release/mapping.txt
           unzip -Z1 "$apk" | grep '^lib/' > dist/native-libraries.txt || true
           if grep -Ev '^lib/[^/]+/libandroidx\.graphics\.path\.so$' dist/native-libraries.txt; then exit 1; fi
           echo "$GITHUB_SHA" > dist/SOURCE.txt
