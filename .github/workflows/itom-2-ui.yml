@@ -33,7 +33,7 @@ jobs:
           "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --channel=3 'platforms;android-37.0' 'build-tools;36.0.0'
       - name: Test, lint, assemble
         working-directory: app
-        run: gradle --no-daemon :client:testReleaseUnitTest :client:lintRelease :client:assembleRelease
+        run: gradle --no-daemon :client:testDebugUnitTest :client:lintRelease :client:assembleRelease
       - name: Verify APK and package
         run: |
           set -euo pipefail
