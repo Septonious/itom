@@ -41,14 +41,17 @@ func flightPair(t *testing.T, cfg TLSConfig) fixturePair {
 }
 
 type mailJob struct {
-	path      int
-	id        uint64
-	ticket    conductor.Ticket
-	started   time.Time
-	messageID int
-	verified  time.Time
-	ref       Reference
-	err       error
+	path                   int
+	id                     uint64
+	ticket                 conductor.Ticket
+	started                time.Time
+	messageID              int
+	appendStart, appendEnd time.Time
+	readStart, readEnd     time.Time
+	verified               time.Time
+	literal                uint64
+	ref                    Reference
+	err                    error
 }
 
 // On cancellation, join both workers. Every reservation remains charged
@@ -64,7 +67,10 @@ func (p fixturePair) workers(ctx context.Context, wg *sync.WaitGroup, jobs <-cha
 				return
 			case j = <-jobs:
 			}
-			j.ref, j.err = p.writer.Append(ctx, p.slot.Folder, fixtureText(j.messageID, bodyBytes))
+			msg := fixtureText(j.messageID, bodyBytes)
+			j.appendStart = time.Now()
+			j.ref, j.err = p.writer.Append(ctx, p.slot.Folder, msg)
+			j.appendEnd = time.Now()
 			if j.err == nil && (j.ref.Validity != p.slot.Validity || j.ref.Mailbox != p.slot.Folder) {
 				j.err = ErrUnverified
 			}
@@ -87,7 +93,9 @@ func (p fixturePair) workers(ctx context.Context, wg *sync.WaitGroup, jobs <-cha
 	})
 	wg.Go(func() {
 		for j := range reads {
+			j.readStart = time.Now()
 			got, err := p.reader.Read(ctx, j.ref)
+			j.readEnd = time.Now()
 			if err == nil && !bytes.Equal(got, fixtureText(j.messageID, bodyBytes)) {
 				err = ErrUnverified
 			}
@@ -115,13 +123,53 @@ type mailStats struct {
 	delivered []int
 	elapsed   []time.Duration
 	cuts      int
+	timing    *estimate.Timing
+	origin    time.Time
 }
 
-func runMailFlight(parent context.Context, pairs []fixturePair, count int, target time.Duration) (mailStats, error) {
+// The single scheduler folds completed local events. Failed writes never
+// fabricate read timings or verified bytes. No timestamps cross hosts.
+func (j mailJob) observe(timing *estimate.Timing, start time.Time) error {
+	fold := func(k estimate.Kind, begin, end time.Time, outcome estimate.Outcome) error {
+		o := estimate.Observation{Generation: 1, Path: j.path, Direction: estimate.Upload,
+			Kind: k, Phase: estimate.Loaded, Sequence: j.id, LiteralBytes: j.literal,
+			At: end.Sub(start), Outcome: outcome}
+		if outcome == estimate.Measured {
+			o.Duration = end.Sub(begin)
+		}
+		accepted, err := timing.Fold(o)
+		if err != nil {
+			return err
+		}
+		if !accepted {
+			return errors.New("duplicate or stale local observation")
+		}
+		return nil
+	}
+	if j.readStart.IsZero() {
+		return fold(estimate.AppendCompletion, j.appendStart, j.appendEnd, estimate.Ambiguous)
+	}
+	if err := fold(estimate.AppendCompletion, j.appendStart, j.appendEnd, estimate.Measured); err != nil {
+		return err
+	}
+	if j.err != nil {
+		return fold(estimate.ReadCompletion, j.readStart, j.readEnd, estimate.Ambiguous)
+	}
+	if err := fold(estimate.ReadCompletion, j.readStart, j.readEnd, estimate.Measured); err != nil {
+		return err
+	}
+	return fold(estimate.VerifiedDelivery, j.started, j.verified, estimate.Measured)
+}
+
+func runMailFlight(parent context.Context, pairs []fixturePair, count int, target time.Duration, paced bool) (mailStats, error) {
 	ctx, cancel := context.WithCancel(parent)
 	var wg sync.WaitGroup
 	defer func() { cancel(); wg.Wait() }()
-	stats := mailStats{delivered: make([]int, len(pairs))}
+	timing, err := estimate.NewTiming(1, len(pairs), time.Minute)
+	if err != nil {
+		return mailStats{}, err
+	}
+	stats := mailStats{delivered: make([]int, len(pairs)), timing: timing}
 	f, err := conductor.NewFlight(1, 0, conductor.Config{Accounts: len(pairs), Unit: bodyBytes, Ceiling: uint64(len(pairs) * depth * bodyBytes), Target: target})
 	if err != nil {
 		return stats, err
@@ -133,13 +181,16 @@ func runMailFlight(parent context.Context, pairs []fixturePair, count int, targe
 		p.workers(ctx, &wg, jobs[i], done)
 	}
 	started := time.Now()
-	clock := time.NewTimer(conductor.MinTick)
+	stats.origin = started
+	nextTick := conductor.MinTick
+	clock := time.NewTimer(nextTick)
 	defer clock.Stop()
 	issued := make([]int, len(pairs))
 	next := 0
 	for len(stats.elapsed) < count*len(pairs) {
 		// Fill in round-robin order. No work is dispatched beyond a denied
-		// reservation. A completion or tick wakes the owner without polling.
+		// reservation. One timer covers both policy and pacing deadlines.
+		wake := nextTick
 		for misses := 0; misses < len(pairs); {
 			if err := ctx.Err(); err != nil {
 				return stats, err
@@ -151,9 +202,19 @@ func runMailFlight(parent context.Context, pairs []fixturePair, count int, targe
 				continue
 			}
 			at := time.Now()
-			ticket, e := f.Begin(1, estimate.Upload, i, bodyBytes, at.Sub(started))
+			var ticket conductor.Ticket
+			var retry time.Duration
+			var e error
+			if paced {
+				ticket, retry, e = f.BeginPaced(1, estimate.Upload, i, bodyBytes, at.Sub(started))
+			} else {
+				ticket, e = f.Begin(1, estimate.Upload, i, bodyBytes, at.Sub(started))
+			}
 			if e == conductor.ErrBusy {
 				next = i
+				if retry != 0 {
+					wake = min(wake, retry)
+				}
 				break
 			}
 			if e != nil {
@@ -165,20 +226,24 @@ func runMailFlight(parent context.Context, pairs []fixturePair, count int, targe
 			if e != nil {
 				return stats, e
 			}
-			jobs[i] <- mailJob{path: i, id: id, ticket: ticket, started: at, messageID: messageID}
+			jobs[i] <- mailJob{path: i, id: id, ticket: ticket, started: at, messageID: messageID, literal: uint64(len(msg))}
 			issued[i]++
 			misses = 0
 		}
+		clock.Reset(wake - time.Since(started))
 		select {
 		case <-ctx.Done():
 			return stats, ctx.Err()
 		case <-clock.C:
 			now := time.Since(started)
+			if now < nextTick {
+				continue
+			}
 			plan, e := f.Tick(1, now)
 			if e != nil {
 				return stats, e
 			}
-			clock.Reset(conductor.MinTick)
+			nextTick = now + conductor.MinTick
 			if plan.Directions[estimate.Upload].Reason == conductor.Protect {
 				stats.cuts++
 			}
@@ -189,6 +254,9 @@ func runMailFlight(parent context.Context, pairs []fixturePair, count int, targe
 				outcome = estimate.Ambiguous
 			}
 			if e := f.Finish(j.ticket, now.Sub(started), outcome); e != nil {
+				return stats, e
+			}
+			if e := j.observe(stats.timing, started); e != nil {
 				return stats, e
 			}
 			if j.err != nil {
@@ -205,6 +273,11 @@ func TestFlightTLSIndependentReceivers(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timed local fixture")
 	}
+	t.Run("budget", func(t *testing.T) { checkLocalFlight(t, false) })
+	t.Run("paced", func(t *testing.T) { checkLocalFlight(t, true) })
+}
+
+func checkLocalFlight(t *testing.T, paced bool) {
 	var pairs []fixturePair
 	const count = 32
 	for i := 0; i < 3; i++ {
@@ -213,11 +286,23 @@ func TestFlightTLSIndependentReceivers(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	stats, err := runMailFlight(ctx, pairs, count, 40*time.Millisecond)
+	stats, err := runMailFlight(ctx, pairs, count, 40*time.Millisecond, paced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := stats.timing.Model(time.Since(stats.origin))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i, p := range pairs {
+		for _, k := range []estimate.Kind{estimate.AppendCompletion, estimate.ReadCompletion, estimate.VerifiedDelivery} {
+			path := &model.Paths[i]
+			d := path.Measurements[estimate.Upload][k][estimate.Loaded]
+			if d.State != estimate.Fresh || d.Count != count || d.KnownSizes != count || d.MinLiteralBytes <= bodyBytes || d != path.BySize[estimate.Upload][k][estimate.SizeLE4K][estimate.Loaded] {
+				t.Fatal("missing or misclassified observations", i, k, d)
+			}
+			t.Logf("LOCAL path=%d kind=%d %+v", i, k, d)
+		}
 		snap := p.ledger.Snapshot()
 		records := snap.Generations[0].Records
 		status, err := p.reader.Inspect(ctx, p.slot.Folder)
@@ -245,9 +330,17 @@ func TestFlightTLSAmbiguousCommitStopsWithoutRetry(t *testing.T) {
 	pair := flightPair(t, cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	stats, err := runMailFlight(ctx, []fixturePair{pair}, 16, 200*time.Millisecond)
+	stats, err := runMailFlight(ctx, []fixturePair{pair}, 16, 200*time.Millisecond, false)
 	if !errors.Is(err, ErrAppendUncertain) || commits.Load() != 1 || len(stats.elapsed) != 0 {
 		t.Fatal(stats, err, commits.Load())
+	}
+	model, e := stats.timing.Model(time.Since(stats.origin))
+	if e != nil {
+		t.Fatal(e)
+	}
+	measured := model.Paths[0].Measurements[estimate.Upload]
+	if measured[estimate.AppendCompletion][estimate.Loaded].Ambiguous != 1 || measured[estimate.VerifiedDelivery][estimate.Loaded].Count != 0 || measured[estimate.ReadCompletion][estimate.Loaded].Count != 0 {
+		t.Fatal("uncertain write credited")
 	}
 	records := pair.ledger.Snapshot().Generations[0].Records
 	if len(records) != depth {
@@ -278,7 +371,7 @@ func TestFlightTLSCancelAfterCommitJoinsWorkers(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		stats, err := runMailFlight(ctx, []fixturePair{pair}, 16, 200*time.Millisecond)
+		stats, err := runMailFlight(ctx, []fixturePair{pair}, 16, 200*time.Millisecond, true)
 		if len(stats.elapsed) != 0 {
 			err = errors.New("cancelled work credited")
 		}
@@ -301,5 +394,28 @@ func TestFlightTLSCancelAfterCommitJoinsWorkers(t *testing.T) {
 	records := pair.ledger.Snapshot().Generations[0].Records
 	if commits.Load() != 1 || len(records) == 0 || records[0].Received || records[0].Terminal || records[0].Bytes == 0 {
 		t.Fatal("missing or inconsistent charge", records)
+	}
+}
+
+func TestFlightReadFailureKeepsAppendTiming(t *testing.T) {
+	timing, err := estimate.NewTiming(1, 1, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	job := mailJob{
+		id: 1, literal: 1024, started: start, appendStart: start, appendEnd: start.Add(time.Millisecond),
+		readStart: start.Add(2 * time.Millisecond), readEnd: start.Add(3 * time.Millisecond), err: ErrUnverified,
+	}
+	if err := job.observe(timing, start); err != nil {
+		t.Fatal(err)
+	}
+	model, err := timing.Model(4 * time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := model.Paths[0].Measurements[estimate.Upload]
+	if m[estimate.AppendCompletion][estimate.Loaded].Count != 1 || m[estimate.ReadCompletion][estimate.Loaded].Ambiguous != 1 || m[estimate.VerifiedDelivery][estimate.Loaded].Count != 0 {
+		t.Fatal("failed read misclassified", m)
 	}
 }
