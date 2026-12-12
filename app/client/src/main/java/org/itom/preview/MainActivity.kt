@@ -454,6 +454,7 @@ private val LocalUiMotion = compositionLocalOf { false }
     LaunchedEffect(attempt,motion) {
         if(!motion) {
             shake.snapTo(0f)
+            if(feedback!=null){delay(1000L);feedback=null}
         } else if(feedback!=null){
             shake.snapTo(0f)
             if(error) {

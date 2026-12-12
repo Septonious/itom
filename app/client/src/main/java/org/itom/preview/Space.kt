@@ -84,7 +84,7 @@ private fun target(s:LinkState)=when(s){
         val moonRadius=diameter*(radiusFraction*.205f)
         val orbitPixels=with(LocalDensity.current){(diameter*orbitFraction).toPx()}
         Box(Modifier.fillMaxSize().graphicsLayer().drawWithCache {
-            val c=center
+            val c=Offset(size.width/2f,size.height/2f)
             val r=size.minDimension*radiusFraction
             val orbit=size.minDimension*orbitFraction
             val geometry=GasGeometry(c,r)
