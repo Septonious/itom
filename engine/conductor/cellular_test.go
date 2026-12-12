@@ -1,0 +1,126 @@
+package conductor_test
+
+import (
+	"testing"
+	"time"
+
+	"itom.local/engine/conductor"
+	"itom.local/engine/estimate"
+	q "itom.local/engine/qualification"
+)
+
+const probeDeadline = 750 * time.Millisecond
+
+type cellResult struct {
+	rtt          q.Distribution
+	lost, late   int
+	useful, tail uint64
+}
+
+func (b *bidirectional) cellular(t *testing.T, mode policy) [2]cellResult {
+	var results [2]cellResult
+	for d := range results {
+		for path, n := range b.outstanding[d] {
+			if n != 0 {
+				t.Fatal("unsettled tickets", d, path, n)
+			}
+			if path < b.campaign.Scenario.Accounts && len(b.perPath[d][path]) == 0 {
+				t.Fatal("unused account", d, path)
+			}
+		}
+		for i, w := range b.campaign.Workloads {
+			s := b.stats[i][d]
+			if s.offered != s.received+s.missing || s.received != s.confirmed+s.unconfirmed ||
+				s.attempts != len(s.data)+s.lostData+s.lostReceipt || s.expired < s.lostData+s.lostReceipt {
+				t.Fatal("unbalanced delivery evidence", i, d, s.attempts, s.expired)
+			}
+			if len(s.probes) != int((w.Until-w.At)/conductor.MinTick) {
+				t.Fatal("missing probe", i, d)
+			}
+			var r cellResult
+			var err error
+			r.rtt, err = q.RTT(s.samples)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, elapsed := range s.probes {
+				switch {
+				case elapsed == 0:
+					t.Fatal("unsettled probe", i, d)
+				case elapsed < 0:
+					r.lost++
+				case elapsed > probeDeadline:
+					r.late++
+				}
+			}
+			if r.rtt.Count+r.lost != len(s.probes) {
+				t.Fatal("lost observation")
+			}
+			if w.Kind != "bulk" {
+				continue
+			}
+			for sec := int(w.At / time.Second); sec < int(w.Until/time.Second); sec++ {
+				r.useful += b.bySecond[sec][d]
+				if sec >= int(w.Until/time.Second)-5 {
+					r.tail += b.bySecond[sec][d]
+				}
+			}
+			if r.tail == 0 {
+				t.Fatal("no recovery", d)
+			}
+			t.Logf("CELL seed=%d policy=%s dir=%d attempted=%d lost=%d late=%d rtt=%+v useful=%d tail=%d submitted=%d missing=%d unconfirmed=%d expired=%d clientTx=%d peerTx=%d", b.campaign.Scenario.Seed, mode, d, len(s.probes), r.lost, r.late, r.rtt, r.useful, r.tail, s.offered, s.missing, s.unconfirmed, s.expired, b.cost[0], b.cost[1])
+			t.Logf("OBS seed=%d policy=%s dir=%d samples=%v", b.campaign.Scenario.Seed, mode, d, s.probes)
+			results[d] = r
+		}
+	}
+	return results
+}
+
+func TestCellularSharedReturnPath(t *testing.T) {
+	last := int64(16)
+	if testing.Short() {
+		last = 2
+	}
+	for seed := int64(1); seed <= last; seed++ {
+		c, err := q.VariableCellularCampaign("plus", seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := conductor.Config{Accounts: 4, Unit: 16 << 10, Ceiling: 256 << 10, Target: 200 * time.Millisecond}
+		for _, mode := range []policy{fixedDepth, pacedBudget} {
+			b := simulate(t, c, cfg, time.Millisecond, mode)
+			b.cellular(t, mode)
+		}
+	}
+}
+
+// Verify that an unseen receipt never credits the sender and an expired
+// ticket cannot be settled twice by a delayed physical delivery.
+func TestCellularTimeoutOwnership(t *testing.T) {
+	for _, hop := range []int{1, 2, 3, 4} {
+		f, err := conductor.NewFlight(1, 0, conductor.Config{Accounts: 1, Unit: 1024, Ceiling: 1024, Target: homeTarget})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ticket, err := f.Begin(1, estimate.Upload, 0, 1024, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := bidirectional{owner: f, stats: make([][2]segmentStats, 1), events: []exchange{{ticket: ticket, hop: hop, n: 1024, dropped: true, due: receiptDeadline}}}
+		b.outstanding[0][0] = 1
+		b.now = receiptDeadline - time.Millisecond
+		b.advance(t)
+		if _, err = f.Begin(1, estimate.Upload, 0, 1024, b.now); err != conductor.ErrBusy {
+			t.Fatal("premature refund", err)
+		}
+		b.now = receiptDeadline
+		b.advance(t)
+		s := b.stats[0][0]
+		if s.expired != 1 || s.confirmed != 0 || (hop <= 2 && s.missing != 1024) || (hop > 2 && s.unconfirmed != 1024) {
+			t.Fatal("loss misclassified", hop, s)
+		}
+		if err = f.Finish(ticket, b.now+time.Millisecond, estimate.Measured); err != conductor.ErrTicket {
+			t.Fatal("stale callback", err)
+		}
+	}
+}

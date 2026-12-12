@@ -15,19 +15,23 @@ import (
 // both queues with traffic in the other direction. Each publication
 // incurs one store delay. No service rate is exposed to the controller.
 type exchange struct {
-	ticket              conductor.Ticket
-	ready, started, due time.Duration
-	dir                 estimate.Direction
-	path, hop, phase    int
-	n                   uint64
-	observer            bool
+	ticket                     conductor.Ticket
+	ready, started, due        time.Duration
+	dir                        estimate.Direction
+	path, hop, phase           int
+	n                          uint64
+	observer, dropped, expired bool
+	index                      int
 }
 
 type segmentStats struct {
-	offered, received     uint64
-	samples, data, queued []time.Duration
-	next                  [8]time.Duration
-	attempts              int
+	offered, received               uint64
+	samples, data, queued           []time.Duration
+	next                            [8]time.Duration
+	attempts                        int
+	probes                          []time.Duration
+	lostData, lostReceipt, expired  int
+	confirmed, missing, unconfirmed uint64
 }
 type bidirectional struct {
 	campaign     q.Campaign
@@ -40,7 +44,9 @@ type bidirectional struct {
 	outstanding  [2][8]int
 	seq          uint64
 	now, quantum time.Duration
-	paced        bool
+	paced, fixed bool
+	phase        int
+	cost         [2]uint64
 	retry        [2]time.Duration
 }
 
@@ -59,45 +65,92 @@ func (b *bidirectional) send(t *testing.T, e *exchange) {
 		n = 64
 	}
 	b.seq++
-	v, err := b.links[sender].Submit(b.seq, b.now, leg, n)
-	if err != nil || v.Incomplete || v.Dropped {
-		t.Fatalf("home link incomplete: %+v %v", v, err)
+	// Keep each direction, phase, probe, data unit and hop distinct.
+	// The logical draw is independent of other traffic on the link.
+	key := uint64(e.phase+1)<<48 | uint64(e.dir)<<47 | uint64(e.index)<<2 | uint64(e.hop)
+	if e.observer {
+		key |= 1 << 46
+	}
+	b.cost[sender] += n
+	v, err := b.links[sender].SubmitKeyed(b.seq, key, b.now, leg, n)
+	if err != nil || v.Incomplete {
+		t.Fatalf("link incomplete: %+v %v", v, err)
+	}
+	e.hop++
+	if v.Dropped {
+		e.dropped = true
+		e.due = e.started + receiptDeadline
+		if e.observer {
+			e.due = b.now
+		}
+		return
 	}
 	e.due = v.Arrival
 	if leg == q.Up {
-		e.due += b.campaign.Scenario.Phases[int(b.now/time.Second)].StoreDelay
+		e.due += b.campaign.Scenario.Phases[b.phase].StoreDelay
 	}
-	e.hop++
+}
+
+const receiptDeadline = 3 * time.Second
+
+// Only a receipt or a local timeout reaches the scheduler. A timeout
+// cannot erase an independent sink observation or authorize reuse.
+func (b *bidirectional) settle(t *testing.T, e *exchange, outcome estimate.Outcome) {
+	if err := b.owner.Finish(e.ticket, b.now, outcome); err != nil {
+		t.Fatal(err)
+	}
+	b.outstanding[e.dir][e.path]--
+	if outcome == estimate.Timeout {
+		e.expired = true
+		b.stats[e.phase][e.dir].expired++
+	}
 }
 
 func (b *bidirectional) advance(t *testing.T) {
 	keep := b.events[:0]
 	for _, e := range b.events {
-		if e.due <= b.now {
-			s := &b.stats[e.phase][e.dir]
-			if e.hop == 2 && !e.observer {
-				// Count useful bytes at the receiver. A late arrival is credited
-				// to its actual interval even if the source is already idle.
-				s.received += e.n
-				b.bySecond[b.now/time.Second][e.dir] += e.n
-			}
-			if e.hop == 4 {
-				elapsed := b.now - e.started
-				if e.observer {
-					s.samples = append(s.samples, elapsed)
-				} else {
-					if err := b.owner.Finish(e.ticket, b.now, estimate.Measured); err != nil {
-						t.Fatal(err)
-					}
-					s.data = append(s.data, elapsed)
-					s.queued = append(s.queued, b.now-e.ready)
-					b.outstanding[e.dir][e.path]--
-					b.perPath[e.dir][e.path] = append(b.perPath[e.dir][e.path], elapsed)
-				}
-				continue
-			}
-			b.send(t, &e)
+		s := &b.stats[e.phase][e.dir]
+		if !e.observer && !e.expired && b.now-e.started >= receiptDeadline && (e.dropped || e.hop < 4 || e.due > b.now) {
+			b.settle(t, &e, estimate.Timeout)
 		}
+		if e.due > b.now {
+			keep = append(keep, e)
+			continue
+		}
+		if e.dropped {
+			if e.observer {
+				s.probes[e.index] = -1
+			} else if e.hop <= 2 {
+				s.lostData++
+				s.missing += e.n
+			} else {
+				s.lostReceipt++
+				s.unconfirmed += e.n
+			}
+			continue
+		}
+		if e.hop == 2 && !e.observer {
+			// Sink credit belongs to the actual arrival interval.
+			s.received += e.n
+			b.bySecond[b.now/time.Second][e.dir] += e.n
+		}
+		if e.hop == 4 {
+			elapsed := b.now - e.started
+			if e.observer {
+				s.samples = append(s.samples, elapsed)
+				s.probes[e.index] = elapsed
+			} else {
+				if !e.expired {
+					b.settle(t, &e, estimate.Measured)
+				}
+				s.confirmed += e.n
+				s.data = append(s.data, elapsed)
+				s.queued = append(s.queued, b.now-e.ready)
+				b.perPath[e.dir][e.path] = append(b.perPath[e.dir][e.path], elapsed)
+			}
+			continue
+		}
+		b.send(t, &e)
 		keep = append(keep, e)
 	}
 	b.events = keep
@@ -107,18 +160,19 @@ func (b *bidirectional) offer(t *testing.T, i int, d estimate.Direction, w q.Wor
 	quantum := b.quantum
 	bitsPerBytePerTick := uint64(8 * time.Second / quantum)
 	at := b.now - w.At
+	s := &b.stats[i][d]
 	if at%conductor.MinTick == time.Millisecond {
 		// Start one millisecond after each tick, behind the initial burst.
 		// Qualification observers must wait for
 		// shared wire service but use no application credit or controller input.
-		e := exchange{dir: d, started: b.now, n: 64, observer: true, phase: i}
+		e := exchange{dir: d, started: b.now, n: 64, observer: true, phase: i, index: len(s.probes)}
+		s.probes = append(s.probes, 0)
 		b.send(t, &e)
 		b.events = append(b.events, e)
 	}
 	if offer.Streams == 0 || b.now < b.retry[d] {
 		return
 	}
-	s := &b.stats[i][d]
 	limit := uint64(at/quantum+1) * offer.OfferedBPS / bitsPerBytePerTick
 	for offer.Saturated || s.offered < limit {
 		n := w.UnitBytes
@@ -153,7 +207,7 @@ func (b *bidirectional) offer(t *testing.T, i int, d estimate.Direction, w q.Wor
 			ready = w.At + time.Duration(((s.offered+n)*bitsPerBytePerTick-1)/offer.OfferedBPS)*quantum
 		}
 		s.next[path] = b.now
-		e := exchange{dir: d, path: path, ready: ready, started: b.now, n: n, ticket: ticket, phase: i}
+		e := exchange{dir: d, path: path, ready: ready, started: b.now, n: n, ticket: ticket, phase: i, index: s.attempts}
 		b.send(t, &e)
 		b.outstanding[d][path]++
 		b.events = append(b.events, e)
@@ -200,9 +254,22 @@ func runShared(t *testing.T, seconds int, quantum time.Duration, paced bool) hom
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg := conductor.Config{Accounts: 8, Unit: 64 << 10, Ceiling: 4 << 20, Target: homeTarget}
+	mode := budgetOnly
+	if paced {
+		mode = pacedBudget
+	}
+	return simulate(t, c, cfg, quantum, mode).check(t)
+}
+
+func simulate(t *testing.T, c q.Campaign, cfg conductor.Config, quantum time.Duration, mode policy) *bidirectional {
+	var err error
+	if cfg.Accounts != c.Scenario.Accounts || cfg.Accounts > 8 {
+		t.Fatal("unexpected fixed grants")
+	}
 	b := bidirectional{
-		quantum:  quantum,
-		paced:    paced,
+		quantum: quantum,
+		paced:   mode == pacedBudget, fixed: mode == fixedDepth,
 		campaign: c,
 		stats:    make([][2]segmentStats, len(c.Workloads)),
 		bySecond: make([][2]uint64, c.Scenario.Duration/time.Second),
@@ -215,14 +282,17 @@ func runShared(t *testing.T, seconds int, quantum time.Duration, paced bool) hom
 			t.Fatal(err)
 		}
 	}
-	b.owner, err = conductor.NewFlight(1, 0, conductor.Config{Accounts: 8, Unit: 64 << 10, Ceiling: 4 << 20, Target: homeTarget})
+	b.owner, err = conductor.NewFlight(1, 0, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i, w := range c.Workloads {
 		for b.now = w.At; b.now < w.Until; b.now += quantum {
+			for b.phase+1 < len(c.Scenario.Phases) && b.now >= c.Scenario.Phases[b.phase+1].At {
+				b.phase++
+			}
 			b.advance(t)
-			if b.now > 0 && b.now%conductor.MinTick == 0 {
+			if !b.fixed && b.now > 0 && b.now%conductor.MinTick == 0 {
 				if _, err := b.owner.Tick(1, b.now); err != nil {
 					t.Fatal(err)
 				}
@@ -234,7 +304,7 @@ func runShared(t *testing.T, seconds int, quantum time.Duration, paced bool) hom
 	if len(b.events) != 0 {
 		t.Fatal("unsettled final events", len(b.events))
 	}
-	return b.check(t)
+	return &b
 }
 
 func (b *bidirectional) check(t *testing.T) homeResult {
