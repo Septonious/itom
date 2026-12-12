@@ -274,3 +274,27 @@ func TestRetentionDedicatedFolderOnly(t *testing.T) {
 	reject(t, l.Open(s))
 	must(t, l.Open(slot))
 }
+
+func TestDuplicateProgressNeedsNoDurableWrite(t *testing.T) {
+	writes := 0
+	l, err := New("fixture-account", lim, func(Snapshot) error { writes++; return nil })
+	must(t, err)
+	must(t, l.Open(slot))
+	id := reserve(t, l, slot, 10, false)
+	must(t, l.Receive(slot, id, 17))
+	before := writes
+	must(t, l.Receive(slot, id, 17))
+	reject(t, l.Receive(slot, id, 18))
+	if writes != before {
+		t.Fatal("same receipt persisted twice")
+	}
+	must(t, l.Confirm(slot, id, 17))
+	if writes != before+1 {
+		t.Fatal("distinct terminal proof missing")
+	}
+	must(t, l.Confirm(slot, id, 17))
+	reject(t, l.Confirm(slot, id, 18))
+	if writes != before+1 {
+		t.Fatal("same terminal proof persisted twice")
+	}
+}

@@ -317,6 +317,7 @@ func (r *ReceiveBuffer) Read(dst []byte) (int, error) {
 		return 0, io.EOF
 	}
 	n := 0
+	batch := r.parts
 	for len(dst) > n && len(r.parts) > 0 && r.parts[0].offset == r.consumed {
 		s := &r.parts[0]
 		k := copy(dst[n:], s.data)
@@ -326,7 +327,9 @@ func (r *ReceiveBuffer) Read(dst []byte) (int, error) {
 		if k == len(s.data) {
 			r.parts[0] = segment{}
 			if len(r.parts) == 1 {
-				r.parts = r.parts[:0]
+				// Every consumed descriptor was cleared above. Reuse the
+				// entire batch allocation without retaining payloads.
+				r.parts = batch[:0]
 			} else {
 				r.parts = r.parts[1:]
 			}

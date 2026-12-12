@@ -155,6 +155,10 @@ func New(account string, limits Limits, persist Persist) (*Ledger, error) {
 // Snapshot returns the last confirmed state for diagnostics, even if fenced.
 // After a persistence error it must not be used to replace durable state.
 func (l *Ledger) Snapshot() Snapshot { l.mu.Lock(); defer l.mu.Unlock(); return clone(l.s) }
+
+// Returned only by a mutation that matches an already committed record.
+var errUnchanged = errors.New("retention state already committed")
+
 func (l *Ledger) update(fn func(*Snapshot) error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -162,7 +166,9 @@ func (l *Ledger) update(fn func(*Snapshot) error) error {
 		return ErrState
 	}
 	s := clone(l.s)
-	if err := fn(&s); err != nil {
+	if err := fn(&s); err == errUnchanged {
+		return nil
+	} else if err != nil {
 		return err
 	}
 	if err := validate(s); err != nil {
@@ -243,51 +249,43 @@ func record(g *Generation, id uint64) (*Record, error) {
 // already have verified the tagged response, account and mailbox generation.
 // A missing or ambiguous response must not call Confirm.
 func (l *Ledger) Confirm(slot Slot, id uint64, uid uint32) error {
-	return l.update(func(s *Snapshot) error {
-		g, e := find(s, slot)
-		if e != nil {
-			return e
-		}
-		r, e := record(g, id)
-		if e != nil {
-			return e
-		}
-		if uid == 0 || (r.Terminal && r.UID != uid) || (r.Received && r.ReceiptUID != uid) {
-			return ErrEvidence
-		}
-		for _, o := range g.Records {
-			if o.ID != id && (o.UID == uid || o.ReceiptUID == uid) {
-				return ErrEvidence
-			}
-		}
-		r.UID = uid
-		r.Terminal = true
-		return nil
-	})
+	return l.progress(slot, id, uid, true)
 }
 
 // Receive records an already authenticated delivery receipt, not app credit.
 // Receipts may arrive before the writer receives its terminal response.
 func (l *Ledger) Receive(slot Slot, id uint64, uid uint32) error {
+	return l.progress(slot, id, uid, false)
+}
+
+// The two proofs may arrive in either order. Only an exact repeat of the
+// same proof is a no-op. Check the fence and UID identity before deduplication.
+func (l *Ledger) progress(slot Slot, id uint64, uid uint32, terminal bool) error {
 	return l.update(func(s *Snapshot) error {
-		g, e := find(s, slot)
-		if e != nil {
-			return e
+		g, err := find(s, slot)
+		if err != nil {
+			return err
 		}
-		r, e := record(g, id)
-		if e != nil {
-			return e
+		r, err := record(g, id)
+		if err != nil {
+			return err
 		}
 		if uid == 0 || (r.Terminal && r.UID != uid) || (r.Received && r.ReceiptUID != uid) {
 			return ErrEvidence
 		}
-		for _, o := range g.Records {
-			if o.ID != id && (o.UID == uid || o.ReceiptUID == uid) {
+		if (terminal && r.Terminal) || (!terminal && r.Received) {
+			return errUnchanged
+		}
+		for _, other := range g.Records {
+			if other.ID != id && (other.UID == uid || other.ReceiptUID == uid) {
 				return ErrEvidence
 			}
 		}
-		r.ReceiptUID = uid
-		r.Received = true
+		if terminal {
+			r.UID, r.Terminal = uid, true
+		} else {
+			r.ReceiptUID, r.Received = uid, true
+		}
 		return nil
 	})
 }

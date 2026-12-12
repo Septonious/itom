@@ -268,3 +268,34 @@ func FuzzReceiveOverlap(f *testing.F) {
 		}
 	})
 }
+
+func TestReceiveReusesMetadataAfterDrain(t *testing.T) {
+	r, b := buffer(t, 16<<10, 16)
+	chunk := make([]byte, 1024)
+	dst := make([]byte, 16<<10)
+	var offset uint64
+	allocations := testing.AllocsPerRun(100, func() {
+		for i := 15; i >= 0; i-- {
+			chunk[0] = byte(i)
+			n, err := r.Insert(offset+uint64(i*1024), chunk)
+			if err != nil || n != 1024 {
+				t.Fatal(n, err)
+			}
+		}
+		n, err := r.Read(dst)
+		if err != nil || n != len(dst) || b.Used() != 0 {
+			t.Fatal(n, err, b.Used())
+		}
+		for i := 0; i < 16; i++ {
+			if dst[i*1024] != byte(i) {
+				t.Fatal("out of order or aliased payload")
+			}
+		}
+		offset += uint64(n)
+	})
+	// Each insertion owns one payload copy. A drained batch can reuse the
+	// descriptor storage on its next cycle.
+	if allocations > 16 {
+		t.Fatalf("%.1f allocations for 16 fragments", allocations)
+	}
+}
