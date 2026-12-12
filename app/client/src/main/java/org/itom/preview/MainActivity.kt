@@ -310,7 +310,6 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
         }
         FeedbackButton(
             label=tr("Import from clipboard"),
-            mark=Mark.Add,
             feedbackLabel={tr(it)},
             action={
                 runCatching {
