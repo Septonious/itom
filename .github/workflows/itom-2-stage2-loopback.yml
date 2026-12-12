@@ -1,7 +1,7 @@
 name: Stage II local mailbox correctness evidence
 on:
   push:
-    branches: [work-2.0-stage2-loopback-campaign]
+    branches: [work-2.0-stage2-loopback-campaign, work-2.0-stage2-evidence-integrity]
     paths:
       - 'engine/**'
       - '.github/workflows/itom-2-stage2-loopback.yml'
@@ -29,3 +29,4 @@ jobs:
       - run: go vet -mod=readonly ./...
       - run: go test -mod=readonly -count=1 -timeout 120s ./...
       - run: go test -mod=readonly -race -count=3 -v -timeout 180s -run '^TestLoopbackConcurrentMailboxEvidence$' ./carrier/imap
+      - run: go test -mod=readonly -race -short -count=20 -timeout 180s ./qualification ./internal/strictjson ./cmd/qualcheck ./cmd/mailaudit

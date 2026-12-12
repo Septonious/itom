@@ -105,3 +105,18 @@ func TestScenarioRejectsInvalidPhases(t *testing.T) {
 		})
 	}
 }
+
+func TestScenarioRejectsNonRoundTrippableIdentifiers(t *testing.T) {
+	for _, label := range []string{" leading", "trailing ", "control\nname", string([]byte{0xff})} {
+		s, _ := scenarioFixture(t, 1)
+		s.Name = label
+		if _, err := s.SHA256(); err == nil {
+			t.Fatalf("invalid scenario name accepted: %q", label)
+		}
+		s, _ = scenarioFixture(t, 1)
+		s.Probes[0].ID = label
+		if _, err := s.SHA256(); err == nil {
+			t.Fatalf("invalid probe identity accepted: %q", label)
+		}
+	}
+}

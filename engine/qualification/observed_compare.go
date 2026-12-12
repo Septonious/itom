@@ -30,11 +30,11 @@ type ObservedComparison struct {
 }
 
 func (id RunIdentity) valid() bool {
-	if len(id.RunID) == 0 || len(id.RunID) > 128 || strings.TrimSpace(id.RunID) != id.RunID {
+	if !validEvidenceLabel(id.RunID) {
 		return false
 	}
 	for _, h := range []string{id.ArtifactSHA256, id.RunnerSHA256, id.EnvironmentSHA256} {
-		if !validSHA(h, 32) || strings.Trim(h, "0") == "" {
+		if !validSHA(h, 32) {
 			return false
 		}
 	}
@@ -51,7 +51,7 @@ func sameEnvironment(a, b RunIdentity) bool {
 // and account-availability gates. This is offline comparison, not a runner.
 func CompareObservedCampaign(c Campaign, baseline, candidate ObservedRun, gate CampaignPolicy, p ComparisonPolicy) (r ObservedComparison, err error) {
 	a, b := baseline.Identity, candidate.Identity
-	if strings.Trim(baseline.Evidence.SourceSHA, "0") == "" || strings.Trim(candidate.Evidence.SourceSHA, "0") == "" || !a.valid() || !b.valid() || a.RunID == b.RunID || !sameEnvironment(a, b) || strings.EqualFold(a.ArtifactSHA256, b.ArtifactSHA256) {
+	if !validSHA(baseline.Evidence.SourceSHA, 20) || !validSHA(candidate.Evidence.SourceSHA, 20) || !a.valid() || !b.valid() || a.RunID == b.RunID || !sameEnvironment(a, b) || strings.EqualFold(a.ArtifactSHA256, b.ArtifactSHA256) {
 		return r, errors.New("invalid or unmatched build/runner/environment identities")
 	}
 	r.BaselineAdmission, err = InspectFixedGrant(c, baseline.Admission)

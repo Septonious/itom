@@ -71,3 +71,46 @@ func TestCompareEvidenceNoRegressionAndMeaningfulImprovement(t *testing.T) {
 		t.Fatal("different seed accepted")
 	}
 }
+
+func TestEvidenceRejectsPlaceholderDigests(t *testing.T) {
+	for _, change := range []func(*Evidence){
+		func(e *Evidence) { e.SourceSHA = strings.Repeat("0", 40) },
+		func(e *Evidence) { e.FixtureSHA = strings.Repeat("0", 64) },
+	} {
+		e := evidenceFixture()
+		change(&e)
+		if _, err := InspectEvidence(e, time.Second); err == nil {
+			t.Fatal("placeholder digest accepted")
+		}
+	}
+}
+
+func TestEvidenceRejectsInvalidLabels(t *testing.T) {
+	for _, label := range []string{" bad", "bad ", "bad\nlabel", "bad\x00label", string([]byte{0xff}), strings.Repeat("x", 129)} {
+		e := evidenceFixture()
+		e.Expected[0].ID, e.Probes[0].ID = label, label
+		if _, err := InspectEvidence(e, time.Second); err == nil {
+			t.Fatalf("invalid label accepted: %q", label)
+		}
+	}
+}
+
+func TestEvidenceRejectsOversizeGrid(t *testing.T) {
+	e := evidenceFixture()
+	e.Duration = 25 * time.Hour
+	e.Step = e.Duration
+	e.Intervals = e.Intervals[:1]
+	if _, err := InspectEvidence(e, e.Step); err == nil {
+		t.Fatal("excess duration accepted")
+	}
+	e = evidenceFixture()
+	e.Step = time.Millisecond
+	e.Duration = 100001 * e.Step
+	e.Intervals = make([]Interval, 100001)
+	for i := range e.Intervals {
+		e.Intervals[i].Start = time.Duration(i) * e.Step
+	}
+	if _, err := InspectEvidence(e, e.Step); err == nil {
+		t.Fatal("excess interval count accepted")
+	}
+}

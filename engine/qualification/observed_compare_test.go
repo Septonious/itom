@@ -190,3 +190,13 @@ func TestObservedComparisonRejectsContradictoryAccountTotals(t *testing.T) {
 		}
 	}
 }
+
+func TestObservedComparisonRejectsInvalidRunLabels(t *testing.T) {
+	for _, label := range []string{"control\nlabel", "nul\x00label", string([]byte{0xff})} {
+		c, a, b := observedFixture(t, 1)
+		b.Identity.RunID = label
+		if _, err := CompareObservedCampaign(c, a, b, campaignPolicy, comparison); err == nil {
+			t.Fatalf("invalid run identity accepted: %q", label)
+		}
+	}
+}

@@ -34,7 +34,7 @@ type Scenario struct {
 }
 
 func (s Scenario) Validate() error {
-	if s.Version != 1 || s.Name == "" || len(s.Name) > 128 || s.Duration <= 0 || s.Duration > 24*time.Hour || s.Step <= 0 || s.Duration%s.Step != 0 || s.Duration/s.Step > 100000 || s.Warmup < 0 || s.Warmup%s.Step != 0 || s.Warmup >= s.Duration || s.Sliding <= 0 || s.Sliding%s.Step != 0 || s.Sliding > s.Duration-s.Warmup || s.Accounts < 1 || s.Accounts > 20 || len(s.Phases) == 0 || len(s.Phases) > 100000 || len(s.Probes) == 0 || len(s.Probes) > 100000 {
+	if s.Version != 1 || !validEvidenceLabel(s.Name) || s.Duration <= 0 || s.Duration > maxEvidenceDuration || s.Step <= 0 || s.Duration%s.Step != 0 || s.Duration/s.Step > maxEvidenceRecords || s.Warmup < 0 || s.Warmup%s.Step != 0 || s.Warmup >= s.Duration || s.Sliding <= 0 || s.Sliding%s.Step != 0 || s.Sliding > s.Duration-s.Warmup || s.Accounts < 1 || s.Accounts > 20 || len(s.Phases) == 0 || len(s.Phases) > maxEvidenceRecords || len(s.Probes) == 0 || len(s.Probes) > maxEvidenceRecords {
 		return errors.New("invalid scenario dimensions")
 	}
 	for i, p := range s.Phases {
@@ -45,7 +45,7 @@ func (s Scenario) Validate() error {
 	seen := map[string]bool{}
 	steady := 0
 	for i, p := range s.Probes {
-		if p.ID == "" || len(p.ID) > 128 || seen[p.ID] || p.At < 0 || p.Deadline <= p.At || p.Deadline > s.Duration || (i > 0 && p.At < s.Probes[i-1].At) {
+		if !validEvidenceLabel(p.ID) || seen[p.ID] || p.At < 0 || p.Deadline <= p.At || p.Deadline > s.Duration || (i > 0 && p.At < s.Probes[i-1].At) {
 			return errors.New("invalid probe schedule")
 		}
 		seen[p.ID] = true

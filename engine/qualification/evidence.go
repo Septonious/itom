@@ -7,6 +7,8 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // ProbeSpec is a scheduled application observation. IDs must be unique within
@@ -46,7 +48,32 @@ type EvidenceReport struct {
 	UpMbps, DownMbps           float64
 }
 
-func validSHA(s string, n int) bool { b, e := hex.DecodeString(s); return e == nil && len(b) == n }
+const (
+	maxEvidenceDuration = 24 * time.Hour
+	maxEvidenceRecords  = 100000
+)
+
+func validSHA(s string, n int) bool {
+	if len(s) != 2*n || strings.Trim(s, "0") == "" {
+		return false
+	}
+	b, err := hex.DecodeString(s)
+	return err == nil && len(b) == n
+}
+
+// Labels must survive encoding without replacement and must not introduce
+// control characters into offline diagnostics or ambiguous whitespace.
+func validEvidenceLabel(s string) bool {
+	if len(s) == 0 || len(s) > 128 || !utf8.ValidString(s) || strings.TrimSpace(s) != s {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
 
 // InspectEvidence checks completeness of a trace before computing a report.
 // Every scheduled probe and every interval must exist exactly once. It rejects
@@ -62,15 +89,15 @@ func inspectEvidence(e Evidence, sliding time.Duration, allowTimeout func(ProbeS
 	if !validSHA(e.SourceSHA, 20) || !validSHA(e.FixtureSHA, 32) || e.IntegrityErrors != 0 {
 		return report, errors.New("invalid identity or integrity")
 	}
-	if e.Duration <= 0 || e.Step <= 0 || e.Duration%e.Step != 0 || sliding <= 0 || sliding%e.Step != 0 || sliding > e.Duration {
+	if e.Duration <= 0 || e.Duration > maxEvidenceDuration || e.Step <= 0 || e.Duration%e.Step != 0 || e.Duration/e.Step > maxEvidenceRecords || sliding <= 0 || sliding%e.Step != 0 || sliding > e.Duration {
 		return report, errors.New("invalid measurement grid")
 	}
-	if len(e.Expected) == 0 || len(e.Expected) != len(e.Probes) || int64(len(e.Intervals)) != int64(e.Duration/e.Step) {
+	if len(e.Expected) == 0 || len(e.Expected) > maxEvidenceRecords || len(e.Expected) != len(e.Probes) || int64(len(e.Intervals)) != int64(e.Duration/e.Step) {
 		return report, errors.New("incomplete trace")
 	}
 	scheduled := make(map[string]ProbeSpec, len(e.Expected))
 	for _, p := range e.Expected {
-		if p.ID == "" || p.At < 0 || p.Deadline <= p.At || p.Deadline > e.Duration {
+		if !validEvidenceLabel(p.ID) || p.At < 0 || p.Deadline <= p.At || p.Deadline > e.Duration {
 			return report, errors.New("invalid scheduled probe")
 		}
 		if _, ok := scheduled[p.ID]; ok {
