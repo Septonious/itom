@@ -57,6 +57,7 @@ type lane struct {
 	pressureLate uint64
 	mode         admissionMode
 	refill       time.Duration
+	paceRTT      time.Duration // latest verified service in this nonempty flight
 	sent         uint64
 	work         [maxAccounts][slots]pending
 	used, limit  uint64
@@ -201,6 +202,9 @@ func (f *Flight) Finish(t Ticket, at time.Duration, result estimate.Outcome) err
 		}
 		s.VerifiedBytes += p.bytes
 		s.Verified++
+		if l.mode == paced {
+			l.paceRTT = at - p.start
+		}
 		if at-p.start > f.cfg.Target {
 			s.Late++
 		}
@@ -225,6 +229,9 @@ func (f *Flight) Finish(t Ticket, at time.Duration, result estimate.Outcome) err
 		s.NewPressure++
 	}
 	l.used -= p.bytes
+	if l.used == 0 {
+		l.paceRTT = 0
+	}
 	*p = pending{}
 	f.last = at
 	return nil

@@ -139,3 +139,73 @@ func TestResponsiveIntervalBounds(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A wide flight has enough credit for two whole units in each of 32 batches.
+// Neither failed admissions nor an unverified outcome can teach a faster pace.
+func TestWideFlightPacingAndDrain(t *testing.T) {
+	cfg := Config{Accounts: 8, Unit: 64 << 10, Ceiling: 4 << 20, Target: 200 * ms}
+	for _, create := range []func(uint64, time.Duration, Config) (*Flight, error){NewFlight, NewResponsiveFlight} {
+		f, err := create(1, 0, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grant := func(at time.Duration) Ticket {
+			t.Helper()
+			ticket, retry, err := f.BeginPaced(1, up, 0, cfg.Unit, at)
+			if err != nil || retry != 0 {
+				t.Fatal(ticket, retry, err)
+			}
+			return ticket
+		}
+		a, b := grant(0), grant(0)
+		if _, retry, err := f.BeginPaced(1, up, 1, 1, 4*ms); err != ErrBusy || retry != 5*ms {
+			t.Fatal("startup spacing", retry, err)
+		}
+		c, d := grant(5*ms), grant(5*ms)
+		finish(t, f, a, 150*ms, estimate.Measured)
+		finish(t, f, b, 151*ms, estimate.Ambiguous)
+		finish(t, f, c, 152*ms, estimate.Timeout)
+		if err := f.Finish(a, 153*ms, estimate.Measured); err != ErrTicket {
+			t.Fatal("duplicate completion", err)
+		}
+		if f.lanes[up].used != cfg.Unit || f.lanes[down].pacingInterval(cfg) != 5*ms {
+			t.Fatal("changed debt or opposite direction")
+		}
+		e, g := grant(154*ms), grant(154*ms)
+		if _, retry, err := f.BeginPaced(1, up, 1, 1, 154*ms); err != ErrBusy || retry != 154*ms+135*ms/32 {
+			t.Fatal("expected overlap from verified receipt", retry, err)
+		}
+		finish(t, f, d, 165*ms, estimate.Measured)
+		if got := f.lanes[up].pacingInterval(cfg); got != 5*ms {
+			t.Fatal("slow service", got)
+		}
+		finish(t, f, e, 264*ms, estimate.Measured)
+		if got := f.lanes[up].pacingInterval(cfg); got != 3937500*time.Nanosecond {
+			t.Fatal("minimum spacing", got)
+		}
+		finish(t, f, g, 265*ms, estimate.Measured)
+		if got := f.lanes[up].pacingInterval(cfg); got != 5*ms {
+			t.Fatal("stale pacing after drain", got)
+		}
+	}
+}
+
+func TestPacingWindowBoundaries(t *testing.T) {
+	cfg := Config{Unit: 64 << 10, Target: 200 * ms}
+	l := lane{limit: 32*cfg.Unit - 1}
+	if got := l.pacingInterval(cfg); got != 3937500*time.Nanosecond {
+		t.Fatal("constrained cadence", got)
+	}
+	l.limit++
+	for _, delay := range []time.Duration{0, 160 * ms, math.MaxInt64} {
+		l.paceRTT = delay
+		if got := l.pacingInterval(cfg); got != 5*ms {
+			t.Fatal("wide window", delay, got)
+		}
+	}
+	l.threshold = 400 * ms
+	l.paceRTT = 100 * ms
+	if got := l.pacingInterval(cfg); got != 10*ms {
+		t.Fatal("elevated floor", got)
+	}
+}

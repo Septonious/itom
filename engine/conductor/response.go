@@ -45,15 +45,26 @@ func (r *responseFloor) next(span, target time.Duration) time.Duration {
 
 const pacingBatches = 32
 
-// pacingInterval preserves the original cadence on healthy or nonresponsive
-// lanes. A constrained window may contain far fewer than 32 full units.
-// Space those units over a service interval instead of releasing the entire
-// window in a few milliseconds. Never bank spare capacity across windows.
+// A full window sent before the first receipts creates a gap in which
+// newly ready work waits for credit. Spread the first window over 80% of
+// target. With verified service, leave 10% of the observed turnaround for
+// overlap. Revert to startup spacing when the turnaround uses that budget.
+// Keep the original minimum spacing and never bank unused time.
 func (l *lane) pacingInterval(cfg Config) time.Duration {
 	base := max(time.Nanosecond, cfg.Target*63/(100*pacingBatches))
 	if l.threshold <= cfg.Target {
-		return base
+		// Below one whole unit per batch, interval scaling would slow
+		// recovery on small windows. Keep their existing cadence.
+		if l.limit < pacingBatches*cfg.Unit {
+			return base
+		}
+		span := cfg.Target * 4 / 5
+		if l.paceRTT > 0 && l.paceRTT < span {
+			span = l.paceRTT * 9 / 10
+		}
+		return max(base, span/pacingBatches)
 	}
+	// Elevated service floors retain their own constrained pacing.
 	batches := min(pacingBatches, l.limit/cfg.Unit)
 	span := cfg.Target
 	if l.threshold > cfg.Target*3/2 {
