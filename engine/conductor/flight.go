@@ -52,6 +52,9 @@ const (
 )
 
 type lane struct {
+	floor        responseFloor
+	threshold    time.Duration
+	pressureLate uint64
 	mode         admissionMode
 	refill       time.Duration
 	sent         uint64
@@ -80,6 +83,19 @@ func NewFlight(epoch uint64, at time.Duration, cfg Config) (*Flight, error) {
 	f := &Flight{cfg: cfg, epoch: epoch, last: at, tick: at}
 	for i := range f.lanes {
 		f.lanes[i].limit = cfg.Ceiling
+	}
+	return f, nil
+}
+
+// NewResponsiveFlight uses recent verified service to distinguish sustained
+// delay from a growing queue. The original target remains the reporting gate.
+func NewResponsiveFlight(epoch uint64, at time.Duration, cfg Config) (*Flight, error) {
+	f, err := NewFlight(epoch, at, cfg)
+	if err != nil {
+		return nil, err
+	}
+	for i := range f.lanes {
+		f.lanes[i].threshold = cfg.Target
 	}
 	return f, nil
 }
@@ -172,6 +188,7 @@ func (f *Flight) Finish(t Ticket, at time.Duration, result estimate.Outcome) err
 		return ErrInput
 	}
 	s := &l.sample
+	threshold := max(l.threshold, f.cfg.Target)
 	switch result {
 	case estimate.Measured:
 		if s.VerifiedBytes > ^uint64(0)-p.bytes {
@@ -179,21 +196,27 @@ func (f *Flight) Finish(t Ticket, at time.Duration, result estimate.Outcome) err
 		}
 		s.VerifiedBytes += p.bytes
 		s.Verified++
-		// A slow but still on-time observation can veto growth, never
-		// trigger a cut by itself. Keep Late tied to the actual target.
-		if at-p.start > f.cfg.Target*9/10 {
+		if at-p.start > f.cfg.Target {
+			s.Late++
+		}
+		if l.threshold != 0 {
+			l.floor.record(at - p.start)
+		}
+		// Report misses against the configured target even when feedback
+		// is evaluated against a different local pressure threshold.
+		if at-p.start > threshold*9/10 {
 			s.NearLimit = true
 			s.NearCount++
 		}
-		if at-p.start > f.cfg.Target {
-			s.Late++
+		if at-p.start > threshold {
+			l.pressureLate++
 		}
 	case estimate.Timeout:
 		s.Timeouts++
 	case estimate.Ambiguous:
 		s.Ambiguous++
 	}
-	if !p.signalled && (result != estimate.Measured || at-p.start > f.cfg.Target) {
+	if !p.signalled && (result != estimate.Measured || at-p.start > threshold) {
 		s.NewPressure++
 	}
 	l.used -= p.bytes
@@ -213,6 +236,8 @@ const (
 
 // Sample covers events since the previous tick. An overdue operation is
 // counted once as new pressure, even if it stays outstanding across ticks.
+// Late always uses Config.Target. NearCount, NearLimit, NewPressure and
+// Overdue describe the control threshold reported in Decision.PressureAt.
 type Sample struct {
 	VerifiedBytes, Verified, Late, Timeouts, Ambiguous, NewPressure uint64
 	Overdue                                                         int
@@ -222,6 +247,8 @@ type Sample struct {
 type Decision struct {
 	Sample
 	InFlight, Limit uint64
+	PressureAt      time.Duration
+	PressureLate    uint64
 	Reason          Reason
 }
 type Plan struct {
@@ -245,10 +272,11 @@ func (f *Flight) Tick(epoch uint64, now time.Duration) (Plan, error) {
 	for i := range f.lanes {
 		l := &f.lanes[i]
 		s := l.sample
+		threshold := max(l.threshold, f.cfg.Target)
 		for path := 0; path < f.cfg.Accounts; path++ {
 			for j := range l.work[path] {
 				p := &l.work[path][j]
-				if p.id != 0 && now-p.start > f.cfg.Target {
+				if p.id != 0 && now-p.start > threshold {
 					s.Overdue++
 					if !p.signalled {
 						s.NewPressure++
@@ -257,8 +285,18 @@ func (f *Flight) Tick(epoch uint64, now time.Duration) (Plan, error) {
 				}
 			}
 		}
-		reason := l.decide(s, plan.Span, f.cfg)
-		plan.Directions[i] = Decision{s, l.used, l.limit, reason}
+		cfg := f.cfg
+		pressure := s
+		pressure.Late = l.pressureLate
+		reason := l.decide(pressure, plan.Span, cfg)
+		if l.threshold != 0 {
+			l.threshold = l.floor.next(plan.Span, f.cfg.Target)
+		}
+		plan.Directions[i] = Decision{
+			Sample: s, InFlight: l.used, Limit: l.limit, Reason: reason,
+			PressureAt: threshold, PressureLate: l.pressureLate,
+		}
+		l.pressureLate = 0
 		l.sample = Sample{}
 	}
 	f.last = now
@@ -273,21 +311,35 @@ func (l *lane) decide(s Sample, span time.Duration, cfg Config) Reason {
 		l.healthy = 0
 		return Gap
 	}
+	// Keep the configured target for reporting. Only the decision uses
+	// the recent service floor, and only on an opted-in lane.
+	perOverdue, busy := uint64(2), uint64(4)
+	if l.threshold != 0 {
+		busy = 2
+		if l.threshold > cfg.Target {
+			perOverdue = 1
+		}
+		if l.threshold > cfg.Target*3/2 {
+			// Reserve one eighth of two units per path as headroom.
+			cfg.Ceiling = min(cfg.Ceiling, 7*uint64(cfg.Accounts)*cfg.Unit/4)
+		}
+		cfg.Target = l.threshold
+	}
 	// Ignore sparse outliers on busy links. A lone late operation can
 	// corroborate another tick but cannot trigger backoff by itself.
 	slow := s.NewPressure > 0 && s.NewPressure >= (s.Verified+3)/4
 	cut := slow && (s.NewPressure >= 2 || l.previousSlow)
 	l.previousSlow = slow
 	// Do not freeze healthy paths behind old, already signalled work.
-	// Require two fresh on-time deliveries per overdue request and
-	// tolerate at most one overdue request per two granted accounts.
+	// Even on a slow path require repeated verified progress and tolerate
+	// at most one old request per two grants. All remain fully charged.
 	onTime := s.Verified - s.Late
-	if s.NearLimit || s.NewPressure != 0 || s.Timeouts != 0 || s.Ambiguous != 0 || s.Overdue > cfg.Accounts/2 || onTime < uint64(s.Overdue)*2 || !s.Limited || onTime == 0 {
+	if s.NearLimit || s.NewPressure != 0 || s.Timeouts != 0 || s.Ambiguous != 0 || s.Overdue > cfg.Accounts/2 || onTime < uint64(s.Overdue)*perOverdue || !s.Limited || onTime == 0 {
 		l.healthy = 0
 	} else if l.healthy < 4 {
 		// Require two busy clean windows or four sparsely sampled ones.
 		l.healthy++
-		if onTime >= 4 {
+		if onTime >= busy {
 			l.healthy++
 		}
 	}
@@ -316,7 +368,9 @@ func (l *lane) decide(s Sample, span time.Duration, cfg Config) Reason {
 		reserve := min(uint64(min(4, cfg.Accounts))*cfg.Unit, 64<<10)
 		next = min(next, max(l.limit/2, drain+cfg.Unit, reserve))
 	}
+	next = min(next, cfg.Ceiling)
 	if next < l.limit {
+		l.healthy = 0
 		l.limit = next
 		l.previousSlow = false
 		return Protect

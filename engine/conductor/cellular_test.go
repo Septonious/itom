@@ -9,6 +9,8 @@ import (
 	q "itom.local/engine/qualification"
 )
 
+const responsive policy = "responsive"
+
 const probeDeadline = 750 * time.Millisecond
 
 type cellResult struct {
@@ -77,7 +79,7 @@ func (b *bidirectional) cellular(t *testing.T, mode policy) [2]cellResult {
 }
 
 func TestCellularSharedReturnPath(t *testing.T) {
-	last := int64(16)
+	last := int64(384)
 	if testing.Short() {
 		last = 2
 	}
@@ -87,9 +89,22 @@ func TestCellularSharedReturnPath(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg := conductor.Config{Accounts: 4, Unit: 16 << 10, Ceiling: 256 << 10, Target: 200 * time.Millisecond}
-		for _, mode := range []policy{fixedDepth, pacedBudget} {
+		var fixed [2]cellResult
+		for _, mode := range []policy{fixedDepth, pacedBudget, responsive} {
 			b := simulate(t, c, cfg, time.Millisecond, mode)
-			b.cellular(t, mode)
+			results := b.cellular(t, mode)
+			if mode == fixedDepth {
+				fixed = results
+			}
+			if mode != responsive {
+				continue
+			}
+			for d, r := range results {
+				base := fixed[d]
+				if r.useful*10 < base.useful*7 || r.rtt.P95*2 >= base.rtt.P95 || (r.late+r.lost)*2 >= base.late+base.lost {
+					t.Errorf("cellular duplex regression seed=%d direction=%d service=%.3f p95=%v misses=%d reference=%+v", seed, d, float64(r.useful)/float64(base.useful), r.rtt.P95, r.late+r.lost, base)
+				}
+			}
 		}
 	}
 }

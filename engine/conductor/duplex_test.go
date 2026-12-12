@@ -234,8 +234,11 @@ func TestHomeSharedReturnPath(t *testing.T) {
 				continue
 			}
 			t.Run(fmt.Sprintf("%ds/%s", seconds, step), func(t *testing.T) {
-				baseline := runShared(t, seconds, step, false)
-				candidate := runShared(t, seconds, step, true)
+				baseline := runShared(t, seconds, step, budgetOnly)
+				candidate := runShared(t, seconds, step, pacedBudget)
+				if got := runShared(t, seconds, step, responsive); got != candidate {
+					t.Errorf("responsive home regression: %+v vs %+v", got, candidate)
+				}
 				if candidate.queued.Max > homeTarget || candidate.queued.P95 >= baseline.queued.P95 {
 					t.Errorf("queue-inclusive delay regressed: %+v vs %+v", candidate.queued, baseline.queued)
 				}
@@ -249,16 +252,13 @@ func TestHomeSharedReturnPath(t *testing.T) {
 
 // This is an admission regression, not the campaign's app probe schedule.
 // Report grant-to-receipt separately from ready-to-receipt delay.
-func runShared(t *testing.T, seconds int, quantum time.Duration, paced bool) homeResult {
+func runShared(t *testing.T, seconds int, quantum time.Duration, mode policy) homeResult {
 	c, err := q.HomeCampaign("plus", 1, time.Duration(seconds)*time.Second, 40*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := conductor.Config{Accounts: 8, Unit: 64 << 10, Ceiling: 4 << 20, Target: homeTarget}
-	mode := budgetOnly
-	if paced {
-		mode = pacedBudget
-	}
+	t.Logf("HOME policy=%s", mode)
 	return simulate(t, c, cfg, quantum, mode).check(t)
 }
 
@@ -268,8 +268,9 @@ func simulate(t *testing.T, c q.Campaign, cfg conductor.Config, quantum time.Dur
 		t.Fatal("unexpected fixed grants")
 	}
 	b := bidirectional{
-		quantum: quantum,
-		paced:   mode == pacedBudget, fixed: mode == fixedDepth,
+		quantum:  quantum,
+		paced:    mode == pacedBudget || mode == responsive,
+		fixed:    mode == fixedDepth,
 		campaign: c,
 		stats:    make([][2]segmentStats, len(c.Workloads)),
 		bySecond: make([][2]uint64, c.Scenario.Duration/time.Second),
@@ -282,7 +283,11 @@ func simulate(t *testing.T, c q.Campaign, cfg conductor.Config, quantum time.Dur
 			t.Fatal(err)
 		}
 	}
-	b.owner, err = conductor.NewFlight(1, 0, cfg)
+	create := conductor.NewFlight
+	if mode == responsive {
+		create = conductor.NewResponsiveFlight
+	}
+	b.owner, err = create(1, 0, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
