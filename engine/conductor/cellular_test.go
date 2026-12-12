@@ -82,6 +82,7 @@ func (b *bidirectional) cellular(t *testing.T, mode policy) [2]cellResult {
 }
 
 func TestCellularSharedReturnPath(t *testing.T) {
+	var summary cellSeries
 	// Include the 64 later holdout draws in the permanent regression.
 	for seed := int64(1); seed <= 1064; seed++ {
 		if testing.Short() && seed > 2 {
@@ -94,26 +95,33 @@ func TestCellularSharedReturnPath(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cfg := conductor.Config{Accounts: 4, Unit: 16 << 10, Ceiling: 256 << 10, Target: 200 * time.Millisecond}
-		var fixed [2]cellResult
-		for _, mode := range []policy{fixedDepth, pacedBudget, responsive} {
-			b := simulate(t, c, cfg, time.Millisecond, mode)
-			results := b.cellular(t, mode)
-			if mode == fixedDepth {
-				fixed = results
-			}
-			if mode != responsive {
-				continue
-			}
-			for d, r := range results {
-				base := fixed[d]
-				// Enforce service over the full load and the last five seconds
-				// separately so backlog cannot mask stalled recovery.
-				if r.useful*10 < base.useful*7 || r.tail*10 < base.tail*7 ||
-					r.rtt.P95*2 >= base.rtt.P95 || (r.late+r.lost)*2 >= base.late+base.lost {
-					t.Errorf("cellular duplex regression seed=%d direction=%d service=%.3f tail=%.3f p95=%v misses=%d reference=%+v",
-						seed, d, float64(r.useful)/float64(base.useful), float64(r.tail)/float64(base.tail), r.rtt.P95, r.late+r.lost, base)
-				}
+		summary.compare(t, c, fixedDepth, pacedBudget, responsive)
+	}
+	summary.report(t)
+}
+
+func (summary *cellSeries) compare(t *testing.T, c q.Campaign, modes ...policy) {
+	t.Helper()
+	cfg := conductor.Config{Accounts: 4, Unit: 16 << 10, Ceiling: 256 << 10, Target: 200 * time.Millisecond}
+	var fixed [2]cellResult
+	for _, mode := range modes {
+		b := simulate(t, c, cfg, time.Millisecond, mode)
+		results := b.cellular(t, mode)
+		if mode == fixedDepth {
+			fixed = results
+		}
+		if mode != responsive {
+			continue
+		}
+		summary.record(t, b)
+		for d, r := range results {
+			base := fixed[d]
+			// Enforce service over the full load and the last five seconds
+			// separately so backlog cannot mask stalled recovery.
+			if r.useful*10 < base.useful*7 || r.tail*10 < base.tail*7 ||
+				r.rtt.P95*2 >= base.rtt.P95 || (r.late+r.lost)*2 >= base.late+base.lost {
+				t.Errorf("cellular duplex regression seed=%d direction=%d service=%.3f tail=%.3f p95=%v misses=%d reference=%+v",
+					c.Scenario.Seed, d, float64(r.useful)/float64(base.useful), float64(r.tail)/float64(base.tail), r.rtt.P95, r.late+r.lost, base)
 			}
 		}
 	}

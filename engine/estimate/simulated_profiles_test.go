@@ -296,6 +296,7 @@ func runProfiles(t *testing.T, varied bool) {
 		t.Run(p.name,func(t *testing.T){
 			var rates [2][]uint64
 			var latencies [2][]time.Duration
+			var loaded [2]sampleTotals
 			var loss,ambiguous,observations,duplicates,zero int
 			for seed:=0;seed<seeds;seed++ {
 				m,err:=estimate.NewEstimator(1,2,ttl,interval,interval)
@@ -365,6 +366,7 @@ func runProfiles(t *testing.T, varied bool) {
 					if d.State!=estimate.Stale || d.Count!=0 || d.Median!=0 {t.Fatal("silence kept timing fresh",d)}
 					rates[i]=append(rates[i],e.bulkRates...)
 					latencies[i]=append(latencies[i],e.latencies...)
+					loaded[i].record(e.all[estimate.Loaded])
 					loss+=e.lost;ambiguous+=e.ambiguous;observations+=e.samples;duplicates+=e.duplicates;zero+=e.zeroBusy
 				}
 				if err:=m.Reset(2);err!=nil {t.Fatal(err)}
@@ -381,6 +383,7 @@ func runProfiles(t *testing.T, varied bool) {
 				for _,r:=range rates[i] {total+=r}
 				mean:=float64(total)/float64(len(rates[i]))/1e6
 				sort.Slice(latencies[i],func(a,b int)bool{return latencies[i][a]<latencies[i][b]})
+				loaded[i].report(t, p.name, varied, i, latencies[i])
 				median:=latencies[i][(len(latencies[i])-1)/2]
 				p95:=latencies[i][(95*len(latencies[i])+99)/100-1]
 				t.Logf("SIM %s dir=%d seeds=%d windows=%d mean_mbps=%.3f sampled_median_ms=%.3f sampled_p95_ms=%.3f",p.name,i,seeds,len(rates[i]),mean,float64(median)/float64(time.Millisecond),float64(p95)/float64(time.Millisecond))
@@ -389,4 +392,39 @@ func runProfiles(t *testing.T, varied bool) {
 			t.Logf("SIM %s observations=%d duplicate_callbacks=%d timeout=%d ambiguous=%d zero_busy_windows=%d",p.name,observations,duplicates,loss,ambiguous,zero)
 		})
 	}
+}
+
+// Account for every loaded timing callback. The 750 ms comparison point
+// makes the slow tail visible alongside the existing fixture rates. It
+// does not change expiration, sampling, or the estimator's passive inputs.
+type sampleTotals struct {
+	attempts, timeouts, ambiguous, late int
+}
+
+func (s *sampleTotals) record(events []estimate.Observation) {
+	for _, o := range events {
+		s.attempts++
+		switch o.Outcome {
+		case estimate.Timeout:
+			s.timeouts++
+		case estimate.Ambiguous:
+			s.ambiguous++
+		case estimate.Measured:
+			if o.Duration > 750*time.Millisecond {
+				s.late++
+			}
+		}
+	}
+}
+
+func (s sampleTotals) report(t *testing.T, name string, varied bool, dir int, sorted []time.Duration) {
+	t.Helper()
+	n := len(sorted)
+	if n == 0 || n+s.timeouts+s.ambiguous != s.attempts {
+		t.Fatal("incomplete loaded timing series", name, dir, s, n)
+	}
+	ms := func(i int) float64 { return float64(sorted[i]) / float64(time.Millisecond) }
+	t.Logf("LOADED %s varied=%t dir=%d attempted=%d measured=%d timeout=%d ambiguous=%d late=%d min_ms=%.3f median_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f",
+		name, varied, dir, s.attempts, n, s.timeouts, s.ambiguous, s.late,
+		ms(0), ms((n-1)/2), ms((95*n-1)/100), ms((99*n-1)/100), ms(n-1))
 }
