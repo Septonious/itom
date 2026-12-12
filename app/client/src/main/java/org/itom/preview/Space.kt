@@ -45,16 +45,15 @@ private fun target(s:LinkState)=when(s){
     return animateFloatAsState(t.illumination,animationSpec=if(motion)tween(duration,easing=FastOutSlowInEasing) else snap(),label="sunrise") to
         animateFloatAsState(t.error,animationSpec=if(motion)tween(650) else snap(),label="dawn")
 }
-@Composable internal fun OrbitScene(main:LinkState,dns:LinkState,showDns:Boolean,motion:Boolean,modifier:Modifier=Modifier) {
+@Composable internal fun OrbitScene(main:LinkState,dns:LinkState,showDns:Boolean,motion:Boolean,phase:MutableFloatState,modifier:Modifier=Modifier) {
     val (light,error)=planetLight(main,motion)
     val (dnsLight,dnsError)=planetLight(dns,motion)
-    val phase=remember { mutableFloatStateOf(0f) }
     val spin=motion && (main==LinkState.Starting||main==LinkState.Connected||dns==LinkState.Starting||dns==LinkState.Connected)
     LaunchedEffect(spin) {
         if(spin) {
             var last=0L
             while(true) withFrameNanos { now ->
-                if(last!=0L) phase.floatValue=(phase.floatValue+((now-last).coerceAtMost(50_000_000L)/1e9f)*.16f)%(2f*PI.toFloat())
+                if(last!=0L) phase.floatValue=advanceOrbit(phase.floatValue,now-last,spin)
                 last=now
             }
         }

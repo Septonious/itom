@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -62,8 +63,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import java.util.UUID
 import java.util.Locale
-import kotlin.math.sin
-import kotlin.math.cos
 
 class MainActivity : ComponentActivity() {
     private var foreground by mutableStateOf(false)
@@ -97,17 +96,17 @@ private val LocalRussian = compositionLocalOf { false }
 private val ru = mapOf(
     "Home" to "Главная", "Profiles" to "Профили", "Rules" to "Правила", "Settings" to "Настройки",
     "Diagnostics" to "Диагностика", "UI preview • no network connection" to "Демонстрация интерфейса • без подключения",
-    "Active profile" to "Активный профиль", "Disconnected" to "Отключено", "Connecting" to "Подключение", "Connected (demo)" to "Подключено (демо)", "Failed (demo)" to "Ошибка (демо)",
+    "Active profile" to "Активный профиль", "Disconnected" to "Отключено", "Connecting" to "Подключение", 
     "Connect" to "Подключить", "Disconnect" to "Отключить", "Cancel" to "Отмена", "Download" to "Загрузка", "Upload" to "Отдача", "Latency" to "Задержка", "Network activity" to "Активность сети",
     "No profile selected" to "Профиль не выбран", "New profile" to "Новый профиль", "Import from clipboard" to "Импорт из буфера", "Name" to "Название", "Server label" to "Название сервера",
     "Save" to "Сохранить", "Edit" to "Изменить", "Delete" to "Удалить", "Duplicate" to "Дублировать", "Select" to "Выбрать", "Selected" to "Выбран",
     "Destination rules" to "Правила назначения", "New rule" to "Новое правило", "App policies" to "Правила приложений", "Search apps" to "Поиск приложений",
     "Connection" to "Подключение", "Auto-connect preference" to "Автоподключение",
-    "Allow UDP preference" to "Разрешить UDP", "Trace logging preference" to "Трассировка", "Copy summary" to "Копировать сводку", "Share summary" to "Поделиться сводкой", "Simulate failure" to "Симулировать ошибку", "Reset preview" to "Сбросить демо",
+    "Allow UDP preference" to "Разрешить UDP", "Trace logging preference" to "Трассировка", "Copy summary" to "Копировать сводку", "Share summary" to "Поделиться сводкой", 
     "No destination rules" to "Нет правил назначения", "No profiles" to "Нет профилей", "Back" to "Назад", "System" to "Системная", "Dark" to "Тёмная", "Light" to "Светлая",
     "Destination" to "Назначение", "Domain" to "Домен", "Port" to "Порт", "CIDR" to "CIDR", "Type" to "Тип", "Policy" to "Политика", "Remove override" to "Сбросить правило",
-    "Auto" to "Авто", "Block" to "Блок", "Close" to "Закрыть", "Edit rule" to "Изменить правило", "Rule type" to "Тип правила", "Profile" to "Профиль", "Server" to "Сервер", "Other profiles" to "Другие профили", "Delete profile" to "Удалить профиль", "Wi-Fi and mobile" to "Wi-Fi и мобильная сеть", "Resolvers and fallback" to "Резолверы и резерв", "Local proxy preferences" to "Параметры локального прокси", "Display preferences" to "Параметры уведомлений", "Metrics and trace export" to "Метрики и экспорт логов",
-    "Direct" to "Напрямую", "Blocking" to "Блокировка", "Russian sites" to "Российские сайты", "Russian IP addresses" to "Российские IP-адреса", "Russian applications" to "Российские приложения", "Automatic app detection" to "Автоопределение приложений", "Ads and trackers" to "Реклама и трекеры", "Malicious sites" to "Вредоносные сайты", "HaGeZi threat list" to "HaGeZi · список угроз", "Preview · datasets and routing inactive" to "Демо · маршрутизация и базы не активны", "Applications" to "Приложения", "Automatic" to "Автоматически", "Configured" to "Настроенные", "All" to "Все", "Custom rules" to "Свои правила", "Server profiles" to "Профили серверов", "Profile details" to "Сведения о профиле", "Account health" to "Состояние аккаунтов", "Demo statistics" to "Демонстрационные данные", "Capacity estimate" to "Оценка пропускной способности", "Unknown" to "Неизвестно"
+    "Connected" to "Подключено", "Connection failed" to "Ошибка подключения", "Connection unavailable" to "Подключение недоступно", "Transport is not installed." to "Транспорт не установлен.", "Transport unavailable" to "Транспорт недоступен", "Select a profile" to "Выберите профиль", "Tap to cancel" to "Нажмите для отмены", "Tap to retry" to "Нажмите для повтора", "Import a server profile to get started." to "Импортируйте профиль сервера.", "Profile import requires the transport integration." to "Импорт требует интеграции транспорта.", "Clipboard does not contain an ITOM link." to "В буфере нет ссылки ITOM.", "Rules apply when the transport is available." to "Правила применяются после подключения транспорта.", "Auto-connect" to "Автоподключение", "Allow UDP" to "Разрешить UDP", "Export diagnostics" to "Экспорт диагностики", "Auto" to "Авто", "Block" to "Блок", "Close" to "Закрыть", "Edit rule" to "Изменить правило", "Rule type" to "Тип правила", "Profile" to "Профиль", "Server" to "Сервер", "Other profiles" to "Другие профили", "Delete profile" to "Удалить профиль", "Wi-Fi and mobile" to "Wi-Fi и мобильная сеть", "Resolvers and fallback" to "Резолверы и резерв", "Local proxy preferences" to "Параметры локального прокси", "Display preferences" to "Параметры уведомлений", "Metrics and trace export" to "Метрики и экспорт логов",
+    "Direct" to "Напрямую", "Blocking" to "Блокировка", "Russian sites" to "Российские сайты", "Russian IP addresses" to "Российские IP-адреса", "Russian applications" to "Российские приложения", "Automatic app detection" to "Автоопределение приложений", "Ads and trackers" to "Реклама и трекеры", "Malicious sites" to "Вредоносные сайты", "HaGeZi threat list" to "HaGeZi · список угроз", "Applications" to "Приложения", "Automatic" to "Автоматически", "Configured" to "Настроенные", "All" to "Все", "Custom rules" to "Свои правила", "Server profiles" to "Профили серверов", "Profile details" to "Сведения о профиле", "Account health" to "Состояние аккаунтов", "Capacity estimate" to "Оценка пропускной способности", "Unknown" to "Неизвестно"
 )
 @Composable private fun tr(s: String): String = if (LocalRussian.current) ru[s] ?: s else s
 
@@ -115,38 +114,13 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
 @Composable private fun PreviewApp(store: Store, foreground: Boolean) {
     var data by remember { mutableStateOf(store.read()) }
     var page by remember { mutableStateOf(Page.Home) }
-    var state by remember { mutableStateOf(LinkState.Idle) }
-    var dnsState by remember { mutableStateOf(LinkState.Idle) }
-    var tick by remember { mutableIntStateOf(0) }
-    var previewNetwork by remember { mutableStateOf(PreviewNetwork.Wifi) }
-    var previewHealth by remember { mutableStateOf(PreviewHealth.Healthy) }
+    val orbitPhase = rememberSaveable { mutableFloatStateOf(0f) }
+    val connection = ConnectionPresentation()
+    var notice by remember { mutableStateOf(false) }
     val russian = androidx.compose.ui.platform.LocalLocale.current.platformLocale.language == "ru"
     val profile = data.profiles.firstOrNull { it.id == data.selected }
-    val dnsConfigured = profile?.dnsConfigured == true
     val update: (LocalData) -> Unit = { data = it; store.write(it) }
-    fun stop() { state = LinkState.Stopping; dnsState = LinkState.Stopping }
-    fun toggle() {
-        when(state) {
-            LinkState.Connected, LinkState.Starting -> stop()
-            LinkState.Idle, LinkState.Failed -> if(profile != null) { state = LinkState.Starting; dnsState = if(dnsConfigured) LinkState.Starting else LinkState.Idle }
-            LinkState.Stopping -> Unit
-        }
-    }
-    LaunchedEffect(state) {
-        when(state) {
-            LinkState.Starting -> { delay(1800); state = LinkState.Connected }
-            LinkState.Stopping -> { delay(900); state = LinkState.Idle; dnsState = LinkState.Idle; tick = 0 }
-            LinkState.Connected -> { tick = 0 }
-            else -> Unit
-        }
-    }
-    LaunchedEffect(state, foreground) {
-        if(state == LinkState.Connected && foreground) while(true) { delay(1000); tick++ }
-    }
-    LaunchedEffect(dnsState, dnsConfigured) {
-        if(!dnsConfigured) dnsState = LinkState.Idle
-        else if(dnsState == LinkState.Starting) { delay(2500); dnsState = LinkState.Connected }
-    }
+    // Until the engine is integrated, never invent a connected state or live samples.
     val tabs = listOf(Page.Home,Page.Profiles,Page.Rules,Page.Settings)
     val rulePages = setOf(Page.Applications,Page.CustomBlock,Page.CustomVPN,Page.CustomDirect)
     val selectedTab = if(page in tabs) page else if(page in rulePages) Page.Rules else Page.Settings
@@ -156,6 +130,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
         MaterialTheme(colorScheme = Dark) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 SpaceBackdrop()
+                if(notice) PreviewModal(tr("Connection unavailable"),{notice=false},actions={Button(onClick={notice=false},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp)){Text(tr("Close"))}}){Text(tr("Transport is not installed."))}
                 Scaffold(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, bottomBar = {
                     GlassNavigation(tabs, selectedTab, foreground) { page = it }
                 }) { padding ->
@@ -176,13 +151,13 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                                 }
                             } else Spacer(Modifier.height(8.dp))
                             when(screen) {
-                                Page.Home -> Home(data,state,dnsState,tick,foreground,previewNetwork,previewHealth,{toggle()},{page=Page.Diagnostics})
-                                Page.Profiles -> Profiles(data,{ next -> if(next.selected!=data.selected || next.profiles.firstOrNull{it.id==next.selected}!=profile) { state=LinkState.Idle;dnsState=LinkState.Idle;tick=0 }; update(next) })
+                                Page.Home -> Home(data,connection,orbitPhase,foreground && page==Page.Home,{if(profile==null) page=Page.Profiles else notice=true},{page=Page.Diagnostics})
+                                Page.Profiles -> Profiles(data,update)
                                 Page.Rules -> Rules(data,update){page=it}
                                 Page.Applications -> ApplicationsPage(data,update)
                                 Page.CustomBlock,Page.CustomVPN,Page.CustomDirect -> CustomRules(data,update,when(screen){Page.CustomBlock->Policy.Block;Page.CustomDirect->Policy.Direct;else->Policy.VPN})
                                 Page.Settings -> SettingsIndex { page=it }
-                                Page.Diagnostics -> Diagnostics(data,state,dnsState,tick,previewNetwork,previewHealth,{previewNetwork=it},{previewHealth=it},update,{state=LinkState.Failed; if(dnsConfigured) dnsState=LinkState.Failed},{stop()})
+                                Page.Diagnostics -> Diagnostics(data,connection,update)
                                 else -> SettingsDetail(screen,data,update)
                             }
                         }
@@ -226,15 +201,16 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
 @Composable private fun ScrollPage(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom=18.dp),verticalArrangement=Arrangement.spacedBy(12.dp),content=content)
 }
-@Composable private fun StateLabel(state: LinkState) = tr(when(state) {LinkState.Idle->"Disconnected";LinkState.Starting->"Connecting";LinkState.Connected->"Connected (demo)";LinkState.Stopping->"Disconnecting";LinkState.Failed->"Failed (demo)"})
-@Composable private fun Home(data: LocalData,state: LinkState,dnsState:LinkState,tick:Int,foreground:Boolean,network:PreviewNetwork,health:PreviewHealth,toggle:()->Unit,diagnostics:()->Unit) {
+@Composable private fun StateLabel(state: LinkState) = tr(when(state) {LinkState.Idle->"Disconnected";LinkState.Starting->"Connecting";LinkState.Connected->"Connected";LinkState.Stopping->"Disconnecting";LinkState.Failed->"Connection failed"})
+@Composable private fun Home(data: LocalData,connection:ConnectionPresentation,orbitPhase:MutableFloatState,foreground:Boolean,toggle:()->Unit,diagnostics:()->Unit) {
+    val state=connection.state
+    val dnsState=connection.dnsState
     val profile=data.profiles.firstOrNull{it.id==data.selected}
     val connected=state==LinkState.Connected
     val scheme=MaterialTheme.colorScheme
     val accent=when(state){LinkState.Connected->scheme.primary;LinkState.Failed->scheme.error;else->scheme.onSurface}
-    val metric=demoMetrics(tick)
-    val rtt=if(connected) previewRtt(tick,network,health) else null
-    val sockets=previewSockets(connected,health)
+    val rtt=connection.rttMs
+    val sockets=connection.sockets
     val action=tr(if(connected) "Disconnect" else if(state==LinkState.Starting) "Cancel" else "Connect")
     val motion=foreground
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -248,35 +224,35 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                 val interaction=remember { MutableInteractionSource() }
                 val pressed by interaction.collectIsPressedAsState()
                 val pressScale by animateFloatAsState(if(pressed&&motion) .965f else 1f,animationSpec=if(motion)tween(150,easing=FastOutSlowInEasing) else snap(),label="planet press")
-                OrbitScene(state,dnsState,profile?.dnsConfigured==true,motion,Modifier.size(diameter).scale(pressScale).clip(CircleShape)
-                    .semantics{contentDescription=action}.clickable(interactionSource=interaction,indication=null,enabled=profile!=null && state!=LinkState.Stopping,role=Role.Button,onClick=toggle))
+                OrbitScene(state,dnsState,profile?.dnsConfigured==true,motion,orbitPhase,Modifier.size(diameter).scale(pressScale).clip(CircleShape)
+                    .semantics{contentDescription=action}.clickable(interactionSource=interaction,indication=null,enabled=state!=LinkState.Stopping,role=Role.Button,onClick=toggle))
             }
             Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
                 AnimatedContent(targetState=state,transitionSpec={if(motion) fadeIn(tween(220)) togetherWith fadeOut(tween(160)) else EnterTransition.None togetherWith ExitTransition.None},label="status") { s ->
                     Text(StateLabel(s),color=accent,fontWeight=FontWeight.Normal,fontSize=if(compact)22.sp else 26.sp,maxLines=1)
                 }
-                Text(when(state){LinkState.Connected->"%02d:%02d:%02d".format(Locale.ROOT,tick/3600,tick/60%60,tick%60)+" · demo";LinkState.Starting->"Tap to cancel · demo";LinkState.Stopping->"Closing demo";LinkState.Failed->"Tap to retry · demo";else->if(profile!=null)"Tap to connect · demo" else tr("No profile selected")},color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=1)
+                Text(tr(when(state){LinkState.Connected->"Connected";LinkState.Starting->"Tap to cancel";LinkState.Stopping->"Disconnecting";LinkState.Failed->"Tap to retry";else->if(profile!=null)"Transport unavailable" else "Select a profile"}),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=1)
             }
             if(!tiny) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Text("Traffic",Modifier.weight(1f),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
-                Text(if(connected)"DEMO" else "IDLE",style=MaterialTheme.typography.labelMedium,color=accent)
+                Text(StateLabel(state),style=MaterialTheme.typography.labelMedium,color=accent)
             }
             Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                Metric(tr("Download"),if(connected)metric.down else 0.0,connected,tick,motion,compact,Mark.Down,Modifier.weight(1f))
-                Metric(tr("Upload"),if(connected)metric.up else 0.0,connected,tick+3,motion,compact,Mark.Up,Modifier.weight(1f))
+                Metric(tr("Download"),connection.downloadMbps,motion,compact,Mark.Down,Modifier.weight(1f))
+                Metric(tr("Upload"),connection.uploadMbps,motion,compact,Mark.Up,Modifier.weight(1f))
             }
             Card(onClick=diagnostics,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),border=BorderStroke(1.dp,scheme.onSurface.copy(alpha=.21f)),
                 colors=CardDefaults.cardColors(containerColor=scheme.surface.copy(alpha=.96f),contentColor=scheme.onSurface)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=if(compact)10.dp else 14.dp),verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1.05f),horizontalAlignment=Alignment.CenterHorizontally){
                         Text("RTT",style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant)
-                        Text(rtt?.let{"$it ms"} ?: "—",color=healthColor(rttHealth(rtt,network)),fontFamily=FontFamily.Monospace,fontSize=if(compact)15.sp else 17.sp,maxLines=1)
-                        if(profile?.dnsConfigured==true&&!tiny) Text(if(dnsState==LinkState.Connected)"DNS 42 ms" else "DNS —",style=MaterialTheme.typography.labelSmall,color=healthColor(rttHealth(if(dnsState==LinkState.Connected)42 else null,network)),maxLines=1)
+                        Text(rtt?.let{"$it ms"} ?: "—",color=healthColor(rttHealth(rtt,connection.network)),fontFamily=FontFamily.Monospace,fontSize=if(compact)15.sp else 17.sp,maxLines=1)
+                        if(profile?.dnsConfigured==true&&!tiny) Text(connection.dnsRttMs?.let{"DNS $it ms"} ?: "DNS —",style=MaterialTheme.typography.labelSmall,color=healthColor(rttHealth(connection.dnsRttMs,connection.network)),maxLines=1)
                     }
                     Box(Modifier.width(1.dp).height(28.dp).background(scheme.onSurface.copy(alpha=.22f)))
                     Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
                         Text("TCP streams",style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant,maxLines=1)
-                        Text(if(connected)"24" else "0",fontFamily=FontFamily.Monospace,fontSize=if(compact)15.sp else 19.sp)
+                        Text(connection.streams.toString(),fontFamily=FontFamily.Monospace,fontSize=if(compact)15.sp else 19.sp)
                     }
                     Box(Modifier.width(1.dp).height(28.dp).background(scheme.onSurface.copy(alpha=.22f)))
                     Column(Modifier.weight(1.45f),horizontalAlignment=Alignment.CenterHorizontally){
@@ -288,43 +264,23 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
         }
     }
 }
-@Composable private fun Metric(name:String,value:Double,active:Boolean,tick:Int,motion:Boolean,compact:Boolean,mark:Mark,modifier:Modifier=Modifier) {
+@Composable private fun Metric(name:String,value:Double?,motion:Boolean,compact:Boolean,mark:Mark,modifier:Modifier=Modifier) {
     val scheme=MaterialTheme.colorScheme
-    val v by animateFloatAsState(value.toFloat(),animationSpec=if(motion)tween(450) else snap(),label="rate")
+    val v by animateFloatAsState((value ?: 0.0).toFloat(),animationSpec=if(motion)tween(450) else snap(),label="rate")
     Card(modifier,shape=RoundedCornerShape(24.dp),border=BorderStroke(1.dp,scheme.onSurface.copy(alpha=.21f)),colors=CardDefaults.cardColors(containerColor=scheme.surface.copy(alpha=.96f),contentColor=scheme.onSurface)) {
         Column(Modifier.padding(if(compact)10.dp else 14.dp),verticalArrangement=Arrangement.spacedBy(if(compact)4.dp else 8.dp)){
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 Glyph(mark,scheme.onSurfaceVariant,Modifier.size(17.dp)); Text(name,style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant,maxLines=1)
             }
-            Row(verticalAlignment=Alignment.Bottom){Text(if(active)"%.1f".format(Locale.ROOT,v) else "0",fontFamily=FontFamily.Monospace,fontSize=if(compact)22.sp else 27.sp,fontWeight=FontWeight.Normal,maxLines=1,modifier=Modifier.weight(1f));Text(if(active)"Mbps" else "kbps",style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant)}
-            val tint=scheme.primary
+            Row(verticalAlignment=Alignment.Bottom){Text(if(value==null)"—" else "%.1f".format(Locale.ROOT,v),fontFamily=FontFamily.Monospace,fontSize=if(compact)22.sp else 27.sp,maxLines=1,modifier=Modifier.weight(1f));Text("Mbps",style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant)}
             val neutral=scheme.onSurfaceVariant.copy(alpha=.25f)
             Canvas(Modifier.fillMaxWidth().height(if(compact)14.dp else 22.dp)) {
-                if(!active)drawLine(neutral,Offset(0f,size.height*.8f),Offset(size.width,size.height*.8f),1.dp.toPx())
-                else for(i in 0 until 22) {
-                    fun pt(j:Int)=Offset(size.width*j/22,size.height*(.5f+.20f*sin((j+tick)*.71f)+.10f*cos(j*1.7f)))
-                    drawLine(tint,pt(i),pt(i+1),1.5.dp.toPx(),StrokeCap.Round)
-                }
+                drawLine(neutral,Offset(0f,size.height*.8f),Offset(size.width,size.height*.8f),1.dp.toPx())
             }
         }
     }
 }
 
-@Composable private fun Chart(active:Boolean,tick:Int) {
-    val grid=MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha=.22f)
-    val green=MaterialTheme.colorScheme.primary
-    val blue=MaterialTheme.colorScheme.secondary
-    Canvas(Modifier.fillMaxWidth().height(75.dp).semantics{contentDescription="Illustrative traffic chart, no actual measurements"}) {
-        repeat(4){val y=size.height*it/3;drawLine(grid,Offset(0f,y),Offset(size.width,y),1.dp.toPx())}
-        if(active) {
-            for(i in 0 until 29) {
-                fun pt(j:Int, phase:Double, offset:Float)=Offset(size.width*j/29,size.height*(offset+(.13*sin(j*.47+tick*.19+phase)+.055*cos(j*1.7+phase)).toFloat()))
-                drawLine(blue,pt(i,0.0,.32f),pt(i+1,0.0,.32f),2.dp.toPx(),StrokeCap.Round)
-                drawLine(green,pt(i,1.8,.66f),pt(i+1,1.8,.66f),2.dp.toPx(),StrokeCap.Round)
-            }
-        } else drawLine(grid,Offset(0f,size.height*.9f),Offset(size.width,size.height*.9f),2.dp.toPx())
-    }
-}
 @Composable private fun Profiles(data:LocalData,update:(LocalData)->Unit) {
     var editing by remember { mutableStateOf<Profile?>(null) }
     var details by remember { mutableStateOf<Profile?>(null) }
@@ -334,7 +290,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     val scheme=MaterialTheme.colorScheme
     val selected=data.profiles.firstOrNull{it.id==data.selected}
     ScrollPage {
-        if(selected==null) Text(tr("No profiles"),color=scheme.onSurfaceVariant)
+        if(selected==null) Panel { Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){IconMedallion(Mark.Server);Column(Modifier.weight(1f)){Text(tr("No profiles"),fontSize=17.sp);Text(tr("Import a server profile to get started."),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)}} }
         selected?.let { p ->
             val shape=RoundedCornerShape(26.dp)
             Column(Modifier.fillMaxWidth().clip(shape).background(Brush.linearGradient(listOf(scheme.primary.copy(alpha=.15f),scheme.surface.copy(alpha=.98f))))
@@ -348,8 +304,8 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                     }
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick={editing=p},modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text(tr("Edit"))}
-                    TextButton(onClick={details=p},modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text(tr("Profile details"),maxLines=2)}
+                    OutlinedButton(onClick={editing=p},modifier=Modifier.weight(1f).heightIn(min=48.dp),shape=RoundedCornerShape(16.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=scheme.onSurface)){Text(tr("Edit"),maxLines=2)}
+                    OutlinedButton(onClick={details=p},modifier=Modifier.weight(1f).heightIn(min=48.dp),shape=RoundedCornerShape(16.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=scheme.onSurface)){Text(tr("Profile details"),maxLines=2)}
                 }
             }
         }
@@ -358,8 +314,8 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
             .background(Brush.horizontalGradient(listOf(scheme.secondary,scheme.primary)))
             .clickable(role=Role.Button,onClick={
                 val raw=(ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
-                if(raw.startsWith("itom:",ignoreCase=true)&&raw.length<=65536){editing=Profile(UUID.randomUUID().toString(),"Imported profile","Imported server");message=""}
-                else message="Clipboard does not contain an ITOM link."
+                if(raw.startsWith("itom:",ignoreCase=true)&&raw.length<=65536){message=tr("Profile import requires the transport integration.")}
+                else message=tr("Clipboard does not contain an ITOM link.")
             }),contentAlignment=Alignment.Center) {
             Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 Glyph(Mark.Add,scheme.onPrimary,Modifier.size(21.dp));Text(tr("Import from clipboard"),color=scheme.onPrimary,fontSize=16.sp)
@@ -376,7 +332,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                 IconMedallion(Mark.Server)
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
                     Text(p.name,fontSize=18.sp,lineHeight=22.sp,fontWeight=FontWeight.Medium)
-                    Text(if(p.dnsConfigured)"IMAP + DNS · demo" else "IMAP · demo",fontSize=12.sp,lineHeight=14.sp,color=scheme.onSurfaceVariant)
+                    Text(if(p.dnsConfigured)"IMAP + DNS" else "IMAP",fontSize=12.sp,lineHeight=14.sp,color=scheme.onSurfaceVariant)
                 }
                 if(data.selected==p.id) Text(tr("Selected"),style=MaterialTheme.typography.labelMedium,color=scheme.primary)
             }
@@ -414,7 +370,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
         }) {
             OutlinedTextField(name,{name=it.take(64)},modifier=Modifier.fillMaxWidth(),label={Text(tr("Name"))},singleLine=true,shape=RoundedCornerShape(16.dp))
             OutlinedTextField(endpoint,{endpoint=it.take(120)},modifier=Modifier.fillMaxWidth(),label={Text(tr("Server label"))},singleLine=true,shape=RoundedCornerShape(16.dp))
-            Toggle("DNS configured (demo)",dns){dns=it}
+            Toggle("DNS configured",dns){dns=it}
         }
     }
     deleting?.let{p->
@@ -479,7 +435,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                 }
             }
         }
-        Text(tr("Preview · datasets and routing inactive"),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
+        Text(tr("Rules apply when the transport is available."),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
         EntryCard(Mark.Apps,tr("Applications"),"${data.apps.count{it.value==Policy.Direct}} direct · ${data.apps.count{it.value==Policy.VPN}} VPN · ${data.apps.count{it.value==Policy.Block}} blocked") {open(Page.Applications)}
     }
 }
@@ -647,24 +603,23 @@ private data class InstalledApp(val pkg:String,val label:String,val icon:ImageBi
     fun save(next:Preferences)=update(data.copy(prefs=next))
     ScrollPage {
         when(screen){
-            Page.Networks->Panel {
+            Page.Networks->Panel(compact=true) {
                 Toggle("Wi-Fi",p.wifi){if(it||p.mobile)save(p.copy(wifi=it))}
                 Toggle("Mobile",p.mobile){if(it||p.wifi)save(p.copy(mobile=it))}
-                Text("At least one network type must remain selected.",style=MaterialTheme.typography.bodySmall)
-                Toggle("Auto-connect preference",p.autoConnect){save(p.copy(autoConnect=it))}
-                Toggle("Allow UDP preference",p.udp){save(p.copy(udp=it))}
+                HorizontalDivider(Modifier.padding(vertical=4.dp),color=MaterialTheme.colorScheme.onSurface.copy(alpha=.13f))
+                Toggle("Auto-connect",p.autoConnect){save(p.copy(autoConnect=it))}
+                Toggle("Allow UDP",p.udp){save(p.copy(udp=it))}
             }
             Page.Dns->Panel {
                 val profile=data.profiles.firstOrNull{it.id==data.selected}
-                Text(if(profile?.dnsConfigured==true)"Configured in demo profile" else "Not configured",fontSize=19.sp)
-                Text("DNS transport is not installed.",style=MaterialTheme.typography.bodySmall)
-                Text("Change the DNS preview capability in Profiles.",style=MaterialTheme.typography.bodySmall)
+                Text(tr(if(profile?.dnsConfigured==true)"Configured" else "Not configured"),fontSize=19.sp)
+                Text(tr("DNS transport is not installed."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Page.Socks->Panel {
                 Toggle("SOCKS5 preference",p.socks){save(p.copy(socks=it))}
                 Text("Local port",style=MaterialTheme.typography.labelMedium)
                 Text(p.socksPort.toString(),fontFamily=FontFamily.Monospace)
-                Text("No proxy service is running in this preview.",style=MaterialTheme.typography.bodySmall)
+                Text(tr("Proxy service unavailable."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Page.Notifications->Panel {Toggle("Connection notifications",p.notifications){save(p.copy(notifications=it))}}
             else->Unit
@@ -672,41 +627,29 @@ private data class InstalledApp(val pkg:String,val label:String,val icon:ImageBi
     }
 }
 
-@Composable private fun Diagnostics(data:LocalData,state:LinkState,dnsState:LinkState,tick:Int,network:PreviewNetwork,health:PreviewHealth,changeNetwork:(PreviewNetwork)->Unit,changeHealth:(PreviewHealth)->Unit,update:(LocalData)->Unit,fail:()->Unit,reset:()->Unit) {
+@Composable private fun Diagnostics(data:LocalData,connection:ConnectionPresentation,update:(LocalData)->Unit) {
     val ctx=LocalContext.current
+    val scheme=MaterialTheme.colorScheme
     var tab by remember{mutableStateOf("IMAP")}
     val configured=data.profiles.firstOrNull{it.id==data.selected}?.dnsConfigured==true
-    val active=state==LinkState.Connected
-    val rtt=if(active)previewRtt(tick,network,health) else null
-    val sockets=previewSockets(active,health)
-    val summary="ITOM 2.0.0-ui6\nUI preview only; no real connection\nIMAP: ${state.name}\nDNS: ${if(configured)dnsState.name else "Not configured"}\nDemo network: ${network.label}\nDemo RTT: ${rtt ?: "—"}\nSockets: ${sockets.label}\nProfiles: ${data.profiles.size}\nRules: ${data.rules.size}\nTrace preference: ${data.prefs.trace}\nNo real network measurements or credentials."
+    val summary="ITOM 2.0.0-ui7\nTransport unavailable\nIMAP: ${connection.state.name}\nDNS: ${if(configured)connection.dnsState.name else "Not configured"}\nProfiles: ${data.profiles.size}\nRules: ${data.rules.size}\nTrace preference: ${data.prefs.trace}\nNo network measurements available."
     ScrollPage {
-        Panel {Toggle("Logs and tracing",data.prefs.trace){update(data.copy(prefs=data.prefs.copy(trace=it)))}}
-        Text(StateLabel(state),color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)
+        Panel(compact=true) {Toggle(tr("Logs and tracing"),data.prefs.trace){update(data.copy(prefs=data.prefs.copy(trace=it)))}}
         Panel {
-            Text("Live latency",fontSize=20.sp)
-            Row(Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f)){Text("Exit RTT",style=MaterialTheme.typography.labelMedium);Text(rtt?.let{"$it ms"} ?: "—",fontFamily=FontFamily.Monospace,color=healthColor(rttHealth(rtt,network)))}
-                Column(Modifier.weight(1f)){Text("DNS exchange RTT",style=MaterialTheme.typography.labelMedium);Text(if(configured&&dnsState==LinkState.Connected)"42 ms" else "—",fontFamily=FontFamily.Monospace,color=healthColor(rttHealth(if(configured&&dnsState==LinkState.Connected)42 else null,network)))}
+            Text(tr("Latency"),fontSize=18.sp)
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)){Text(tr("Exit RTT"),style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant);Text(connection.rttMs?.let{"$it ms"} ?: "—",fontFamily=FontFamily.Monospace)}
+                Column(Modifier.weight(1f)){Text(tr("Ingress RTT"),style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant);Text(connection.ingressRttMs?.let{"$it ms"} ?: "—",fontFamily=FontFamily.Monospace)}
             }
-            Text("Ingress RTT",style=MaterialTheme.typography.labelMedium);Text(rtt?.let{"${it/2} ms"} ?: "—",fontFamily=FontFamily.Monospace,color=healthColor(rttHealth(rtt?.div(2),network)))
+            if(configured) Column{Text(tr("DNS exchange RTT"),style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant);Text(connection.dnsRttMs?.let{"$it ms"} ?: "—",fontFamily=FontFamily.Monospace)}
         }
-        FlowActions { listOf("IMAP","DNS").forEach{v->FilterChip(selected=tab==v,onClick={tab=v},label={Text(v)},enabled=v=="IMAP"||configured)} }
+        FlowActions { listOf("IMAP","DNS").forEach{v->FilterChip(selected=tab==v,onClick={tab=v},label={Text(v)},enabled=v=="IMAP"||configured,shape=RoundedCornerShape(14.dp))} }
         if(tab=="IMAP"||!configured) {
-            Panel{Text("IMAP sockets",fontWeight=FontWeight.SemiBold);Text(sockets.label,fontFamily=FontFamily.Monospace,fontSize=22.sp,color=healthColor(sockets.health));Text("Connected / allocated / profile total",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-        } else Panel {Text("DNS · demo");Text(if(dnsState==LinkState.Connected)"Available (simulated)" else StateLabel(dnsState))}
-        Panel {Text(tr("Capacity estimate"),fontWeight=FontWeight.SemiBold);Text(tr("Unknown"));if(active) Chart(true,tick)}
-        Button(onClick={ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,summary),"ITOM preview"))},modifier=Modifier.fillMaxWidth().heightIn(min=54.dp),shape=RoundedCornerShape(18.dp)){Text("↓   Export full diagnostics")}
-        OutlinedButton(onClick={(ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("ITOM preview",summary))},modifier=Modifier.fillMaxWidth()){Text(tr("Copy summary"))}
-        Section("Preview controls")
-        Panel {
-            Text("Demo network",style=MaterialTheme.typography.labelMedium)
-            FlowActions { PreviewNetwork.entries.forEach{n->FilterChip(selected=n==network,onClick={changeNetwork(n)},label={Text(n.label)})} }
-            Text("Demo link health",style=MaterialTheme.typography.labelMedium)
-            FlowActions { PreviewHealth.entries.forEach{h->FilterChip(selected=h==health,onClick={changeHealth(h)},label={Text(h.label)})} }
-        }
-        OutlinedButton(onClick=fail,modifier=Modifier.fillMaxWidth()){Text(tr("Simulate failure"))}
-        TextButton(onClick=reset,modifier=Modifier.fillMaxWidth()){Text("Reset connection")}
+            Panel{Text("IMAP sockets",fontWeight=FontWeight.Medium);Text(connection.sockets.label,fontFamily=FontFamily.Monospace,fontSize=22.sp,color=healthColor(connection.sockets.health));Text(tr("Connected / allocated / profile total"),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)}
+        } else Panel {Text("DNS");Text(StateLabel(connection.dnsState),color=scheme.onSurfaceVariant)}
+        Panel {Text(tr("Capacity estimate"),fontWeight=FontWeight.Medium);Text(tr("Unknown"),color=scheme.onSurfaceVariant)}
+        Button(onClick={ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,summary),"ITOM"))},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(16.dp)){Text(tr("Export diagnostics"))}
+        OutlinedButton(onClick={(ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("ITOM",summary))},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(16.dp)){Text(tr("Copy summary"))}
     }
 }
 

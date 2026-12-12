@@ -14,7 +14,7 @@ class Store(context: Context) {
         val profiles = o.optJSONArray("profiles") ?: JSONArray()
         val rules = o.optJSONArray("rules") ?: JSONArray()
         val apps = o.optJSONObject("apps") ?: JSONObject()
-        val entries = (0 until profiles.length()).map { profiles.getJSONObject(it) }.map { Profile(it.getString("id"), it.getString("name"), it.getString("endpoint"), it.optBoolean("dnsConfigured", false)) }
+        val entries = (0 until profiles.length()).map { profiles.getJSONObject(it) }.map { Profile(it.getString("id"), it.getString("name"), it.getString("endpoint"), it.optBoolean("dnsConfigured", false)) }.filterNot { it.id=="demo" && it.endpoint=="Demo server" }
         val selection = o.optString("selected").takeIf { id -> entries.any { it.id == id } } ?: entries.firstOrNull()?.id.orEmpty()
         LocalData(entries, selection,
             (0 until rules.length()).map { rules.getJSONObject(it) }.map { Rule(it.getString("id"), it.getString("kind"), it.getString("value"), Policy.valueOf(it.getString("policy"))) },

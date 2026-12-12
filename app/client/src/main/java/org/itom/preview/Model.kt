@@ -6,8 +6,8 @@ data class Profile(val id: String, val name: String, val endpoint: String, val d
 data class Rule(val id: String, val kind: String, val value: String, val policy: Policy)
 data class Preferences(val trace: Boolean = false, val udp: Boolean = true, val autoConnect: Boolean = false, val wifi: Boolean = true, val mobile: Boolean = true, val notifications: Boolean = true, val socks: Boolean = false, val socksPort: Int = 1080, val directSites: Boolean = true, val directIPs: Boolean = true, val directApps: Boolean = true, val blockAds: Boolean = true, val blockThreats: Boolean = true)
 data class LocalData(
-    val profiles: List<Profile> = listOf(Profile("demo", "Primary", "Demo server")),
-    val selected: String = "demo",
+    val profiles: List<Profile> = emptyList(),
+    val selected: String = "",
     val rules: List<Rule> = emptyList(),
     val apps: Map<String, Policy> = emptyMap(),
     val prefs: Preferences = Preferences()
@@ -26,11 +26,6 @@ data class LocalData(
         return copy(rules = list)
     }
 }
-data class DemoMetrics(val down: Double, val up: Double, val latency: Int)
-fun demoMetrics(tick: Int): DemoMetrics {
-    val wave = kotlin.math.sin(tick * 0.63)
-    return DemoMetrics(116.0 + wave * 22, 79.0 + kotlin.math.cos(tick * 0.41) * 17, 83 + (wave * 12).toInt())
-}
 fun validName(value: String) = value.trim().length in 1..64
 fun validRule(kind: String, value: String): Boolean {
     val v = value.trim()
@@ -45,7 +40,6 @@ fun validRule(kind: String, value: String): Boolean {
 /** Display-only health classification. No network measurements are performed by the preview. */
 enum class PreviewNetwork(val label: String) { Wifi("Wi-Fi"), Cellular("Cellular") }
 enum class HealthLevel { Unknown, Good, Warning, Critical }
-enum class PreviewHealth(val label: String) { Healthy("Healthy"), Degraded("Degraded"), Critical("Critical") }
 
 fun rttHealth(milliseconds: Int?, network: PreviewNetwork): HealthLevel {
     if(milliseconds == null || milliseconds < 0) return HealthLevel.Unknown
@@ -69,17 +63,21 @@ data class SocketCounts(val connected: Int, val allocated: Int?, val available: 
         }
     }
 }
-fun previewRtt(tick: Int, network: PreviewNetwork, health: PreviewHealth): Int =
-    when(health) {
-        PreviewHealth.Healthy -> demoMetrics(tick).latency + if(network == PreviewNetwork.Cellular) 35 else 0
-        PreviewHealth.Degraded -> if(network == PreviewNetwork.Wifi) 300 else 400
-        PreviewHealth.Critical -> if(network == PreviewNetwork.Wifi) 450 else 550
-    }
-fun previewSockets(active: Boolean, health: PreviewHealth): SocketCounts =
-    if(!active) SocketCounts(0, null, null) else SocketCounts(
-        when(health) { PreviewHealth.Healthy -> 8; PreviewHealth.Degraded -> 6; PreviewHealth.Critical -> 3 },
-        8, 24
-    )
+/** Immutable engine-facing display contract. Unknown observations are null. */
+data class ConnectionPresentation(
+    val state:LinkState=LinkState.Idle,
+    val dnsState:LinkState=LinkState.Idle,
+    val network:PreviewNetwork=PreviewNetwork.Wifi,
+    val rttMs:Int?=null,
+    val ingressRttMs:Int?=null,
+    val dnsRttMs:Int?=null,
+    val downloadMbps:Double?=null,
+    val uploadMbps:Double?=null,
+    val streams:Int=0,
+    val sockets:SocketCounts=SocketCounts(0,null,null)
+)
+fun advanceOrbit(phase:Float, elapsedNanos:Long, spinning:Boolean):Float =
+    if(!spinning) phase else (phase + elapsedNanos.coerceIn(0L,50_000_000L)/1e9f*.16f)%(2f*kotlin.math.PI.toFloat())
 
 /** Preview only: reuse the historical package/brand heuristic for display, not actual routing. */
 fun previewAppPolicy(packageName: String, label: String, autoRussian: Boolean, override: Policy?): Policy {
