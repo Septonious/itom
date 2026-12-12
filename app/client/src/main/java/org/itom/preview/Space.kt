@@ -61,7 +61,7 @@ private fun target(s:LinkState)=when(s){
     Canvas(modifier) {
         val c=center
         val r=size.minDimension*(if(showDns).30f else .32f)
-        val orbit=size.minDimension*.425f
+        val orbit=size.minDimension*(if(showDns).408f else .425f)
         val lit=light.value
         val failed=error.value
         val orbitTint=lerp(lerp(Color(0xFFBBC7C6),Color(0xFF56DB91),lit),Color(0xFFFF626A),failed)

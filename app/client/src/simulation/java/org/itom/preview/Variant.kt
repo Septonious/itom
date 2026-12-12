@@ -58,6 +58,7 @@ internal fun variantInitialData(data:LocalData):LocalData =
         FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){PreviewNetwork.entries.forEach{n->FilterChip(selected=n==network,onClick={network=n},label={Text(n.label)})}}
         FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf(HealthLevel.Good,HealthLevel.Warning,HealthLevel.Critical).forEach{h->FilterChip(selected=h==health,onClick={health=h},label={Text(h.name)})}}
         FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){NetworkCondition.entries.filter{it!=NetworkCondition.Unknown}.forEach{n->FilterChip(selected=n==condition,onClick={condition=n},label={Text(n.label)})}}
+        if(dns) OutlinedButton(enabled=state==LinkState.Connected,onClick={dnsState=if(dnsState==LinkState.Failed)LinkState.Connected else LinkState.Failed},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp)){Text(if(dnsState==LinkState.Failed)"Restore moon" else "Shatter moon")}
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             OutlinedButton(onClick={state=LinkState.Failed;dnsState=if(dns)LinkState.Failed else LinkState.Idle},modifier=Modifier.weight(1f),shape=RoundedCornerShape(14.dp)){Text("Simulate error")}
             OutlinedButton(onClick={state=LinkState.Idle;dnsState=LinkState.Idle;tick=0},modifier=Modifier.weight(1f),shape=RoundedCornerShape(14.dp)){Text("Reset")}
