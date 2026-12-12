@@ -245,6 +245,11 @@ func summarize(r *historyRing, now, ttl time.Duration) Distribution {
 		}
 		switch s.outcome {
 		case Measured:
+			// Report the newest sample actually retained in this distribution,
+			// including when an out-of-order callback has evicted a newer one.
+			if d.Count == 0 || now-s.at < d.Age {
+				d.Age = now - s.at
+			}
 			values[d.Count] = s.duration
 			d.Count++
 			if s.literalBytes > 0 {
@@ -262,7 +267,7 @@ func summarize(r *historyRing, now, ttl time.Duration) Distribution {
 			d.Timeouts++
 		}
 	}
-	if r.everMeasured {
+	if d.Count == 0 && r.everMeasured {
 		d.Age = now - r.latestMeasured
 		d.State = Stale
 	}

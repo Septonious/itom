@@ -156,6 +156,10 @@ func New(account string, limits Limits, persist Persist) (*Ledger, error) {
 // Snapshot returns the last confirmed state for diagnostics, even if fenced.
 // After a persistence error it must not be used to replace durable state.
 func (l *Ledger) Snapshot() Snapshot { l.mu.Lock(); defer l.mu.Unlock(); return clone(l.s) }
+
+// errUnchanged denotes an already committed identical mutation.
+var errUnchanged = errors.New("retention state already committed")
+
 func (l *Ledger) update(fn func(*Snapshot) error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -163,7 +167,9 @@ func (l *Ledger) update(fn func(*Snapshot) error) error {
 		return ErrState
 	}
 	s := clone(l.s)
-	if err := fn(&s); err != nil {
+	if err := fn(&s); err == errUnchanged {
+		return nil
+	} else if err != nil {
 		return err
 	}
 	if err := validate(s); err != nil {
@@ -261,6 +267,9 @@ func (l *Ledger) Confirm(slot Slot, id uint64, uid uint32) error {
 				return ErrEvidence
 			}
 		}
+		if r.Terminal {
+			return errUnchanged
+		}
 		r.UID = uid
 		r.Terminal = true
 		return nil
@@ -286,6 +295,9 @@ func (l *Ledger) Receive(slot Slot, id uint64, uid uint32) error {
 			if o.ID != id && (o.UID == uid || o.ReceiptUID == uid) {
 				return ErrEvidence
 			}
+		}
+		if r.Received {
+			return errUnchanged
 		}
 		r.ReceiptUID = uid
 		r.Received = true

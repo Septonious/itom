@@ -13,7 +13,7 @@ func observedFixture(t *testing.T, seed int64) (Campaign, ObservedRun, ObservedR
 	c.Scenario.Seed = seed
 	e.Seed = seed
 	e.FixtureSHA, _ = c.SHA256()
-	a := ObservedRun{Identity: RunIdentity{fmt.Sprintf("old-%d", seed), strings.Repeat("a", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)}, Evidence: e, Admission: admissionFixture(c), Demand: d}
+	a := ObservedRun{Identity: RunIdentity{fmt.Sprintf("old-%d", seed), strings.Repeat("a", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)}, Evidence: e, Admission: admissionFixture(c, e), Demand: d}
 	_, fresh, dd := demandFixture(t)
 	fresh.Seed = seed
 	fresh.FixtureSHA = e.FixtureSHA
@@ -21,7 +21,7 @@ func observedFixture(t *testing.T, seed int64) (Campaign, ObservedRun, ObservedR
 	for i := range fresh.Probes {
 		fresh.Probes[i].Completed -= 20 * time.Millisecond
 	}
-	b := ObservedRun{Identity: RunIdentity{fmt.Sprintf("new-%d", seed), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)}, Evidence: fresh, Admission: admissionFixture(c), Demand: dd}
+	b := ObservedRun{Identity: RunIdentity{fmt.Sprintf("new-%d", seed), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)}, Evidence: fresh, Admission: admissionFixture(c, fresh), Demand: dd}
 	return c, a, b
 }
 func TestObservedComparisonComplete(t *testing.T) {
@@ -58,6 +58,7 @@ func TestObservedComparisonRetainsBaselineDefects(t *testing.T) {
 	c, a, b := observedFixture(t, 1)
 	a.Admission[2].Accounts[0].ClientRoles = RoleControlReader
 	for i := 2; i < len(a.Admission); i++ {
+		a.Admission[i].Accounts[1].Up += a.Admission[i].Accounts[0].Up
 		a.Admission[i].Accounts[0].Up = 0
 	}
 	a.Demand[2].Up.Generated += c.Workloads[2].UnitBytes
@@ -158,5 +159,34 @@ func TestBaselineAdmissionMalformedStillRejected(t *testing.T) {
 	a.Admission[3].Accounts[1].Account = 1
 	if _, err := CompareObservedCampaign(c, a, b, campaignPolicy, comparison); err == nil {
 		t.Fatal("malformed baseline accepted")
+	}
+}
+
+func TestObservedComparisonRejectsContradictoryAccountTotals(t *testing.T) {
+	for _, side := range []string{"baseline", "candidate"} {
+		for _, kind := range []string{"under", "over", "overflow", "shift"} {
+			t.Run(side+"/"+kind, func(t *testing.T) {
+				c, a, b := observedFixture(t, 1)
+				run := &a
+				if side == "candidate" {
+					run = &b
+				}
+				s := run.Admission
+				switch kind {
+				case "under":
+					s[2].Accounts[0].Up--
+				case "over":
+					s[2].Accounts[0].Down++
+				case "overflow":
+					s[2].Accounts[0].Up = ^uint64(0)
+				case "shift":
+					s[2].Accounts[0].Up--
+					s[3].Accounts[0].Up++
+				}
+				if _, err := CompareObservedCampaign(c, a, b, campaignPolicy, comparison); err == nil || !strings.Contains(err.Error(), side+" admission accounting") {
+					t.Fatalf("contradiction not rejected at the expected boundary: %v", err)
+				}
+			})
+		}
 	}
 }

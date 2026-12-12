@@ -42,7 +42,7 @@ func TestObservedCampaignComplete(t *testing.T) {
 	if err != nil || r.Up[1].Generated != 249856 || r.Up[1].ByDeadline != 249856 {
 		t.Fatal(r, err)
 	}
-	if _, err = GateObservedCampaign(c, e, admissionFixture(c), s, campaignPolicy); err != nil {
+	if _, err = GateObservedCampaign(c, e, admissionFixture(c, e), s, campaignPolicy); err != nil {
 		t.Fatal(err)
 	}
 }

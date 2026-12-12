@@ -60,3 +60,32 @@ func TestRecoveryFailsPostOutageAndMissingEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoveryRejectsSuccessInsideTotalOutage(t *testing.T) {
+	s, e := recoveryFixture(t)
+	e.Probes[2].TimedOut = false
+	e.Probes[2].Completed = e.Probes[2].Sent + 100*time.Millisecond
+	if _, err := GateRecovery(s, e, time.Second, policy); err == nil {
+		t.Fatal("impossible recovery evidence accepted")
+	}
+}
+
+func TestRecoveryChecksActualExchangeAcrossDeadlineBoundary(t *testing.T) {
+	s, e := recoveryFixture(t)
+	s.Probes[3].Deadline = 4500 * time.Millisecond
+	e.Expected[3] = s.Probes[3]
+	var err error
+	e.FixtureSHA, err = s.SHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Probes[3].TimedOut = false
+	e.Probes[3].Completed = 3100 * time.Millisecond
+	if _, err := GateRecovery(s, e, time.Second, policy); err == nil {
+		t.Fatal("late deadline hid an exchange during the outage")
+	}
+	e.Probes[3].Completed = 4100 * time.Millisecond
+	if _, err := GateRecovery(s, e, time.Second, policy); err != nil {
+		t.Fatal(err)
+	}
+}

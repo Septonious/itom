@@ -18,6 +18,9 @@ const (
 	RoleAll = RoleControlReader | RoleControlWriter | RoleDataReader | RoleDataWriter
 )
 
+// Up and Down count receiver-verified useful bytes credited to this interval.
+// When workload origins are recorded, exclude deliveries originating in prior
+// phases, as InspectDemand does; those remain in the separate origin ledger.
 type AccountUse struct {
 	Account                  int
 	Granted                  bool
@@ -131,5 +134,35 @@ func GateFixedGrantCampaign(c Campaign, e Evidence, samples []AdmissionSample, p
 	if err := VerifyFixedGrant(c, samples); err != nil {
 		return CampaignReport{}, err
 	}
-	return GateCampaign(c, e, p)
+	report, err := GateCampaign(c, e, p)
+	if err != nil {
+		return report, err
+	}
+	return report, reconcileAdmissionBytes(e, samples)
+}
+
+// Check the same accounting boundary for an absolute gate and both sides of
+// a paired comparison. This accepts complete low-performing evidence but
+// never contradictory account totals. Subtraction also detects overflow.
+func reconcileAdmissionBytes(e Evidence, samples []AdmissionSample) error {
+	if len(samples) != len(e.Intervals) {
+		return errors.New("admission and receiver grids differ")
+	}
+	for i, sample := range samples {
+		remaining := e.Intervals[i]
+		if sample.Start != remaining.Start {
+			return errors.New("admission and receiver interval clocks differ")
+		}
+		for _, a := range sample.Accounts {
+			if a.Up > remaining.Up || a.Down > remaining.Down {
+				return fmt.Errorf("account bytes exceed receiver bytes at %s", sample.Start)
+			}
+			remaining.Up -= a.Up
+			remaining.Down -= a.Down
+		}
+		if remaining.Up != 0 || remaining.Down != 0 {
+			return fmt.Errorf("unattributed receiver bytes at %s", sample.Start)
+		}
+	}
+	return nil
 }

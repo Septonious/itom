@@ -73,6 +73,11 @@ func GateRecovery(s Scenario, e Evidence, maxRecovery time.Duration, p ScenarioP
 	}
 	var first time.Duration
 	for _, v := range e.Probes {
+		// A later deadline permits waiting for restoration, not a successful
+		// exchange while both directions are unavailable.
+		if !v.TimedOut && v.Sent >= r.From && v.Completed <= r.Until {
+			return r, errors.New("successful probe entirely within total outage")
+		}
 		if !v.TimedOut && at[v.ID] >= r.Until && v.Completed <= r.Until+maxRecovery && (first == 0 || v.Completed < first) {
 			first = v.Completed
 		}

@@ -58,6 +58,9 @@ func CompareObservedCampaign(c Campaign, baseline, candidate ObservedRun, gate C
 	if err != nil {
 		return r, fmt.Errorf("baseline admission: %w", err)
 	}
+	if err = reconcileAdmissionBytes(baseline.Evidence, baseline.Admission); err != nil {
+		return r, fmt.Errorf("baseline admission accounting: %w", err)
+	}
 	r.BaselineDemand, err = InspectDemand(c, baseline.Evidence, baseline.Demand)
 	if err != nil {
 		return r, fmt.Errorf("baseline demand: %w", err)
@@ -65,6 +68,9 @@ func CompareObservedCampaign(c Campaign, baseline, candidate ObservedRun, gate C
 	r.CandidateAdmission, err = InspectFixedGrant(c, candidate.Admission)
 	if err != nil {
 		return r, fmt.Errorf("candidate admission: %w", err)
+	}
+	if err = reconcileAdmissionBytes(candidate.Evidence, candidate.Admission); err != nil {
+		return r, fmt.Errorf("candidate admission accounting: %w", err)
 	}
 	if r.CandidateAdmission.MissingRoleSamples != 0 || r.CandidateAdmission.UnusedAccountDirections != 0 {
 		return r, errors.New("candidate account availability gate")

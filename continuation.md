@@ -2,6 +2,8 @@
 
 **Stage 1 complete; Stage 2 in progress; Stage 3 deferred.** Updated 2026-12-12. This is the current repository navigation and handoff, not a release declaration.
 
+**Task-branch update:** The isolated Stage II reference/correctness candidate adds six verified audit corrections. Read [baseline reconciliation](docs/stage2/baseline-reconciliation.md) before further work. The original source inventory and historical results below describe the canonical CP14 integration revision; the new candidate is not yet a production-integrated or field-qualified release.
+
 ## 1. Start here
 
 The integration branch is `2.0-rework`. It now contains two separate, unconnected source modules:
