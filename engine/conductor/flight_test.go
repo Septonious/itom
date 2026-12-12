@@ -248,3 +248,56 @@ func TestLittleLatencyHeadroomPreventsGrowthWithoutCut(t *testing.T) {
 		}
 	}
 }
+
+func TestSustainedNearTargetLimitsExposure(t *testing.T) {
+	// All four completions are on time, but three consume nearly the
+	// entire target. A gap must break the consecutive-window requirement.
+	f, err := NewFlight(1, 0, Config{Accounts: 4, Unit: 16384, Ceiling: 16 * 16384, Target: 200 * ms})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var now time.Duration
+	for i := 0; i < 8; i++ {
+		var jobs [4]Ticket
+		for n := range jobs {
+			jobs[n], err = f.Begin(1, down, n, 16384, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		finish(t, f, jobs[0], now+100*ms, estimate.Measured)
+		for _, j := range jobs[1:] {
+			finish(t, f, j, now+190*ms, estimate.Measured)
+		}
+		now += MinTick
+		if i == 1 {
+			now += MaxTick
+		}
+		p := tick(t, f, now)
+		r := p.Directions[down]
+		if r.Late != 0 || r.NewPressure != 0 || p.Directions[up].Limit != 16*16384 {
+			t.Fatal(p)
+		}
+		if i < 3 && r.Limit != 16*16384 || i == 3 && (r.Reason != Protect || r.Limit != 12*16384) || i >= 5 && r.Limit != 10*16384 {
+			t.Fatalf("tick %d %+v", i, r)
+		}
+	}
+}
+
+func TestOldOverdueWorkNeedsFreshProgress(t *testing.T) {
+	cfg := Config{Accounts: 4, Unit: 1024, Ceiling: 16 * 1024, Target: 200 * ms}
+	l := lane{limit: 4096}
+	s := Sample{Overdue: 2, Verified: 3, VerifiedBytes: 3072, Limited: true}
+	for i := 0; i < 5; i++ {
+		if l.decide(s, MinTick, cfg) != Hold {
+			t.Fatal("insufficient progress")
+		}
+	}
+	s.Verified, s.VerifiedBytes = 4, 4096
+	for i := 0; i < 2; i++ {
+		l.decide(s, MinTick, cfg)
+	}
+	if l.limit != 6144 {
+		t.Fatal("recovered paths still blocked by stale work", l.limit)
+	}
+}

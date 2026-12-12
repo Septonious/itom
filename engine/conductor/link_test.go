@@ -163,8 +163,9 @@ func TestLosslessStepResponse(t *testing.T) {
 }
 
 func TestCellularStepResponse(t *testing.T) {
-	// Preserve the original 96 seeds and the second 96 used for validation.
-	last := int64(192)
+	// First 192 seeds are paired with the original controller results.
+	// The next 192 exercise the same service changes with different loss draws.
+	last := int64(384)
 	if testing.Short() {
 		last = 3
 	}

@@ -47,6 +47,7 @@ type lane struct {
 	used, limit  uint64
 	sample       Sample
 	previousSlow bool
+	nearTicks    int
 	healthy      int
 }
 type Flight struct {
@@ -128,6 +129,7 @@ func (f *Flight) Finish(t Ticket, at time.Duration, result estimate.Outcome) err
 		// trigger a cut by itself. Keep Late tied to the actual target.
 		if at-p.start > f.cfg.Target*9/10 {
 			s.NearLimit = true
+			s.NearCount++
 		}
 		if at-p.start > f.cfg.Target {
 			s.Late++
@@ -160,6 +162,7 @@ const (
 type Sample struct {
 	VerifiedBytes, Verified, Late, Timeouts, Ambiguous, NewPressure uint64
 	Overdue                                                         int
+	NearCount                                                       uint64
 	Limited, NearLimit                                              bool
 }
 type Decision struct {
@@ -212,6 +215,7 @@ func (f *Flight) Tick(epoch uint64, now time.Duration) (Plan, error) {
 func (l *lane) decide(s Sample, span time.Duration, cfg Config) Reason {
 	if span > MaxTick {
 		l.previousSlow = false
+		l.nearTicks = 0
 		l.healthy = 0
 		return Gap
 	}
@@ -220,10 +224,11 @@ func (l *lane) decide(s Sample, span time.Duration, cfg Config) Reason {
 	slow := s.NewPressure > 0 && s.NewPressure >= (s.Verified+3)/4
 	cut := slow && (s.NewPressure >= 2 || l.previousSlow)
 	l.previousSlow = slow
-	// One previously signalled delay must not freeze unrelated paths
-	// while new verified deliveries continue to advance.
+	// Do not freeze healthy paths behind old, already signalled work.
+	// Require two fresh on-time deliveries per overdue request and
+	// tolerate at most one overdue request per two granted accounts.
 	onTime := s.Verified - s.Late
-	if s.NearLimit || s.NewPressure != 0 || s.Timeouts != 0 || s.Ambiguous != 0 || s.Overdue > 1 || (s.Overdue == 1 && onTime < 2) || !s.Limited || onTime == 0 {
+	if s.NearLimit || s.NewPressure != 0 || s.Timeouts != 0 || s.Ambiguous != 0 || s.Overdue > cfg.Accounts/2 || onTime < uint64(s.Overdue)*2 || !s.Limited || onTime == 0 {
 		l.healthy = 0
 	} else if l.healthy < 4 {
 		// Require two busy clean windows or four sparsely sampled ones.
@@ -231,6 +236,21 @@ func (l *lane) decide(s Sample, span time.Duration, cfg Config) Reason {
 		if onTime >= 4 {
 			l.healthy++
 		}
+	}
+	// Reduce exposure before a rate drop when at least three quarters
+	// of a busy window have used 90% of the latency target, twice in
+	// succession. A single spike only vetoes growth. This gentler cut
+	// preserves 2.5 units per account, shared across the direction.
+	next := l.limit
+	floor := uint64(cfg.Accounts) * cfg.Unit * 5 / 2
+	if s.Verified >= 4 && s.NearCount >= s.Verified-s.Verified/4 && l.limit > floor {
+		l.nearTicks++
+		if l.nearTicks == 2 {
+			next = max(l.limit*3/4, floor)
+			l.nearTicks = 0
+		}
+	} else {
+		l.nearTicks = 0
 	}
 	if cut && l.limit > cfg.Unit {
 		// Under pressure, reserve 20% of the target time for variation.
@@ -240,10 +260,9 @@ func (l *lane) decide(s Sample, span time.Duration, cfg Config) Reason {
 		// On small units allow progress around individual delayed replies.
 		// Bound this reserve to 64 KiB regardless of account count.
 		reserve := min(uint64(min(4, cfg.Accounts))*cfg.Unit, 64<<10)
-		next := max(l.limit/2, drain+cfg.Unit, reserve)
-		if next >= l.limit {
-			return Hold
-		}
+		next = min(next, max(l.limit/2, drain+cfg.Unit, reserve))
+	}
+	if next < l.limit {
 		l.limit = next
 		l.previousSlow = false
 		return Protect
