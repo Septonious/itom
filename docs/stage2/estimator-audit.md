@@ -9,3 +9,5 @@ Added regressions for every bin endpoint, invalid enum values, overflowing count
 The branch named work-2.0-passive-classifier at c9892df1078d6161d7450ffcb0363d14713f85cd contains the design, not a standalone Go packet classifier. The reconciled Stage II plan defers packet classification to Stage III; literal-size classification here is not packet classification. Before a separate implementation is reviewed, require tests for truncated and malformed headers, invalid lengths, protocol/version mismatches, fragments, ambiguous traffic, bounded memory, expiry, generation isolation and no payload inspection. Do not equate this offline audit with classifier qualification or a production transport result.
 
 CI must be checked at the exact revision. Finite fuzzing cannot establish absence of defects.
+
+Second checkpoint adds sequence-window reference-model fuzzing, uint64 rollover boundaries, late callbacks, isolated snapshots across reset, atomic rate-overflow rejection and a populated snapshot benchmark at 1, 8 and 32 paths. These are local diagnostic tests, not runtime performance acceptance.

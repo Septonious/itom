@@ -35,5 +35,17 @@ jobs:
         run: go test -mod=readonly -run '^$' -fuzz '^FuzzAuditRateArithmetic$' -fuzztime=10s -parallel=2 ./estimate
       - name: Literal totals fuzz
         run: go test -mod=readonly -run '^$' -fuzz '^FuzzAuditLiteralTotals$' -fuzztime=10s -parallel=2 ./estimate
+      - name: Sequence window fuzz
+        run: go test -mod=readonly -run '^
+        run: go vet -mod=readonly ./estimate
+ -fuzz '^FuzzAuditSequenceWindow
+        run: go vet -mod=readonly ./estimate
+ -fuzztime=10s -parallel=2 ./estimate
+      - name: Snapshot benchmark
+        run: go test -mod=readonly -run '^
+        run: go vet -mod=readonly ./estimate
+ -bench '^BenchmarkAuditTimingSnapshot
+        run: go vet -mod=readonly ./estimate
+ -benchmem -benchtime=100ms ./estimate
       - name: Static analysis
         run: go vet -mod=readonly ./estimate
