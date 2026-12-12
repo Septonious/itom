@@ -90,6 +90,7 @@ type ReceiveBuffer struct {
 	maxSegments      int
 	consumed, queued uint64
 	parts            []segment
+	headDiscarded    int // consumed prefix still held by the first segment
 	final            uint64
 	finished, reset  bool
 }
@@ -107,7 +108,7 @@ func NewReceiveBuffer(window uint64, maxSegments int, budget *ReceiveBudget) (*R
 // Insert checks every overlapping byte before changing any state. Only new
 // gaps are copied unless bounded segment coalescing is required. The shared
 // logical budget is charged before copies are made. Coalescing can briefly
-// retain old and new backing arrays; this is a reference implementation. This keeps retransmissions idempotent and prevents false credit.
+// retain old and new backing arrays.
 func (r *ReceiveBuffer) Insert(offset uint64, data []byte) (uint64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -258,6 +259,10 @@ func (r *ReceiveBuffer) Insert(offset uint64, data []byte) (uint64, error) {
 				}
 				next = append(next, p.segment)
 			} else {
+				if i == 0 {
+					// The combined head starts at its first unread byte.
+					r.headDiscarded = 0
+				}
 				start := pieces[i].offset
 				combined := make([]byte, int(end-start))
 				for _, p := range pieces[i:j] {
@@ -324,6 +329,7 @@ func (r *ReceiveBuffer) Read(dst []byte) (int, error) {
 		r.consumed += uint64(k)
 		r.queued -= uint64(k)
 		if k == len(s.data) {
+			r.headDiscarded = 0
 			r.parts[0] = segment{}
 			if len(r.parts) == 1 {
 				r.parts = r.parts[:0]
@@ -333,6 +339,14 @@ func (r *ReceiveBuffer) Read(dst []byte) (int, error) {
 		} else {
 			s.offset += uint64(k)
 			s.data = s.data[k:]
+			// Only the contiguous head can be partially consumed. Copy a
+			// small suffix once at least 64 KiB and 3/4 of its allocation
+			// have been consumed. Successive copies shrink geometrically.
+			r.headDiscarded += k
+			if r.headDiscarded >= 64<<10 && r.headDiscarded >= 3*len(s.data) {
+				s.data = bytes.Clone(s.data)
+				r.headDiscarded = 0
+			}
 		}
 	}
 	if n == 0 {
@@ -351,6 +365,7 @@ func (r *ReceiveBuffer) Reset() {
 	}
 	r.budget.retire(r.window, r.queued)
 	r.queued = 0
+	r.headDiscarded = 0
 	r.parts = nil
 	r.reset = true
 }
