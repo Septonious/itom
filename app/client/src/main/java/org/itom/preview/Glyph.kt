@@ -33,7 +33,7 @@ internal enum class Mark { Home, Server, Routes, Settings, Network, Dns, Port, B
                 Mark.Server->{rect(3f,3f,18f,7f);rect(3f,14f,18f,7f);dot(6.5f,6.5f);dot(6.5f,17.5f);line(10f,6.5f,17f,6.5f);line(10f,17.5f,17f,17.5f)}
                 Mark.Routes->{path(3f,5f,7f,5f,16f,19f,21f,19f);path(17f,15f,21f,19f,17f,22f);path(3f,19f,7f,19f,16f,5f,21f,5f);path(17f,2f,21f,5f,17f,9f)}
                 Mark.Settings->{val p=Path();for(i in 0 until 48){val a=i*2*PI/48;val r=if(i%6 in 1..3)10.2 else 8.0;val x=12f+(r*cos(a)).toFloat();val y=12f+(r*sin(a)).toFloat();if(i==0)p.moveTo(x,y)else p.lineTo(x,y)};p.close();drawPath(p,tint,style=stroke);ring(12f,12f,3.8f)}
-                Mark.Network->{ring(12f,12f,9f);drawOval(tint,Offset(8f,3f),Size(8f,18f),style=stroke);line(3.5f,12f,20.5f,12f);drawArc(tint,35f,110f,false,Offset(3f,2f),Size(18f,12f),style=stroke);drawArc(tint,215f,110f,false,Offset(3f,10f),Size(18f,12f),style=stroke)}
+                Mark.Network->{drawArc(tint,220f,100f,false,Offset(1f,4f),Size(22f,18f),style=stroke);drawArc(tint,220f,100f,false,Offset(5f,9f),Size(14f,12f),style=stroke);drawArc(tint,220f,100f,false,Offset(9f,14f),Size(6f,6f),style=stroke);dot(12f,20f)}
                 Mark.Dns->{rect(8f,2.5f,8f,5f,1.4f);rect(2.5f,16.5f,7f,5f,1.4f);rect(14.5f,16.5f,7f,5f,1.4f);path(12f,7.5f,12f,12f,6f,12f,6f,16.5f);path(12f,12f,18f,12f,18f,16.5f)}
                 Mark.Port->{rect(3f,5f,18f,14f,3f);path(7f,9f,10f,12f,7f,15f);line(13f,15f,17f,15f)}
                 Mark.Bell->{val p=Path().apply{moveTo(4f,17f);lineTo(6f,14f);lineTo(6f,9f);cubicTo(6f,2f,18f,2f,18f,9f);lineTo(18f,14f);lineTo(20f,17f);close()};drawPath(p,tint,style=stroke);drawArc(tint,0f,180f,false,Offset(9f,17f),Size(6f,5f),style=stroke)}

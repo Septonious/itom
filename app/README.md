@@ -47,3 +47,5 @@ UI8 compact candidate: removes the import plus icon, unused material-icons-core 
 ## UI9 integration handoff
 
 Separate clean and simulation product flavors. Clean preserves the accepted offline UI, no invented profile or telemetry, no network/notification permissions and no simulator source. Simulation uses a separate application ID and local fictional data; notifications are visibly labeled and only posted while the simulated link is connected and the activity is foregrounded. No network probes, VPN, proxy, transport or automatic pause behavior are implemented. Network switches are saved preferences only. Home summary is informational; Diagnostics uses compact spacing and scrolls only on overflow. Notification rows use trailing arrows and hide DNS when not configured. Both are optimized and test-signed, not production-signed.
+
+DNS visual identity: a cratered silver-gray moon in live state, smoothly separating into three rocky fragments on DNS failure and rejoining on recovery. Launcher uses the intact moon. No change to network functionality.

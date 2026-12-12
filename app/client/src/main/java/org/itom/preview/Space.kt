@@ -72,7 +72,7 @@ private fun target(s:LinkState)=when(s){
         gasGiant(c,r,lit,failed,a,false)
         if(showDns) {
             val p=c+Offset(cos(a)*orbit,sin(a)*orbit)
-            gasGiant(p,r*.23f,dnsLight.value,dnsError.value,a+1.6f,true)
+            moon(p,r*.205f,dnsLight.value,dnsError.value)
         }
     }
 }
@@ -125,4 +125,39 @@ private fun DrawScope.gasGiant(c:Offset,r:Float,light:Float,error:Float,phase:Fl
     }
     drawCircle(highlight.copy(alpha=.25f+.34f*light),r,c,style=Stroke(if(small).7.dp.toPx() else 1.15.dp.toPx()))
     drawArc(Brush.sweepGradient(listOf(Color.Transparent,highlight.copy(alpha=.10f),highlight.copy(alpha=.50f*light+.10f),Color.Transparent),c),192f,158f,false,c-Offset(r,r),Size(r*2,r*2),style=Stroke(if(small)1.dp.toPx() else 2.dp.toPx(),cap=StrokeCap.Round))
+}
+
+/** A rocky satellite, not another gas giant. Its fragments separate/rejoin as DNS fails/recovers. */
+private fun DrawScope.moon(c:Offset,r:Float,light:Float,fracture:Float) {
+    val gray=lerp(Color(0xFF293332),Color(0xFFB8C2BE),light)
+    val rim=lerp(Color(0xFF53605B),Color(0xFFE0E7DF),light)
+    val disk=Path().apply { addOval(androidx.compose.ui.geometry.Rect(c-Offset(r,r),c+Offset(r,r))) }
+    fun surface() {
+        clipPath(disk) {
+            drawCircle(Brush.radialGradient(listOf(rim,gray,lerp(Color(0xFF111918),Color(0xFF45514D),light)),c-Offset(r*.43f,r*.48f),r*1.65f),r,c)
+            listOf(Triple(-.33f,-.35f,.23f),Triple(.37f,-.12f,.18f),Triple(-.12f,.43f,.27f),Triple(.48f,.48f,.10f),Triple(-.64f,.13f,.12f)).forEach{(x,y,k)->
+                val p=c+Offset(x*r,y*r)
+                drawCircle(gray.copy(alpha=.72f),k*r,p)
+                drawCircle(Color(0xFF172321).copy(alpha=.31f+.16f*light),k*r*.80f,p+Offset(r*.025f,r*.03f))
+                drawArc(rim.copy(alpha=.50f*light+.09f),25f,140f,false,p-Offset(k*r,k*r),Size(k*r*2,k*r*2),style=Stroke(r*.055f,cap=StrokeCap.Round))
+            }
+        }
+        drawCircle(rim.copy(alpha=.55f),r,c,style=Stroke(r*.045f))
+    }
+    if(fracture<.015f) { surface(); return }
+    // Complementary polygons share an irregular Y-shaped fracture.
+    val vertices=listOf(
+        listOf(Offset(-1.3f,-1.3f),Offset(.1f,-1.3f),Offset(-.16f,-.38f),Offset(.14f,.02f),Offset(-.26f,.39f),Offset(-.64f,1.3f),Offset(-1.3f,1.3f)),
+        listOf(Offset(.1f,-1.3f),Offset(1.3f,-1.3f),Offset(1.3f,.30f),Offset(.66f,.22f),Offset(.14f,.02f),Offset(-.16f,-.38f)),
+        listOf(Offset(.14f,.02f),Offset(.66f,.22f),Offset(1.3f,.30f),Offset(1.3f,1.3f),Offset(-.64f,1.3f),Offset(-.26f,.39f))
+    )
+    val offsets=listOf(Offset(-.25f,-.06f),Offset(.23f,-.20f),Offset(.10f,.26f))
+    vertices.forEachIndexed{i,points->
+        val p=Path().apply {points.forEachIndexed{j,q->val x=c.x+q.x*r;val y=c.y+q.y*r;if(j==0)moveTo(x,y)else lineTo(x,y)};close()}
+        translate(offsets[i].x*r*fracture,offsets[i].y*r*fracture) {
+            clipPath(p) { surface() }
+        }
+    }
+    drawCircle(Color(0xFF8C9691).copy(alpha=fracture*.8f),r*.09f,c+Offset(r*.07f,-r*1.18f))
+    drawCircle(Color(0xFF78837D).copy(alpha=fracture*.7f),r*.07f,c+Offset(r*1.16f,r*.72f))
 }
