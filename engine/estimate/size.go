@@ -44,6 +44,9 @@ type SizeMix [sizeClasses]uint64
 // validLiteralTotals verifies a count and byte sum without multiplication
 // overflow. Unknown-size completions have no known literal bytes.
 func validLiteralTotals(count, bytes uint64, c SizeClass) bool {
+	if c >= sizeClasses {
+		return false
+	}
 	if c == SizeUnknown {
 		return bytes == 0
 	}
