@@ -4,6 +4,8 @@
 
 **Current continuation: [Stage II intermediary Codex handoff](docs/stage2/codex-handoff.md).** Use branch `work-2.0-stage2-imap-adapter-audit`, containing the cumulative lifecycle, estimator, session data, retention and IMAP adapter audits. Last tested source `38c6d6b449abc215330bbfdfda333df60f5443ba`; exact engine tree `50d1f7b3001b0a2651f2a008d8ff093656f78848`. The handoff documents are later documentation-only changes. See [consolidated evaluation](docs/stage2/codex-change-evaluation.md) and exact-revision CI links. Codex will conduct the next refinement steps. Do not create a replacement packet classifier here.
 
+**Cellular checkpoint.** [The local refinement](docs/stage2/cellular-refinement.md) at `0c25cf86` was replayed on the handoff as `d52b945b`. This preserves the opt-in controller and its original evidence separately from requalification.
+
 **Earlier experiment:** [Simultaneous cellular recovery](docs/stage2/cellular-recovery.md) pins the tested engine at `7c4ca0d6` on `work-2.0-stage2-cellular`. The responsive controller remains an opt-in standalone candidate with service recovery and increased tail delay. It is not a production verdict.
 
 **Earlier evidence:** [Stage II admission and mailbox evidence](docs/stage2/admission.md) pins `f4cf48af` and builds on [baseline reconciliation](docs/stage2/baseline-reconciliation.md), [local mailbox evidence](docs/stage2/local-mailbox-evidence.md) and [evidence integrity](docs/stage2/evidence-integrity.md). The historical inventory below describes the CP14 integration baseline, not the current task engine. Keep histories intact.
