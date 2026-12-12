@@ -80,3 +80,12 @@ func TestCampaignComparisonEveryPair(t *testing.T) {
 		t.Fatal("missing repeat ignored")
 	}
 }
+
+func TestCampaignComparisonRejectsSameCommitDifferentCase(t *testing.T) {
+	c, a, b := betterCampaign(t, 1)
+	a.SourceSHA = strings.Repeat("a", 40)
+	b.SourceSHA = strings.ToUpper(a.SourceSHA)
+	if _, err := CompareCampaign(c, a, b, campaignPolicy, comparison); err == nil {
+		t.Fatal("same commit accepted as independent source")
+	}
+}

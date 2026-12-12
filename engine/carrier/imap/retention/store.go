@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"time"
+	"unicode/utf8"
 
 	"go.etcd.io/bbolt"
+	"itom.local/engine/internal/strictjson"
 )
 
 const snapshotLimit = 64 << 20
@@ -44,13 +45,16 @@ func decodeSnapshot(raw []byte) (Snapshot, error) {
 	if len(raw) == 0 || len(raw) > snapshotLimit {
 		return Snapshot{}, ErrState
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
 	var e envelope
-	if err := d.Decode(&e); err != nil {
-		return Snapshot{}, err
+	if err := strictjson.Decode(bytes.NewReader(raw), snapshotLimit, &e); err != nil {
+		return Snapshot{}, fmt.Errorf("invalid snapshot: %w", err)
 	}
-	if err := d.Decode(new(any)); err != io.EOF {
+	// Version 1 has always been written by json.Marshal(envelope{1,s}).
+	// Refuse incomplete or ambiguous encodings, including an omitted record
+	// collection which otherwise decodes as empty. This is format validation,
+	// not an integrity MAC or a substitute for trusted private storage.
+	canonical, err := json.Marshal(e)
+	if err != nil || !bytes.Equal(raw, canonical) {
 		return Snapshot{}, ErrState
 	}
 	if e.Version != 1 {
@@ -62,32 +66,48 @@ func decodeSnapshot(raw []byte) (Snapshot, error) {
 	return e.State, nil
 }
 
+// openExistingPrivate validates the descriptor as well as the path. Restore
+// must not create a replacement file or initialize an existing empty file.
+func openExistingPrivate(path string) (*os.File, error) {
+	before, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !before.Mode().IsRegular() || before.Mode().Perm()&0077 != 0 || before.Size() == 0 {
+		return nil, errors.New("ledger file not private, regular and nonempty")
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, err
+	}
+	after, err := f.Stat()
+	if err != nil || !os.SameFile(before, after) || !after.Mode().IsRegular() || after.Mode().Perm()&0077 != 0 || after.Size() == 0 {
+		_ = f.Close()
+		return nil, errors.New("ledger descriptor does not match private existing file")
+	}
+	return f, nil
+}
+
 // OpenDiskStore never initializes or replaces an existing ledger on create,
 // and never treats a missing/corrupt snapshot as empty on restore. The path
 // must be in a private, already provisioned local directory. Only explicit
 // new-account provisioning may set create=true.
 func OpenDiskStore(path, account string, limits Limits, create bool, lockTimeout time.Duration) (*DiskStore, error) {
-	if path == "" || account == "" || len(account) > 256 || !validLimits(limits) || lockTimeout <= 0 {
+	if path == "" || account == "" || !utf8.ValidString(account) || len(account) > 256 || !validLimits(limits) || lockTimeout <= 0 {
 		return nil, ErrState
 	}
-	if create {
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-		if err != nil {
-			return nil, err
-		}
-		if err = f.Close(); err != nil {
-			return nil, err
-		}
-	} else {
-		info, err := os.Lstat(path)
-		if err != nil {
-			return nil, err
-		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-			return nil, errors.New("ledger file not private and regular")
-		}
-	}
-	db, err := bbolt.Open(path, 0600, &bbolt.Options{Timeout: lockTimeout})
+	// Give bbolt the actual exclusively created file, or an existing file
+	// opened without O_CREATE. Do not initialize a zero-length restore.
+	// The enclosing directory must still be private and trusted.
+	db, err := bbolt.Open(path, 0600, &bbolt.Options{
+		Timeout: lockTimeout,
+		OpenFile: func(name string, flag int, mode os.FileMode) (*os.File, error) {
+			if create {
+				return os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR, mode)
+			}
+			return openExistingPrivate(name)
+		},
+	})
 	if err != nil {
 		return nil, err
 	}

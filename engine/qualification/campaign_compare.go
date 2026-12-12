@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -23,7 +24,7 @@ func validComparison(p ComparisonPolicy) bool {
 // may not. Only saturated directions have rate comparison, and app and each
 // account keep separate latency distributions in every phase.
 func CompareCampaign(c Campaign, baseline, candidate Evidence, gate CampaignPolicy, p ComparisonPolicy) (r ComparisonResult, err error) {
-	if !validComparison(p) || baseline.SourceSHA == candidate.SourceSHA {
+	if !validComparison(p) || strings.EqualFold(baseline.SourceSHA, candidate.SourceSHA) {
 		return r, errors.New("invalid comparison policy or source identities")
 	}
 	r.Baseline, err = InspectCampaign(c, baseline, gate.Ramp)

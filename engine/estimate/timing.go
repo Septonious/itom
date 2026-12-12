@@ -65,10 +65,14 @@ type Observation struct {
 	Sequence     uint64
 	At, Duration time.Duration
 	Outcome      Outcome
+	// LiteralBytes is the complete message literal length (headers included).
+	// Zero means the size is unavailable. It never means an empty message.
+	LiteralBytes uint64
 }
 
 type sample struct {
 	at, duration time.Duration
+	literalBytes uint32
 	outcome      Outcome
 }
 type historyRing struct {
@@ -93,9 +97,10 @@ func (r *historyRing) add(s sample) {
 }
 
 type timingPath struct {
-	seen  [dedupWindow]uint64
-	high  uint64
-	phase [phases]historyRing
+	seen   [dedupWindow]uint64
+	high   uint64
+	phase  [phases]historyRing
+	bySize [sizeClasses][phases]historyRing
 }
 
 func (p *timingPath) remember(seq uint64) bool {
@@ -156,7 +161,7 @@ func (t *Timing) Fold(o Observation) (accepted bool, err error) {
 	if o.Generation < t.generation {
 		return false, nil
 	}
-	if o.Generation != t.generation || o.Path < 0 || o.Path >= len(t.paths) || o.Direction >= directions || o.Kind >= kinds || o.Phase >= phases || o.Sequence == 0 || o.At < 0 || o.Outcome > Timeout {
+	if o.Generation != t.generation || o.Path < 0 || o.Path >= len(t.paths) || o.Direction >= directions || o.Kind >= kinds || o.Phase >= phases || o.Sequence == 0 || o.At < 0 || o.Outcome > Timeout || o.LiteralBytes > MaxLiteralBytes {
 		return false, ErrObservation
 	}
 	if o.Outcome == Measured {
@@ -170,7 +175,9 @@ func (t *Timing) Fold(o Observation) (accepted bool, err error) {
 	if !p.remember(o.Sequence) {
 		return false, nil
 	}
-	p.phase[o.Phase].add(sample{o.At, o.Duration, o.Outcome})
+	s := sample{at: o.At, duration: o.Duration, literalBytes: uint32(o.LiteralBytes), outcome: o.Outcome}
+	p.phase[o.Phase].add(s)
+	p.bySize[ClassifyLiteral(o.LiteralBytes)][o.Phase].add(s)
 	if o.At > t.last {
 		t.last = o.At
 	}
@@ -186,15 +193,19 @@ const (
 )
 
 type Distribution struct {
-	State                           State
-	Count, Ambiguous, Timeouts      int
-	Min, Median, P95, P99, Max, Age time.Duration
+	State                                              State
+	Count, Ambiguous, Timeouts                         int
+	Min, Median, P95, P99, Max, Age                    time.Duration
+	KnownSizes                                         int
+	MinLiteralBytes, MeanLiteralBytes, MaxLiteralBytes uint64
 }
 
 type PathTiming struct {
 	// Index by Direction, Kind and Phase respectively. Separate storage and
 	// read timings must never be treated as an end-to-end RTT estimate.
 	Measurements [directions][kinds][phases]Distribution
+	// Separate comparable message-size cohorts; aggregate remains diagnostic.
+	BySize [directions][kinds][sizeClasses][phases]Distribution
 }
 type Model struct {
 	Generation uint64
@@ -214,6 +225,9 @@ func (t *Timing) Model(now time.Duration) (Model, error) {
 			for k := Kind(0); k < kinds; k++ {
 				for ph := Phase(0); ph < phases; ph++ {
 					m.Paths[i].Measurements[d][k][ph] = summarize(&t.paths[i].direction[d][k].phase[ph], now, t.ttl)
+					for c := SizeClass(0); c < sizeClasses; c++ {
+						m.Paths[i].BySize[d][k][c][ph] = summarize(&t.paths[i].direction[d][k].bySize[c][ph], now, t.ttl)
+					}
 				}
 			}
 		}
@@ -223,6 +237,7 @@ func (t *Timing) Model(now time.Duration) (Model, error) {
 func summarize(r *historyRing, now, ttl time.Duration) Distribution {
 	var d Distribution
 	var values [history]time.Duration
+	var literalTotal uint64
 	for i := 0; i < r.n; i++ {
 		s := r.data[i]
 		if now-s.at > ttl {
@@ -232,6 +247,15 @@ func summarize(r *historyRing, now, ttl time.Duration) Distribution {
 		case Measured:
 			values[d.Count] = s.duration
 			d.Count++
+			if s.literalBytes > 0 {
+				n := uint64(s.literalBytes)
+				if d.KnownSizes == 0 || n < d.MinLiteralBytes {
+					d.MinLiteralBytes = n
+				}
+				d.MaxLiteralBytes = max(d.MaxLiteralBytes, n)
+				literalTotal += n
+				d.KnownSizes++
+			}
 		case Ambiguous:
 			d.Ambiguous++
 		case Timeout:
@@ -246,6 +270,9 @@ func summarize(r *historyRing, now, ttl time.Duration) Distribution {
 		return d
 	}
 	d.State = Fresh
+	if d.KnownSizes > 0 {
+		d.MeanLiteralBytes = literalTotal / uint64(d.KnownSizes)
+	}
 	a := values[:d.Count]
 	slices.Sort(a)
 	// Nearest rank matches the qualification RTT percentile definition.

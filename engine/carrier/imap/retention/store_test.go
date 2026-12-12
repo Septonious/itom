@@ -1,9 +1,12 @@
 package retention
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,4 +132,122 @@ func TestDiskStoreCloseFencesOwnershipEvidence(t *testing.T) {
 	defer r.Close()
 	_, e = r.Ledger().Eligible(slot)
 	must(t, e)
+}
+
+func TestSnapshotRejectsOmittedOrOverwrittenCharges(t *testing.T) {
+	s, e := New("fixture-account", lim, func(Snapshot) error { return nil })
+	must(t, e)
+	must(t, s.Open(slot))
+	reserve(t, s, slot, 1234, false)
+	raw, e := json.Marshal(envelope{1, s.Snapshot()})
+	must(t, e)
+	decoded, e := decodeSnapshot(raw)
+	must(t, e)
+	if len(decoded.Generations) != 1 || decoded.Generations[0].Records[0].Bytes != 1234 {
+		t.Fatal(decoded)
+	}
+	// These are all malformed representations that could be interpreted as
+	// a valid but less charged ledger by a permissive decoder.
+	var tree map[string]any
+	must(t, json.Unmarshal(raw, &tree))
+	state := tree["State"].(map[string]any)
+	delete(state, "Generations")
+	missing, e := json.Marshal(tree)
+	must(t, e)
+	duplicate := strings.TrimSuffix(string(raw), "}}") + `,"Generations":null}}`
+	for _, bad := range [][]byte{missing, []byte(duplicate), []byte(strings.Replace(string(raw), `"Control":false`, `"Control":null`, 1)), append([]byte(" "), raw...)} {
+		if _, e := decodeSnapshot(bad); e == nil {
+			t.Fatalf("accepted malformed snapshot %s", bad)
+		}
+	}
+}
+
+func TestDiskStoreCorruptSnapshotIsNotRewritten(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "account.db")
+	store, e := OpenDiskStore(p, "fixture-account", lim, true, time.Second)
+	must(t, e)
+	must(t, store.Ledger().Open(slot))
+	reserve(t, store.Ledger(), slot, 4096, false)
+	must(t, store.Close())
+	db, e := bbolt.Open(p, 0600, nil)
+	must(t, e)
+	var bad []byte
+	must(t, db.Update(func(tx *bbolt.Tx) error {
+		b := tx.Bucket(bucketName)
+		bad = []byte(strings.TrimSuffix(string(b.Get(snapshotKey)), "}}") + `,"Generations":null}}`)
+		return b.Put(snapshotKey, bad)
+	}))
+	must(t, db.Close())
+	if s, e := OpenDiskStore(p, "fixture-account", lim, false, time.Second); e == nil {
+		s.Close()
+		t.Fatal("corruption treated as empty")
+	}
+	db, e = bbolt.Open(p, 0600, nil)
+	must(t, e)
+	defer db.Close()
+	must(t, db.View(func(tx *bbolt.Tx) error {
+		if !bytes.Equal(tx.Bucket(bucketName).Get(snapshotKey), bad) {
+			t.Fatal("corrupt snapshot was rewritten")
+		}
+		return nil
+	}))
+}
+
+func TestLedgerRejectsInvalidUTF8Identity(t *testing.T) {
+	persist := func(Snapshot) error { return nil }
+	if _, e := New("bad\xff", lim, persist); e == nil {
+		t.Fatal("invalid account accepted")
+	}
+	l, e := New("fixture-account", lim, persist)
+	must(t, e)
+	bad := slot
+	bad.Folder = "bad\xff"
+	reject(t, l.Open(bad))
+	bad = slot
+	bad.Session = "bad\xff"
+	reject(t, l.Open(bad))
+}
+
+func TestRestoreEmptyFileDoesNotInitialize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "empty.db")
+	must(t, os.WriteFile(path, nil, 0600))
+	if s, err := OpenDiskStore(path, "fixture-account", lim, false, time.Second); err == nil {
+		s.Close()
+		t.Fatal("empty restore accepted")
+	}
+	info, err := os.Stat(path)
+	must(t, err)
+	if info.Size() != 0 {
+		t.Fatal("restore initialized an empty file")
+	}
+}
+
+func TestInvalidAccountDoesNotCreateFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "invalid.db")
+	if s, err := OpenDiskStore(path, "bad\xff", lim, true, time.Second); err == nil {
+		s.Close()
+		t.Fatal("invalid identity accepted")
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatal("invalid request created a file", err)
+	}
+}
+
+func TestRestoreRejectsSymlinkWithoutModifyingTarget(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.db")
+	path := filepath.Join(dir, "alias.db")
+	must(t, os.WriteFile(target, nil, 0600))
+	if err := os.Symlink(target, path); err != nil {
+		t.Skip("symlink unavailable", err)
+	}
+	if s, err := OpenDiskStore(path, "fixture-account", lim, false, time.Second); err == nil {
+		s.Close()
+		t.Fatal("symlink accepted")
+	}
+	info, err := os.Stat(target)
+	must(t, err)
+	if info.Size() != 0 {
+		t.Fatal("symlink target modified")
+	}
 }

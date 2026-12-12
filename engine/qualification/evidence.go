@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -153,7 +154,7 @@ type ComparisonPolicy struct{ MaxRegression, MinImprovement float64 }
 
 func CompareEvidence(old, new Evidence, sliding time.Duration, policy ComparisonPolicy) (EvidenceReport, EvidenceReport, error) {
 	var a, b EvidenceReport
-	if old.SourceSHA == new.SourceSHA || old.FixtureSHA != new.FixtureSHA || old.Seed != new.Seed || old.Duration != new.Duration || old.Step != new.Step || len(old.Expected) != len(new.Expected) {
+	if strings.EqualFold(old.SourceSHA, new.SourceSHA) || old.FixtureSHA != new.FixtureSHA || old.Seed != new.Seed || old.Duration != new.Duration || old.Step != new.Step || len(old.Expected) != len(new.Expected) {
 		return a, b, errors.New("unmatched evidence")
 	}
 	for i := range old.Expected {
