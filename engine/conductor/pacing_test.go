@@ -91,3 +91,51 @@ func TestPacingAllocations(t *testing.T) {
 		t.Fatal(allocs)
 	}
 }
+
+func TestResponsivePacingAcrossFloors(t *testing.T) {
+	cfg := Config{Accounts: 4, Unit: 1024, Ceiling: 16 << 10, Target: 200 * ms}
+	for _, tc := range []struct {
+		threshold, interval time.Duration
+	}{
+		{cfg.Target, 3937500 * time.Nanosecond},
+		{300 * ms, 40 * ms},
+		{400 * ms, 80 * ms},
+	} {
+		f, err := NewResponsiveFlight(1, 0, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l := &f.lanes[up]
+		l.limit, l.threshold = 4*cfg.Unit, tc.threshold
+		for i, now := range []time.Duration{0, tc.interval, time.Second} {
+			if _, retry, err := f.BeginPaced(1, up, i, cfg.Unit, now); err != nil || retry != 0 {
+				t.Fatal(tc, now, retry, err)
+			}
+			if ticket, retry, err := f.BeginPaced(1, up, i, 1, now); err != ErrBusy || ticket != (Ticket{}) || retry != now+tc.interval {
+				t.Fatal("bad retry", tc, now, retry, err)
+			}
+			if l.sample.Limited != (tc.threshold > cfg.Target) || l.used != uint64(i+1)*cfg.Unit || l.sent != cfg.Unit || f.lanes[down].sample.Limited {
+				t.Fatal("hold changed accounting", tc, l.sample, l.used, l.sent)
+			}
+		}
+		if _, _, err := f.BeginPaced(1, up, 0, 1, math.MaxInt64-tc.interval+1); err != ErrInput || f.last != time.Second {
+			t.Fatal("overflow changed the clock", tc, err, f.last)
+		}
+	}
+}
+
+func TestResponsiveIntervalBounds(t *testing.T) {
+	cfg := Config{Unit: 1024, Target: 200 * ms}
+	l := lane{threshold: 400 * ms, limit: cfg.Unit}
+	if got := l.pacingInterval(cfg); got != 320*ms {
+		t.Fatal(got)
+	}
+	l.limit = 64 * cfg.Unit
+	if got := l.pacingInterval(cfg); got != 10*ms {
+		t.Fatal(got)
+	}
+	cfg.Target, l.threshold = time.Nanosecond, 2*time.Nanosecond
+	if got := l.pacingInterval(cfg); got != time.Nanosecond {
+		t.Fatal(got)
+	}
+}

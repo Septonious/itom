@@ -42,3 +42,23 @@ func (r *responseFloor) next(span, target time.Duration) time.Duration {
 	}
 	return min(target*2, value+target*2/5)
 }
+
+const pacingBatches = 32
+
+// pacingInterval preserves the original cadence on healthy or nonresponsive
+// lanes. A constrained window may contain far fewer than 32 full units.
+// Space those units over a service interval instead of releasing the entire
+// window in a few milliseconds. Never bank spare capacity across windows.
+func (l *lane) pacingInterval(cfg Config) time.Duration {
+	base := max(time.Nanosecond, cfg.Target*63/(100*pacingBatches))
+	if l.threshold <= cfg.Target {
+		return base
+	}
+	batches := min(pacingBatches, l.limit/cfg.Unit)
+	span := cfg.Target
+	if l.threshold > cfg.Target*3/2 {
+		span = l.threshold
+	}
+	// Retain the same 20% headroom as the service-based flight cut.
+	return max(base, span*4/5/time.Duration(batches))
+}

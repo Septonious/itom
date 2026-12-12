@@ -127,12 +127,12 @@ func (f *Flight) admit(epoch uint64, d estimate.Direction, path int, n uint64, a
 	if l.mode != unset && l.mode != mode {
 		return Ticket{}, 0, ErrInput
 	}
-	// Spread a full budget over 63% of the target latency. These are
-	// fixture-calibrated parameters, independent of the number of paths.
-	const batches = 32
-	interval := max(time.Nanosecond, f.cfg.Target*63/(100*batches))
-	if mode == paced && at > math.MaxInt64-interval {
-		return Ticket{}, 0, ErrInput
+	var interval time.Duration
+	if mode == paced {
+		interval = l.pacingInterval(f.cfg)
+		if at > math.MaxInt64-interval {
+			return Ticket{}, 0, ErrInput
+		}
 	}
 	f.last = at
 	if l.used >= l.limit || n > l.limit-l.used {
@@ -141,7 +141,12 @@ func (f *Flight) admit(epoch uint64, d estimate.Direction, path int, n uint64, a
 	}
 	// Allow at least one unit even after a cut or on a small grant.
 	// Time spent idle never accumulates additional batches.
-	if mode == paced && at < l.refill && l.sent+n > max(f.cfg.Unit, l.limit/batches) {
+	if mode == paced && at < l.refill && l.sent+n > max(f.cfg.Unit, l.limit/pacingBatches) {
+		// With an elevated floor, spacing can bind before the byte cap.
+		// Record demand only. Recovery still needs verified progress.
+		if l.threshold > f.cfg.Target {
+			l.sample.Limited = true
+		}
 		return Ticket{}, l.refill, ErrBusy
 	}
 	for i := range l.work[path] {
@@ -238,6 +243,7 @@ const (
 // counted once as new pressure, even if it stays outstanding across ticks.
 // Late always uses Config.Target. NearCount, NearLimit, NewPressure and
 // Overdue describe the control threshold reported in Decision.PressureAt.
+// Limited includes demand held by pacing on an elevated responsive lane.
 type Sample struct {
 	VerifiedBytes, Verified, Late, Timeouts, Ambiguous, NewPressure uint64
 	Overdue                                                         int
@@ -313,6 +319,7 @@ func (l *lane) decide(s Sample, span time.Duration, cfg Config) Reason {
 	}
 	// Keep the configured target for reporting. Only the decision uses
 	// the recent service floor, and only on an opted-in lane.
+	moderate := l.threshold > cfg.Target && l.threshold <= cfg.Target*3/2
 	perOverdue, busy := uint64(2), uint64(4)
 	if l.threshold != 0 {
 		busy = 2
@@ -320,8 +327,8 @@ func (l *lane) decide(s Sample, span time.Duration, cfg Config) Reason {
 			perOverdue = 1
 		}
 		if l.threshold > cfg.Target*3/2 {
-			// Reserve one eighth of two units per path as headroom.
-			cfg.Ceiling = min(cfg.Ceiling, 7*uint64(cfg.Accounts)*cfg.Unit/4)
+			// Keep at most 1.5 units per path, pooled by direction.
+			cfg.Ceiling = min(cfg.Ceiling, 3*uint64(cfg.Accounts)*cfg.Unit/2)
 		}
 		cfg.Target = l.threshold
 	}
@@ -377,7 +384,13 @@ func (l *lane) decide(s Sample, span time.Duration, cfg Config) Reason {
 	}
 	if l.healthy >= 4 && l.limit < cfg.Ceiling {
 		l.healthy = 0
-		l.limit = min(cfg.Ceiling, l.limit+max(cfg.Unit, l.limit/2))
+		step := max(cfg.Unit, l.limit/2)
+		if moderate {
+			// Restore one additional window after corroborated clean
+			// progress. The elevated pacing interval still limits bursts.
+			step = l.limit
+		}
+		l.limit = min(cfg.Ceiling, l.limit+step)
 		return Recover
 	}
 	return Hold

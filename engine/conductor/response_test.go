@@ -90,3 +90,23 @@ func TestResponsiveRecoveryStillRequiresDemandAndProgress(t *testing.T) {
 		t.Fatal("recovery lost outstanding debt")
 	}
 }
+
+func TestResponsiveGrowthTiers(t *testing.T) {
+	cfg := Config{Accounts: 4, Unit: 1024, Ceiling: 16 << 10, Target: 200 * ms}
+	for _, tc := range []struct {
+		threshold time.Duration
+		units     uint64
+	}{
+		{cfg.Target, 6}, {300 * ms, 8}, {300*ms + 1, 6},
+	} {
+		l := lane{threshold: tc.threshold, limit: 4 * cfg.Unit}
+		ok := Sample{Limited: true, Verified: 3}
+		if l.decide(ok, MinTick, cfg) != Hold || l.decide(ok, MinTick, cfg) != Recover || l.limit != tc.units*cfg.Unit {
+			t.Fatal(tc, l.limit)
+		}
+	}
+	l := lane{threshold: 400 * ms, limit: cfg.Ceiling, used: 8 * cfg.Unit}
+	if l.decide(Sample{}, MinTick, cfg) != Protect || l.limit != 6*cfg.Unit || l.used != 8*cfg.Unit {
+		t.Fatal("exposure cap refunded outstanding work", l.limit, l.used)
+	}
+}
