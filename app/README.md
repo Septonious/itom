@@ -43,3 +43,7 @@ UI8 compact candidate: removes the import plus icon, unused material-icons-core 
 ## Stage I acceptance — 2026-12-12
 
 **COMPLETE — explicitly accepted by the project owner.** Accepted UI baseline: UI8 compact, source `d8f1077379455fe2b3fa1015a1bb369ad1f571b4`, [successful CI run 48906568952](https://github.com/Septonious/itom/actions/runs/48906568952). This acceptance is of the UI milestone, not a production VPN release or independent physical-device test report. Stage II continues on its isolated work branch. No app/server transport integration until standalone synthetic qualification passes; Stage III DNS remains deferred until IMAP field acceptance. Do not reopen Stage I unless a concrete defect or integration requirement warrants it.
+
+## UI9 integration handoff
+
+Separate clean and simulation product flavors. Clean preserves the accepted offline UI, no invented profile or telemetry, no network/notification permissions and no simulator source. Simulation uses a separate application ID and local fictional data; notifications are visibly labeled and only posted while the simulated link is connected and the activity is foregrounded. No network probes, VPN, proxy, transport or automatic pause behavior are implemented. Network switches are saved preferences only. Home summary is informational; Diagnostics uses compact spacing and scrolls only on overflow. Notification rows use trailing arrows and hide DNS when not configured. Both are optimized and test-signed, not production-signed.
