@@ -1,10 +1,12 @@
 # ITOM 2.0 — continuation
 
-**Stage 1 complete; Stage 2 in progress; Stage 3 deferred.** Updated 2026-12-12. This is the current repository navigation and handoff, not a release declaration.
+**Stage 1 complete; Stage 2 in progress; Stage 3 deferred.** Updated 2026-12-13. This is the current repository navigation and handoff, not a release declaration.
 
-**Current task branch** — [Simultaneous cellular recovery](docs/stage2/cellular-recovery.md) pins the tested engine at `7c4ca0d6` on `work-2.0-stage2-cellular`. The responsive controller is an opt-in standalone candidate. It recovered service on the paired variable cellular fixture while increasing tail delay compared with prior pacing. Stage II qualification remains open.
+**Current continuation: [Stage II intermediary Codex handoff](docs/stage2/codex-handoff.md).** Use branch `work-2.0-stage2-imap-adapter-audit`, containing the cumulative lifecycle, estimator, session data, retention and IMAP adapter audits. Last tested source `38c6d6b449abc215330bbfdfda333df60f5443ba`; exact engine tree `50d1f7b3001b0a2651f2a008d8ff093656f78848`. The handoff documents are later documentation-only changes. See [consolidated evaluation](docs/stage2/codex-change-evaluation.md) and exact-revision CI links. Codex will conduct the next refinement steps. Do not create a replacement packet classifier here.
 
-**Previous task branch** — [Stage II admission and mailbox evidence](docs/stage2/admission.md) pins the tested engine at `f4cf48af` on `work-2.0-stage2-admission`. It builds on [baseline reconciliation](docs/stage2/baseline-reconciliation.md), [local mailbox evidence](docs/stage2/local-mailbox-evidence.md) and [evidence integrity](docs/stage2/evidence-integrity.md). The canonical source inventory below still describes the CP14 integration revision. Keep both histories intact.
+**Earlier experiment:** [Simultaneous cellular recovery](docs/stage2/cellular-recovery.md) pins the tested engine at `7c4ca0d6` on `work-2.0-stage2-cellular`. The responsive controller remains an opt-in standalone candidate with service recovery and increased tail delay. It is not a production verdict.
+
+**Earlier evidence:** [Stage II admission and mailbox evidence](docs/stage2/admission.md) pins `f4cf48af` and builds on [baseline reconciliation](docs/stage2/baseline-reconciliation.md), [local mailbox evidence](docs/stage2/local-mailbox-evidence.md) and [evidence integrity](docs/stage2/evidence-integrity.md). The historical inventory below describes the CP14 integration baseline, not the current task engine. Keep histories intact.
 
 ## 1. Start here
 
@@ -42,11 +44,11 @@ Exact CP14 engine tree `fec76237defdc6e3361e94abae8ee6e519ac726e` (66 files), pi
 
 Read [independent requalification](docs/stage2/independent-requalification.md) and [CP14 handoff](docs/stage2/cp14-handoff.md). CP14 passed 158 original tests, 20 short race repetitions and vet. Recheck passed 123 original tests, full and short race tests and vet. Both are reference/correctness results. CP14 fails six additional audit checks: account totals, two outage-boundary cases, retained timing freshness, redundant snapshot writes and strict paired-comparison accounting. The recheck fixes the first five but lacks CP14's strict paired-comparison component and other later evidence tools.
 
-This task branch includes the six audit corrections and selectively reconciles the flight controller with CP14's estimator and evidence tooling. Independent review remains open. Next examine abrupt rate drops under independent schedules, retry and recovery across a full process restart, and competing grants. Keep the existing paired tests and the prior paced mode for comparison. Do not infer end-to-end performance from virtual-link or local mailbox measurements. Complete production session, authorization, privacy, resource and lifecycle reviews remain outstanding, as do independent comparative evidence and field acceptance. Do not advance to Stage 3 before Stage 2 field acceptance.
+The earlier reconciliation branch includes the six audit corrections and selectively reconciles the flight controller with CP14's estimator and evidence tooling. Independent review remains open. Next examine abrupt rate drops under independent schedules, retry and recovery across a full process restart, and competing grants. Keep the existing paired tests and the prior paced mode for comparison. Do not infer end-to-end performance from virtual-link or local mailbox measurements. Complete production session, authorization, privacy, resource and lifecycle reviews remain outstanding, as do independent comparative evidence and field acceptance. Do not advance to Stage 3 before Stage 2 field acceptance.
 
 ## 4. Working procedure
 
-Keep `2.0-rework` as the integration baseline. For follow-up on this candidate, use a separate task branch pinned to the tested engine above and preserve this handoff. Never force-push or overwrite the archived checkpoints. Pin the source revision, use the matching Go 1.27.1 toolchain and local verified dependency tree. Tests are offline/local fixtures. Run from `engine/`:
+Keep `2.0-rework` as the integration baseline. For follow-up, use a separate task branch from the current Codex handoff branch and preserve its exact tested engine tree and evidence. Never force-push or overwrite the archived checkpoints. Pin the source revision, use the matching Go 1.27.1 toolchain and local verified dependency tree. Tests are offline/local fixtures. Run from `engine/`:
 
 ```sh
 go mod verify

@@ -11,3 +11,9 @@ The branch named work-2.0-passive-classifier at c9892df1078d6161d7450ffcb0363d14
 CI must be checked at the exact revision. Finite fuzzing cannot establish absence of defects.
 
 Second checkpoint adds sequence-window reference-model fuzzing, uint64 rollover boundaries, late callbacks, isolated snapshots across reset, atomic rate-overflow rejection and a populated snapshot benchmark at 1, 8 and 32 paths. These are local diagnostic tests, not runtime performance acceptance.
+
+## Exact-revision evaluation
+
+Tested source: `a8048ab861d654c90d16bc629f819f536274d62f`. [CI 49026405515](https://github.com/Septonious/itom/actions/runs/49026405515) passed targeted audit tests, full estimator suite (96.1% statement coverage), ten repeated race suites, three fuzz targets, benchmarks and vet. Earlier [CI 49026172988](https://github.com/Septonious/itom/actions/runs/49026172988) passed with 95.7% coverage. Intermediate CI 49026360935 failed before tests because of workflow command quoting; corrected before final qualification.
+
+Final fuzz executions: 430,821 rate arithmetic; 432,374 literal totals; 323,531 sequence window. Earlier rate/literal campaigns: 637,173 and 640,520 respectively. Total across two successful revisions: 2,464,419 executions. Final local timing snapshot benchmarks: 1 path 15.590 µs / 10,880 B; 8 paths 125.909 µs / 90,112 B; 32 paths 566.023 µs / 344,064 B; one allocation in each. See [simulation](estimator-simulation.md) for the later profile and queue freshness qualification (96.6% coverage). These are local results, not network throughput or mobile energy measurements. No standalone packet classifier was implemented.

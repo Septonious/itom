@@ -9,3 +9,7 @@ The earlier CLI tests checked explicit I/O errors, but the JSON encoder could re
 ## Completion boundaries
 
 Offline components: deterministic manifests, strict decoding, typed report output, bounded evidence validation, matched cohort inspection and local mailbox audit. These tools inspect supplied observations; they do not prove their origin or collect live evidence. Actual independent endpoint observations, provider and device testing, practical/strict performance verdicts and field acceptance remain open. No runtime or performance policy changes are included here.
+
+## Exact-revision evaluation
+
+Tested source: `48220c55cb7551050a0c2d7e542fdd14b9533cb5`. [CI 49023101350](https://github.com/Septonious/itom/actions/runs/49023101350) completed successfully. Previous CLI checkpoint `5bb5d301a3cf0ebd0f13b75ff358cc31facacce7` also passed [CI 49022465492](https://github.com/Septonious/itom/actions/runs/49022465492). The outcome qualifies the offline output and validation contracts, not actual independent observation collection or field acceptance.

@@ -1,6 +1,6 @@
 # ITOM 2.0 development
 
-Read [continuation.md](continuation.md) first, then [the architecture plan](docs/ITOM-2.0-PLAN.md) and [independent audit](docs/stage2/independent-requalification.md).
+Read [continuation.md](continuation.md) first, then the [current Codex handoff](docs/stage2/codex-handoff.md), [architecture plan](docs/ITOM-2.0-PLAN.md) and [independent audit](docs/stage2/independent-requalification.md).
 
 - `2.0-rework` is the integration/source baseline. It contains accepted UI8 and restored CP14 as separate modules. This is not a production-integrated release.
 - Work in a separate `work-2.0-<track>-<description>` branch/worktree. Keep checkpoint source and evidence pinned. Do not discard the separate recheck history.
