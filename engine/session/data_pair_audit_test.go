@@ -149,6 +149,12 @@ func TestDataAuditPairedReconstruction(t *testing.T){
 					order:=make([]int,window/piece)
 					for i:=range order{order[i]=i}
 					if p.reverse{order=rng.Perm(len(order))}
+					if p.cap==8 && block==0{
+						// Force eight disjoint occupied groups while the
+						// leading slot is reserved. The eighth must fail,
+						// independently of the randomized schedule.
+						order=[]int{1,3,5,7,9,11,13,15,0,2,4,6,8,10,12,14}
+					}
 					for _,j:=range order{
 						if p.gap && j==0{continue}
 						at:=start+uint64(j*piece)
