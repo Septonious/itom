@@ -87,7 +87,8 @@ func NewLifecycle(parent context.Context, accounts []string) (*Lifecycle, error)
 func (s *Lifecycle) Acquire(epoch uint64, account string, role Role) (*Lease, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.state >= Closing || s.parent.Err() != nil {
+	s.observeParentLocked()
+	if s.state >= Closing {
 		return nil, ErrClosed
 	}
 	if epoch != s.epoch {
@@ -112,6 +113,7 @@ func (s *Lifecycle) Acquire(epoch uint64, account string, role Role) (*Lease, er
 func (s *Lifecycle) Current(l *Lease) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.observeParentLocked()
 	return l != nil && l.life == s && s.state == Active && s.parent.Err() == nil && l.epoch == s.epoch && s.roles[l.k] == l && l.ctx.Err() == nil
 }
 
@@ -130,6 +132,7 @@ func (l *Lease) Release() {
 		if s.roles[l.k] == l {
 			delete(s.roles, l.k)
 		}
+		s.observeParentLocked()
 		s.signalDrained()
 	})
 }
@@ -155,6 +158,14 @@ func (s *Lifecycle) beginDrain(next State) {
 	}
 }
 
+// observeParentLocked fences a cancelled parent without spawning a watcher.
+// Closing still requires an explicit Close acknowledgement after all holders join.
+func (s *Lifecycle) observeParentLocked() {
+	if s.parent.Err() != nil {
+		s.beginDrain(Closing)
+	}
+}
+
 // Advance cancels the exact old epoch, waits for all its owners, and then
 // creates a new generation. A timeout leaves the session fenced/draining.
 // A retry with the same expected epoch may complete the drain. A concurrent
@@ -164,7 +175,8 @@ func (s *Lifecycle) Advance(ctx context.Context, expected uint64) (uint64, error
 		return 0, err
 	}
 	s.mu.Lock()
-	if s.state >= Closing || s.parent.Err() != nil {
+	s.observeParentLocked()
+	if s.state >= Closing {
 		s.mu.Unlock()
 		return 0, ErrClosed
 	}
@@ -183,14 +195,20 @@ func (s *Lifecycle) Advance(ctx context.Context, expected uint64) (uint64, error
 	select {
 	case <-ctx.Done():
 		return 0, ctx.Err()
+	case <-s.parent.Done():
+		s.mu.Lock()
+		s.observeParentLocked()
+		s.mu.Unlock()
+		return 0, ErrClosed
 	case <-done:
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.observeParentLocked()
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	if s.state >= Closing || s.parent.Err() != nil {
+	if s.state >= Closing {
 		return 0, ErrClosed
 	}
 	if s.epoch != expected || s.state != Draining {
@@ -234,5 +252,6 @@ type Status struct {
 func (s *Lifecycle) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.observeParentLocked()
 	return Status{s.epoch, s.state, len(s.roles)}
 }
