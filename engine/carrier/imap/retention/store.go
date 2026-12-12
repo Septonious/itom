@@ -2,6 +2,8 @@ package retention
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,9 +20,45 @@ const snapshotLimit = 64 << 20
 var bucketName = []byte("retention-v1")
 var snapshotKey = []byte("state")
 
+// Version 1 is retained for reading previously committed reference ledgers.
 type envelope struct {
 	Version int
 	State   Snapshot
+}
+
+// Version 2 adds an unkeyed corruption checksum, not a MAC. The directory
+// and writer must still be trusted. The state encoding is canonical JSON.
+type diskEnvelope struct {
+	Version     int
+	StateSHA256 string `json:",omitempty"`
+	State       Snapshot
+}
+
+func snapshotDigest(s Snapshot) (string, error) {
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func encodeSnapshot(s Snapshot) ([]byte, error) {
+	if err := validate(s); err != nil {
+		return nil, err
+	}
+	digest, err := snapshotDigest(s)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(diskEnvelope{Version: 2, StateSHA256: digest, State: s})
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > snapshotLimit {
+		return nil, ErrCapacity
+	}
+	return raw, nil
 }
 
 // DiskStore is a reference durable backend using the existing project's bbolt
@@ -45,19 +83,29 @@ func decodeSnapshot(raw []byte) (Snapshot, error) {
 	if len(raw) == 0 || len(raw) > snapshotLimit {
 		return Snapshot{}, ErrState
 	}
-	var e envelope
+	var e diskEnvelope
 	if err := strictjson.Decode(bytes.NewReader(raw), snapshotLimit, &e); err != nil {
 		return Snapshot{}, fmt.Errorf("invalid snapshot: %w", err)
 	}
-	// Version 1 has always been written by json.Marshal(envelope{1,s}).
-	// Refuse incomplete or ambiguous encodings, including an omitted record
-	// collection which otherwise decodes as empty. This is format validation,
-	// not an integrity MAC or a substitute for trusted private storage.
-	canonical, err := json.Marshal(e)
-	if err != nil || !bytes.Equal(raw, canonical) {
+	// Reject ambiguous encodings and omitted fields for both versions.
+	var canonical []byte
+	var err error
+	switch e.Version {
+	case 1:
+		if e.StateSHA256 != "" {
+			return Snapshot{}, ErrState
+		}
+		canonical, err = json.Marshal(envelope{1, e.State})
+	case 2:
+		digest, digestErr := snapshotDigest(e.State)
+		if digestErr != nil || digest != e.StateSHA256 {
+			return Snapshot{}, fmt.Errorf("snapshot checksum mismatch: %w", ErrState)
+		}
+		canonical, err = json.Marshal(e)
+	default:
 		return Snapshot{}, ErrState
 	}
-	if e.Version != 1 {
+	if err != nil || !bytes.Equal(raw, canonical) {
 		return Snapshot{}, ErrState
 	}
 	if err := validate(e.State); err != nil {
@@ -122,15 +170,9 @@ func OpenDiskStore(path, account string, limits Limits, create bool, lockTimeout
 		if s.Account != account || s.Limits != limits {
 			return ErrState
 		}
-		if err := validate(s); err != nil {
-			return err
-		}
-		raw, err := json.Marshal(envelope{1, s})
+		raw, err := encodeSnapshot(s)
 		if err != nil {
 			return err
-		}
-		if len(raw) > snapshotLimit {
-			return ErrCapacity
 		}
 		err = db.Update(func(tx *bbolt.Tx) error {
 			b := tx.Bucket(bucketName)
