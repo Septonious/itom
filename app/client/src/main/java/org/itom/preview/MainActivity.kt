@@ -106,7 +106,7 @@ private val ru = mapOf(
     "Allow UDP preference" to "Разрешить UDP", "Trace logging preference" to "Трассировка", "Copy summary" to "Копировать сводку", "Share summary" to "Поделиться сводкой", 
     "No destination rules" to "Нет правил назначения", "No profiles" to "Нет профилей", "Back" to "Назад",
     "Destination" to "Назначение", "Domain" to "Домен", "Port" to "Порт", "CIDR" to "CIDR", "Type" to "Тип", "Policy" to "Политика", "Remove override" to "Сбросить правило",
-    "Invalid link" to "Неверная ссылка", "Clipboard is empty" to "Буфер обмена пуст", "Clipboard unavailable" to "Буфер обмена недоступен", "Import unavailable" to "Импорт недоступен", "Copied" to "Скопировано", "Copy failed" to "Не удалось скопировать", "Service" to "Сервис", "Unavailable" to "Недоступен", "Local port" to "Локальный порт", "Traffic" to "Трафик", "Connected" to "Подключено", "Connection failed" to "Ошибка подключения", "Connection unavailable" to "Подключение недоступно", "Transport is not installed." to "Транспорт не установлен.", "Transport unavailable" to "Транспорт недоступен", "Select a profile" to "Выберите профиль", "Tap to cancel" to "Нажмите для отмены", "Tap to retry" to "Нажмите для повтора", "Import a server profile to get started." to "Импортируйте профиль сервера.", "Auto-connect" to "Автоподключение", "Allow UDP" to "Разрешить UDP", "Export diagnostics" to "Экспорт диагностики", "Auto" to "Авто", "Block" to "Блок", "Close" to "Закрыть", "Edit rule" to "Изменить правило", "Rule type" to "Тип правила", "Profile" to "Профиль", "Server" to "Сервер", "Other profiles" to "Другие профили", "Delete profile" to "Удалить профиль", "Wi-Fi and mobile" to "Wi-Fi и мобильная сеть", "Resolvers and fallback" to "Резолверы и резерв", "Local proxy preferences" to "Параметры локального прокси", "Display preferences" to "Параметры уведомлений", "Metrics and trace export" to "Метрики и экспорт логов",
+    "Invalid link" to "Неверная ссылка", "Clipboard is empty" to "Буфер обмена пуст", "Clipboard unavailable" to "Буфер обмена недоступен", "Import unavailable" to "Импорт недоступен", "Copied" to "Скопировано", "Copy failed" to "Не удалось скопировать", "Service" to "Сервис", "Unavailable" to "Недоступен", "Local port" to "Локальный порт", "Traffic" to "Трафик", "TCP streams" to "TCP потоки", "IMAP sockets" to "IMAP сокеты", "Connected" to "Подключено", "Connection failed" to "Ошибка подключения", "Connection unavailable" to "Подключение недоступно", "Transport is not installed." to "Транспорт не установлен.", "Transport unavailable" to "Транспорт недоступен", "Select a profile" to "Выберите профиль", "Tap to cancel" to "Нажмите для отмены", "Tap to retry" to "Нажмите для повтора", "Import a server profile to get started." to "Импортируйте профиль сервера.", "Auto-connect" to "Автоподключение", "Allow UDP" to "Разрешить UDP", "Export diagnostics" to "Экспорт диагностики", "Auto" to "Авто", "Block" to "Блок", "Close" to "Закрыть", "Edit rule" to "Изменить правило", "Rule type" to "Тип правила", "Profile" to "Профиль", "Server" to "Сервер", "Other profiles" to "Другие профили", "Delete profile" to "Удалить профиль", "Wi-Fi and mobile" to "Wi-Fi и мобильная сеть", "Resolvers and fallback" to "Резолверы и резерв", "Local proxy preferences" to "Параметры локального прокси", "Display preferences" to "Параметры уведомлений", "Metrics and trace export" to "Метрики и экспорт логов",
     "Direct" to "Напрямую", "Blocking" to "Блокировка", "Russian sites" to "Российские сайты", "Russian IP addresses" to "Российские IP-адреса", "Russian applications" to "Российские приложения", "Automatic app detection" to "Автоопределение приложений", "Ads and trackers" to "Реклама и трекеры", "Malicious sites" to "Вредоносные сайты", "HaGeZi threat list" to "HaGeZi · список угроз", "Applications" to "Приложения", "Automatic" to "Автоматически", "Configured" to "Настроенные", "All" to "Все", "Custom rules" to "Свои правила", "Server profiles" to "Профили серверов", "Profile details" to "Сведения о профиле", "Account health" to "Состояние аккаунтов", "Capacity estimate" to "Оценка пропускной способности", "Unknown" to "Неизвестно"
 )
 @Composable private fun tr(s: String): String = if (LocalRussian.current) ru[s] ?: s else s
@@ -245,27 +245,53 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
             }
             Card(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),border=BorderStroke(1.dp,scheme.onSurface.copy(alpha=.21f)),
                 colors=CardDefaults.cardColors(containerColor=scheme.surface.copy(alpha=.96f),contentColor=scheme.onSurface)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=if(compact)10.dp else 14.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Column(Modifier.weight(1.05f),horizontalAlignment=Alignment.CenterHorizontally){
-                        Text("RTT",style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant)
-                        Text(rtt?.let{"$it ms"} ?: "—",color=healthColor(rttHealth(rtt,connection.network)),fontFamily=FontFamily.Monospace,fontSize=if(compact)15.sp else 17.sp,maxLines=1)
-                        if(profile?.dnsConfigured==true&&!tiny) Text(connection.dnsRttMs?.let{"DNS $it ms"} ?: "DNS —",style=MaterialTheme.typography.labelSmall,color=healthColor(rttHealth(connection.dnsRttMs,connection.network)),maxLines=1)
+                val dnsConfigured=profile?.dnsConfigured==true
+                val valueSize=if(compact || maxWidth<310.dp) 12.sp else 14.sp
+                val headerStyle=MaterialTheme.typography.labelMedium.copy(lineHeight=18.sp)
+                val valueHeight=20.sp
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+                    .padding(horizontal=8.dp,vertical=if(compact)10.dp else 12.dp),
+                    verticalAlignment=Alignment.Top) {
+                    Column(Modifier.weight(1.25f),horizontalAlignment=Alignment.CenterHorizontally,
+                        verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Text(if(dnsConfigured)"RTT" else "IMAP RTT",style=headerStyle,color=scheme.onSurfaceVariant,maxLines=1)
+                        TransportRtt(if(dnsConfigured)"IMAP" else null,rtt,connection.network,valueSize,valueHeight)
+                        if(dnsConfigured) TransportRtt("DNS",connection.dnsRttMs,connection.network,valueSize,valueHeight)
                     }
-                    Box(Modifier.width(1.dp).height(28.dp).background(scheme.onSurface.copy(alpha=.22f)))
-                    Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
-                        Text("TCP streams",style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant,maxLines=1)
-                        Text(connection.streams.toString(),fontFamily=FontFamily.Monospace,fontSize=if(compact)15.sp else 19.sp)
+                    Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical=4.dp).background(scheme.onSurface.copy(alpha=.22f)))
+                    Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally,
+                        verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Text(tr("TCP streams"),style=headerStyle,color=scheme.onSurfaceVariant,maxLines=1)
+                        Text(connection.streams.toString(),fontFamily=FontFamily.Monospace,fontSize=valueSize,lineHeight=valueHeight,maxLines=1)
                     }
-                    Box(Modifier.width(1.dp).height(28.dp).background(scheme.onSurface.copy(alpha=.22f)))
-                    Column(Modifier.weight(1.45f),horizontalAlignment=Alignment.CenterHorizontally){
-                        Text("IMAP sockets",style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant,maxLines=1)
-                        Text(sockets.label,color=healthColor(sockets.health),fontFamily=FontFamily.Monospace,fontSize=if(compact)13.sp else 15.sp,maxLines=1)
+                    Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical=4.dp).background(scheme.onSurface.copy(alpha=.22f)))
+                    Column(Modifier.weight(1.45f),horizontalAlignment=Alignment.CenterHorizontally,
+                        verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Text(tr("IMAP sockets"),style=headerStyle,color=scheme.onSurfaceVariant,maxLines=1)
+                        Text(sockets.label,color=healthColor(sockets.health),fontFamily=FontFamily.Monospace,fontSize=valueSize,lineHeight=valueHeight,maxLines=1)
                     }
                 }
             }
         }
     }
 }
+/** Keep both transport RTT lines typographically identical and color only the measured value. */
+@Composable private fun TransportRtt(label:String?,rtt:Int?,network:PreviewNetwork,size:androidx.compose.ui.unit.TextUnit,lineHeight:androidx.compose.ui.unit.TextUnit) {
+    val scheme=MaterialTheme.colorScheme
+    val valueColor=healthColor(rttHealth(rtt,network))
+    val display=androidx.compose.ui.text.buildAnnotatedString {
+        if(label!=null) {
+            pushStyle(androidx.compose.ui.text.SpanStyle(color=scheme.onSurfaceVariant))
+            append(label)
+            append(" ")
+            pop()
+        }
+        append(rtt?.let{"$it ms"} ?: "—")
+    }
+    Text(display,color=valueColor,fontSize=size,lineHeight=lineHeight,maxLines=1,
+        softWrap=false,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+}
+
 @Composable private fun Metric(name:String,value:Double?,motion:Boolean,compact:Boolean,mark:Mark,modifier:Modifier=Modifier) {
     val scheme=MaterialTheme.colorScheme
     val v by animateFloatAsState((value ?: 0.0).toFloat(),animationSpec=if(motion)tween(450) else snap(),label="rate")
