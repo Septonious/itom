@@ -47,4 +47,19 @@ class PresentationTest {
         assertEquals(1.7012f,clouds,.00001f)
         assertEquals(clouds,advanceAtmosphere(clouds,1_000_000_000L,false),0f)
     }
+
+    @Test fun cachedBandCoefficientsMatchOriginal() {
+        for(i in 0..16) for(j in -12..12) for(k in 0..8) {
+            val u=j/10f
+            val phase=k*.7f
+            val coeff=atmosphereBandCoefficients(u,i)
+            assertEquals(atmosphereBandWave(u,i,phase),coeff.sample(kotlin.math.sin(phase),kotlin.math.cos(phase)),.00001f)
+        }
+    }
+    @Test fun networkProtectionPreferencesAreOptIn() {
+        assertFalse(Preferences().hotspotThroughVpn)
+        assertFalse(Preferences().killSwitch)
+        assertTrue(Preferences().copy(hotspotThroughVpn=true).hotspotThroughVpn)
+        assertTrue(Preferences().copy(killSwitch=true).killSwitch)
+    }
 }

@@ -3,6 +3,13 @@ package org.itom.preview
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -16,7 +23,7 @@ import kotlin.random.Random
 private data class Star(val x:Float,val y:Float,val radius:Float,val alpha:Float,val spike:Boolean)
 @Composable internal fun SpaceBackdrop() {
     val stars=remember { val random=Random(26); List(86) { i -> Star(random.nextFloat(),random.nextFloat(),.35f+random.nextFloat()*.8f,.12f+random.nextFloat()*.36f,i%19==0) } }
-    Canvas(Modifier.fillMaxSize()) {
+    Canvas(Modifier.fillMaxSize().graphicsLayer()) {
         drawRect(Brush.radialGradient(listOf(Color(0xFF112A22).copy(alpha=.56f),Color.Transparent),center=Offset(size.width*.12f,size.height*.82f),radius=size.width*.9f))
         drawRect(Brush.radialGradient(listOf(Color(0xFF17272A).copy(alpha=.48f),Color.Transparent),center=Offset(size.width*.94f,size.height*.02f),radius=size.width*.85f))
         stars.forEach { s ->
@@ -49,73 +56,107 @@ private fun target(s:LinkState)=when(s){
     val (light,error)=planetLight(main,motion)
     val (dnsLight,dnsError)=planetLight(dns,motion)
     val spin=orbitSpinning(main,dns,showDns,motion)
-    LaunchedEffect(spin) {
+    LaunchedEffect(spin,showDns) {
         if(spin) {
             var last=0L
-            while(true) withFrameNanos { now ->
-                if(last!=0L) {
-                    val elapsed=now-last
-                    phase.floatValue=advanceOrbit(phase.floatValue,elapsed,spin)
-                    atmospherePhase.floatValue=advanceAtmosphere(atmospherePhase.floatValue,elapsed,spin)
+            var cloudElapsed=0L
+            while(true) {
+                withFrameNanos { now ->
+                    if(last!=0L) {
+                        val elapsed=(now-last).coerceIn(0L,50_000_000L)
+                        if(showDns) phase.floatValue=advanceOrbit(phase.floatValue,elapsed,true)
+                        cloudElapsed+=elapsed
+                        if(cloudElapsed>=48_000_000L) {
+                            atmospherePhase.floatValue=advanceAtmosphere( atmospherePhase.floatValue,cloudElapsed,true)
+                            cloudElapsed=0L
+                        }
+                    }
+                    last=now
                 }
-                last=now
+                delay(if(showDns)25L else 40L)
             }
         }
     }
-    Canvas(modifier) {
-        val c=center
-        val r=size.minDimension*(if(showDns).30f else .32f)
-        val orbit=size.minDimension*(if(showDns).408f else .425f)
-        val lit=light.value
-        val failed=error.value
-        val orbitTint=lerp(lerp(Color(0xFFBBC7C6),Color(0xFF56DB91),lit),Color(0xFFFF626A),failed)
-        val a=phase.floatValue
-        drawCircle(orbitTint.copy(alpha=.34f),orbit,c,style=Stroke(1.1.dp.toPx()))
-        drawCircle(orbitTint.copy(alpha=.12f),orbit*.96f,c,style=Stroke(.7.dp.toPx()))
-        drawCircle(Brush.radialGradient(listOf(orbitTint.copy(alpha=.12f*lit),Color.Transparent),c,r*1.50f),r*1.50f,c)
-        gasGiant(c,r,lit,failed,atmospherePhase.floatValue,false)
-        if(showDns) {
-            val p=c+Offset(cos(a)*orbit,sin(a)*orbit)
-            moon(p,r*.205f,dnsLight.value,dnsError.value)
+    BoxWithConstraints(modifier,contentAlignment=Alignment.Center) {
+        val diameter=minOf(maxWidth,maxHeight)
+        val orbitFraction=if(showDns).408f else .425f
+        val radiusFraction=if(showDns).30f else .32f
+        val moonRadius=diameter*(radiusFraction*.205f)
+        val orbitPixels=with(LocalDensity.current){(diameter*orbitFraction).toPx()}
+        Box(Modifier.fillMaxSize().graphicsLayer().drawWithCache {
+            val c=center
+            val r=size.minDimension*radiusFraction
+            val orbit=size.minDimension*orbitFraction
+            val geometry=GasGeometry(c,r)
+            onDrawBehind {
+                if(r<=0f)return@onDrawBehind
+                val lit=light.value
+                val failed=error.value
+                val orbitTint=lerp(lerp(Color(0xFFBBC7C6),Color(0xFF56DB91),lit),Color(0xFFFF626A),failed)
+                drawCircle(orbitTint.copy(alpha=.34f),orbit,c,style=Stroke(1.1.dp.toPx()))
+                drawCircle(orbitTint.copy(alpha=.12f),orbit*.96f,c,style=Stroke(.7.dp.toPx()))
+                drawCircle(Brush.radialGradient(listOf(orbitTint.copy(alpha=.12f*lit),Color.Transparent),c,r*1.50f),r*1.50f,c)
+                gasGiant(c,r,lit,failed,atmospherePhase.floatValue,geometry)
+            }
+        })
+        if(showDns && moonRadius>0.dp) {
+            Canvas(Modifier.size(moonRadius*2.8f).graphicsLayer {
+                val angle=phase.floatValue
+                translationX=cos(angle)*orbitPixels
+                translationY=sin(angle)*orbitPixels
+            }) {
+                moon(center,size.minDimension/2.8f,dnsLight.value,dnsError.value)
+            }
         }
     }
 }
-private fun DrawScope.gasGiant(c:Offset,r:Float,light:Float,error:Float,phase:Float,small:Boolean) {
+
+private class GasGeometry(c:Offset,r:Float) {
+    val outline=Path().apply{addOval(androidx.compose.ui.geometry.Rect(c-Offset(r,r),c+Offset(r,r)))}
+    val paths=Array(17){Path()}
+    val x=FloatArray(29){j->c.x-r*1.2f+j*r*2.4f/28}
+    val y=Array(17){i->FloatArray(29){j->
+        val u=if(r>0f)(x[j]-c.x)/r else 0f
+        c.y-r+2*r*i/16+r*.09f*(1-u*u)
+    }}
+    val waves=Array(17){i->Array(29){j->
+        val u=if(r>0f)(x[j]-c.x)/r else 0f
+        atmosphereBandCoefficients(u,i)
+    }}
+}
+
+private fun DrawScope.gasGiant(c:Offset,r:Float,light:Float,error:Float,phase:Float,geometry:GasGeometry) {
     val dark=Color(0xFF101A18)
-    val green=if(small) Color(0xFF398462) else Color(0xFF427A44)
-    val mint=if(small) Color(0xFFA3E3BF) else Color(0xFFB5E5A0)
+    val green=Color(0xFF427A44)
+    val mint=Color(0xFFB5E5A0)
     val crimson=Color(0xFF8C2632)
     val redHighlight=Color(0xFFFF9C85)
     val base=lerp(dark,lerp(green,crimson,error),light)
     val highlight=lerp(Color(0xFF687771),lerp(mint,redHighlight,error),light)
-    val shape=Path().apply{addOval(androidx.compose.ui.geometry.Rect(c-Offset(r,r),c+Offset(r,r)))}
+    val shape=geometry.outline
     drawCircle(Brush.radialGradient(listOf(highlight.copy(alpha=.13f*light),Color.Transparent),c,r*1.15f),r*1.15f,c)
     clipPath(shape) {
         drawCircle(Brush.radialGradient(listOf(lerp(base,highlight,.28f),base,Color(0xFF0B1110)),c-Offset(r*.32f,r*.40f),r*1.85f),r,c)
-        rotate(if(small) 8f else -13f,pivot=c) {
-            val count=if(small) 13 else 17
-            for(i in 0 until count) {
-                val y=c.y-r+2*r*i/(count-1)
-                val width=r*(if(small) { if(i%4==0) .16f else .045f } else if(i%3==0) .15f else .07f)
-                val band=Path()
-                val wave=if(small)r*.014f else r*.055f
+        rotate(-13f,pivot=c) {
+            val sinPhase=sin(phase)
+            val cosPhase=cos(phase)
+            val amplitude=r*.055f
+            for(i in 0 until 17) {
+                val band=geometry.paths[i]
+                band.reset()
                 for(j in 0..28) {
-                    val x=c.x-r*1.2f+j*r*2.4f/28
-                    val u=(x-c.x)/r
-                    val yy=y+r*(if(small).18f else .09f)*(1-u*u)+wave*atmosphereBandWave(u,i,phase,small)
-                    if(j==0)band.moveTo(x,yy) else band.lineTo(x,yy)
+                    val yy=geometry.y[i][j]+amplitude*geometry.waves[i][j].sample(sinPhase,cosPhase)
+                    if(j==0)band.moveTo(geometry.x[j],yy) else band.lineTo(geometry.x[j],yy)
                 }
-                val bright=if(small) i%4==0 else i%3==0
-                val tint=if(bright) highlight else lerp(base,Color(0xFF050C09),if(small).48f else .65f)
-                drawPath(band,tint.copy(alpha=if(bright).19f+.24f*light else .20f+.15f*light),style=Stroke(width,cap=StrokeCap.Round))
-                if(!small&&i%3==0) drawPath(band,highlight.copy(alpha=.12f+.10f*light),style=Stroke(r*.012f,cap=StrokeCap.Round))
+                val bright=i%3==0
+                val tint=if(bright) highlight else lerp(base,Color(0xFF050C09),.65f)
+                drawPath(band,tint.copy(alpha=if(bright).19f+.24f*light else .20f+.15f*light),style=Stroke(r*(if(bright).15f else .07f),cap=StrokeCap.Round))
+                if(bright) drawPath(band,highlight.copy(alpha=.12f+.10f*light),style=Stroke(r*.012f,cap=StrokeCap.Round))
             }
-            if(!small) {
-                val p=c+Offset(r*.19f,r*.27f)
-                drawOval(lerp(base,highlight,.3f).copy(alpha=.66f),p-Offset(r*.24f,r*.095f),Size(r*.48f,r*.19f))
-                drawOval(highlight.copy(alpha=.26f),p-Offset(r*.21f,r*.073f),Size(r*.42f,r*.146f),style=Stroke(r*.012f))
-                drawOval(base.copy(alpha=.8f),p-Offset(r*.12f,r*.036f),Size(r*.24f,r*.072f))
-            }
+            val p=c+Offset(r*.19f,r*.27f)
+            drawOval(lerp(base,highlight,.3f).copy(alpha=.66f),p-Offset(r*.24f,r*.095f),Size(r*.48f,r*.19f))
+            drawOval(highlight.copy(alpha=.26f),p-Offset(r*.21f,r*.073f),Size(r*.42f,r*.146f),style=Stroke(r*.012f))
+            drawOval(base.copy(alpha=.8f),p-Offset(r*.12f,r*.036f),Size(r*.24f,r*.072f))
         }
         // A moving terminator reveals the atmosphere from the upper left.
         val edge=(-1.0f+2.55f*light)
@@ -127,8 +168,8 @@ private fun DrawScope.gasGiant(c:Offset,r:Float,light:Float,error:Float,phase:Fl
             1f to Color(0xFF030706).copy(alpha=.91f-light*.44f)),start=start,end=end),r,c)
         drawCircle(Brush.radialGradient(colorStops=arrayOf(0f to Color.Transparent,.70f to Color.Transparent,.91f to Color(0xFF030707).copy(alpha=.18f),1f to Color(0xFF030707).copy(alpha=.57f)),center=c-Offset(r*.08f,r*.1f),radius=r*1.15f),r,c)
     }
-    drawCircle(highlight.copy(alpha=.25f+.34f*light),r,c,style=Stroke(if(small).7.dp.toPx() else 1.15.dp.toPx()))
-    drawArc(Brush.sweepGradient(listOf(Color.Transparent,highlight.copy(alpha=.10f),highlight.copy(alpha=.50f*light+.10f),Color.Transparent),c),192f,158f,false,c-Offset(r,r),Size(r*2,r*2),style=Stroke(if(small)1.dp.toPx() else 2.dp.toPx(),cap=StrokeCap.Round))
+    drawCircle(highlight.copy(alpha=.25f+.34f*light),r,c,style=Stroke(1.15.dp.toPx()))
+    drawArc(Brush.sweepGradient(listOf(Color.Transparent,highlight.copy(alpha=.10f),highlight.copy(alpha=.50f*light+.10f),Color.Transparent),c),192f,158f,false,c-Offset(r,r),Size(r*2,r*2),style=Stroke(2.dp.toPx(),cap=StrokeCap.Round))
 }
 
 /** A rocky satellite, not another gas giant. Its fragments separate/rejoin as DNS fails/recovers. */

@@ -10,7 +10,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
-import android.view.WindowManager
+import android.animation.ValueAnimator
+import android.os.PowerManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,23 +70,38 @@ import java.util.UUID
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
-    private var foreground by mutableStateOf(false)
+    private var started by mutableStateOf(false)
+    private var resumed by mutableStateOf(false)
+    private var focused by mutableStateOf(false)
+    private var motionAllowed by mutableStateOf(false)
+    private val powerReceiver=object:BroadcastReceiver() {
+        override fun onReceive(context:Context,intent:Intent) { refreshMotionPolicy() }
+    }
+
+    private fun refreshMotionPolicy() {
+        motionAllowed = ValueAnimator.areAnimatorsEnabled() &&
+            !getSystemService(PowerManager::class.java).isPowerSaveMode
+    }
     override fun onStart() {
         super.onStart()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        foreground = true
+        ContextCompat.registerReceiver(this,powerReceiver,IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),ContextCompat.RECEIVER_NOT_EXPORTED)
+        refreshMotionPolicy()
+        started = true
     }
-    override fun onStop() {
-        foreground = false
-        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        super.onStop()
+    override fun onResume() { super.onResume(); refreshMotionPolicy(); resumed = true }
+    override fun onPause() { resumed = false; super.onPause() }
+    override fun onStop() { started = false; unregisterReceiver(powerReceiver); super.onStop() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        focused = hasFocus
+        if(hasFocus) refreshMotionPolicy()
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         val store = Store(this)
-        setContent { PreviewApp(store,foreground) }
+        setContent { PreviewApp(store,started,started && resumed && focused,motionAllowed) }
     }
 }
 
@@ -96,7 +115,7 @@ private val Dark = darkColorScheme(primary = Mint, onPrimary = Color(0xFF06251C)
 private val LocalRussian = compositionLocalOf { false }
 private val ru = mapOf(
     "Home" to "Главная", "Profiles" to "Профили", "Rules" to "Правила", "Settings" to "Настройки",
-    "Diagnostics" to "Диагностика", "Network" to "Сеть", "Network monitoring" to "Мониторинг сети", "Pause on normal networks" to "Пауза в обычной сети", "Notification layout" to "Вид уведомления", "No internet" to "Нет интернета", "Whitelists" to "Белые списки", "Normal" to "Обычная сеть", "Uncertain" to "Не определено",
+    "Diagnostics" to "Диагностика", "Network" to "Сеть", "Hotspot traffic through VPN" to "Трафик точки доступа через VPN", "VPN kill switch" to "Блокировка без VPN", "Saved preferences · enforcement unavailable" to "Настройки сохранены · защита недоступна", "Network monitoring" to "Мониторинг сети", "Pause on normal networks" to "Пауза в обычной сети", "Notification layout" to "Вид уведомления", "No internet" to "Нет интернета", "Whitelists" to "Белые списки", "Normal" to "Обычная сеть", "Uncertain" to "Не определено",
     "Active profile" to "Активный профиль", "Disconnected" to "Отключено", "Connecting" to "Подключение", 
     "Connect" to "Подключить", "Disconnect" to "Отключить", "Cancel" to "Отмена", "Download" to "Загрузка", "Upload" to "Отдача", "Latency" to "Задержка", "Network activity" to "Активность сети",
     "No profile selected" to "Профиль не выбран", "New profile" to "Новый профиль", "Import from clipboard" to "Импорт из буфера", "Name" to "Название", "Server label" to "Название сервера",
@@ -112,25 +131,30 @@ private val ru = mapOf(
 @Composable private fun tr(s: String): String = if (LocalRussian.current) ru[s] ?: s else s
 
 private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"), Rules("Rules"), Settings("Settings"), Networks("Network"), Dns("DNS"), Socks("SOCKS5"), Notifications("Notifications"), Diagnostics("Diagnostics"), Applications("Applications"), CustomBlock("Block"), CustomVPN("VPN"), CustomDirect("Direct") }
-@Composable private fun PreviewApp(store: Store, foreground: Boolean) {
+private val LocalUiMotion = compositionLocalOf { false }
+
+@Composable private fun PreviewApp(store: Store, started: Boolean, visible: Boolean, motionAllowed: Boolean) {
+    val foreground = visible && motionAllowed
     var data by remember { mutableStateOf(variantInitialData(store.read())) }
     var page by remember { mutableStateOf(Page.Home) }
     val orbitPhase = rememberSaveable { mutableFloatStateOf(0f) }
     val atmospherePhase = rememberSaveable { mutableFloatStateOf(0f) }
-    val variant = rememberVariantSession(data,foreground)
+    val telemetryVisible = visible && (page == Page.Home || page == Page.Diagnostics || page == Page.Notifications)
+    val variant = rememberVariantSession(data,started && (telemetryVisible || data.prefs.notifications))
     val connection = variant.connection
     var notice by remember { mutableStateOf(false) }
     val russian = androidx.compose.ui.platform.LocalLocale.current.platformLocale.language == "ru"
     val profile = data.profiles.firstOrNull { it.id == data.selected }
     val update: (LocalData) -> Unit = { data = it; store.write(it) }
     // The clean variant never invents measurements. The simulation variant is isolated in its source set.
-    VariantNotification(data,connection,foreground)
+    VariantNotification(data,connection,started)
     val tabs = listOf(Page.Home,Page.Profiles,Page.Rules,Page.Settings)
     val rulePages = setOf(Page.Applications,Page.CustomBlock,Page.CustomVPN,Page.CustomDirect)
     val selectedTab = if(page in tabs) page else if(page in rulePages) Page.Rules else Page.Settings
     fun back() { page = if(page in tabs) Page.Home else if(page in rulePages) Page.Rules else Page.Settings }
     BackHandler(page != Page.Home) { back() }
-    CompositionLocalProvider(LocalRussian provides russian) {
+    if(!started) return
+    CompositionLocalProvider(LocalRussian provides russian, LocalUiMotion provides foreground) {
         MaterialTheme(colorScheme = Dark) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 SpaceBackdrop()
@@ -419,15 +443,18 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     val shake=remember { Animatable(0f) }
     val interaction=remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if(pressed).98f else 1f,tween(130),label="feedback press")
+    val motion=LocalUiMotion.current
+    val scale by animateFloatAsState(if(pressed&&motion) .98f else 1f,if(motion)tween(130) else snap(),label="feedback press")
     val error=feedback?.error==true
     val result=feedback
     val currentLabel=if(result!=null) feedbackLabel(result.label) else label
-    val start by animateColorAsState(if(error)Color(0xFFB83B4E) else if(outlined)scheme.surface else scheme.secondary,tween(140),label="feedback start")
-    val end by animateColorAsState(if(error)Color(0xFFE06472) else if(outlined)scheme.surface else scheme.primary,tween(140),label="feedback end")
-    val ink by animateColorAsState(if(error)Color.White else if(outlined)scheme.onSurface else scheme.onPrimary,tween(140),label="feedback ink")
-    LaunchedEffect(attempt) {
-        if(feedback!=null){
+    val start by animateColorAsState(if(error)Color(0xFFB83B4E) else if(outlined)scheme.surface else scheme.secondary,if(motion)tween(140) else snap(),label="feedback start")
+    val end by animateColorAsState(if(error)Color(0xFFE06472) else if(outlined)scheme.surface else scheme.primary,if(motion)tween(140) else snap(),label="feedback end")
+    val ink by animateColorAsState(if(error)Color.White else if(outlined)scheme.onSurface else scheme.onPrimary,if(motion)tween(140) else snap(),label="feedback ink")
+    LaunchedEffect(attempt,motion) {
+        if(!motion) {
+            shake.snapTo(0f)
+        } else if(feedback!=null){
             shake.snapTo(0f)
             if(error) {
                 shake.animateTo(0f,keyframes{durationMillis=280; 0f at 0; -1f at 55; 1f at 110; -.6f at 165; .4f at 220; 0f at 280})
@@ -445,7 +472,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
         .semantics{liveRegion=LiveRegionMode.Polite;stateDescription=currentLabel}
         .clickable(interactionSource=interaction,indication=null,role=Role.Button,onClick={feedback=action();attempt++}),
         contentAlignment=Alignment.Center) {
-        AnimatedContent(targetState=currentLabel,transitionSpec={fadeIn(tween(130)) togetherWith fadeOut(tween(90))},label="button label"){
+        AnimatedContent(targetState=currentLabel,transitionSpec={if(motion) fadeIn(tween(130)) togetherWith fadeOut(tween(90)) else EnterTransition.None togetherWith ExitTransition.None},label="button label"){
             Row(Modifier.padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 if(mark!=null && it==label) Glyph(mark,ink,Modifier.size(21.dp))
                 Text(it,color=ink,fontSize=15.sp,lineHeight=18.sp,maxLines=2,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
@@ -682,6 +709,11 @@ private data class InstalledApp(val pkg:String,val label:String,val icon:ImageBi
                     HorizontalDivider(Modifier.padding(vertical=4.dp),color=MaterialTheme.colorScheme.onSurface.copy(alpha=.13f))
                     Toggle("Auto-connect",p.autoConnect){save(p.copy(autoConnect=it))}
                     Toggle("Allow UDP",p.udp){save(p.copy(udp=it))}
+                }
+                Panel(compact=true) {
+                    Toggle("Hotspot traffic through VPN",p.hotspotThroughVpn){save(p.copy(hotspotThroughVpn=it))}
+                    Toggle("VPN kill switch",p.killSwitch){save(p.copy(killSwitch=it))}
+                    Text(tr("Saved preferences · enforcement unavailable"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Panel(compact=true) {
                     Toggle("Network monitoring",p.monitorNetwork){save(p.copy(monitorNetwork=it,pauseOnNormal=if(it)p.pauseOnNormal else false))}

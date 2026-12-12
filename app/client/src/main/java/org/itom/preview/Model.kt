@@ -4,7 +4,7 @@ enum class LinkState { Idle, Starting, Connected, Stopping, Failed }
 enum class Policy { VPN, Direct, Block }
 data class Profile(val id: String, val name: String, val endpoint: String, val dnsConfigured: Boolean = false)
 data class Rule(val id: String, val kind: String, val value: String, val policy: Policy)
-data class Preferences(val trace: Boolean = false, val udp: Boolean = true, val autoConnect: Boolean = false, val wifi: Boolean = true, val mobile: Boolean = true, val notifications: Boolean = true, val socks: Boolean = false, val socksPort: Int = 1080, val directSites: Boolean = true, val directIPs: Boolean = true, val directApps: Boolean = true, val blockAds: Boolean = true, val blockThreats: Boolean = true, val monitorNetwork: Boolean = true, val pauseOnNormal: Boolean = false)
+data class Preferences(val trace: Boolean = false, val udp: Boolean = true, val autoConnect: Boolean = false, val wifi: Boolean = true, val mobile: Boolean = true, val notifications: Boolean = true, val socks: Boolean = false, val socksPort: Int = 1080, val directSites: Boolean = true, val directIPs: Boolean = true, val directApps: Boolean = true, val blockAds: Boolean = true, val blockThreats: Boolean = true, val monitorNetwork: Boolean = true, val pauseOnNormal: Boolean = false, val hotspotThroughVpn: Boolean = false, val killSwitch: Boolean = false)
 data class LocalData(
     val profiles: List<Profile> = emptyList(),
     val selected: String = "",
@@ -147,8 +147,18 @@ fun notificationLines(c:ConnectionPresentation,dnsConfigured:Boolean):List<Notif
 
 // Independent, slower cloud clock. Every phase-dependent harmonic is periodic at 2π.
 fun advanceAtmosphere(phase:Float,elapsedNanos:Long,spinning:Boolean):Float =
-    if(!spinning) phase else (phase+elapsedNanos.coerceIn(0L,50_000_000L)/1e9f*.06f)%(2f*kotlin.math.PI.toFloat())
+    if(!spinning) phase else (phase+elapsedNanos.coerceIn(0L,100_000_000L)/1e9f*.06f)%(2f*kotlin.math.PI.toFloat())
 
 fun atmosphereBandWave(u:Float,band:Int,phase:Float,small:Boolean=false):Float =
     if(small) kotlin.math.sin(u*2.7f-phase+band*.55f)
     else kotlin.math.sin(u*4f+phase+band*.91f)+.32f*kotlin.math.cos(u*9f-phase+band)
+
+/** Precompute the spatial harmonics once for each band vertex. */
+data class BandCoefficients(val s:Float,val c:Float) {
+    fun sample(sinPhase:Float,cosPhase:Float):Float = s*sinPhase+c*cosPhase
+}
+fun atmosphereBandCoefficients(u:Float,band:Int):BandCoefficients {
+    val a=u*4f+band*.91f
+    val b=u*9f+band
+    return BandCoefficients(kotlin.math.cos(a)+.32f*kotlin.math.sin(b),kotlin.math.sin(a)+.32f*kotlin.math.cos(b))
+}
