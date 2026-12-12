@@ -61,6 +61,7 @@ type endpoint struct {
 	history [2][]estimate.Observation
 	all [2][]estimate.Observation
 	previous estimate.Counters
+	previousAt time.Duration
 	saturated estimate.RateWindow
 	bulkRates []uint64
 	latencies []time.Duration
@@ -87,6 +88,10 @@ func phaseAt(at time.Duration) (estimate.Phase, bool, uint64) {
 func (e *endpoint) enqueue(at time.Duration, p profile, phase estimate.Phase, demand uint64) {
 	// Offered bytes accumulate in integer units. Admission is fixed fixture
 	// behavior; rejected offered work never becomes physical wire bytes.
+	if demand == 0 {
+		e.offerCarry = 0
+		return
+	}
 	e.offerCarry += demand/800
 	payload := uint64(16384)
 	if phase == estimate.Idle { payload = 1024 }
@@ -229,9 +234,12 @@ func (e *endpoint) check(t *testing.T, m *estimate.Estimator, now time.Duration,
 	snap,err:=m.Model(now)
 	if err!=nil { t.Fatal(err) }
 	got:=snap.Capacity.Paths[0][e.direction]
-	if got.QueueState!=estimate.Fresh || got.Pending!=s.Pending || got.InFlight!=s.InFlight || got.Window!=s.Window { t.Fatal("queue snapshot mismatch",got,s) }
+	if got.QueueState!=estimate.Fresh || got.QueueAge!=0 || got.Pending!=s.Pending || got.InFlight!=s.InFlight || got.Window!=s.Window { t.Fatal("queue snapshot mismatch",got,s) }
 	if now==0 {
 		if got.Observed.State!=estimate.Unknown { t.Fatal("invented baseline rate") }
+	} else if now-e.previousAt>interval {
+		if got.Observed.State!=estimate.Unknown || got.Saturated.State!=estimate.Unknown { t.Fatal("rate invented over missing sample interval",got) }
+		e.saturated=estimate.RateWindow{}
 	} else {
 		du:=e.counters.DeliveredBytes-e.previous.DeliveredBytes
 		dw:=e.counters.WireBytes-e.previous.WireBytes
@@ -255,6 +263,7 @@ func (e *endpoint) check(t *testing.T, m *estimate.Estimator, now time.Duration,
 		if got.Saturated!=sat { t.Fatalf("at %v saturated mismatch got=%+v want=%+v",now,got.Saturated,sat) }
 	}
 	e.previous=e.counters
+	e.previousAt=now
 	for ph:=estimate.Phase(0);ph<=estimate.Loaded;ph++ {
 		actual:=snap.Timing.Paths[0].Measurements[e.direction][estimate.VerifiedDelivery][ph]
 		want:=oracleTiming(e.history[ph],e.all[ph],now)
@@ -276,8 +285,12 @@ func (e *endpoint) check(t *testing.T, m *estimate.Estimator, now time.Duration,
 	if snap.Capacity.Paths[1][e.direction].QueueState!=estimate.Unknown || snap.Timing.Paths[1].Measurements[e.direction][estimate.VerifiedDelivery][estimate.Loaded].State!=estimate.Unknown { t.Fatal("cross-path contamination") }
 }
 
-func TestSimulatedEstimatorProfiles(t *testing.T) {
+func TestSimulatedEstimatorProfiles(t *testing.T) { runProfiles(t,false) }
+func TestSimulatedEstimatorVariedSchedules(t *testing.T) { runProfiles(t,true) }
+
+func runProfiles(t *testing.T, varied bool) {
 	seeds:=16
+	if varied { seeds=32 }
 	if testing.Short(){seeds=2}
 	for _,p:=range profiles {
 		t.Run(p.name,func(t *testing.T){
@@ -287,12 +300,32 @@ func TestSimulatedEstimatorProfiles(t *testing.T) {
 			for seed:=0;seed<seeds;seed++ {
 				m,err:=estimate.NewEstimator(1,2,ttl,interval,interval)
 				if err!=nil {t.Fatal(err)}
-				es:=[2]endpoint{{direction:estimate.Upload,random:rand.New(rand.NewSource(int64(2*seed+1)))},{direction:estimate.Download,random:rand.New(rand.NewSource(int64(2*seed+2)))}}
+				seedBase:=int64(2*seed+1)
+				if varied { seedBase+=2000 }
+				es:=[2]endpoint{{direction:estimate.Upload,random:rand.New(rand.NewSource(seedBase))},{direction:estimate.Download,random:rand.New(rand.NewSource(seedBase+1))}}
+				schedule:=rand.New(rand.NewSource(seedBase+100000))
+				var nextRate,nextRTT time.Duration
+				var rateBand,rttBand band
 				for i:=range es {es[i].check(t,m,0,false)}
 				for now:=step;now<=finish;now+=step {
 					phase,busy,demand:=phaseAt(now-step)
 					b:=p.bands[int((now-step)/(3*time.Second))%len(p.bands)]
 					outage:=p.outage && ((now>=17*time.Second && now<19*time.Second)||(now>=25*time.Second && now<26*time.Second))
+					if varied {
+						// RTT and rate changes are independent, with distinct dwell
+						// times. Seeds exercise rate-only and delay-only transitions.
+						if now>=nextRate {
+							rateBand=p.bands[schedule.Intn(len(p.bands))]
+							nextRate=now+time.Duration(150+schedule.Intn(351))*step
+						}
+						if now>=nextRTT {
+							rttBand=p.bands[schedule.Intn(len(p.bands))]
+							nextRTT=now+time.Duration(100+schedule.Intn(401))*step
+						}
+						b=band{rateBand.up,rateBand.down,rttBand.rtt,rttBand.jitter,rttBand.loss,rttBand.uncertain}
+						start:=time.Duration(14+seed%5)*time.Second
+						outage=p.outage && ((now>=start && now<start+4*time.Second)||(now>=26*time.Second && now<27500*time.Millisecond))
+					}
 					for i:=range es {
 						e:=&es[i]
 						e.enqueue(now-step,p,phase,demand)
@@ -300,7 +333,24 @@ func TestSimulatedEstimatorProfiles(t *testing.T) {
 						e.advance(t,m,now)
 					}
 					if now%interval==0 {
-						for i:=range es {es[i].check(t,m,now,busy)}
+						if varied && now>=20*time.Second && now<24*time.Second {
+							// The link and timing events continue while the counter
+							// producer is silent. Do not refresh either rate or queue.
+							snap,err:=m.Model(now)
+							if err!=nil { t.Fatal(err) }
+							for i:=range es {
+								e:=&es[i]
+								c:=snap.Capacity.Paths[0][e.direction]
+								age:=now-e.previousAt
+								state:=estimate.Fresh
+								if age>ttl {state=estimate.Stale}
+								if c.QueueAge!=age || c.QueueState!=state || c.Observed.State!=state || c.Observed.Age!=age || c.Saturated.State!=state || c.Saturated.Age!=age {
+									t.Fatal("counter silence freshness mismatch",c,age,state)
+								}
+							}
+						} else {
+							for i:=range es {es[i].check(t,m,now,busy)}
+						}
 					}
 				}
 				// Stop all callbacks: observed rates and queue samples must
@@ -310,7 +360,7 @@ func TestSimulatedEstimatorProfiles(t *testing.T) {
 				for i:=range es {
 					e:=&es[i]
 					c:=snap.Capacity.Paths[0][e.direction]
-					if c.QueueState!=estimate.Stale || c.Observed.State!=estimate.Stale || c.Saturated.State!=estimate.Stale {t.Fatal("silence did not age evidence",c)}
+					if c.QueueState!=estimate.Stale || c.QueueAge!=ttl+1 || c.Observed.State!=estimate.Stale || c.Saturated.State!=estimate.Stale {t.Fatal("silence did not age evidence",c)}
 					d:=snap.Timing.Paths[0].Measurements[e.direction][estimate.VerifiedDelivery][estimate.Loaded]
 					if d.State!=estimate.Stale || d.Count!=0 || d.Median!=0 {t.Fatal("silence kept timing fresh",d)}
 					rates[i]=append(rates[i],e.bulkRates...)

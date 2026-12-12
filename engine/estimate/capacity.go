@@ -51,6 +51,9 @@ type CapacityPath struct {
 	Observed, Saturated       RateWindow
 	Pending, InFlight, Window uint64
 	QueueState                State
+	// QueueAge is elapsed local time since the last accepted counter sample.
+	// It is meaningful only when QueueState is not Unknown.
+	QueueAge time.Duration
 }
 
 type capacityTrack struct {
@@ -197,7 +200,7 @@ func (c *Capacity) Model(now time.Duration) (CapacityModel, error) {
 			if now-p.last.At > c.ttl {
 				q = Stale
 			}
-			m.Paths[i][d] = CapacityPath{Observed: ageWindow(p.observed, now, c.ttl), Saturated: ageWindow(p.saturated, now, c.ttl), Pending: p.last.Pending, InFlight: p.last.InFlight, Window: p.last.Window, QueueState: q}
+			m.Paths[i][d] = CapacityPath{Observed: ageWindow(p.observed, now, c.ttl), Saturated: ageWindow(p.saturated, now, c.ttl), Pending: p.last.Pending, InFlight: p.last.InFlight, Window: p.last.Window, QueueState: q, QueueAge: now - p.last.At}
 		}
 	}
 	return m, nil
