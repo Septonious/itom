@@ -58,15 +58,22 @@ func GateRecovery(s Scenario, e Evidence, maxRecovery time.Duration, p ScenarioP
 	}
 	r.ExpectedTimeouts = full.ExpectedTimeouts
 	var before, scheduledAfter bool
+	outageProbes := 0
 	at := map[string]time.Duration{}
 	for _, q := range s.Probes {
 		at[q.ID] = q.At
+		if allow(q) {
+			outageProbes++
+		}
 		if q.Deadline <= r.From {
 			before = true
 		}
 		if q.At >= r.Until && q.Deadline <= r.Until+maxRecovery {
 			scheduledAfter = true
 		}
+	}
+	if r.ExpectedTimeouts != outageProbes {
+		return r, errors.New("successful probe entirely within total outage")
 	}
 	if !before || !scheduledAfter || r.ExpectedTimeouts == 0 {
 		return r, errors.New("missing pre-outage, outage or recovery evidence")

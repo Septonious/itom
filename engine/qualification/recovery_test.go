@@ -60,3 +60,14 @@ func TestRecoveryFailsPostOutageAndMissingEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoveryRejectsSuccessInsideTotalOutage(t *testing.T) {
+	s, e := recoveryFixture(t)
+	// One other timeout still occurs, but this request and reply both fall
+	// entirely inside the interval where neither direction is available.
+	e.Probes[2].TimedOut = false
+	e.Probes[2].Completed = e.Probes[2].Sent + 100*time.Millisecond
+	if _, err := GateRecovery(s, e, time.Second, policy); err == nil {
+		t.Fatal("impossible recovery evidence accepted")
+	}
+}

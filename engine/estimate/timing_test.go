@@ -217,3 +217,22 @@ func TestTimingConstructorBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestAgeMatchesRetainedSamplesAfterOutOfOrderEviction(t *testing.T) {
+	m := newTestTiming(t)
+	newest := observation(1)
+	newest.At = time.Second
+	record(t, m, newest)
+	// Older callbacks arrive late and overwrite the first arrival.
+	for seq := 2; seq <= history+1; seq++ {
+		record(t, m, observation(uint64(seq)))
+	}
+	snap, err := m.Model(time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := snap.Paths[0].Measurements[Upload][VerifiedDelivery][Loaded]
+	if d.Count != history || d.Age != 500*time.Millisecond {
+		t.Fatalf("age describes an evicted sample: %+v", d)
+	}
+}

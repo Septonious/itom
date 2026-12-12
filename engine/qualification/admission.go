@@ -18,6 +18,8 @@ const (
 	RoleAll = RoleControlReader | RoleControlWriter | RoleDataReader | RoleDataWriter
 )
 
+// Up and Down count unique useful bytes credited at the receiver in this
+// interval, using the same clock and delivery boundary as Interval.
 type AccountUse struct {
 	Account                  int
 	Granted                  bool
@@ -111,5 +113,24 @@ func GateFixedGrantCampaign(c Campaign, e Evidence, samples []AdmissionSample, p
 	if err := VerifyFixedGrant(c, samples); err != nil {
 		return CampaignReport{}, err
 	}
-	return GateCampaign(c, e, p)
+	report, err := GateCampaign(c, e, p)
+	if err != nil {
+		return report, err
+	}
+	// Both grids have been validated. Subtraction makes over-counting
+	// detectable even when the sum of account counters would overflow.
+	for i, sample := range samples {
+		remaining := e.Intervals[i]
+		for _, a := range sample.Accounts {
+			if a.Up > remaining.Up || a.Down > remaining.Down {
+				return report, fmt.Errorf("account bytes exceed receiver bytes at %s", sample.Start)
+			}
+			remaining.Up -= a.Up
+			remaining.Down -= a.Down
+		}
+		if remaining.Up != 0 || remaining.Down != 0 {
+			return report, fmt.Errorf("unattributed receiver bytes at %s", sample.Start)
+		}
+	}
+	return report, nil
 }

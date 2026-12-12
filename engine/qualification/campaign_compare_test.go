@@ -80,3 +80,20 @@ func TestCampaignComparisonEveryPair(t *testing.T) {
 		t.Fatal("missing repeat ignored")
 	}
 }
+
+func TestComparisonRequiresDistinctCommitIDs(t *testing.T) {
+	c, a, b := betterCampaign(t, 1)
+	a.SourceSHA = strings.Repeat("ab", 20)
+	b.SourceSHA = strings.ToUpper(a.SourceSHA)
+	if _, err := CompareCampaign(c, a, b, campaignPolicy, comparison); err == nil {
+		t.Fatal("same commit compared to itself")
+	}
+	x, y := evidenceFixture(), evidenceFixture()
+	x.SourceSHA, y.SourceSHA = a.SourceSHA, b.SourceSHA
+	for i := range y.Probes {
+		y.Probes[i].Completed -= 20 * time.Millisecond
+	}
+	if _, _, err := CompareEvidence(x, y, time.Second, comparison); err == nil {
+		t.Fatal("same commit accepted as independent evidence")
+	}
+}

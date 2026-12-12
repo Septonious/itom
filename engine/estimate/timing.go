@@ -230,6 +230,11 @@ func summarize(r *historyRing, now, ttl time.Duration) Distribution {
 		}
 		switch s.outcome {
 		case Measured:
+			// A delayed callback can evict a newer measurement. Describe
+			// the actual distribution, even when arrival order differs.
+			if d.Count == 0 || now-s.at < d.Age {
+				d.Age = now - s.at
+			}
 			values[d.Count] = s.duration
 			d.Count++
 		case Ambiguous:
@@ -238,7 +243,7 @@ func summarize(r *historyRing, now, ttl time.Duration) Distribution {
 			d.Timeouts++
 		}
 	}
-	if r.everMeasured {
+	if d.Count == 0 && r.everMeasured {
 		d.Age = now - r.latestMeasured
 		d.State = Stale
 	}
