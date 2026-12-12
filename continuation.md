@@ -2,7 +2,7 @@
 
 **Stage 1 complete; Stage 2 in progress; Stage 3 deferred.** Updated 2026-12-12. This is the current repository navigation and handoff, not a release declaration.
 
-**Task-branch update:** The isolated Stage II reference/correctness candidate adds six verified audit corrections. Read [baseline reconciliation](docs/stage2/baseline-reconciliation.md) before further work. The original source inventory and historical results below describe the canonical CP14 integration revision; the new candidate is not yet a production-integrated or field-qualified release.
+**Current task branch** — [Stage II admission and mailbox evidence](docs/stage2/admission.md) pins the tested engine at `f4cf48af` on `work-2.0-stage2-admission`. It builds on [baseline reconciliation](docs/stage2/baseline-reconciliation.md), [local mailbox evidence](docs/stage2/local-mailbox-evidence.md) and [evidence integrity](docs/stage2/evidence-integrity.md). The canonical source inventory below still describes the CP14 integration revision. Keep both histories intact.
 
 ## 1. Start here
 
@@ -40,11 +40,11 @@ Exact CP14 engine tree `fec76237defdc6e3361e94abae8ee6e519ac726e` (66 files), pi
 
 Read [independent requalification](docs/stage2/independent-requalification.md) and [CP14 handoff](docs/stage2/cp14-handoff.md). CP14 passed 158 original tests, 20 short race repetitions and vet. Recheck passed 123 original tests, full and short race tests and vet. Both are reference/correctness results. CP14 fails six additional audit checks: account totals, two outage-boundary cases, retained timing freshness, redundant snapshot writes and strict paired-comparison accounting. The recheck fixes the first five but lacks CP14's strict paired-comparison component and other later evidence tools.
 
-The two histories must be reconciled by independently reviewed changes that preserve all correctness coverage. Start by recovering the relevant regression tests and verifying them on a separate task branch; retain the size-conditioned estimator, strict evidence parser, workload accounting and audit tools. Do not infer end-to-end performance from virtual-link or local mailbox measurements. Complete production session, authorization, privacy, resource and lifecycle reviews remain outstanding, as do independent comparative evidence and field acceptance. Do not advance to Stage 3 before Stage 2 field acceptance.
+This task branch includes the six audit corrections and selectively reconciles the flight controller with CP14's estimator and evidence tooling. Independent review remains open. Next exercise simultaneous cellular traffic and recovery while measuring queue-inclusive delay and retained charges. Do not infer end-to-end performance from virtual-link or local mailbox measurements. Complete production session, authorization, privacy, resource and lifecycle reviews remain outstanding, as do independent comparative evidence and field acceptance. Do not advance to Stage 3 before Stage 2 field acceptance.
 
 ## 4. Working procedure
 
-Use a fresh task branch from `2.0-rework`. Never force-push or overwrite the archived checkpoints. Pin the source revision, use the matching Go 1.27.1 toolchain and local verified dependency tree. Tests are offline/local fixtures. Run from `engine/`:
+Keep `2.0-rework` as the integration baseline. For follow-up on this candidate, use a separate task branch pinned to the tested engine above and preserve this handoff. Never force-push or overwrite the archived checkpoints. Pin the source revision, use the matching Go 1.27.1 toolchain and local verified dependency tree. Tests are offline/local fixtures. Run from `engine/`:
 
 ```sh
 go mod verify
