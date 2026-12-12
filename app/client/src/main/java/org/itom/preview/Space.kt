@@ -45,7 +45,7 @@ private fun target(s:LinkState)=when(s){
     return animateFloatAsState(t.illumination,animationSpec=if(motion)tween(duration,easing=FastOutSlowInEasing) else snap(),label="sunrise") to
         animateFloatAsState(t.error,animationSpec=if(motion)tween(650) else snap(),label="dawn")
 }
-@Composable internal fun OrbitScene(main:LinkState,dns:LinkState,showDns:Boolean,motion:Boolean,phase:MutableFloatState,modifier:Modifier=Modifier) {
+@Composable internal fun OrbitScene(main:LinkState,dns:LinkState,showDns:Boolean,motion:Boolean,phase:MutableFloatState,atmospherePhase:MutableFloatState,modifier:Modifier=Modifier) {
     val (light,error)=planetLight(main,motion)
     val (dnsLight,dnsError)=planetLight(dns,motion)
     val spin=orbitSpinning(main,dns,showDns,motion)
@@ -53,7 +53,11 @@ private fun target(s:LinkState)=when(s){
         if(spin) {
             var last=0L
             while(true) withFrameNanos { now ->
-                if(last!=0L) phase.floatValue=advanceOrbit(phase.floatValue,now-last,spin)
+                if(last!=0L) {
+                    val elapsed=now-last
+                    phase.floatValue=advanceOrbit(phase.floatValue,elapsed,spin)
+                    atmospherePhase.floatValue=advanceAtmosphere(atmospherePhase.floatValue,elapsed,spin)
+                }
                 last=now
             }
         }
@@ -69,7 +73,7 @@ private fun target(s:LinkState)=when(s){
         drawCircle(orbitTint.copy(alpha=.34f),orbit,c,style=Stroke(1.1.dp.toPx()))
         drawCircle(orbitTint.copy(alpha=.12f),orbit*.96f,c,style=Stroke(.7.dp.toPx()))
         drawCircle(Brush.radialGradient(listOf(orbitTint.copy(alpha=.12f*lit),Color.Transparent),c,r*1.50f),r*1.50f,c)
-        gasGiant(c,r,lit,failed,a,false)
+        gasGiant(c,r,lit,failed,atmospherePhase.floatValue,false)
         if(showDns) {
             val p=c+Offset(cos(a)*orbit,sin(a)*orbit)
             moon(p,r*.205f,dnsLight.value,dnsError.value)
@@ -98,7 +102,7 @@ private fun DrawScope.gasGiant(c:Offset,r:Float,light:Float,error:Float,phase:Fl
                 for(j in 0..28) {
                     val x=c.x-r*1.2f+j*r*2.4f/28
                     val u=(x-c.x)/r
-                    val yy=if(small) y+r*.18f*(1-u*u)+wave*sin(u*2.7f-phase*.44f+i*.55f) else y+r*.09f*(1-u*u)+wave*sin(u*4f+phase*.75f+i*.91f)+wave*.32f*cos(u*9f-phase+i)
+                    val yy=y+r*(if(small).18f else .09f)*(1-u*u)+wave*atmosphereBandWave(u,i,phase,small)
                     if(j==0)band.moveTo(x,yy) else band.lineTo(x,yy)
                 }
                 val bright=if(small) i%4==0 else i%3==0

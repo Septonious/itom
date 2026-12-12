@@ -30,4 +30,21 @@ class PresentationTest {
         assertEquals(start,advanceOrbit(start,-1L,true),0f)
         assertEquals(advanceOrbit(start,50_000_000L,true),advanceOrbit(start,2_000_000_000L,true),0f)
     }
+
+    @Test fun atmosphereIsPeriodicAtItsOwnWrap() {
+        val turn=2f*kotlin.math.PI.toFloat()
+        for(band in 0..16) for(j in -12..12) for(small in listOf(false,true)) {
+            val u=j/10f
+            assertEquals(atmosphereBandWave(u,band,0f,small),atmosphereBandWave(u,band,turn,small),0.00001f)
+            assertEquals(atmosphereBandWave(u,band,turn-.0001f,small),atmosphereBandWave(u,band,.0001f,small),0.0003f)
+        }
+    }
+    @Test fun atmosphereDoesNotResetWhenMoonWraps() {
+        val turn=2f*kotlin.math.PI.toFloat()
+        val orbit=advanceOrbit(turn-.001f,20_000_000L,true)
+        val clouds=advanceAtmosphere(1.7f,20_000_000L,true)
+        assertTrue(orbit<.01f)
+        assertEquals(1.7012f,clouds,.00001f)
+        assertEquals(clouds,advanceAtmosphere(clouds,1_000_000_000L,false),0f)
+    }
 }

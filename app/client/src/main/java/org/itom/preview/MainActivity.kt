@@ -116,6 +116,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     var data by remember { mutableStateOf(variantInitialData(store.read())) }
     var page by remember { mutableStateOf(Page.Home) }
     val orbitPhase = rememberSaveable { mutableFloatStateOf(0f) }
+    val atmospherePhase = rememberSaveable { mutableFloatStateOf(0f) }
     val variant = rememberVariantSession(data,foreground)
     val connection = variant.connection
     var notice by remember { mutableStateOf(false) }
@@ -154,7 +155,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                                 }
                             } else Spacer(Modifier.height(8.dp))
                             when(screen) {
-                                Page.Home -> Home(data,connection,orbitPhase,foreground && page==Page.Home,{if(profile==null) page=Page.Profiles else if(!variant.toggle()) notice=true},variant.simulation)
+                                Page.Home -> Home(data,connection,orbitPhase,atmospherePhase,foreground && page==Page.Home,{if(profile==null) page=Page.Profiles else if(!variant.toggle()) notice=true},variant.simulation)
                                 Page.Profiles -> Profiles(data,update)
                                 Page.Rules -> Rules(data,update){page=it}
                                 Page.Applications -> ApplicationsPage(data,update)
@@ -205,7 +206,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom=18.dp),verticalArrangement=Arrangement.spacedBy(12.dp),content=content)
 }
 @Composable private fun StateLabel(state: LinkState) = tr(when(state) {LinkState.Idle->"Disconnected";LinkState.Starting->"Connecting";LinkState.Connected->"Connected";LinkState.Stopping->"Disconnecting";LinkState.Failed->"Connection failed"})
-@Composable private fun Home(data: LocalData,connection:ConnectionPresentation,orbitPhase:MutableFloatState,foreground:Boolean,toggle:()->Unit,simulation:Boolean) {
+@Composable private fun Home(data: LocalData,connection:ConnectionPresentation,orbitPhase:MutableFloatState,atmospherePhase:MutableFloatState,foreground:Boolean,toggle:()->Unit,simulation:Boolean) {
     val state=connection.state
     val dnsState=connection.dnsState
     val profile=data.profiles.firstOrNull{it.id==data.selected}
@@ -227,7 +228,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                 val interaction=remember { MutableInteractionSource() }
                 val pressed by interaction.collectIsPressedAsState()
                 val pressScale by animateFloatAsState(if(pressed&&motion) .965f else 1f,animationSpec=if(motion)tween(150,easing=FastOutSlowInEasing) else snap(),label="planet press")
-                OrbitScene(state,dnsState,profile?.dnsConfigured==true,motion,orbitPhase,Modifier.size(diameter).scale(pressScale).clip(CircleShape)
+                OrbitScene(state,dnsState,profile?.dnsConfigured==true,motion,orbitPhase,atmospherePhase,Modifier.size(diameter).scale(pressScale).clip(CircleShape)
                     .semantics{contentDescription=action}.clickable(interactionSource=interaction,indication=null,enabled=state!=LinkState.Stopping,role=Role.Button,onClick=toggle))
             }
             Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {

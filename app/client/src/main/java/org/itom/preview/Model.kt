@@ -144,3 +144,11 @@ fun notificationLines(c:ConnectionPresentation,dnsConfigured:Boolean):List<Notif
     return listOf(row("IMAP",c.downloadMbps,c.uploadMbps,c.rttMs)) +
         if(dnsConfigured)listOf(row("DNS",c.dnsDownloadMbps,c.dnsUploadMbps,c.dnsRttMs)) else emptyList()
 }
+
+// Independent, slower cloud clock. Every phase-dependent harmonic is periodic at 2π.
+fun advanceAtmosphere(phase:Float,elapsedNanos:Long,spinning:Boolean):Float =
+    if(!spinning) phase else (phase+elapsedNanos.coerceIn(0L,50_000_000L)/1e9f*.06f)%(2f*kotlin.math.PI.toFloat())
+
+fun atmosphereBandWave(u:Float,band:Int,phase:Float,small:Boolean=false):Float =
+    if(small) kotlin.math.sin(u*2.7f-phase+band*.55f)
+    else kotlin.math.sin(u*4f+phase+band*.91f)+.32f*kotlin.math.cos(u*9f-phase+band)
