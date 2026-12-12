@@ -124,6 +124,11 @@ func (f *Flight) Finish(t Ticket, at time.Duration, result estimate.Outcome) err
 		}
 		s.VerifiedBytes += p.bytes
 		s.Verified++
+		// A slow but still on-time observation can veto growth, never
+		// trigger a cut by itself. Keep Late tied to the actual target.
+		if at-p.start > f.cfg.Target*9/10 {
+			s.NearLimit = true
+		}
 		if at-p.start > f.cfg.Target {
 			s.Late++
 		}
@@ -155,7 +160,7 @@ const (
 type Sample struct {
 	VerifiedBytes, Verified, Late, Timeouts, Ambiguous, NewPressure uint64
 	Overdue                                                         int
-	Limited                                                         bool
+	Limited, NearLimit                                              bool
 }
 type Decision struct {
 	Sample
@@ -218,7 +223,7 @@ func (l *lane) decide(s Sample, span time.Duration, cfg Config) Reason {
 	// One previously signalled delay must not freeze unrelated paths
 	// while new verified deliveries continue to advance.
 	onTime := s.Verified - s.Late
-	if s.NewPressure != 0 || s.Timeouts != 0 || s.Ambiguous != 0 || s.Overdue > 1 || (s.Overdue == 1 && onTime < 2) || !s.Limited || onTime == 0 {
+	if s.NearLimit || s.NewPressure != 0 || s.Timeouts != 0 || s.Ambiguous != 0 || s.Overdue > 1 || (s.Overdue == 1 && onTime < 2) || !s.Limited || onTime == 0 {
 		l.healthy = 0
 	} else if l.healthy < 4 {
 		// Require two busy clean windows or four sparsely sampled ones.
@@ -228,9 +233,9 @@ func (l *lane) decide(s Sample, span time.Duration, cfg Config) Reason {
 		}
 	}
 	if cut && l.limit > cfg.Unit {
-		// One window of observed service is a drain budget, not an
-		// estimate of spare capacity. Keep useful work moving after a cut.
-		drain := uint64(min(float64(l.limit), float64(s.VerifiedBytes)*float64(cfg.Target)/float64(span)))
+		// Under pressure, reserve 20% of the target time for variation.
+		// Recent service bounds the cut. It does not imply spare capacity.
+		drain := uint64(min(float64(l.limit), float64(s.VerifiedBytes)*float64(cfg.Target)*0.8/float64(span)))
 		// One unit of rounding slack keeps whole messages schedulable.
 		// On small units allow progress around individual delayed replies.
 		// Bound this reserve to 64 KiB regardless of account count.

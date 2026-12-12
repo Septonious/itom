@@ -219,7 +219,7 @@ func TestOnlyOnTimeProgressCanRestoreBudget(t *testing.T) {
 func TestPressureKeepsRecentServiceAndBoundedReserve(t *testing.T) {
 	cfg := Config{Accounts: 8, Unit: 16 << 10, Ceiling: 256 << 10, Target: 200 * ms}
 	l := lane{limit: cfg.Ceiling}
-	s := Sample{Verified: 10, VerifiedBytes: 160 << 10, Late: 10, NewPressure: 10}
+	s := Sample{Verified: 13, VerifiedBytes: 200 << 10, Late: 13, NewPressure: 13}
 	if l.decide(s, MinTick, cfg) != Protect || l.limit != 144<<10 {
 		t.Fatal(l.limit)
 	}
@@ -228,5 +228,23 @@ func TestPressureKeepsRecentServiceAndBoundedReserve(t *testing.T) {
 	}
 	if l.limit != 64<<10 {
 		t.Fatal(l.limit)
+	}
+}
+
+func TestLittleLatencyHeadroomPreventsGrowthWithoutCut(t *testing.T) {
+	f := controller(t)
+	f.lanes[up].limit = 2048
+	for i := 0; i < 8; i++ {
+		now := time.Duration(i) * MinTick
+		k, j := begin(t, f, up, now), begin(t, f, up, now)
+		if _, e := f.Begin(1, up, 1, 1, now); e != ErrBusy {
+			t.Fatal(e)
+		}
+		finish(t, f, k, now+150*ms, estimate.Measured)
+		finish(t, f, j, now+185*ms, estimate.Measured)
+		d := tick(t, f, now+MinTick).Directions[up]
+		if !d.NearLimit || d.Late != 0 || d.NewPressure != 0 || d.Reason != Hold || d.Limit != 2048 {
+			t.Fatal(d)
+		}
 	}
 }
