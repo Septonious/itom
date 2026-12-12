@@ -1,6 +1,11 @@
 # ITOM 2.0 repository
 
-The current development entry point is [continuation.md](../continuation.md). For the cumulative Stage II candidate use the [Codex handoff](stage2/codex-handoff.md) and [consolidated change evaluation](stage2/codex-change-evaluation.md).
+The current development entry point is [continuation.md](../continuation.md). Stage II has one development branch, `work-2.0-stage2-development`.
+
+- [Run and publish qualification](stage2/workflow.md)
+- [Benchmark results, regressions and open gates](stage2/results/README.md)
+- [Pinned checkpoints and archive tags](stage2/checkpoints.md)
+- [Earlier handoff](stage2/codex-handoff.md) and [consolidated change evaluation](stage2/codex-change-evaluation.md)
 
 - [Architecture and stage gates](ITOM-2.0-PLAN.md)
 - [Stage 1 — accepted UI8](../app/README.md)
@@ -10,4 +15,4 @@ The current development entry point is [continuation.md](../continuation.md). Fo
 - [Stage 2 — recheck branch report](ITOM-2.0-stage2-recheck.md)
 - [Stage 2 — Flight branch report](ITOM-2.0-stage2-flight.md)
 
-The historical reports describe a different source tree, not the current integrated engine. Stage 3 is deferred.
+Interpret each historical report against its pinned tree. Production integration remains open. Stage 3 is deferred.

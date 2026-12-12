@@ -1,0 +1,27 @@
+# Stage II results and regressions
+
+[Development workflow](../workflow.md) · [Decision criteria](../../ITOM-2.0-PLAN.md#4-qualification-and-promotion) · [Archive](../checkpoints.md)
+
+## Decision register
+
+| Tested source | Evidence | Offline decision | Standalone promotion | Production integration | Field acceptance |
+|---|---|---|---|---|---|
+| [052a0e4c](https://github.com/Septonious/itom/commit/052a0e4cbb2cab1d55b9f9fa15c2eb6441410dce) | [Local report](052a0e4cbb2c.md) · [Manifest](052a0e4cbb2c.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49035032703) | **FAIL** · 3/11 sensitivity cases over 200 ms | Blocked | Unassessed | Unassessed |
+| `6a213ace` with study at `522e8513` | [Cellular and home comparison](../cellular-requalification.md) | Standard checks passed. Separate sensitivity study failed | Blocked | Unassessed | Unassessed |
+| `38c6d6b4` | [Subsystem audit](../codex-change-evaluation.md) · [handoff](../codex-handoff.md) | Subsystem evidence only | Open | Unassessed | Unassessed |
+| `8733238f` and `e87a5e7c` | [CP14 and independent recheck](../independent-requalification.md) | Original suites passed with additional audit gaps | Historical | Unassessed | Unassessed |
+
+## What to address next
+
+The local run passed 18 of 19 checks. It completed 253 top-level tests, eight fuzz seed suites, 20 short race repetitions and seven fuzz targets with 1,959,201 executions including repeats. The sensitivity check failed. The consolidated run preserves engine `b57d58235a7a6b8467008211dc784032fbfd264d`, fork `298b5a705cedb62ac6c6636608d72dcaaee6c286` and fixture tree `b96a053fa49b702c4e056274065b40e8e7b5628b`. The timing failures predate the workflow change. Its full command now includes the previously separate sensitivity study.
+
+- **Home** — The 60 s, 1 ms grid produced 123,465 replies with no losses. Four reached exactly 200 ms. Min, median, p95, p99 and max were 118, 150, 176, 181 and 200 ms. The strict median goal of <125 ms remains unmet. The slowest complete synthetic service window was 242.745 Mbps. Practical application throughput and latency still require independent measurement.
+- **Sensitivity** — Raising modeled publication time from 40 to 41 ms on that grid produced 40 late replies. At 45 ms there were 92 late replies on the 1 ms grid and 40 on the 250 µs grid. See the [complete distributions](052a0e4cbb2c.md). Investigate first-window pressure and sender wait without changing accounting or thresholds.
+- **Cellular** — Keep the candidate opt-in. Track [recovery versus delay](../cellular-refinement.md) and [loss and tail regressions](../cellular-requalification.md#cellular-comparison) separately for each direction. The 750 ms late counter is descriptive. Independent matched efficiency evidence remains required.
+- **Cost** — [Benchmark medians](052a0e4cbb2c.md#median-local-benchmarks) are local measurements. The earlier [receive-storage comparison](../cellular-requalification.md) recorded an extra allocation for partial tails and a provisional reverse-order slowdown. Use paired measurements on the same host before assigning significance to timing differences.
+
+## Historical evidence by subsystem
+
+[Admission](../admission.md) · [Cellular](../cellular-recovery.md) · [Estimator](../estimator-audit.md) · [Estimator profiles](../estimator-simulation.md) · [Session lifecycle](../session-lifecycle.md) · [Session data](../session-data-audit.md) · [Retention](../retention-audit.md) · [Persistence](../persistence-integrity.md) · [IMAP adapter](../imap-adapter-audit.md) · [Loopback](../local-mailbox-evidence.md) · [Evidence integrity](../evidence-integrity.md)
+
+Preserve these records. For each new measured checkpoint add a row, a result snapshot, its machine-readable manifest, a durable raw log reference and an explicit next decision. Record incomplete and failed runs. Never infer field acceptance from offline evidence.

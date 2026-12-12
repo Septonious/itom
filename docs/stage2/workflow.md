@@ -1,0 +1,59 @@
+# Stage II development and qualification
+
+Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
+
+## Start a session
+
+From a clean Git clone with the pinned local IMAP fork, use Linux, Git, Python 3.10+ and Go 1.27.1 with cgo and a C compiler for race tests. Fetch dependencies once on a connected build machine or use an already verified Go module cache.
+
+```sh
+git fetch origin work-2.0-stage2-development
+git switch work-2.0-stage2-development
+git pull --ff-only origin work-2.0-stage2-development
+git status --short --branch
+GOTOOLCHAIN=local GOWORK=off go -C engine mod download
+```
+
+If the local branch has diverged, compare commit IDs before updating it. Preserve local changes. Read [continuation](../../continuation.md) before choosing the next isolated change.
+
+## Run locally
+
+From the repository root, the full command is
+
+```sh
+python3 scripts/stage2/qualify.py
+```
+
+Set `GOPROXY=off` to forbid dependency downloads with a populated module cache. The fixtures use simulation, local disk and loopback. They require no mailbox accounts. The [runner](../../scripts/stage2/qualify.py) pins the toolchain, clears inherited Go flags and disables Go workspaces. It requires a Git checkout. Keep the checkout unchanged throughout a run.
+
+- Use `--quick` during edits for runner tests, module verification, vet and one short Go suite. Success means **SMOKE ONLY**.
+- Default output is a fresh ignored directory under `dist/stage2/`. For a custom path use `--out` with a **new** directory outside the checkout or under ignored `dist/`. The runner refuses to overwrite an existing run.
+- Commit source before full measurement. Record any deliberate fixture or contract changes separately. Use the same inputs and pinned versions to compare candidates. Report failed and interrupted attempts.
+
+## Shared checks
+
+| Module | Scope |
+|---|---|
+| Runner, modules and vet | Parser tests, dependency verification and all engine packages |
+| Regression | Full uncached Go tests with coverage and JSON output. Capture standard home and cellular series |
+| Sensitivity | [Eleven home variants](experiments/home_boundary_test.go) using an external Go overlay. Any RTT over 200 ms fails |
+| Benchmarks | Three samples per timing, receive and retention benchmark. Report median ns/op, bytes and allocations. Compare only under matched conditions |
+| Race | Twenty short repetitions across all packages, plus loopback ×3, adapter ×10, persistence ×3, lifecycle ×20 and estimator audit ×10 |
+| Fuzz | Three estimator targets, three session targets and one retention target, two workers each, 10 or 15 seconds per target |
+
+The ten estimator audit repetitions exclude the two later long simulations. Those simulations run once at full size in regression and in short form under the repeated race suite. [Exact commands](../../scripts/stage2/qualify.py) and [evidence parsing](../../scripts/stage2/evidence.py) are shared with GitHub Actions.
+
+## Read and publish evidence
+
+The runner writes `report.md`, `report.json` and individual logs as checks complete. JSON records source, engine, fork and fixture IDs, commands, durations, log SHA-256 values and parsed series. Check raw logs for individual samples and error details. A failed gate does not stop independent later checks. Missing evidence can produce **INCOMPLETE**. An otherwise successful dirty full run is **UNPINNED**. Either blocks a pass, as does a detected checkout change.
+
+The [single Stage II workflow](../../.github/workflows/itom-2-stage2.yml) runs on pushes to the development branch and pull requests targeting it. It installs dependencies before running the full command with the Go proxy disabled. It attempts to publish a summary and a 30-day artifact even after failure. The artifact name includes the tested SHA and attempt number. A cancelled job can leave no artifact. Preserve evidence separately before expiry.
+
+After testing a clean commit, retain the original bundle. Copy its JSON manifest alongside its Markdown report under `docs/stage2/results/<tested-short-sha>.md` and add a row to the [register](results/README.md) in a subsequent commit. Include the exact tested ID, CI run link when available, unexpected failures, comparisons, decision and next action. Keep historical entries. Never substitute the later documentation commit for the tested commit. Push ordinary commits only to the development branch.
+
+## Decision boundaries
+
+1. **Offline checks** cover the named local fixtures. Report RTT attempts, replies, lost, late, minimum, median, p95, p99 and maximum. Distinguish observer timing from ready-to-receipt timing including sender wait. A synthetic service rate cannot establish measured application throughput.
+2. **Standalone qualification** also requires independent matched campaigns, correctness, resource and recovery review. Apply [all architectural gates](../ITOM-2.0-PLAN.md#42-independent-campaigns). The eight-account practical home requirement is ≥150 Mbps each way and ≤200 ms maximum app RTT. Strict home requires >200 Mbps in every complete post-ramp sliding 10-second window each way, median <125 ms and ramp ≤5 seconds. Check cellular efficiency against a matched reference in each direction with a ≥70% target. Preserve losses, late samples and missing windows.
+3. **Production integration** requires separate approval and checks of ownership, authorization, privacy, lifecycle, persistence, rollback, resource use and recovery in the connected client and server. The runner leaves this verdict unassessed.
+4. **Field acceptance** needs a matched APK and server on home and cellular paths and owner acceptance. It remains unassessed by CI. Stage III stays deferred.

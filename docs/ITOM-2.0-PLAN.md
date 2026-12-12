@@ -11,7 +11,11 @@ The project owner accepts milestones and authorizes integration and field evalua
 | II · Standalone IMAP, then integration | **In progress** | Reproducible standalone qualification followed by a matched client/server field pass using IMAP alone |
 | III · MultiDNS and classification | **Deferred** | Opens after Stage II field acceptance. Requires independent evidence of benefit against the accepted IMAP baseline |
 
-**Working baseline (repository structure update).** Checkpoint 14 is recovered and
+**Current Stage II branch** — `work-2.0-stage2-development`. Follow the
+[standalone workflow](stage2/workflow.md) and [results register](stage2/results/README.md).
+The [archive](stage2/checkpoints.md) preserves the prior independent histories.
+
+**Integration baseline.** Checkpoint 14 is recovered and
 published at `8733238fd0832e20e5ace8deaf03fb9399268ba6`. The integration branch `2.0-rework`
 contains the exact CP14 engine and the accepted UI8 app as separate modules.
 Neither is newly transport-integrated. The separate `work-2.0-stage2-recheck`
@@ -33,7 +37,7 @@ Only independently reproduced work qualifies for the current build.
 
 Keep the engine in Go and the app in Kotlin with one JNI boundary. Maintain
 `itom.local/engine`, Go 1.27.1, the local go-imap fork and bbolt v1.4.3.
-Use isolated task branches. Keep UI, standalone engine and integration histories
+Keep the dedicated Stage II branch isolated from the integration baseline. Keep UI, standalone engine and integration histories
 distinct until an approved merge. The separate classifier experiment has no role
 in the Stage II baseline.
 
@@ -128,6 +132,10 @@ increase when fresh evidence and leases support it. Verify the effect on
 useful delivery and tail delay. A fixed-eight run must never silently expand.
 
 ## 4. Qualification and promotion
+
+Run `python3 scripts/stage2/qualify.py` at the repository root for the shared
+offline checks. Independently evaluate campaign coverage and the promotion
+criteria below. A green run alone cannot authorize integration or release.
 
 ### 4.1 Recovery and correctness
 

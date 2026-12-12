@@ -1,5 +1,13 @@
 # ITOM
 
+## ITOM 2.0 development
+
+Continue on `work-2.0-stage2-development`. Stage I is accepted, Stage II is open and Stage III is deferred.
+
+[Start here](continuation.md) · [Qualification workflow](docs/stage2/workflow.md) · [Results and regressions](docs/stage2/results/README.md) · [Architecture](docs/ITOM-2.0-PLAN.md) · [Checkpoint archive](docs/stage2/checkpoints.md)
+
+## 1.x history
+
 Development of 1.5.1 is on `main`. The transport checkpoint uses the 1.1.6 RC1 field-tested source as its reference. Test inputs, thresholds and reproduction commands are in the [1.5.1 qualification guide](src/qualification/README.md).
 
 **ITOM 1.1.5 is stable and complete.** All main transport goals have been met and surpassed, with field acceptance confirmed on 8 November 2026.
