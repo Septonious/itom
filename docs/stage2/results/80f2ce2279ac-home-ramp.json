@@ -1,0 +1,16 @@
+{
+  "download": {
+    "ramp_to_200_seconds": null,
+    "first_second_mbps": 15.728639999999999,
+    "preceding_5s_mbps": 166.8284416,
+    "last_5s_mbps": 110.41505279999998,
+    "still_ramping": false
+  },
+  "upload": {
+    "ramp_to_200_seconds": null,
+    "first_second_mbps": 46.661632,
+    "preceding_5s_mbps": 110.36262400000001,
+    "last_5s_mbps": 78.381056,
+    "still_ramping": false
+  }
+}

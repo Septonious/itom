@@ -2,6 +2,10 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## RC1 application checks
+
+Start with the [RC1 field instructions](rc1.md) and [code and architecture audit](rc1-evidence.md). Repeat the integrated checks below. Confirm the Go-produced E2 fixture against the legacy invitation on Android, the two-user settings test and the live account floor. Run the independent schedule parser and the native home screen separately. Keep the 200 ms failure boundary and report all timeouts, losses and skipped samples alongside the minimum, median, p95 and maximum. Historical one-account controls are out of scope for live admission.
+
 ## Field 2 application integration
 
 For the owner-requested full application trial follow the [setup guide](field2.md) and [integration evidence](field2-evidence.md). The [integrated job](../../.github/workflows/itom-2-integrated.yml) builds `src/android` and `src/core/cmd/itom` with the shared UI9 files. Keep this job distinct from the Field 1 measurement flavor. A successful build, Android launch, shared-model run or real field trial does not substitute for any other gate.
