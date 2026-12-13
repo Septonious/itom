@@ -224,6 +224,7 @@ func (a allocationTrial) run(t *testing.T) {
 	blocks := int(load/a.period) * paths
 	complete := [2][]time.Duration{make([]time.Duration, blocks), make([]time.Duration, blocks)}
 	released := 0
+	b.sinks = new([2][]q.Arrival)
 	for b.now = 0; b.now < load+drain; b.now += a.grid {
 		now := b.now
 		if b.phase+1 < len(c.Scenario.Phases) && now >= c.Scenario.Phases[b.phase+1].At {
@@ -299,6 +300,7 @@ func (a allocationTrial) run(t *testing.T) {
 		t.Fatal("leaked owner")
 	}
 	t.Logf("GRANTS peak=%d opened=%d joined=%d expand=%v first_use=%v ticks=%v", d.peak, open, joined, d.firstExpansion, d.firstUse, d.usableTicks)
+	b.verifyTimeline(t)
 	for j, v := range complete {
 		count := 0
 		for _, n := range d.issued[j] {
@@ -308,7 +310,7 @@ func (a allocationTrial) run(t *testing.T) {
 			t.Fatal("accounting")
 		}
 		t.Logf("GRANTED dir=%d paths=%v", j, d.issued[j])
-		a.report(t, j, b.stats[0][j], b.bySecond, v)
+		a.report(t, j, b.stats[0][j], b.bySecond, v, b.sinks[j])
 	}
 }
 

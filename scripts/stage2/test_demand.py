@@ -17,7 +17,8 @@ def sample(name="alternating", peak=200):
                 inventory = " ".join([str(units // 8)] * 8)
                 lines.append(f"verified units dir={d} per_path=[{inventory}]")
             ranks = " Min:100ms Median:145ms P95:160ms P99:180ms Max:"
-            lines.append(f"dir={d} wire={config['unit']} worst10=150.000 attempts={count} lost=0 late={late}"
+            lines.append(f"dir={d} wire={config['unit']} worst10=150.051 attempts={count} lost=0 late={late}"
+                         " aligned_bytes=187629568 window_bytes=187564032 window_ns=5000000001"
                          f" writes={{Count:{count}{ranks}{peak}ms}} observer={{Count:240{ranks}200ms}}"
                          f" service={{Count:{units}{ranks}200ms}} wait=0s/300µs/3ms/10ms/20ms")
         lines.append(f"    --- {'FAIL' if late else 'PASS'}: {case} (0.12s)")
@@ -32,6 +33,22 @@ class TestIndependentDemand(unittest.TestCase):
             self.assertEqual(missed, 0)
             self.assertEqual(rows[1]["wait_median"], 0.3)
 
+    def test_subsecond_dip_can_fail_a_passing_aligned_window(self):
+        lines = sample()
+        rows = [s.replace("150.051", "149.999").replace("187564032", "187498496")
+                .replace("--- PASS:", "--- FAIL:") for s in lines]
+        records, misses = demand.parse("alternating", rows, 1)
+        self.assertEqual(misses, 24)
+        self.assertEqual(records[0]["worst10_mbps"], 149.9987968)
+        self.assertEqual(records[0]["aligned10_bytes"], 187629568)
+        for bad in ("", "window_ns=0", "window_ns=5000000000", "window_ns=5000000002",
+                    "window_ns=5000000001 window_ns=5000000001", "window_ns=50000000001"):
+            with self.assertRaises(ValueError):
+                demand.parse("alternating", [s.replace("window_ns=5000000001", bad) for s in lines], 0)
+        for bad in ("187564031", "187695104"):
+            with self.assertRaises(ValueError):
+                demand.parse("alternating", [s.replace("187564032", bad) for s in lines], 0)
+
     def test_misses_are_counted_once_per_duplex_case(self):
         rows = sample(peak=200.001)
         self.assertEqual(demand.parse("alternating", rows, 1)[1], 24)
@@ -43,8 +60,8 @@ class TestIndependentDemand(unittest.TestCase):
         for bad in (rows[:-4], rows + rows[1:5], rows[:3] + rows[2:],
                     [*rows[:2], rows[2].replace("Count:240 ", "Count:239 "), *rows[3:]],
                     [*rows[:2], rows[2].replace("late=0", "late=1"), *rows[3:]],
-                    [*rows[:2], rows[2].replace("150.000", "149.999"), *rows[3:]],
-                    [*rows[:2], rows[2].replace("150.000", "nan"), *rows[3:]]):
+                    [*rows[:2], rows[2].replace("150.051", "149.999"), *rows[3:]],
+                    [*rows[:2], rows[2].replace("150.051", "nan"), *rows[3:]]):
             with self.assertRaises((ValueError, KeyError)):
                 demand.parse("alternating", bad, 0)
         owners = sample("owners")

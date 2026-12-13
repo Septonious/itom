@@ -116,6 +116,7 @@ func (w writeTrial) replay(t *testing.T, writers writerWindow) {
 	for d := range completed {
 		completed[d] = make([]time.Duration, blocks*parts)
 	}
+	b.sinks = new([2][]q.Arrival)
 	for b.now = 0; b.now < load+drain; b.now += grid {
 		if b.phase+1 < len(c.Scenario.Phases) && b.now >= c.Scenario.Phases[b.phase+1].At {
 			b.phase++
@@ -179,6 +180,7 @@ func (w writeTrial) replay(t *testing.T, writers writerWindow) {
 	if len(b.events) != 0 {
 		t.Fatal("incomplete drain")
 	}
+	b.verifyTimeline(t)
 	for d, v := range completed {
 		if writers != nil {
 			var units [paths]int
@@ -190,11 +192,11 @@ func (w writeTrial) replay(t *testing.T, writers writerWindow) {
 			}
 			t.Logf("verified units dir=%d per_path=%v", d, units)
 		}
-		w.report(t, d, b.stats[0][d], b.bySecond, v)
+		w.report(t, d, b.stats[0][d], b.bySecond, v, b.sinks[d])
 	}
 }
 
-func (w writeTrial) report(t *testing.T, d int, s segmentStats, bySecond [][2]uint64, v []time.Duration) {
+func (w writeTrial) report(t *testing.T, d int, s segmentStats, bySecond [][2]uint64, v []time.Duration, arrivals []q.Arrival) {
 	parts := block / w.unit
 	blocks := len(v) / parts
 	if s.received != uint64(blocks*block) || s.confirmed != s.received || s.offered != s.received ||
@@ -219,6 +221,10 @@ func (w writeTrial) report(t *testing.T, d int, s segmentStats, bySecond [][2]ui
 			n += sec[d]
 		}
 		worst = min(worst, n)
+	}
+	start, exact, err := q.MinimumWindow(5*time.Second, load, 10*time.Second, arrivals)
+	if err != nil || exact > worst {
+		t.Fatal("invalid sliding window", start, exact, worst, err)
 	}
 	dist, err := q.RTT(writes)
 	if err != nil {
@@ -248,9 +254,9 @@ func (w writeTrial) report(t *testing.T, d int, s segmentStats, bySecond [][2]ui
 	}
 	// Wait can be zero. RTT intentionally rejects zeros.
 	rank := func(percent int) time.Duration { return waits[(len(waits)*percent+99)/100-1] }
-	t.Logf("dir=%d wire=%d worst10=%.3f attempts=%d lost=0 late=%d writes=%+v observer=%+v service=%+v wait=%v/%v/%v/%v/%v",
-		d, w.unit, float64(worst)*8e-7, blocks, late, dist, obs, svc, waits[0], rank(50), rank(95), rank(99), rank(100))
-	if late != 0 || obs.Max > homeTarget || svc.Max > homeTarget || worst*8 < 150_000_000*10 {
+	t.Logf("dir=%d wire=%d worst10=%.3f aligned_bytes=%d window_bytes=%d window_ns=%d attempts=%d lost=0 late=%d writes=%+v observer=%+v service=%+v wait=%v/%v/%v/%v/%v",
+		d, w.unit, float64(exact)*8e-7, worst, exact, start.Nanoseconds(), blocks, late, dist, obs, svc, waits[0], rank(50), rank(95), rank(99), rank(100))
+	if late != 0 || obs.Max > homeTarget || svc.Max > homeTarget || exact*8 < 150_000_000*10 {
 		t.Errorf("direction %d missed home target", d)
 	}
 }

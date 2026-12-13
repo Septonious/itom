@@ -42,6 +42,7 @@ type bidirectional struct {
 	events       []exchange
 	stats        [][2]segmentStats
 	bySecond     [][2]uint64
+	sinks        *[2][]q.Arrival // optional sink timeline for sub-second window checks
 	perPath      [2][8][]time.Duration
 	outstanding  [2][8]int
 	seq          uint64
@@ -143,6 +144,9 @@ func (b *bidirectional) advance(t *testing.T) {
 				}
 			}
 			b.bySecond[b.now/time.Second][e.dir] += e.n
+			if b.sinks != nil {
+				b.sinks[e.dir] = append(b.sinks[e.dir], q.Arrival{At: b.now, Bytes: e.n})
+			}
 		}
 		if e.hop == 4 {
 			elapsed := b.now - e.started
@@ -229,9 +233,9 @@ func (b *bidirectional) offer(t *testing.T, i int, d estimate.Direction, w q.Wor
 const homeTarget = 200 * time.Millisecond
 
 type homeResult struct {
-	peak, observer time.Duration
-	queued         q.Distribution
-	worst10        uint64
+	peak, observer     time.Duration
+	queued             q.Distribution
+	worst10, aligned10 uint64
 }
 
 func TestHomeSharedReturnPath(t *testing.T) {
@@ -252,7 +256,8 @@ func TestHomeSharedReturnPath(t *testing.T) {
 				if candidate.queued.Max > homeTarget || candidate.queued.P95 >= baseline.queued.P95 {
 					t.Errorf("queue-inclusive delay regressed: %+v vs %+v", candidate.queued, baseline.queued)
 				}
-				if candidate.peak > homeTarget || candidate.observer >= baseline.observer || candidate.peak >= baseline.peak || candidate.worst10*100 < baseline.worst10*99 {
+				if candidate.peak > homeTarget || candidate.observer >= baseline.observer || candidate.peak >= baseline.peak || candidate.worst10*100 < baseline.worst10*99 ||
+					candidate.aligned10*100 < baseline.aligned10*99 {
 					t.Errorf("paced peak or throughput regression: %+v vs %+v", candidate, baseline)
 				}
 			})
@@ -284,6 +289,7 @@ func simulate(t *testing.T, c q.Campaign, cfg conductor.Config, quantum time.Dur
 		campaign: c,
 		stats:    make([][2]segmentStats, len(c.Workloads)),
 		bySecond: make([][2]uint64, c.Scenario.Duration/time.Second),
+		sinks:    new([2][]q.Arrival),
 	}
 	for i, phases := range [][]q.LinkPhase{c.Scenario.Phases, c.PeerPhases} {
 		s := c.Scenario
@@ -322,9 +328,28 @@ func simulate(t *testing.T, c q.Campaign, cfg conductor.Config, quantum time.Dur
 	return &b
 }
 
+func (b *bidirectional) verifyTimeline(t *testing.T) {
+	t.Helper()
+	if b.sinks == nil {
+		t.Fatal("missing receiver timeline")
+	}
+	check := make([][2]uint64, len(b.bySecond))
+	for d, series := range b.sinks {
+		for _, a := range series {
+			check[a.At/time.Second][d] += a.Bytes
+		}
+	}
+	for i, v := range b.bySecond {
+		if check[i] != v {
+			t.Fatal("receiver counters disagree", i)
+		}
+	}
+}
+
 func (b *bidirectional) check(t *testing.T) homeResult {
+	b.verifyTimeline(t)
 	c := b.campaign
-	result := homeResult{worst10: ^uint64(0)}
+	result := homeResult{worst10: ^uint64(0), aligned10: ^uint64(0)}
 	var all, observers, queued []time.Duration
 	for i, w := range c.Workloads {
 		for d, o := range []q.Offer{w.Up, w.Down} {
@@ -355,9 +380,14 @@ func (b *bidirectional) check(t *testing.T) homeResult {
 					}
 					worst = min(worst, n)
 				}
-				result.worst10 = min(result.worst10, worst)
-				t.Logf("BULK paced=%t phase=%d dir=%d mean=%.3f worst10=%.3f", b.paced, i, d, float64(total)*8/float64(length)/1e6, float64(worst)*8/1e7)
-				if total*8 < 150_000_000*uint64(length) || worst*8 < 150_000_000*10 {
+				when, exact, err := q.MinimumWindow(w.At+5*time.Second, w.Until, 10*time.Second, b.sinks[d])
+				if err != nil || exact > worst {
+					t.Fatal("invalid rolling service", when, exact, worst, err)
+				}
+				result.worst10 = min(result.worst10, exact)
+				result.aligned10 = min(result.aligned10, worst)
+				t.Logf("BULK paced=%t phase=%d dir=%d mean=%.3f worst10=%.3f aligned_bytes=%d window_bytes=%d window_ns=%d", b.paced, i, d, float64(total)*8/float64(length)/1e6, float64(exact)*8/1e7, worst, exact, (when - w.At).Nanoseconds())
+				if total*8 < 150_000_000*uint64(length) || exact*8 < 150_000_000*10 {
 					t.Error("bulk service below practical target", i, d)
 				}
 			}

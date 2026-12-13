@@ -48,12 +48,34 @@ def sensitivity(lines):
     return list(cases.values())
 
 
+def delivery_window(line, unit, clock_us, seconds):
+    data = fields(line)
+    for key in ("worst10", "window_bytes", "aligned_bytes", "window_ns"):
+        if len(re.findall(rf"\b{key}=", line)) != 1:
+            raise ValueError(f"missing or duplicate {key}")
+    exact, aligned, start = (int(data[k]) for k in ("window_bytes", "aligned_bytes", "window_ns"))
+    if not 0 <= exact <= aligned <= 625_000_000 or exact % unit or aligned % unit:
+        raise ValueError("impossible delivery window")
+    # The earliest minimum starts at ramp end or immediately after a sink event.
+    if not 5_000_000_000 <= start <= (seconds - 10) * 1_000_000_000:
+        raise ValueError("invalid minimum start")
+    if start == 5_000_000_000:
+        if exact != aligned:
+            raise ValueError("ramp minimum must also be aligned")
+    elif (start - 1) % (clock_us * 1000):
+        raise ValueError("minimum does not follow an arrival tick")
+    rate = exact / 1_250_000
+    if data["worst10"] != f"{rate:.3f}":
+        raise ValueError("reported rate disagrees with raw bytes")
+    return dict(worst10_mbps=rate, aligned10_bytes=aligned, worst10_bytes=exact, worst10_start_ns=start)
+
+
 def regression(lines):
     passed = set()
     tests = fuzz = 0
     cells, home = {}, {}
     responsive = set()
-    rates = defaultdict(list)
+    rates = defaultdict(dict)
     for line in lines:
         event = json.loads(line)
         test = event.get("Test", "")
@@ -78,13 +100,23 @@ def regression(lines):
             responsive.add(test)
         if test in responsive:
             if " BULK paced=true" in msg:
-                rates[test].append(float(fields(msg)["worst10"]))
+                row = fields(msg)
+                key = (int(row["phase"]), int(row["dir"]))
+                seconds, clock = test.split("/")[1:]
+                if key in rates[test]:
+                    raise ValueError("Duplicate home service window")
+                rates[test][key] = delivery_window(msg, 65536, int(milliseconds(clock)*1000), int(seconds[:-1]))
             if " QUEUED paced=true" in msg:
                 row = fields(msg)
-                if len(rates[test]) != 4:
+                if rates[test].keys() != {(17, 1), (19, 0), (21, 0), (21, 1)}:
                     raise ValueError("Missing home service windows")
-                home[test.split("/", 1)[1]] = dict(lost=int(row["lost"]), worst10=min(rates[test]),
-                                                   **distribution(row))
+                name = test.split("/", 1)[1]
+                if name in home:
+                    raise ValueError("Duplicate home results")
+                windows = {f"{p}/{d}": v for (p, d), v in rates[test].items()}
+                slowest = min(v["worst10_mbps"] for v in windows.values())
+                home[name] = dict(lost=int(row["lost"]), worst10=slowest, windows=windows,
+                                  **distribution(row))
     required = {f"{schedule} {direction} {kind}" for schedule in ("original", "asymmetric", "delayed-rtt")
                 for direction in ("up", "down") for kind in ("ready", "observer")}
     if set(cells) != required or set(home) != {"15s/1ms", "60s/1ms", "15s/500µs", "60s/500µs"}:
@@ -137,7 +169,7 @@ def render(report):
     if "independent" in report:
         out.extend(["", "## Independent demand", "",
                     f"Studies `{report['studies']}`. Each miss counts a duplex case once. "
-                    "The two minimum ten-second windows are in Mbps. "
+                    "Ten-second minima in Mbps cover all starts after the five-second ramp. "
                     "See the CSV files for all per-direction counts, timings and waits.", "",
                     "| Schedule | Missed / cases | Writes | Lost | Late | Min up | Min down |",
                     "|---|---:|---:|---:|---:|---:|---:|"])
@@ -164,7 +196,15 @@ def render(report):
             nums = [x["replies"]+x["lost"], x["replies"], x["lost"], x["late"], *(x[k] for k in METRICS)]
             out.append(f"| {name} | " + " | ".join(f"{n:g}" for n in nums) + " |")
         if key == "home":
-            out.extend(["", f"Slowest complete home service window {min(x['worst10'] for x in cases.values()):.3f} Mbps."])
+            out.extend(["", "Worst complete ten-second rates after the five-second ramp, in Mbps. "
+                        "All starts use simulated receiver arrivals. Aligned starts use whole seconds.", "",
+                        "| Case | Upload | Download | Duplex up | Duplex down | Aligned minimum |",
+                        "|---|---:|---:|---:|---:|---:|"])
+            for name, row in cases.items():
+                w = row["windows"]
+                rates = [w[k]["worst10_mbps"] for k in ("19/0", "17/1", "21/0", "21/1")]
+                rates.append(min(v["aligned10_bytes"] for v in w.values()) / 1_250_000)
+                out.append(f"| {name} | " + " | ".join(f"{v:.3f}" for v in rates) + " |")
     if "benchmarks" in report:
         out.extend(["", "## Median local benchmarks", "", "| Benchmark | ns/op | B/op | Allocations/op |",
                     "|---|---:|---:|---:|"])

@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sys
 
-from evidence import METRICS, fields, milliseconds
+from evidence import METRICS, fields, milliseconds, delivery_window
 
 TOOLS = {
     "fixed": ("TestHomeWrites", []),
@@ -59,11 +59,13 @@ def parse_row(line, config):
     count = 60000 // config["period_ms"] * 8
     units = count * (65536 // config["unit"])
     require(int(data["wire"]) == config["unit"] and int(data["attempts"]) == count, "changed workload")
-    rate = float(data["worst10"])
+    window = delivery_window(line, config["unit"], config["clock_us"], 60)
+    rate = window["worst10_mbps"]
+    require(window["aligned10_bytes"] <= count * 65536, "window exceeds offered data")
     late = int(data["late"])
-    require(0 <= late <= count and 0 < rate <= 500 and data["lost"] == "0", "invalid totals or loss")
+    require(0 <= late <= count and rate <= 500 and data["lost"] == "0", "invalid totals or loss")
     row = dict(config, direction={"0": "up", "1": "down"}[data["dir"]],
-               worst10_mbps=rate, attempts=count, lost=0, late=late)
+               **window, attempts=count, lost=0, late=late)
     for series, expected in (("writes", count), ("observer", 240), ("service", units)):
         dist = re.findall(series + r"=\{([^}]+)\}", line)
         require(len(dist) == 1, f"missing or duplicate {series}")
