@@ -34,10 +34,11 @@ type pairMessage struct {
 }
 
 type pairStream struct {
-	send    *session.SendCredit
-	receive *session.ReceiveBuffer
-	pending []int
-	total   uint64
+	send     *session.SendCredit
+	receive  *session.ReceiveBuffer
+	pending  []int
+	unissued []int
+	total    uint64
 }
 
 type pairLane struct {
@@ -45,6 +46,7 @@ type pairLane struct {
 	writers         []*pairWorker
 	corpus          map[[32]byte]int
 	streams         []*pairStream
+	rotate          bool
 	budget          *session.ReceiveBudget
 	issued, ordered int
 	total           uint64
@@ -74,7 +76,7 @@ func newPairLane(t *testing.T, d estimate.Direction, accounts int, split bool) *
 	}
 	windows := []uint64{limit}
 	if split {
-		windows = []uint64{limit - pairBulk, pairBulk}
+		windows = []uint64{pairBulk, limit - pairBulk}
 	}
 	for _, window := range windows {
 		s := new(pairStream)
@@ -97,9 +99,10 @@ func newPairLane(t *testing.T, d estimate.Direction, accounts int, split bool) *
 		l.corpus[sha256.Sum256(text)] = i
 		stream := l.streams[0]
 		size := pairSize(i)
-		if size == bodyBytes && split {
+		if size == pairBulk && split {
 			stream = l.streams[1]
 		}
+
 		stream.pending = append(stream.pending, i)
 		l.messages[i] = pairMessage{
 			stream: stream, literal: uint64(len(text)), size: size, offset: stream.total,
@@ -107,6 +110,11 @@ func newPairLane(t *testing.T, d estimate.Direction, accounts int, split bool) *
 		}
 		stream.total += uint64(size)
 		l.total += uint64(size)
+	}
+	// Reservation and consumption maintain separate cursors over immutable
+	// per-stream indices. They cannot skip offsets within an application.
+	for _, stream := range l.streams {
+		stream.unissued = stream.pending
 	}
 	return l
 }
@@ -152,17 +160,32 @@ func (l *pairLane) accept(t *testing.T, e pairEvent, start time.Time) {
 func (l *pairLane) dispatch(t *testing.T, f *conductor.Flight, d estimate.Direction, start time.Time, until time.Duration) time.Duration {
 	t.Helper()
 	for l.issued < pairCount {
-		i := l.issued
-		m := &l.messages[i]
 		now := time.Since(start)
-		if ready := max(m.release, l.retry); ready > now {
-			return min(until, ready)
+		if l.retry > now {
+			return min(until, l.retry)
 		}
-		if m.stream.send.Status().Available < uint64(m.size) {
-			return until
+		var heads [2]conductor.WriteHead
+
+		for slot, stream := range l.streams {
+			if len(stream.unissued) == 0 {
+				continue
+			}
+			i := stream.unissued[0]
+			if !l.rotate && i != l.issued {
+				continue
+			}
+			m := &l.messages[i]
+			if m.release > now {
+				until = min(until, m.release)
+				continue
+			}
+			if stream.send.Status().Available < uint64(m.size) {
+				continue
+			}
+
+			heads[slot] = conductor.WriteHead{Preferred: (i / 2) % len(l.writers), Bytes: uint64(m.size)}
 		}
-		// Two consecutive messages initially prefer the same writer.
-		k, retry, err := f.BeginAvailable(1, d, (i/2)%len(l.writers), uint64(m.size), now)
+		selectIndex, k, retry, err := f.BeginReady(1, d, heads[:len(l.streams)], now)
 		l.retry = retry
 		if err == conductor.ErrBusy {
 			if retry > now {
@@ -173,6 +196,10 @@ func (l *pairLane) dispatch(t *testing.T, f *conductor.Flight, d estimate.Direct
 		if err != nil {
 			t.Fatal(err)
 		}
+		s := l.streams[selectIndex]
+		i := s.unissued[0]
+		s.unissued = s.unissued[1:]
+		m := &l.messages[i]
 		m.path, m.ticket, m.grant = k.Path(), k, now
 		w := l.writers[m.path]
 		off, err := m.stream.send.Reserve(uint64(m.size))
@@ -250,7 +277,7 @@ func (l *pairLane) verify(t *testing.T, d estimate.Direction, model estimate.Mod
 		t.Fatal("partial application consumption")
 	}
 	for _, s := range l.streams {
-		if s.send.Status().Consumed != s.total || len(s.pending) != 0 {
+		if s.send.Status().Consumed != s.total || len(s.pending) != 0 || len(s.unissued) != 0 {
 			t.Fatal("incomplete stream")
 		}
 	}
@@ -311,7 +338,13 @@ func (l *pairLane) verify(t *testing.T, d estimate.Direction, model estimate.Mod
 // uses distinct ordered byte streams specified by the workload, never a
 // bypass for data from the same stream. Both share the original byte cap.
 // Real-time timings are descriptive and include local scheduler contention.
-func TestIndependentWriterPair(t *testing.T) {
+func TestIndependentWriterPair(t *testing.T) { runWriterPair(t, false) }
+
+// TestRotatingWriterPair changes only the admission order across independent
+// streams. Preserve the release times, preferred paths and byte windows.
+func TestRotatingWriterPair(t *testing.T) { runWriterPair(t, true) }
+
+func runWriterPair(t *testing.T, rotate bool) {
 	if testing.Short() {
 		t.Skip("full local TLS pair")
 	}
@@ -322,6 +355,9 @@ func TestIndependentWriterPair(t *testing.T) {
 		{1, false, false}, {4, true, false},
 		{8, false, false}, {8, false, true}, {8, true, false}, {8, true, true},
 	} {
+		if rotate && !c.split {
+			continue
+		}
 		accounts := c.accounts
 		t.Run(fmt.Sprintf("accounts%d/silent=%t/split=%t", accounts, c.silent, c.split), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -344,6 +380,7 @@ func TestIndependentWriterPair(t *testing.T) {
 			events := make(chan pairEvent, 4*accounts)
 			for d := estimate.Upload; d <= estimate.Download; d++ {
 				l := newPairLane(t, d, accounts, c.split)
+				l.rotate = rotate
 				lanes[d] = l
 				gates[d] = make(chan struct{})
 				for p := range accounts {

@@ -52,6 +52,7 @@ const (
 )
 
 type lane struct {
+	nextHead     uint8 // next independent application head after a grant
 	floor        responseFloor
 	threshold    time.Duration
 	pressureLate uint64

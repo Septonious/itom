@@ -12,7 +12,7 @@ import sys
 CASES = {(1, False, False), (4, True, False)} | {
     (8, silent, split) for silent in (False, True) for split in (False, True)
 }
-TEST = "TestIndependentWriterPair"
+TEST = "Test(Independent|Rotating)WriterPair"
 START = re.compile(r"=== RUN\s+" + TEST + r"/accounts(\d+)/silent=(true|false)/split=(true|false)")
 
 
@@ -21,21 +21,28 @@ def require(condition, detail):
         raise ValueError(detail)
 
 
-def parse(lines, repeats):
+def parse(lines, repeats, rotating=False):
+    suite = "Rotating" if rotating else "Independent"
+    cases = {c for c in CASES if c[2]} if rotating else CASES
     case, runs = None, 0
     messages, observations, readers = {}, {}, {}
     for line in lines:
         require("FAIL" not in line and "SKIP" not in line, line)
-        if line.strip() == "=== RUN   " + TEST:
+        if line.startswith("=== RUN   Test") and "/" not in line:
+            case = None
+        if line.strip() == f"=== RUN   Test{suite}WriterPair":
             runs += 1
             case = None
         match = START.fullmatch(line)
         if match:
-            a, silent, split = match.groups()
+            which, a, silent, split = match.groups()
+            if which != suite:
+                case = None
+                continue
             case = (int(a), silent == "true", split == "true")
-            require(case in CASES, line)
+            require(case in cases, line)
         marker = re.search(r": (PAIR|DELIVERY|READER) (.+)$", line)
-        if not marker:
+        if not marker or case is None:
             continue
         require(case and 1 <= runs <= repeats, line)
         typ, fields = marker.groups()
@@ -53,7 +60,7 @@ def parse(lines, repeats):
             require(index not in bucket, line)
             bucket[index] = values
 
-    expected = {(n, *c, d) for n in range(1, repeats + 1) for c in CASES for d in (0, 1)}
+    expected = {(n, *c, d) for n in range(1, repeats + 1) for c in cases for d in (0, 1)}
     require(runs == repeats and expected == messages.keys() == observations.keys() == readers.keys(),
             "missing or extra run, case or direction")
     for key in sorted(expected):
@@ -104,9 +111,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
     parser.add_argument("--repeats", type=int, required=True)
+    parser.add_argument("--rotating", action="store_true", help="Extract the rotating admission cases")
     args = parser.parse_args()
     require(args.repeats > 0, "positive repeat count required")
-    rows = list(parse(args.log.read_text().splitlines(), args.repeats))
+    rows = list(parse(args.log.read_text().splitlines(), args.repeats, args.rotating))
     writer = csv.DictWriter(sys.stdout, fieldnames=rows[0], lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
