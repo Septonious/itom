@@ -226,8 +226,9 @@ func exerciseNativeVPN(t *testing.T, paired bool) {
 		t.Logf("native process=%d abrupt_exit=%t: %s", process, killed, output)
 	}
 	if paired {
-		if exit.NegotiationCounts()["quic_streams"] < 4 {
-			t.Fatal("missing encrypted application flows")
+		negotiated := exit.NegotiationCounts()
+		if negotiated["quic_streams"] < 4 || negotiated["quic_connections"] != 1 || negotiated["quic_datagrams_sent"] < 4 {
+			t.Fatal("missing QUIC streams, pooled connection or UDP datagrams", negotiated)
 		}
 		return
 	}

@@ -181,6 +181,7 @@ type Dialer struct {
 	exitUnavailable     atomic.Uint64
 	streams, handshakes atomic.Uint64
 	pool                peerPool
+	packets             packetCounts
 	Log                 func(string)
 }
 
@@ -333,7 +334,14 @@ func (r measuredReader) Read(p []byte) (int, error) {
 }
 
 func (d *Dialer) NegotiationCounts() map[string]uint64 {
-	return map[string]uint64{"quic_streams": d.streams.Load(), "quic_connections": d.handshakes.Load(), "exit_unavailable_transitions": d.exitUnavailable.Load()}
+	return map[string]uint64{
+		"quic_streams":                 d.streams.Load(),
+		"quic_connections":             d.handshakes.Load(),
+		"quic_datagrams_sent":          d.packets.sent.Load(),
+		"quic_oversize_packets_sent":   d.packets.oversize.Load(),
+		"quic_datagrams_discarded":     d.packets.discarded.Load(),
+		"exit_unavailable_transitions": d.exitUnavailable.Load(),
+	}
 }
 
 func (d *Dialer) RouteMode() string { return "encrypted_required" }

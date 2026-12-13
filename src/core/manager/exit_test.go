@@ -107,3 +107,26 @@ func TestVerifiedExitImportAndReload(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestExitRoutingStatusRequiresCurrentTransport(t *testing.T) {
+	ui := New(t.TempDir())
+	var out bytes.Buffer
+	ui.Out = &out
+	cfg, err := relay.SetAddresses(relay.Config{}, "127.0.0.1:5200", "127.0.0.1:5200")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := relay.Export(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(filepath.Join(ui.State, "egress.json"), pub); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivate(filepath.Join(ui.State, "exit-check.json"), exitCheck{Address: pub.Address, Result: "TCP verified"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ui.routeStatus(); err != nil || !strings.Contains(out.String(), "verify QUIC over UDP") || strings.Contains(out.String(), "TCP verified") {
+		t.Fatal(err, out.String())
+	}
+}

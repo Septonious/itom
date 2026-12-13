@@ -3,11 +3,13 @@ package relay
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"itom.local/core/datagram"
 	"itom.local/mailstream"
 )
@@ -45,6 +47,10 @@ func (d *Dialer) Connect(ctx context.Context, target string) (net.Conn, error) {
 	}
 	if !stop() || setup.Err() != nil || err != nil {
 		c.abort()
+		var reset *quic.StreamError
+		if errors.As(err, &reset) && reset.Remote && reset.ErrorCode == busyStream {
+			return nil, fmt.Errorf("%w: %w", ErrTarget, mailstream.ErrExitConnect)
+		}
 		if setup.Err() != nil {
 			err = setup.Err()
 		}

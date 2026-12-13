@@ -106,9 +106,10 @@ func (u *UI) setupExit(path string) error {
 }
 
 type exitCheck struct {
-	At      time.Time
-	Address string
-	Result  string
+	Protocol string
+	At       time.Time
+	Address  string
+	Result   string
 }
 
 func readPairing(in *bufio.Reader) (relay.Config, error) {
@@ -142,8 +143,8 @@ func readPairing(in *bufio.Reader) (relay.Config, error) {
 	return c, errors.New("exit pairing exceeds 64 KiB")
 }
 
-// Verify an independent HTTPS response through the candidate. A local TCP
-// connect to the exit listener alone cannot establish that routing works.
+// Verify an independent HTTPS response through the candidate. An authenticated
+// QUIC handshake alone cannot establish that destination routing works.
 func verifyExit(ctx context.Context, d *relay.Dialer) error {
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) { return d.Connect(ctx, addr) }, DisableKeepAlives: true}
 	defer transport.CloseIdleConnections()
@@ -176,7 +177,7 @@ func (u *UI) importExit(verify func(context.Context, *relay.Dialer) error) error
 			err = writePrivate(path, cfg)
 		}
 	}
-	check := exitCheck{At: time.Now().UTC(), Address: cfg.Address, Result: "verified"}
+	check := exitCheck{Protocol: relay.Protocol, At: time.Now().UTC(), Address: cfg.Address, Result: "verified"}
 	if err != nil {
 		check.Result = err.Error()
 	} else {
@@ -196,7 +197,7 @@ func (u *UI) routeStatus() error {
 	case err != nil:
 		return err
 	default:
-		fmt.Fprintln(u.Out, "Configured exit:", c.Address)
+		fmt.Fprintln(u.Out, "Configured exit (QUIC over UDP):", c.Address)
 	}
 	b, err := os.ReadFile(filepath.Join(u.State, "exit-check.json"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -208,6 +209,10 @@ func (u *UI) routeStatus() error {
 	var check exitCheck
 	if err = json.Unmarshal(b, &check); err != nil {
 		return err
+	}
+	if check.Protocol != relay.Protocol {
+		fmt.Fprintln(u.Out, "Previous check used a different transport. Import the pairing again to verify QUIC over UDP.")
+		return nil
 	}
 	fmt.Fprintf(u.Out, "Last routing check: %s  %s  %s\n", check.At.Format(time.RFC3339), check.Address, check.Result)
 	return nil

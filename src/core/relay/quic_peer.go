@@ -7,6 +7,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -18,24 +19,38 @@ import (
 // unsolicited streams from the exit and never send a destination in 0-RTT.
 const streamWindow = 512 << 10
 
+// Eight stalled downloads alone can consume 4 MiB before a single byte is
+// released. Keep an equal amount of connection credit for sibling streams.
+// The 16 MiB connection ceiling and 512 KiB per-stream limit stay fixed.
+const initialConnectionWindow = 2 * 8 * streamWindow
+
 func transportConfig(incoming int64) *quic.Config {
 	return &quic.Config{
 		InitialStreamReceiveWindow: streamWindow, MaxStreamReceiveWindow: streamWindow,
-		InitialConnectionReceiveWindow: 4 << 20, MaxConnectionReceiveWindow: 16 << 20,
+		InitialConnectionReceiveWindow: initialConnectionWindow, MaxConnectionReceiveWindow: 16 << 20,
 		MaxIncomingStreams: incoming, MaxIncomingUniStreams: -1,
 		HandshakeIdleTimeout: 5 * time.Second, MaxIdleTimeout: 90 * time.Second,
 		EnableDatagrams: true,
 	}
 }
 
-type peer struct {
-	conn  *quic.Conn
-	mu    sync.Mutex
-	flows map[quic.StreamID]chan []byte
+// This stream reset only rejects one OPEN when the exit's global
+// destination budget is full. Existing streams and the route stay healthy.
+const busyStream quic.StreamErrorCode = 2
+
+type packetCounts struct {
+	sent, oversize, discarded atomic.Uint64
 }
 
-func newPeer(c *quic.Conn) *peer {
-	p := &peer{conn: c, flows: make(map[quic.StreamID]chan []byte)}
+type peer struct {
+	packets *packetCounts
+	conn    *quic.Conn
+	mu      sync.Mutex
+	flows   map[quic.StreamID]chan []byte
+}
+
+func newPeer(c *quic.Conn, packets *packetCounts) *peer {
+	p := &peer{conn: c, packets: packets, flows: make(map[quic.StreamID]chan []byte)}
 	go p.receiveDatagrams()
 	return p
 }
@@ -151,7 +166,7 @@ func (d *Dialer) connectPeer(ctx context.Context) (*peer, error) {
 			return nil, mailstream.ErrExitRelaySetup
 		}
 		d.handshakes.Add(1)
-		return newPeer(c), nil
+		return newPeer(c, &d.packets), nil
 	}
 	return nil, fmt.Errorf("%w: %w", mailstream.ErrExitRelayDial, err)
 }

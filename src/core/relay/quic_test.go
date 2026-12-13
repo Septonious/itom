@@ -20,6 +20,11 @@ func udpFixture(t *testing.T, dial targetDial, limit int) *Dialer {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return startUDPFixture(t, pc, dial, limit)
+}
+
+func startUDPFixture(t *testing.T, pc net.PacketConn, dial targetDial, limit int) *Dialer {
+	t.Helper()
 	cfg, err := SetAddresses(Config{}, pc.LocalAddr().String(), pc.LocalAddr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +115,9 @@ func TestQUICDatagramBoundariesAndIsolation(t *testing.T) {
 	}
 	a.Close()
 	exchange(b, 512, 8)
+	if got := d.NegotiationCounts(); got["quic_datagrams_sent"] != 7 || got["quic_oversize_packets_sent"] != 4 {
+		t.Fatal("wrong packet transport", got)
+	}
 	if udpDials.Load() != 2 || d.handshakes.Load() != 1 {
 		t.Fatal(udpDials.Load(), d.NegotiationCounts())
 	}
@@ -195,5 +203,181 @@ func TestQUICCanceledWaiterKeepsHealthyConnection(t *testing.T) {
 	testReplyAfterFIN(t, d)
 	if !d.retry.IsZero() || d.handshakes.Load() != 1 {
 		t.Fatal("healthy exit entered recovery")
+	}
+}
+
+// Dropping a subset of full-size encrypted packets below QUIC exercises real
+// loss recovery. No provider, external destination or network setup is needed.
+type lossySocket struct {
+	net.PacketConn
+	writes, drops atomic.Uint64
+}
+
+func (l *lossySocket) WriteTo(p []byte, addr net.Addr) (int, error) {
+	if len(p) > 950 && l.writes.Add(1)%47 == 0 {
+		l.drops.Add(1)
+		return len(p), nil
+	}
+	return l.PacketConn.WriteTo(p, addr)
+}
+
+func TestQUICTCPIntegrityUnderLossAndRedial(t *testing.T) {
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loss := &lossySocket{PacketConn: pc}
+	d := startUDPFixture(t, loss, (&net.Dialer{}).DialContext, 8)
+	testReplyAfterFIN(t, d)
+	if loss.drops.Load() < 5 {
+		t.Fatal("did not induce enough loss")
+	}
+	d.pool.mu.Lock()
+	p := d.pool.current
+	d.pool.mu.Unlock()
+	if err := p.conn.CloseWithError(0, ""); err != nil {
+		t.Fatal(err)
+	}
+	testReplyAfterFIN(t, d)
+	if d.handshakes.Load() != 2 {
+		t.Fatal("did not renew peer", d.NegotiationCounts())
+	}
+	t.Logf("dropped %d of %d large outbound packets", loss.drops.Load(), loss.writes.Load())
+}
+
+func TestQUICOverloadIsPerStream(t *testing.T) {
+	d := udpFixture(t, (&net.Dialer{}).DialContext, 2)
+	other, err := New(d.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	var held []net.Conn
+	for range 2 {
+		c, err := d.Connect(t.Context(), RTTTarget)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, c)
+		defer c.Close()
+	}
+	direct := func(context.Context, string) (net.Conn, error) { t.Fatal("busy exit bypassed"); return nil, nil }
+	for range 2 {
+		c, err := other.Dial(t.Context(), RTTTarget, direct)
+		if c != nil || !errors.Is(err, ErrTarget) {
+			t.Fatalf("busy exit %v %v", c, err)
+		}
+	}
+	held[0].Close()
+	until := time.Now().Add(2 * time.Second)
+	for {
+		c, err := other.Dial(t.Context(), RTTTarget, direct)
+		if err == nil {
+			c.Close()
+			break
+		}
+		if !errors.Is(err, ErrTarget) || time.Now().After(until) {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if other.handshakes.Load() != 1 || other.exitUnavailable.Load() != 0 {
+		t.Fatal(other.NegotiationCounts())
+	}
+}
+
+func TestUDPBlockedNeverCallsTCPExit(t *testing.T) {
+	tcp, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	addr := tcp.Addr().String()
+	sink, err := net.ListenPacket("udp4", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close()
+	cfg, err := SetAddresses(Config{}, addr, addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := Export(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public.TimeoutMS = 250
+	d, err := New(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	c, err := d.Dial(t.Context(), RTTTarget, func(context.Context, string) (net.Conn, error) { t.Fatal("silent direct fallback"); return nil, nil })
+	if err == nil || c != nil {
+		t.Fatal("UDP sink accepted")
+	}
+	sink.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if _, _, e := sink.ReadFrom(make([]byte, 1500)); e != nil {
+		t.Fatal("missing UDP handshake", e)
+	}
+	tcp.SetDeadline(time.Now().Add(80 * time.Millisecond))
+	if c, e := tcp.AcceptTCP(); e == nil {
+		c.Close()
+		t.Fatal("unexpected TCP connection to exit")
+	} else if ne, ok := e.(net.Error); !ok || !ne.Timeout() {
+		t.Fatal(e)
+	}
+}
+
+// Eight bulk downloads can be simultaneously backpressured by the mail
+// reader. Another destination must still be able to send its first bytes.
+func TestQUICEightUnreadDownloadsKeepInteractiveCredit(t *testing.T) {
+	origins := make(chan net.Conn, 8)
+	d := udpFixture(t, func(ctx context.Context, network, target string) (net.Conn, error) {
+		if target == "download.test:80" {
+			a, b := net.Pipe()
+			origins <- b
+			return a, nil
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, target)
+	}, 12)
+	for range cap(origins) {
+		c, err := d.Connect(t.Context(), "download.test:80")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+	}
+	// The one-byte OPEN response also counts toward MAX_STREAM_DATA.
+	payload := make([]byte, streamWindow-1)
+	for range cap(origins) {
+		src := <-origins
+		defer src.Close()
+		src.SetDeadline(time.Now().Add(4 * time.Second))
+		if _, err := src.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Wait for the loopback socket to flush. Do not read or close any download.
+	time.Sleep(150 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	c, err := d.Connect(ctx, testTarget(t))
+	if err != nil {
+		t.Fatalf("interactive OPEN behind eight stalled downloads: %v", err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(time.Second))
+	if _, err := c.Write([]byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := io.ReadAll(c); err != nil || len(b) != 64 {
+		t.Fatal("short reply", len(b), err)
+	}
+	if d.handshakes.Load() != 1 {
+		t.Fatal("unexpected second connection")
 	}
 }

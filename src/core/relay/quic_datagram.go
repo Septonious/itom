@@ -29,6 +29,7 @@ func (p *peer) receiveDatagrams() {
 		select {
 		case q <- b[n:]:
 		default: // Unknown, closed or full. Never hold up unrelated UDP flows.
+			p.packets.discarded.Add(1)
 		}
 	}
 }
@@ -51,8 +52,9 @@ func (s *streamConn) packetPipe() net.Conn {
 		defer close(done)
 		defer func() { p.mu.Lock(); delete(p.flows, id); p.mu.Unlock() }()
 		prefix := quicvarint.Append(nil, uint64(id))
-		buf := make([]byte, len(prefix)+65507)
-		copy(buf, prefix)
+		offset := max(2, len(prefix))
+		buf := make([]byte, offset+65507)
+		copy(buf[offset-len(prefix):offset], prefix)
 		var h [2]byte
 		for {
 			if _, err := io.ReadFull(bridge, h[:]); err != nil {
@@ -62,24 +64,27 @@ func (s *streamConn) packetPipe() net.Conn {
 			if n > 65507 {
 				return
 			}
-			body := buf[len(prefix) : len(prefix)+n]
+			body := buf[offset : offset+n]
 			if _, err := io.ReadFull(bridge, body); err != nil {
 				return
 			}
-			err := p.conn.SendDatagram(buf[:len(prefix)+n])
+			err := p.conn.SendDatagram(buf[offset-len(prefix) : offset+n])
 			if err == nil {
+				p.packets.sent.Add(1)
 				continue
 			}
 			var large *quic.DatagramTooLargeError
 			if !errors.As(err, &large) {
 				return
 			}
-			if _, err = s.Write(h[:]); err != nil {
+			// Reuse the payload buffer. Keep space for the two-byte stream
+			// length even for one-byte datagram IDs.
+			copy(buf[offset-2:offset], h[:])
+			if _, err = s.Write(buf[offset-2 : offset+n]); err != nil {
 				return
 			}
-			if _, err = s.Write(body); err != nil {
-				return
-			}
+			p.packets.oversize.Add(1)
+			copy(buf[offset-len(prefix):offset], prefix)
 		}
 	}()
 	// net.Pipe serializes whole Writes. Both receive paths must supply a
@@ -138,3 +143,6 @@ func (p packetEnd) Close() error {
 	p.stream.Close()
 	return err
 }
+
+// A UDP association has no half-close. A FIN releases its socket.
+func (p packetEnd) CloseWrite() error { return p.Close() }

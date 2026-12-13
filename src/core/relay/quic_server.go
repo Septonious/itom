@@ -67,7 +67,7 @@ func serve(parent context.Context, c Config, socket net.PacketConn, dial targetD
 			defer wg.Done()
 			defer func() { <-clients }()
 			defer conn.CloseWithError(0, "")
-			p := newPeer(conn)
+			p := newPeer(conn, &packetCounts{})
 			for {
 				st, err := conn.AcceptStream(ctx)
 				if err != nil {
@@ -77,7 +77,8 @@ func serve(parent context.Context, c Config, socket net.PacketConn, dial targetD
 				select {
 				case slots <- struct{}{}:
 				default:
-					link.abort()
+					st.CancelRead(busyStream)
+					st.CancelWrite(busyStream)
 					continue
 				}
 				wg.Add(1)

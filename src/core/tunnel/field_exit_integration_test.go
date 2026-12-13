@@ -15,7 +15,7 @@ import (
 	"itom.local/core/relay"
 )
 
-// Every destination is local. The real TLS exit decrypts OPEN and chooses
+// Every destination is local. The real QUIC exit decrypts OPEN and chooses
 // the fixture socket. No ingress resolver or public host participates.
 func TestNativeVPNPairedExit(t *testing.T) { exerciseNativeVPN(t, true) }
 
@@ -76,6 +76,7 @@ func fieldExit(t *testing.T, root, https string) ExitRoute {
 	}
 	go func() { done <- relay.ServeWithDial(ctx, cfg, listener, dial) }()
 	t.Cleanup(func() {
+		routes.Close()
 		cancel()
 		udp.Close()
 		select {
