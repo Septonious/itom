@@ -7,6 +7,7 @@ on:
       - engine/**
       - app/client/src/shared/**
       - scripts/stage2/arm-smoke.*
+      - scripts/stage2/integrated-arm64.sh
       - .github/workflows/itom-2-integrated.yml
   workflow_dispatch:
 permissions:
@@ -128,8 +129,7 @@ jobs:
           go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
           go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
           export PATH="$(go env GOPATH)/bin:$PATH"
-          mkdir -p ../android/app/libs
-          gomobile bind -trimpath -target=android/arm64 -androidapi=29 -javapkg=org.itom.nativecore -o ../android/app/libs/itom.aar .
+          bash ../../scripts/stage2/integrated-arm64.sh
       - name: Build standard testing APK and run JVM tests
         working-directory: src/android
         run: gradle --no-daemon :domain:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
