@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Competing users and bounded queue age · 13 December 2026
+
+[Scheduling and handoff](docs/stage2/shared-link.md) · [Combined qualification](docs/stage2/results/ac9ab1a7c9fc.md) · [Capacity check](docs/stage2/studies/shared_bounds.py)
+
+Keep timed admission optional. The two-device cap-16 replay reduced late bulk writes by 43% with no late light writes, but 24 of 216 bulk cases still missed. The receiver and independent controls remain mandatory. The shared suite passed and independent demand failed. Continue with independent TLS workers under mixed demand. Separate real scheduler delay, role occupancy, verified receipt and ordered delivery. Eight cap-16 cases have an unavoidable command deficit even with optimistic service. Keep the original cases visible. Run additional trials on fresh settings. No changes to deployed behavior or integration permissions.
+
 ## Contiguous writes and physical writer availability · 13 December 2026
 
 [Stream admission](docs/stage2/streams.md) · [Burst results](docs/stage2/bursts.md) · [Full local qualification](docs/stage2/results/6b0a390d8bfd.md)
