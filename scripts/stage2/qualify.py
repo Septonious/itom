@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 
+import demand
 from evidence import collect, render
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -100,7 +101,10 @@ def run(out, report, plan):
                 result = subprocess.run(command, cwd=ENGINE, stdout=stream, stderr=subprocess.STDOUT)
             entry["exit"] = result.returncode
             entry["status"] = "PASS" if result.returncode == 0 else "FAIL"
-            collect(name, log, report)
+            if name in demand.TOOLS:
+                demand.collect(name, log, entry)
+            else:
+                collect(name, log, report)
         except (OSError, ValueError, KeyError) as exc:
             entry.update(status="INCOMPLETE", error=str(exc))
         entry["seconds"] = round(time.monotonic() - started, 3)
@@ -110,10 +114,37 @@ def run(out, report, plan):
         save(out, report)
 
 
+def verdict(entries, changed, dirty, quick=False):
+    states = {v["status"] for v in entries}
+    if changed or not states or states - {"PASS", "FAIL"}:
+        return "INCOMPLETE"
+    if "FAIL" in states:
+        return "FAIL"
+    if quick:
+        return "SMOKE ONLY"
+    return "UNPINNED" if dirty else "PASS"
+
+
+def finish(report, changed):
+    report["source_changed"] = changed
+    checks = report["checks"]
+    dirty = report["source"]["dirty"]
+    report["offline"] = verdict([e for k, e in checks.items() if k not in demand.TOOLS],
+                                changed, dirty, report["quick"])
+    if "independent" in report:
+        report["independent"] = verdict([checks[k] for k in demand.TOOLS], changed, dirty)
+        if report["independent"] != "PASS":
+            return 1
+    return 0 if report["offline"] in {"PASS", "SMOKE ONLY"} else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, help="New evidence directory")
-    parser.add_argument("--quick", action="store_true", help="Smoke checks only, no qualification verdict")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--with-demand", action="store_true",
+                      help="Also run independent fixed, additional, alternating and writer studies")
+    mode.add_argument("--quick", action="store_true", help="Smoke checks only, no qualification verdict")
     args = parser.parse_args()
     os.environ.update(GOTOOLCHAIN="local", GOWORK="off", GOFLAGS="")
     source = identity()
@@ -127,30 +158,24 @@ def main():
     out.mkdir(parents=True)
     print(f"Evidence: {out.resolve()}", flush=True)
     plan = list(checks(args.quick))
+    if args.with_demand:
+        plan.extend(demand.checks())
     report = dict(source=source, started=now.isoformat(), go=version, quick=args.quick,
                   checks={name: {"status": "PENDING"} for name, _ in plan},
                   offline="INCOMPLETE", integration="NOT ASSESSED", field="NOT ASSESSED")
+    if args.with_demand:
+        report.update(independent="INCOMPLETE", studies=git("rev-parse", "HEAD:docs/stage2/studies"))
     save(out, report)
     try:
         run(out, report, plan)
     except KeyboardInterrupt:
         print("Interrupted. Evidence is incomplete.", file=sys.stderr)
         return 130
-    report["source_changed"] = source != identity()
-    states = {v["status"] for v in report["checks"].values()}
-    if report["source_changed"] or "INCOMPLETE" in states:
-        report["offline"] = "INCOMPLETE"
-    elif states != {"PASS"}:
-        report["offline"] = "FAIL"
-    elif args.quick:
-        report["offline"] = "SMOKE ONLY"
-    elif source["dirty"]:
-        report["offline"] = "UNPINNED"
-    else:
-        report["offline"] = "PASS"
+    code = finish(report, source != identity())
     save(out, report)
-    print(f"Offline result: {report['offline']} · {out / 'report.md'}")
-    return 0 if report["offline"] in {"PASS", "SMOKE ONLY"} else 1
+    print(f"Shared offline result: {report['offline']} · {out / 'report.md'}")
+    print(f"Independent demand: {report.get('independent', 'NOT RUN')}")
+    return code
 
 
 if __name__ == "__main__":

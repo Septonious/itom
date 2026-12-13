@@ -126,13 +126,26 @@ def collect(name, path, report):
 
 def render(report):
     src = report["source"]
-    out = ["# Stage II qualification", "", f"Offline **{report['offline']}** · "
+    out = ["# Stage II qualification", "", f"Shared offline **{report['offline']}** · "
+           f"Independent demand **{report.get('independent', 'NOT RUN')}** · "
            f"Integration **{report['integration']}** · Field **{report['field']}**", "",
            f"Commit `{src['commit']}` · {report['go']} · dirty checkout {src['dirty']}",
            f"Engine `{src['engine']}`", "",
            "| Check | Result | Seconds |", "|---|---|---:|"]
     for name, entry in report["checks"].items():
         out.append(f"| {name} | {entry['status']} | {entry.get('seconds', '–')} |")
+    if "independent" in report:
+        out.extend(["", "## Independent demand", "",
+                    f"Studies `{report['studies']}`. Each miss counts a duplex case once. "
+                    "The two minimum ten-second windows are in Mbps. "
+                    "See the CSV files for all per-direction counts, timings and waits.", "",
+                    "| Schedule | Missed / cases | Writes | Lost | Late | Min up | Min down |",
+                    "|---|---:|---:|---:|---:|---:|---:|"])
+        for name, entry in report["checks"].items():
+            if "missed" in entry:
+                out.append(f"| {name} | {entry['missed']} / {entry['cases']} | {entry['attempts']} | "
+                           f"{entry['lost']} | {entry['late']} | {entry['up']:.3f} | {entry['down']:.3f} |")
+        out.extend(["", "No automatic standalone promotion. Integration and field checks remain separate.", ""])
     if "tests" in report:
         out.extend(["", f"{report['tests']} tests and {report['fuzz_seeds']} fuzz seed suites passed "
                     f"across {report['packages']} packages."])

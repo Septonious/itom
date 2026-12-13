@@ -254,3 +254,36 @@ func (w writeTrial) report(t *testing.T, d int, s segmentStats, bySecond [][2]ui
 		t.Errorf("direction %d missed home target", d)
 	}
 }
+
+// Keep the previously reported holdouts reproducible. These application
+// schedules are independent of flight credit and the shared regression suite.
+func TestAlternatingWrites(t *testing.T) {
+	for _, grid := range []time.Duration{time.Millisecond, 250 * time.Microsecond} {
+		for _, store := range []time.Duration{40, 42, 45} {
+			for _, first := range []time.Duration{19, 21} {
+				for _, aligned := range []bool{false, true} {
+					trial := writeTrial{grid, 20 * time.Millisecond, store * time.Millisecond, aligned, block, first * time.Millisecond}
+					t.Run(fmt.Sprintf("%s/store%d/period20/first%d/aligned=%t", grid, store, first, aligned), trial.run)
+				}
+			}
+		}
+	}
+}
+
+func TestAdditionalGrid(t *testing.T) {
+	const grid = 500 * time.Microsecond
+	for _, store := range []time.Duration{41, 43, 44} {
+		for _, period := range []time.Duration{23, 21, 20} {
+			for _, aligned := range []bool{false, true} {
+				units := []int{block}
+				if period == 20 {
+					units = append(units, block/2)
+				}
+				for _, unit := range units {
+					trial := writeTrial{grid, period * time.Millisecond, store * time.Millisecond, aligned, unit, 0}
+					t.Run(fmt.Sprintf("%s/store%d/period%d/aligned=%t/unit=%d", grid, store, period, aligned, unit), trial.run)
+				}
+			}
+		}
+	}
+}

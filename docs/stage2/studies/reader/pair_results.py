@@ -1,0 +1,116 @@
+"""Summarize complete verbose TestIndependentWriterPair logs in milliseconds.
+
+Only plain, unsampled 'go test -count=N -v' logs are supported. The displayed
+rates describe the finite localhost fixture, including its initial ramp.
+"""
+import argparse
+import csv
+from pathlib import Path
+import re
+import sys
+
+CASES = {(1, False, False), (4, True, False)} | {
+    (8, silent, split) for silent in (False, True) for split in (False, True)
+}
+TEST = "TestIndependentWriterPair"
+START = re.compile(r"=== RUN\s+" + TEST + r"/accounts(\d+)/silent=(true|false)/split=(true|false)")
+
+
+def require(condition, detail):
+    if not condition:
+        raise ValueError(detail)
+
+
+def parse(lines, repeats):
+    case, runs = None, 0
+    messages, observations, readers = {}, {}, {}
+    for line in lines:
+        require("FAIL" not in line and "SKIP" not in line, line)
+        if line.strip() == "=== RUN   " + TEST:
+            runs += 1
+            case = None
+        match = START.fullmatch(line)
+        if match:
+            a, silent, split = match.groups()
+            case = (int(a), silent == "true", split == "true")
+            require(case in CASES, line)
+        marker = re.search(r": (PAIR|DELIVERY|READER) (.+)$", line)
+        if not marker:
+            continue
+        require(case and 1 <= runs <= repeats, line)
+        typ, fields = marker.groups()
+        values = {k: int(v) for k, v in (part.split("=") for part in fields.split())}
+        direction = values.pop("d")
+        require(direction in (0, 1), line)
+        key = (runs, *case, direction)
+        if typ == "DELIVERY":
+            require(key not in observations, line)
+            observations[key] = values
+        else:
+            obj = messages if typ == "PAIR" else readers
+            index = values.pop("index" if typ == "PAIR" else "path")
+            bucket = obj.setdefault(key, {})
+            require(index not in bucket, line)
+            bucket[index] = values
+
+    expected = {(n, *c, d) for n in range(1, repeats + 1) for c in CASES for d in (0, 1)}
+    require(runs == repeats and expected == messages.keys() == observations.keys() == readers.keys(),
+            "missing or extra run, case or direction")
+    for key in sorted(expected):
+        n, accounts, silent, split, d = key
+        msgs, seen, calls = messages[key], observations[key], readers[key]
+        require(msgs.keys() == set(range(80)) and calls.keys() == set(range(accounts)), key)
+        frontier = {}
+        for i in range(80):
+            m = msgs[i]
+            last = frontier.get(m["bytes"] if split else 0, 0)
+            require(m["path"] in calls and m["bytes"] == (65536 if i % 8 else 1024), (key, i))
+            require(m["release"] == i // 8 * 10_000_000, (key, i))
+            require(m["release"] <= m["grant"] <= m["verified"] <= m["consumed"] and
+                    m["tag"] >= m["grant"] and m["consumed"] >= last, (key, i))
+            frontier[m["bytes"] if split else 0] = m["consumed"]
+
+        early = sum(m["verified"] < m["tag"] for m in msgs.values())
+        total = sum(m["bytes"] for m in msgs.values())
+        require(seen == dict(verified=80, early=early, useful=total) and early >= 1, key)
+        for p, r in calls.items():
+            completed = sum(m["path"] == p for m in msgs.values())
+            # The last empty query can still be active when the pair is cancelled.
+            require(r["calls"] - r["empty"] - completed in (0, 1), (key, p))
+        span = max(max(m["consumed"], m["tag"]) for m in msgs.values())
+        for size in (1024, 65536):
+            items = [m for m in msgs.values() if m["bytes"] == size]
+            late = sum(m["consumed"] - m["release"] > 200_000_000 for m in items)
+            row = dict(run=n, accounts=accounts, silent_last=silent, split=split,
+                       direction=("up", "down")[d], size=size, attempts=len(items),
+                       verified=len(items), lost=0, late=late,
+                       before_tag=sum(m["verified"] < m["tag"] for m in items),
+                       all_sizes_mbps=round(total * 8000 / span, 3),
+                       all_sizes_calls=sum(r["calls"] for r in calls.values()),
+                       all_sizes_empty=sum(r["empty"] for r in calls.values()))
+            for label, start, end in (("ordered", "release", "consumed"),
+                                      ("wait", "release", "grant"),
+                                      ("receipt", "grant", "verified"),
+                                      ("command", "grant", "tag"),
+                                      ("ordering", "verified", "consumed")):
+                vals = sorted(m[end] - m[start] for m in items)
+                for name, pct in (("min", 0), ("median", 50), ("p95", 95), ("p99", 99), ("max", 100)):
+                    rank = max(1, (pct * len(vals) + 99) // 100)
+                    row[f"{label}_{name}"] = vals[rank-1] / 1e6
+            yield row
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("log", type=Path)
+    parser.add_argument("--repeats", type=int, required=True)
+    args = parser.parse_args()
+    require(args.repeats > 0, "positive repeat count required")
+    rows = list(parse(args.log.read_text().splitlines(), args.repeats))
+    writer = csv.DictWriter(sys.stdout, fieldnames=rows[0], lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+
+
+if __name__ == "__main__":
+    main()
