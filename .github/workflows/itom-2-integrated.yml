@@ -132,7 +132,7 @@ jobs:
           bash ../../scripts/stage2/integrated-arm64.sh
       - name: Build standard testing APK and run JVM tests
         working-directory: src/android
-        run: gradle --no-daemon :domain:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+        run: gradle --no-daemon --stacktrace :domain:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - name: Show test and lint failures
         if: failure()
         run: |

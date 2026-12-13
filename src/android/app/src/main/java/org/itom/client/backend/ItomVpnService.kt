@@ -108,6 +108,18 @@ class ItomVpnService : VpnService() {
             if (backend.snapshot.value.phase == Phase.OFF) withContext(Dispatchers.Main) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
         }
     }
+    // Network callbacks can deliver link properties after capabilities.
+    private suspend fun awaitInitialDns(stopped: AtomicBoolean, read: () -> List<String>): List<String> {
+        val deadline = SystemClock.elapsedRealtime() + 3000
+        while (!stopped.get()) {
+            val current = read()
+            if (current.isNotEmpty()) return current
+            if (SystemClock.elapsedRealtime() >= deadline) break
+            delay(100)
+        }
+        throw DomainError("UNDERLYING_DNS_MISSING")
+    }
+
     private suspend fun runSession(g: Long, profileId: String, revision: Long) {
         var native: Client? = null
         var failure: String? = null
@@ -247,14 +259,7 @@ class ItomVpnService : VpnService() {
             fun underlyingDNS(): List<String> {
                 return selectedNetwork()?.let { underlying[it] } ?: emptyList()
             }
-            // Capabilities and link properties can arrive in either order.
-            val waitUntil = SystemClock.elapsedRealtime() + 3000
-            var dns = underlyingDNS()
-            while (dns.isEmpty() && !stoppedByNetworkPolicy.get() && SystemClock.elapsedRealtime() < waitUntil) {
-                delay(100)
-                dns = underlyingDNS()
-            }
-            demand(dns.isNotEmpty(), "UNDERLYING_DNS_MISSING")
+            val dns = awaitInitialDns(stoppedByNetworkPolicy, ::underlyingDNS)
             val config = backend.vault.runtime(profileId, revision, dns)
             diagnosticsEnabled = config.settings.diagnosticsEnabled
             val routingData = NativeRouting.prepare(this@ItomVpnService)

@@ -28,8 +28,20 @@ for n in {1..120}; do
     sleep 2
 done
 [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]]
-adb shell svc wifi disable
-adb shell svc data disable
+# sys.boot_completed can precede telephony and Wi-Fi registration.
+# Wait for both operations to succeed before installing a test APK.
+offline=0
+for n in {1..30}; do
+    if adb shell svc wifi disable && adb shell svc data disable; then
+        offline=1
+        break
+    fi
+    sleep 2
+done
+if [[ $offline != 1 ]]; then
+    echo "Unable to disable emulator connectivity" >&2
+    exit 1
+fi
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb shell settings put global animator_duration_scale 0
