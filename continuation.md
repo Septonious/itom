@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Reopening and capacity · 13 December 2026
+
+[Local recovery and clock study](docs/stage2/recovery-capacity.md) · [Combined qualification](docs/stage2/results/49e2fbd33800.md)
+
+Reopen inspection preserves unresolved debt. Four of six fixed misses are unavoidable under the exact modeled service, workload and credit. Keep every miss visible. The next separate Stage II task is bounded allocation with independent owner and drain tests. Preserve the fixed controls and shared measurements.
+
 ## Writer and reader integration · 13 December 2026
 
 [Tests and limitations](docs/stage2/writer-integration.md) · [Exact results](docs/stage2/results/e57a263067cb.md)
