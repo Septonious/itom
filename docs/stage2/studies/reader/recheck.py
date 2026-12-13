@@ -7,11 +7,16 @@ import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
 cases = parser.add_mutually_exclusive_group()
+cases.add_argument("--overlap", action="store_true", help="Restart a local reader while a writer waits for confirmation")
 cases.add_argument("--maintenance", action="store_true", help="Drain, join and reverify a live local mailbox")
 cases.add_argument("--process-pair", action="store_true", help="Check writer exit and independent reader recovery")
 cases.add_argument("--cost", action="store_true", help="Compare reader command counts and timing")
 args = parser.parse_args()
-if args.maintenance:
+if args.overlap:
+    name = "overlap_test.go"
+    suite = "^TestOverlappingProcesses$"
+    flags = ["-race", "-count=3"]
+elif args.maintenance:
     name = "maintenance_tls_test.go"
     suite = "^TestMailboxMaintenanceTLS$"
     flags = ["-race", "-count=5"]
@@ -29,12 +34,18 @@ else:
     flags = ["-race", "-count=20"]
 source = Path(__file__).resolve().with_name(name)
 engine = source.parents[4] / "engine"
-target = engine / "carrier" / "imap" / source.name
-if target.exists():
-    raise SystemExit(f"Refusing to shadow {target}")
+files = [source]
+if args.overlap:
+    files.append(source.with_name("process_pair_test.go"))
+replace = {}
+for path in files:
+    target = engine / "carrier" / "imap" / path.name
+    if target.exists():
+        raise SystemExit(f"Refusing to shadow {target}")
+    replace[str(target)] = str(path)
 with tempfile.TemporaryDirectory() as work:
     overlay = Path(work) / "overlay.json"
-    overlay.write_text(json.dumps({"Replace": {str(target): str(source)}}))
+    overlay.write_text(json.dumps({"Replace": replace}))
     result = subprocess.run([
         "go", "test", "-mod=readonly", *flags, "-v",
         f"-overlay={overlay}", "-run", suite, "./carrier/imap"

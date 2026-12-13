@@ -124,7 +124,7 @@ func (f processFixture) discover(t *testing.T, m *Mailbox) {
 	assertProcessOK(t, os.WriteFile("verified.json", data, 0600))
 }
 
-func runLocalChild(t *testing.T, role string) {
+func localFixtureInput(t *testing.T) (processFixture, *Mailbox) {
 	var f processFixture
 	assertProcessOK(t, json.NewDecoder(io.LimitReader(os.Stdin, 8192)).Decode(&f))
 	a, err := netip.ParseAddrPort(f.Address)
@@ -136,6 +136,11 @@ func runLocalChild(t *testing.T, role string) {
 	roots := x509.NewCertPool()
 	roots.AddCert(cert)
 	m := fixtureOwner(t, TLSConfig{Address: a.String(), ServerName: "fixture.example.test", RootCAs: roots, Timeout: 3 * time.Second, MaxMessageBytes: 4096})
+	return f, m
+}
+
+func runLocalChild(t *testing.T, role string) {
+	f, m := localFixtureInput(t)
 	switch role {
 	case "before", "after":
 		f.publish(t, m, role == "before")
@@ -249,6 +254,21 @@ func (f processFixture) reconcile(t *testing.T, dir string, proof []processRecei
 	t.Logf("RECOVERY visible=%d both=%d received_only=%d unresolved=%d unmatched=%d charged=%d", audit.Visible, audit.Both.Records, audit.Received.Records, audit.Reserved.Records, audit.Unmatched, processLimits().Bytes)
 }
 
+func localFixtureInfo(t *testing.T, cfg TLSConfig) (processFixture, *Mailbox) {
+	t.Helper()
+	// Extract only the public certificate through a verified
+	// loopback handshake. No child receives the fixture private key.
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", cfg.Address,
+		&tls.Config{RootCAs: cfg.RootCAs, ServerName: cfg.ServerName, MinVersion: tls.VersionTLS12})
+	assertProcessOK(t, err)
+	cert := conn.ConnectionState().PeerCertificates[0].Raw
+	conn.Close()
+	peer := fixtureOwner(t, cfg)
+	slot := fixtureSlot(t, peer)
+	f := processFixture{cfg.Address, cert, slot.Validity}
+	return f, peer
+}
+
 func TestProcessPairEvidence(t *testing.T) {
 	if len(os.Args) == 5 && os.Args[2] == "--" && os.Args[3] == "pair-evidence" {
 		runLocalChild(t, os.Args[4])
@@ -260,16 +280,7 @@ func TestProcessPairEvidence(t *testing.T) {
 			cfg, _ := tlsFixtureWith(t, func(s imapserver.Session) imapserver.Session {
 				return appendFault{s, &commits, func() bool { return role == "after" && commits.Load() == processCount }}
 			})
-			// Extract only the public certificate through a verified
-			// loopback handshake. No child receives the fixture private key.
-			conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", cfg.Address,
-				&tls.Config{RootCAs: cfg.RootCAs, ServerName: cfg.ServerName, MinVersion: tls.VersionTLS12})
-			assertProcessOK(t, err)
-			cert := conn.ConnectionState().PeerCertificates[0].Raw
-			conn.Close()
-			peer := fixtureOwner(t, cfg)
-			slot := fixtureSlot(t, peer)
-			f := processFixture{cfg.Address, cert, slot.Validity}
+			f, peer := localFixtureInfo(t, cfg)
 			writer, reader := t.TempDir(), t.TempDir()
 			f.child(t, writer, role)
 			want := processCount
@@ -278,7 +289,7 @@ func TestProcessPairEvidence(t *testing.T) {
 					t.Fatal("unexpected final send")
 				}
 				// Same literal size and position as the missing message.
-				_, err := peer.Append(t.Context(), slot.Folder, fixtureText(900, 1024))
+				_, err := peer.Append(t.Context(), f.slot().Folder, fixtureText(900, 1024))
 				assertProcessOK(t, err)
 				want--
 			}
