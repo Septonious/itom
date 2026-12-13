@@ -81,6 +81,7 @@ func TestStartRolesPartialFailure(t *testing.T) {
 	sentinel := errors.New("test setup failed")
 	var entered, joined atomic.Int32
 	started := make(chan struct{})
+	failWriter := make(chan struct{})
 	finish := make(chan error, 1)
 	go func() {
 		finish <- g.StartRoles(2, func(ctx context.Context, r Role) error {
@@ -93,7 +94,7 @@ func TestStartRolesPartialFailure(t *testing.T) {
 				return ctx.Err()
 			case ControlWriter:
 				select {
-				case <-started:
+				case <-failWriter:
 				case <-ctx.Done():
 					return ctx.Err()
 				}
@@ -108,7 +109,11 @@ func TestStartRolesPartialFailure(t *testing.T) {
 	case err := <-finish:
 		t.Fatal("workers failed to start", err)
 	}
-	if g.StartRoles(1, func(context.Context, Role) error { return nil }) != ErrOwner {
+	// Keep setup in progress until the duplicate attempt returns. Otherwise
+	// both channels above can be ready before the observer is scheduled.
+	duplicate := g.StartRoles(1, func(context.Context, Role) error { return nil })
+	close(failWriter)
+	if duplicate != ErrOwner {
 		t.Fatal("double setup")
 	}
 	if err := <-finish; err != sentinel || entered.Load() != 2 || joined.Load() != 2 || s.CurrentAccount(g) || s.Status().Owners != 4 {
