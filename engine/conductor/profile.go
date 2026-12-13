@@ -20,6 +20,7 @@ type ProfileView struct {
 // account inventory and socket budget. Never copy it or call from workers.
 // Mailbox identities behind slot indices are fixed for its lifetime.
 type Profile struct {
+	queue       *firstGrants
 	flights     [ProfileDevices]*Flight
 	budget      ProfileBudget
 	view        ProfileView
@@ -80,7 +81,13 @@ func (p *Profile) Reconcile(expected uint64, d ProfileDemand, retry Assignments)
 		next.Failed[i] &^= retry[i]
 		effective[i].Allowed &^= next.Failed[i]
 	}
-	plan, err := PlanAccounts(p.budget, effective, preferred)
+	var priority *firstGrants
+	var order firstGrants
+	if p.queue != nil {
+		order = p.queue.order(&next, &effective, &preferred)
+		priority = &order
+	}
+	plan, err := planAccounts(p.budget, effective, preferred, priority)
 	if err != nil {
 		return err
 	}
@@ -101,6 +108,9 @@ func (p *Profile) Reconcile(expected uint64, d ProfileDemand, retry Assignments)
 		next.Starting[i] &= keep
 		next.Usable[i] &= keep
 		p.generations[i] = max(p.generations[i], v.Generation)
+	}
+	if p.queue != nil {
+		p.queue.remember(priority, &plan)
 	}
 	next.Plan, next.Demand = plan, d
 	next.Revision++

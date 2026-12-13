@@ -79,11 +79,15 @@ func (b *ProfileBudget) valid(d *ProfileDemand) bool {
 // user's share among its devices. Only then may explicit demand borrow
 // spare sockets. Previous assignments are preferences, never authority.
 func PlanAccounts(b ProfileBudget, d ProfileDemand, previous AccountPlan) (AccountPlan, error) {
+	return planAccounts(b, d, previous, nil)
+}
+
+func planAccounts(b ProfileBudget, d ProfileDemand, previous AccountPlan, priority *firstGrants) (AccountPlan, error) {
 	if !b.valid(&d) {
 		return AccountPlan{}, ErrBudget
 	}
 	var plan AccountPlan
-	m := matching{demand: &d, left: b.Sockets / RolesPerAccount}
+	m := matching{priority: priority, demand: &d, left: b.Sockets / RolesPerAccount}
 	for i, n := range b.PerAccount {
 		if n >= RolesPerAccount {
 			m.capacity[i] = 1
@@ -103,6 +107,7 @@ func PlanAccounts(b ProfileBudget, d ProfileDemand, previous AccountPlan) (Accou
 }
 
 type matching struct {
+	priority           *firstGrants
 	demand             *ProfileDemand
 	base               Assignments
 	current, preferred *Assignments
@@ -118,6 +123,7 @@ func (m *matching) fill(sharing bool) {
 	dst, preferred := m.current, m.preferred
 	m.usage = [maxAccounts]int{}
 	var blocked [ProfileDevices]bool
+	spare := m.unclaimed()
 	for m.left > 0 {
 		best, fewest, local := -1, 0, 0
 		for i, v := range m.demand {
@@ -126,7 +132,8 @@ func (m *matching) fill(sharing bool) {
 				continue
 			}
 			u := m.users[v.User]
-			if best < 0 || u < fewest || (u == fewest && n < local) {
+			if best < 0 || u < fewest || (u == fewest && n < local) ||
+				(u == fewest && n == 0 && local == 0 && m.earlier(i, best, spare)) {
 				best, fewest, local = i, u, n
 			}
 		}
