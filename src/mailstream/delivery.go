@@ -290,7 +290,6 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 		if w.rateSampleMax > 0 {
 			rate = min(rate, w.rateSampleMax)
 		}
-		w.rateSampleMax = 0
 		// A single sparse receipt batch is not a capacity drop. Keep a short
 		// peak of compression-safe delivery samples; expire it promptly when
 		// a genuinely slower path supplies lower samples for a full second.
@@ -299,6 +298,7 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 		}
 		w.rate = w.ratePeak
 		w.observeHomeRate(sample, now)
+		w.rateSampleMax = 0
 		// Use the minimum bulk path RTT plus a finite queue allowance. A
 		// small setup response can have a much faster FETCH/receipt path than
 		// full DATA. When we blocked queued bytes, probe beyond that baseline

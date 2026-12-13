@@ -59,6 +59,9 @@ func TestDispatchIndependentInteractiveAdmission(t *testing.T) {
 				3: {kind: frameData, wire: []byte{frameData}},
 			}}
 			done := make(chan struct{})
+			for seq := uint64(1); seq <= uint64(len(s.pending)); seq++ {
+				s.order.add(seq, s.pending[seq])
+			}
 			go func() { defer close(done); s.dispatchLoop() }()
 			defer func() { cancel(); <-done }()
 			select {

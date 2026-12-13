@@ -434,6 +434,9 @@ func TestAllStorageProofsUseBoundedRecoveryBeforeOrdinaryTraffic(t *testing.T) {
 		s.pending[uint64(i+2)] = &pendingPacket{wire: []byte{kind}, kind: kind, priority: true}
 	}
 	done := make(chan struct{})
+	for seq := uint64(1); seq <= uint64(len(s.pending)); seq++ {
+		s.order.add(seq, s.pending[seq])
+	}
 	go func() { defer close(done); s.dispatchLoop() }()
 	defer func() { cancel(); <-done }()
 	seen := map[byte]bool{}

@@ -40,6 +40,7 @@ func (s *Session) addPendingLocked(seq uint64, p *pendingPacket, stream *Stream)
 			s.app.first = p.appQueued
 		}
 	}
+	s.order.add(seq, p)
 	s.pending[seq] = p
 	s.pendingBytes += len(p.wire)
 }
@@ -53,6 +54,7 @@ func (s *Session) removePendingLocked(seq uint64, p *pendingPacket, receipt bool
 		s.app.ack = time.Now()
 	}
 	s.pendingBytes -= len(p.wire)
+	s.order.remove(p)
 	delete(s.pending, seq)
 }
 

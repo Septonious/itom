@@ -1,7 +1,6 @@
 package mailstream
 
 import (
-	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -38,6 +37,8 @@ const (
 )
 
 type pendingPacket struct {
+	sequence uint64
+	prev, next *pendingPacket
 	appQueued time.Time
 	feedbackPlain []byte
 	dnsFirst bool
@@ -99,6 +100,7 @@ type Session struct {
 	lastInbound         atomic.Int64
 	nextStream          uint32
 	pending             map[uint64]*pendingPacket
+	order               dispatchOrder
 	pendingBytes        int
 	delivery            deliveryWindow
 	changed             chan struct{}
@@ -234,6 +236,10 @@ func (s *Session) fail(err error) {
 func (s *Session) notifyLocked() {
 	close(s.changed)
 	s.changed = make(chan struct{})
+	s.wakeDispatchLocked()
+}
+
+func (s *Session) wakeDispatchLocked() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
@@ -292,7 +298,8 @@ func (s *Session) enqueue(ctx context.Context, f frame, priority, wait bool) err
 				stream:=s.streams[f.stream]
 				if validDNSFeedback(f) && !(f.kind==frameData && stream!=nil && stream.mailProbe) {packet.feedbackPlain=plain}
 				s.addPendingLocked(seq, packet, stream)
-				s.notifyLocked()
+				// Admission consumes credit. Wake only the dispatcher.
+				s.wakeDispatchLocked()
 			}
 			s.mu.Unlock()
 			return err
@@ -495,11 +502,7 @@ func negotiationControl(kind byte) bool {
 }
 
 func (s *Session) dispatchLoop() {
-	type candidate struct {
-		sequence uint64
-		packet   *pendingPacket
-	}
-	batch := make([]candidate, 0, maxPendingPackets+controlReserve)
+	batch := make([]*pendingPacket, 0, maxPendingPackets+2*controlReserve)
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -514,44 +517,8 @@ func (s *Session) dispatchLoop() {
 		batch = batch[:0]
 		s.mu.Lock()
 		rto := min(8*time.Second, max(750*time.Millisecond, 2*s.rtt+4*s.variation))
-		for seq, p := range s.pending {
-			delay:=retryAfter(p,rto)
-			if p.dnsFirst {
-				if !s.dnsFeedbackFresh() || !now.Before(p.dnsDeadline) {batch=append(batch,candidate{seq,p})}
-				continue
-			}
-			if p.sent.IsZero() || now.Sub(p.sent) >= delay {
-				batch = append(batch, candidate{seq, p})
-			}
-		}
+		batch = s.dueLocked(batch, now, rto)
 		s.mu.Unlock()
-		// Scan once per wake, then order outside the session lock. Scanning
-		// the entire map for every packet made a larger packet allowance
-		// consume CPU and delay incoming credit/control under bulk load.
-		slices.SortFunc(batch, func(a, b candidate) int {
-			ah := storageControl(a.packet.kind)
-			bh := storageControl(b.packet.kind)
-			if ah != bh {
-				if ah {
-					return -1
-				}
-				return 1
-			}
-			an, bn := negotiationControl(a.packet.kind), negotiationControl(b.packet.kind)
-			if an != bn {
-				if an {
-					return -1
-				}
-				return 1
-			}
-			if a.packet.priority != b.packet.priority {
-				if a.packet.priority {
-					return -1
-				}
-				return 1
-			}
-			return cmp.Compare(a.sequence, b.sequence)
-		})
 		sent := 0
 		// An unavailable ordinary control carrier must not hold up a fresh
 		// interactive publication on its independent writer. Preserve bulk
@@ -560,13 +527,12 @@ func (s *Session) dispatchLoop() {
 		fast, hasFast := s.link.(interface {
 			SendInteractive(context.Context, []byte) error
 		})
-		for _, next := range batch {
+		for _, selected := range batch {
 			if sent >= 32 {
 				break
 			}
 			s.mu.Lock()
-			selected := next.packet
-			if s.pending[next.sequence] != selected {
+			if s.pending[selected.sequence] != selected {
 				s.mu.Unlock()
 				continue
 			}
@@ -639,10 +605,10 @@ func (s *Session) dispatchLoop() {
 			var err error
 			var lease time.Duration
 			parallel:=s.feedbackParallel.Load()
-			if !parallel && selected.attempts==0 && len(selected.feedbackPlain)>0 {lease=s.offerDNSFeedbackLease(selected.kind,next.sequence,selected.feedbackPlain,wire)}
+			if !parallel && selected.attempts==0 && len(selected.feedbackPlain)>0 {lease=s.offerDNSFeedbackLease(selected.kind,selected.sequence,selected.feedbackPlain,wire)}
 			dnsFirst:=lease>0
 			if !dnsFirst {
-				if selected.dnsFirst {s.cancelDNSFeedback(next.sequence)}
+				if selected.dnsFirst {s.cancelDNSFeedback(selected.sequence)}
 				if carrier,ok:=s.link.(*IMAPLink);ok {err=carrier.sendHybrid(s.ctx,wire,selected.kind,priority,selected.attempts==0,mail)} else {err=mail()}
 			}
 			if errors.Is(err, ErrCapacity) {
@@ -659,19 +625,19 @@ func (s *Session) dispatchLoop() {
 				return
 			}
 			if parallel && selected.attempts==0 && len(selected.feedbackPlain)>0 {
-				s.offerDNSFeedback(selected.kind,next.sequence,selected.feedbackPlain,wire)
+				s.offerDNSFeedback(selected.kind,selected.sequence,selected.feedbackPlain,wire)
 			}
 			if selected.dnsFirst && !dnsFirst {s.feedbackFallback.Add(1)}
 			if observer, ok := s.link.(interface {
 				TrackStream(SessionID, uint64, uint32)
 			}); ok && !dnsFirst {
-				observer.TrackStream(s.cipher.id, next.sequence, selected.stream)
+				observer.TrackStream(s.cipher.id, selected.sequence, selected.stream)
 			}
 			s.mu.Lock()
 			if selected.kind == frameData && !selected.priority {
 				s.delivery.pacer.admitted(len(wire))
 			}
-			if p := s.pending[next.sequence]; p == selected {
+			if p := s.pending[selected.sequence]; p == selected {
 				if p.attempts == 0 && p.kind == frameData {
 					p.deliveryMark = s.delivery.sent(len(p.wire), started, !p.priority)
 				}

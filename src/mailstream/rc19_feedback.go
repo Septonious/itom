@@ -10,9 +10,11 @@ type homeProbeState struct {
 	ceiling float64
 	healthyAt, controlSeen, stepAt time.Time
 	raises, cuts uint64
+	fastSample bool
 }
 
 func (p *homeProbeState) reset() {
+	p.fastSample = false
 	p.ceiling = 0
 	p.healthyAt, p.controlSeen, p.stepAt = time.Time{}, time.Time{}, time.Time{}
 }
@@ -59,17 +61,39 @@ func (w *deliveryWindow) observeHomeRate(sample time.Duration, now time.Time) {
 	}
 	if !w.controlAt.After(p.controlSeen) { return }
 	p.controlSeen = w.controlAt
+	fast := w.fastHomeSample(sample, now)
 	if p.healthyAt.IsZero() || now.Sub(p.healthyAt) > 750*time.Millisecond {
 		p.healthyAt = now
+		p.fastSample = fast
 		return
 	}
 	if now.Sub(p.healthyAt) < 200*time.Millisecond || (!p.stepAt.IsZero() && now.Sub(p.stepAt) < 500*time.Millisecond) { return }
 	if p.ceiling < homeMaximumProbeRate {
-		p.ceiling = min(homeMaximumProbeRate, p.ceiling*1.25)
+		gain := 1.25
+		if p.fastSample && fast {
+			gain = 1.5
+		}
+		p.ceiling = min(homeMaximumProbeRate, p.ceiling*gain)
 		p.stepAt = now
 		p.raises++
 	}
 	p.healthyAt = time.Time{}
+}
+
+// Only accelerate the existing paced probe after two independently timed
+// healthy rounds. Check this interval as well as the one-second rate peak:
+// a radio rate collapse can leave the latter high for another second.
+// The delivery allowance, physical reservations and 32 MB/s cap still apply.
+func (w *deliveryWindow) fastHomeSample(sample time.Duration, now time.Time) bool {
+	elapsed := now.Sub(w.start)
+	if w.pacer.guarded || elapsed < 250*time.Millisecond || elapsed > 500*time.Millisecond ||
+		!w.bulkSampleAt.Equal(now) || w.controlAt.Before(w.start) ||
+		w.controlRTT > 125*time.Millisecond || w.saturatedBase > 250*time.Millisecond ||
+		sample > w.saturatedBase+100*time.Millisecond || w.bulkRTT > w.saturatedBase+100*time.Millisecond {
+		return false
+	}
+	floor := w.homeProbe.ceiling * .75
+	return w.rateSampleMax >= floor && float64(w.acked) >= floor*elapsed.Seconds()
 }
 
 // Keep the existing guard entry and maximum hold. Recover early only after
