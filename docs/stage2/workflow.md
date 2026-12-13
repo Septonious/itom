@@ -14,6 +14,8 @@ For changes to stream selection, also run the [paired TLS comparison](timed-pair
 
 For matching changes, retain the [first-grant and turnover comparisons](waiting.md#verification-and-limits) in addition to fixed and adaptive schedules. Preserve exact demand streams, requested versus verified capacity, cold starts, joins, coverage losses and long waits. Clear waiting order on generation change. A planning decision has no implied elapsed time.
 
+Run the [delayed-start comparison](ordered-evidence.md#verification) with the ordinary regression suite. Keep both policies, setup limits 1, 4 and 8, all 12 seeds and complete joins including failed starts. A faster assignment is useful only after the readiness gates.
+
 ## Retention
 
 For ledger validation changes compare [full synchronous mutations and validation](retention-cost.md#reproduce) on the same storage class with the same toolchain. Record full reopen checks and active generation counts. Keep the previous version reader, corruption, ambiguous debt, restart and process-exit tests. Memory-backed performance cannot establish device durability or throughput.

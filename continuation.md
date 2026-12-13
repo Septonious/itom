@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Delayed starts and validation · 13 December 2026
+
+[Matched evidence](docs/stage2/ordered-evidence.md) · [Combined qualification](docs/stage2/results/c4f147f08a92.md)
+
+Keep delayed startup, failure and drain coverage for both planners. The four-start comparison was promising. The eight-start comparison was mixed. Keep the stable default. Large synchronous commits regressed despite cheaper validation. Compare the complete persistence path against 5a0bbf9c and c4f147f0 before selecting changes. The independent latency gate remains open.
+
 ## Matching and voluntary turnover · 13 December 2026
 
 [First assignments](docs/stage2/waiting.md) · [Clean combined qualification](docs/stage2/results/76bb5e0401e4.md)
