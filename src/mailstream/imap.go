@@ -50,6 +50,7 @@ const maximumRetentionBudget = prototypePhysicalBudget + maintenanceReserve
 const maxMailPlain = 256 << 10
 
 type mailWork struct {
+	feedbackUntil time.Time
 	queuedAt time.Time
 	target   *mailPipe
 	body     []byte
@@ -182,6 +183,7 @@ type IMAPLink struct {
 	feedbackAccount     uint64
 	feedbackPackets     int
 	feedbackAt          time.Time
+	feedbackUntil       time.Time
 	changed             chan struct{}
 	incoming            chan []byte
 	wg                  sync.WaitGroup
@@ -489,16 +491,29 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	steadyFeedback := feedback && matched && l.adaptiveAccounts.Load() && !l.grantChanging &&
 		l.grantSession == packetID && l.peerSession == packetID
 	freshFeedback := false
+	var feedbackUntil time.Time
 	if ordinary {
 		turn = l.interactiveTurn
 		l.interactiveTurn++
 	} else if feedback {
-		if l.feedbackAt.IsZero() || time.Since(l.feedbackAt) >= l.feedbackCoalesceDelay() || l.feedbackPackets >= 16 {
+		now := time.Now()
+		if !steadyFeedback {
+			l.feedbackUntil = time.Time{}
+		}
+		if l.feedbackAt.IsZero() || l.feedbackPackets >= 16 ||
+			!now.Before(l.feedbackUntil) && (!l.feedbackUntil.IsZero() || now.Sub(l.feedbackAt) >= l.feedbackCoalesceDelay()) {
+			l.feedbackUntil = time.Time{}
+			if steadyFeedback {
+				if delay := l.slowFeedbackInterval(peerAllowed, now); delay > 0 {
+					l.feedbackUntil = now.Add(delay)
+				}
+			}
 			l.feedbackAccount = l.roundRobin % uint64(len(l.accounts))
 			l.roundRobin++
-			l.feedbackAt, l.feedbackPackets = time.Now(), 0
+			l.feedbackAt, l.feedbackPackets = now, 0
 			freshFeedback = steadyFeedback || matched && time.Since(time.Unix(0, l.recentFeedbackBulk())) < 300*time.Millisecond
 		}
+		feedbackUntil = l.feedbackUntil
 		start = int(l.feedbackAccount)
 	} else if priority {
 		l.roundRobin++
@@ -567,7 +582,8 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	// starts, keep coalescing on that account. The final pass keeps the
 	// original bounded admission when every independent writer is busy.
 	emptyFirst := freshFeedback || (rc35EmptyFirstEnabled || l.adaptiveAccounts.Load()) && ordinary && len(body) <= 4096+13+headerSize+16
-	if preferIdle {
+	nextFeedback := freshFeedback && !feedbackUntil.IsZero()
+	if preferIdle || nextFeedback {
 		scans += count
 	}
 	if emptyFirst {
@@ -627,7 +643,8 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if negotiation {
 			available = available && independent
 		}
-		if !available || idlePass && (!independent || !a.preferredControlWriterLocked(emptyPass)) {
+		if !available || idlePass && (!independent || !a.preferredControlWriterLocked(emptyPass)) ||
+			nextFeedback && idlePass && !emptyPass && !a.feedbackNextLocked() {
 			a.mu.Unlock()
 			continue
 		}
@@ -640,6 +657,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 				work.queuedAt = time.Now()
 				q = a.interactive
 				if separateFeedback {
+					work.feedbackUntil = feedbackUntil
 					q = a.feedbackQueue
 				}
 			}
