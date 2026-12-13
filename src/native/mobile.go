@@ -330,6 +330,7 @@ func (c *Client) Close() {
 }
 // Fast UI read avoids marshaling the full transport and resolver snapshot.
 func (c *Client) LiveRTT() int64 {
+ if c.rebinding.Load() {return 0}
  if p:=c.currentPool();p!=nil {
   if r,ok:=p.(interface{LiveRTT() int64});ok {return r.LiveRTT()}
  }

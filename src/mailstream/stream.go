@@ -18,6 +18,7 @@ const mailLatencyProbeTarget = "rtt.exit.itom.invalid:1"
 
 // The target is immutable after stream construction and before publication.
 type Stream struct {
+	internal                                         bool
 	mailProbe                                        bool
 	ctx                                              context.Context
 	cancel                                           context.CancelFunc
@@ -138,6 +139,9 @@ func (s *Stream) accept(f frame) error {
 		}
 		s.chunks[f.offset] = bytes.Clone(f.data)
 		s.buffered += len(f.data)
+		if !s.internal {
+			s.session.receivedApplication(len(f.data))
+		}
 	case frameWindow:
 		if len(f.data) != 4 || f.offset > s.sendOffset {
 			return ErrProtocol

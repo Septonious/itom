@@ -53,6 +53,8 @@ type StartupProgress struct {
 	SelectedLines, TotalLines        int
 }
 type ClientSnapshot struct {
+	Application mailstream.ApplicationProgress
+	ControlOutstanding int
 	DNS mailstream.AuxiliaryStatus `json:"DNS"`
 	IngressProbe ProbeSnapshot
 	ExitProbe ExitProbeSnapshot
@@ -543,7 +545,9 @@ func (c *Client) Snapshot() ClientSnapshot {
 	if c.dnsMonitor != nil {
 		s.DNS = c.dnsMonitor.Status()
 	}
+	s.Application = c.session.ApplicationProgress()
 	for _, line := range mail.Lines {
+		s.ControlOutstanding += max(0, line.ControlOutstanding)
 		account := line.Account
 		for _, a := range c.profile.Accounts {
 			if a.ID == account {

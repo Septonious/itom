@@ -54,3 +54,19 @@ fun transportRecoveryStep(p: TransportProgress): RecoveryStep {
     return if (minOf(p.appAckAgeMs, p.appPayloadAgeMs) >= 180_000 && p.selectiveAttempts >= 7)
         RecoveryStep.RESTART else RecoveryStep.ACCOUNT
 }
+
+/** Readiness is evaluated for the current physical bearer and negotiated grant. */
+fun transportReady(online: Boolean, rebinding: Boolean, negotiated: Boolean, usable: Int,
+                   active: Int, degraded: Boolean): Boolean =
+    online && !rebinding && negotiated && usable >= 2 && active >= 8 && !degraded
+
+// Neither direct traffic nor the first packet after a long idle period is
+// evidence of an established stall. Bound both ages by actual demand.
+fun TransportProgress.withPendingDemand(): TransportProgress {
+    val waiting = pendingPackets > 0
+    return copy(
+        recentDemand = waiting,
+        appAckAgeMs = if (waiting) minOf(appAckAgeMs, oldestPendingAgeMs) else appAckAgeMs,
+        appPayloadAgeMs = if (waiting) minOf(appPayloadAgeMs, oldestPendingAgeMs) else appPayloadAgeMs
+    )
+}

@@ -38,6 +38,7 @@ const (
 )
 
 type pendingPacket struct {
+	appQueued time.Time
 	feedbackPlain []byte
 	dnsFirst bool
 	dnsDeadline time.Time
@@ -51,6 +52,8 @@ type pendingPacket struct {
 }
 
 type Session struct {
+	app applicationProgress
+	interactivePending int
 	feedbackEnabled atomic.Bool
 	feedbackParallel atomic.Bool
 	feedbackParallelOffered atomic.Uint64
@@ -277,13 +280,7 @@ func (s *Session) enqueue(ctx context.Context, f frame, priority, wait bool) err
 		}
 		room := len(s.pending) < limit && s.pendingBytes+len(plain)+headerSize+16 <= byteLimit
 		if room && priority && f.kind == frameData {
-			interactive := 0
-			for _, p := range s.pending {
-				if p.priority && p.kind == frameData {
-					interactive++
-				}
-			}
-			room = interactive < controlReserve
+			room = s.interactivePending < controlReserve
 		}
 		if room {
 			wire, seq, err := s.cipher.seal(plain)
@@ -294,8 +291,7 @@ func (s *Session) enqueue(ctx context.Context, f frame, priority, wait bool) err
 				// and windows retain the usual hybrid routing policy.
 				stream:=s.streams[f.stream]
 				if validDNSFeedback(f) && !(f.kind==frameData && stream!=nil && stream.mailProbe) {packet.feedbackPlain=plain}
-				s.pending[seq]=packet
-				s.pendingBytes += len(wire)
+				s.addPendingLocked(seq, packet, stream)
 				s.notifyLocked()
 			}
 			s.mu.Unlock()
@@ -800,12 +796,11 @@ func (s *Session) receiveLoop() {
 							s.rtt = (7*s.rtt + sample) / 8
 						}
 					}
-					s.pendingBytes -= len(p.wire)
 					if p.dnsFirst {s.feedbackMailAvoided.Add(1);s.cancelDNSFeedback(id)}
 					if p.kind == frameReset {
 						creditErr = errors.Join(creditErr, s.releaseTerminalLocked(p.stream))
 					}
-					delete(s.pending, id)
+					s.removePendingLocked(id, p, true)
 				}
 				s.notifyLocked()
 				s.mu.Unlock()
@@ -973,6 +968,7 @@ func (s *Session) apply(f frame) error {
 		}
 		stream = newStream(s, f.stream)
 		stream.mailProbe = string(f.data)==mailLatencyProbeTarget
+		stream.internal = internalTarget(string(f.data))
 		s.streams[f.stream] = stream
 		s.mu.Unlock()
 		s.wg.Add(1)
@@ -1058,6 +1054,7 @@ func (s *Session) OpenTCP(ctx context.Context, target string) (net.Conn, error) 
 	}
 	stream := newStream(s, s.nextStream)
 	stream.mailProbe = target==mailLatencyProbeTarget
+	stream.internal = internalTarget(target)
 	s.nextStream += 2
 	s.streams[stream.id] = stream
 	s.mu.Unlock()

@@ -15,6 +15,9 @@ func (c *Client) SetNetworkType(kind string) {
 	default:
 		kind = "unknown"
 	}
+	if previous := c.networkType.Load(); previous != nil && *previous == kind {
+		return
+	}
 	previous := c.networkType.Swap(&kind)
 	if pool, ok := c.currentPool().(interface{ SetNetworkType(string) }); ok {
 		pool.SetNetworkType(kind)

@@ -133,6 +133,10 @@ func TestRealNativeClientProcessHelper(t *testing.T) {
 	if stats["Upload"].(float64) < 2*(4096+128<<10) || stats["Download"].(float64) < 2*(4096+128<<10) {
 		t.Fatal("native application counters", stats)
 	}
+	progress, ok := stats["Application"].(map[string]any)
+	if !ok || progress["AckedPackets"].(float64) == 0 || progress["PayloadBytes"].(float64) < 2*(4096+128<<10) || stats["ControlOutstanding"] == nil {
+		t.Fatal("snapshot missing application delivery", progress)
+	}
 	// Require the production Home RTT through the real IMAP path as well
     // as the separate authenticated startup/control echo.
     deadline:=time.Now().Add(4*time.Second)

@@ -349,14 +349,13 @@ func (s *Session) abandonStream(stream uint32) {
 		if p.stream != stream || (p.kind != frameData && p.kind != frameFIN && p.kind != frameOpen && p.kind != frameOpenOK) {
 			continue
 		}
-		s.pendingBytes -= len(p.wire)
 		if p.kind == frameData && p.attempts > 0 {
 			s.delivery.flight -= len(p.wire)
 			if !p.priority {
 				s.delivery.bulkFlight = max(0, s.delivery.bulkFlight-len(p.wire))
 			}
 		}
-		delete(s.pending, seq)
+		s.removePendingLocked(seq, p, false)
 		sequences = append(sequences, seq)
 	}
 	s.notifyLocked()

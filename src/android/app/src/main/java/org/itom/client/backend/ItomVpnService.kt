@@ -162,6 +162,7 @@ class ItomVpnService : VpnService() {
             }
             val selectedUnderlying = AtomicReference<Network?>(null)
             val networkSelectionLock = Any()
+            var loginNetwork: Network? = null
             fun kindOf(caps: NetworkCapabilities?): NetworkKind? = caps?.let {
                 when {
                     it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetworkKind.WIFI
@@ -180,7 +181,9 @@ class ItomVpnService : VpnService() {
                 val networks = underlying.keys.toList()
                 val candidates = networks.mapNotNull { network ->
                     capabilities[network]?.let { caps -> NetworkCandidate(network.networkHandle,
-                        requireNotNull(kindOf(caps)), caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) }
+                        requireNotNull(kindOf(caps)), caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                        suspended = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED),
+                        captive = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) }
                 }
                 val choice = selectUnderlyingNetwork(candidates, defaultUnderlying.get()?.networkHandle, selectedUnderlying.get()?.networkHandle)
                 val chosen = networks.firstOrNull { it.networkHandle == choice?.handle }
@@ -197,7 +200,9 @@ class ItomVpnService : VpnService() {
                     networkEvent("selected_${kind?.name?.lowercase() ?: "none"}", chosen)
                 }
                 val attached = attachedNetworkHandle.get()
-                if (attached > 0 && chosen == null) underlyingWasLost.set(true)
+                if ((attached > 0 && chosen == null) || (loginNetwork != null && loginNetwork != chosen)) {
+                    underlyingWasLost.set(true)
+                }
                 if (requiresTransportRebind(attached, chosen?.networkHandle, underlyingWasLost.get()) &&
                     attachedNetworkHandle.compareAndSet(attached, chosen!!.networkHandle)) {
                     underlyingWasLost.set(false)
@@ -242,7 +247,14 @@ class ItomVpnService : VpnService() {
             fun underlyingDNS(): List<String> {
                 return selectedNetwork()?.let { underlying[it] } ?: emptyList()
             }
-            val dns = underlyingDNS()
+            // Capabilities and link properties can arrive in either order.
+            val waitUntil = SystemClock.elapsedRealtime() + 3000
+            var dns = underlyingDNS()
+            while (dns.isEmpty() && !stoppedByNetworkPolicy.get() && SystemClock.elapsedRealtime() < waitUntil) {
+                delay(100)
+                dns = underlyingDNS()
+            }
+            demand(dns.isNotEmpty(), "UNDERLYING_DNS_MISSING")
             val config = backend.vault.runtime(profileId, revision, dns)
             diagnosticsEnabled = config.settings.diagnosticsEnabled
             val routingData = NativeRouting.prepare(this@ItomVpnService)
@@ -278,11 +290,14 @@ class ItomVpnService : VpnService() {
                 override fun route(host: String): String = "BLOCK"
             }
             val directory = File(noBackupFilesDir, "transport/$profileId").apply { mkdirs() }
+            val initialNetwork = synchronized(networkSelectionLock) {
+                selectedNetwork().also { loginNetwork = it }
+            }
+            demand(initialNetwork != null, "NO_NETWORK")
             native = Mobile.new_(runtimeJson, directory.absolutePath, host)
             val core = requireNotNull(native)
             traceClient.set(core)
             backend.adminClient = core
-            val initialNetwork = selectedNetwork()
             networkEvent("initial_${kindOf(initialNetwork?.let { capabilities[it] })?.name?.lowercase() ?: "none"}", initialNetwork)
             currentCoroutineContext().ensureActive()
             suspend fun establishTun(apps: AppPolicy, replace: Boolean) {
@@ -303,10 +318,12 @@ class ItomVpnService : VpnService() {
             }
             var appliedApps = config.settings.appRouting
             establishTun(appliedApps, false)
-            // Only now is the native transport actually attached to this network.
-            // A switch during startup is handled by the next callback or heartbeat.
-            attachedNetworkHandle.set(initialNetwork?.networkHandle ?: 0L)
-            selectedNetwork()
+            // Reconcile changes during login, including loss and return of the same handle.
+            synchronized(networkSelectionLock) {
+                loginNetwork = null
+                attachedNetworkHandle.set(requireNotNull(initialNetwork).networkHandle)
+                selectedNetwork()
+            }
             val started = SystemClock.elapsedRealtime()
             var previous = started
             var previousDown = 0L; var previousUp = 0L
@@ -315,7 +332,6 @@ class ItomVpnService : VpnService() {
             var lastTransportHealthCheck = started
             var previousAcked = 0L
             var previousPayloadBytes = 0L
-            var lastDemandAt = started
             while (currentCoroutineContext().isActive && backend.snapshot.value.generation == g) {
                 val now = SystemClock.elapsedRealtime()
                 val latestApps = backend.vault.state.value.settings.appRouting
@@ -348,12 +364,15 @@ class ItomVpnService : VpnService() {
                     }
                     demand(transportError.isEmpty(), code)
                 }
-                val active = if (underlyingAvailable) stats.getInt("ActiveLines") else 0
-                val degraded = stats.optBoolean("MinimumAccountsDegraded", false)
-                if (active >= 8 && !degraded) {
+                val active = if (underlyingAvailable && !rebinding) stats.getInt("ActiveLines") else 0
+                val degraded = !underlyingAvailable || rebinding || stats.optBoolean("MinimumAccountsDegraded", false)
+                if (!underlyingAvailable || rebinding) {
+                    lastHealthy = now
+                } else if (transportReady(underlyingAvailable, rebinding, stats.optBoolean("GrantNegotiated"),
+                        stats.optInt("UsableAccounts"), active, degraded)) {
                     lastHealthy = now
                     if (backend.machine.connected(g, now, interfaceUp = true)) backend.recordStartup(g, snapshot, StartupOutcome.CONNECTED)
-                } else if (underlyingAvailable && now - lastHealthy > 90_000 && softRebindAttempts.get() >= 2) {
+                } else if (now - lastHealthy > 90_000 && softRebindAttempts.get() >= 2) {
                     // Last-resort repair only. Normal network changes must not
                     // destroy the session or reset VPN application sockets.
                     networkEvent("transport_last_resort_restart", selectedUnderlying.get())
@@ -375,7 +394,6 @@ class ItomVpnService : VpnService() {
                     }
                 }
                 val down = stats.getLong("Download"); val up = stats.getLong("Upload")
-                if (down > previousDown || up > previousUp) lastDemandAt = now
                 val elapsed = (now - previous).coerceAtLeast(1)
                 val caps = physical?.let { capabilities[it] }
                 val exit = stats.optJSONObject("ExitProbe")
@@ -405,34 +423,25 @@ class ItomVpnService : VpnService() {
                 previous = now; previousDown = down; previousUp = up
                 if (!rebinding && now - lastTransportHealthCheck >= 5000 && !restartForNetwork.get()) {
                     lastTransportHealthCheck = now
-                    // DEV7: authenticated application acknowledgements and DATA
-                    // delivery determine progress. Heartbeats and ready sockets
-                    // cannot conceal a blocked mailbox transport.
-                    val diagnostic = JSONObject(core.diagnostics())
-                    val health = diagnostic.optJSONObject("Session")
-                    val mail = diagnostic.optJSONObject("Mail")
+                    // The compact snapshot carries authenticated application progress even with tracing off.
+                    val health = stats.optJSONObject("Application")
                     if (health != null) {
-                        val acked = health.optLong("app_acked_packets", 0)
-                        val payload = health.optLong("app_payload_bytes", 0)
+                        val acked = health.optLong("AckedPackets")
+                        val payload = health.optLong("PayloadBytes")
                         if (acked > previousAcked || payload > previousPayloadBytes) softRebindAttempts.set(0L)
                         previousAcked = acked
                         previousPayloadBytes = payload
-                        val lines = mail?.optJSONArray("lines")
-                        var outstanding = 0
-                        if (lines != null) for (i in 0 until lines.length()) {
-                            outstanding += lines.optJSONObject(i)?.optInt("control_outstanding", 0)?.coerceAtLeast(0) ?: 0
-                        }
                         val progress = TransportProgress(
                             underlyingAvailable = selectedUnderlying.get() != null,
-                            streams = health.optInt("streams", 0),
-                            recentDemand = now - lastDemandAt <= 30_000,
-                            appAckAgeMs = health.optLong("last_app_ack_age_ms", 0),
-                            appPayloadAgeMs = health.optLong("last_app_payload_age_ms", 0),
-                            oldestPendingAgeMs = health.optLong("oldest_pending_age_ms", 0),
-                            pendingPackets = health.optInt("pending_packets", 0),
-                            mailboxOutstanding = outstanding,
+                            streams = health.optInt("Streams"),
+                            recentDemand = false,
+                            appAckAgeMs = health.optLong("AckAgeMS"),
+                            appPayloadAgeMs = health.optLong("PayloadAgeMS"),
+                            oldestPendingAgeMs = health.optLong("OldestPendingMS"),
+                            pendingPackets = health.optInt("PendingPackets"),
+                            mailboxOutstanding = stats.optInt("ControlOutstanding").coerceAtLeast(0),
                             selectiveAttempts = softRebindAttempts.get()
-                        )
+                        ).withPendingDemand()
                         when (transportRecoveryStep(progress)) {
                             RecoveryStep.NONE -> Unit
                             RecoveryStep.RESTART -> if (now - lastSoftRebindAt.get() >= 20_000) {
@@ -456,7 +465,7 @@ class ItomVpnService : VpnService() {
                 repeat(4) {
                     delay(250)
                     if (backend.snapshot.value.generation == g && backend.snapshot.value.phase == Phase.CONNECTED)
-                        backend.machine.liveRtt(g, core.liveRTT().toInt().takeIf { it > 0 })
+                        backend.machine.liveRtt(g, if (selectedUnderlying.get() == null) null else core.liveRTT().toInt().takeIf { it > 0 })
                 }
             }
         } catch (e: CancellationException) { throw e }
