@@ -14,9 +14,9 @@ def adb(*args):
     return subprocess.check_output(["adb", *args], timeout=15)
 
 
-def find(attr, label):
+def find(attr, label, *, scroll=False):
     seen = []
-    for _ in range(6):
+    for attempt in range(6):
         time.sleep(1)
         try:
             output = adb("shell", "uiautomator", "dump", "/data/local/tmp/itom-ui.xml")
@@ -34,6 +34,8 @@ def find(attr, label):
                 seen.append(value[:60])
             if label in value.splitlines():
                 return node
+        if scroll and seen and attempt in (1, 3):
+            adb("shell", "input", "swipe", "540", "1440", "540", "770", "450")
     # The disposable emulator has no accounts and the test never enters any text.
     print("Visible field labels", seen[:12])
     raise SystemExit("Field smoke failed to find " + label)
@@ -49,23 +51,24 @@ if integrated:
     tap("Select a profile", "content-desc")
     find("text", "No server profiles")
     tap("Rules")
-    find("text", "Applications")
+    find("text", "Applications", scroll=True)
     tap("Settings")
     tap("DNS")
     find("text", "Direct DNS")
     find("text", "31.131.251.83")
     find("text", "185.22.234.229")
-    find("text", "IMAP fallback")
+    find("text", "IMAP fallback", scroll=True)
+    find("text", "DNS stays outside IMAP and the exit server. If both resolvers fail, the lookup fails.", scroll=True)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     tap("VPN networks")
     find("text", "Whitelist detection")
-    find("text", "Android kill switch")
+    find("text", "Android kill switch", scroll=True)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     tap("SOCKS5")
-    find("text", "Authentication")
+    find("text", "Authentication", scroll=True)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     tap("Diagnostics")
-    find("text", "Engine itom-2-0-field2 · ARM64")
+    find("text", "Engine itom-2-0-field2 · ARM64", scroll=True)
     tap("Home")
     find("content-desc", "Select a profile")
     print("Integrated UI9 navigation, direct DNS defaults and native engine passed")

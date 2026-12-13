@@ -162,6 +162,20 @@ func (c *Client) udpDNS(conn net.Conn) {
 		}
 	}
 }
+
+// The SOCKS server owns and joins this connection. Use the same DNS worker
+// budget and application policy as TUN, without starting another goroutine.
+func (c *Client) socksDNS(conn net.Conn) {
+	select {
+	case c.dnsSlots <- struct{}{}:
+		defer func() { <-c.dnsSlots }()
+		c.tcpDNS(conn)
+	default:
+		c.traffic.workerRefusals.Add(1)
+		c.traffic.dnsWorkerRefusals.Add(1)
+	}
+}
+
 func (c *Client) tcpDNS(conn net.Conn) {
 	for {
 		conn.SetReadDeadline(time.Now().Add(30 * time.Second))

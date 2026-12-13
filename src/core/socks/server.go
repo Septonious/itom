@@ -38,6 +38,9 @@ type Config struct {
 	MaxConnections                int
 	HandshakeTimeout, OpenTimeout time.Duration
 	Auth                          *Credentials
+	// ServeDNS handles authenticated TCP DNS locally, synchronously, inside
+	// the existing per-client connection limit. Nil retains normal CONNECT.
+	ServeDNS func(net.Conn)
 }
 
 func DefaultConfig() Config {
@@ -233,6 +236,16 @@ func Handle(ctx context.Context, c net.Conn, cfg Config, open OpenFunc) error {
 	}
 	if err = c.SetDeadline(time.Now().Add(cfg.OpenTimeout)); err != nil {
 		return err
+	}
+	if target.Port == 53 && cfg.ServeDNS != nil {
+		if err = reply(c, 0, netip.AddrPort{}); err != nil {
+			return err
+		}
+		if err = c.SetDeadline(time.Time{}); err != nil {
+			return err
+		}
+		cfg.ServeDNS(c)
+		return ctx.Err()
 	}
 	opening, cancel := context.WithTimeout(ctx, cfg.OpenTimeout)
 	remote, bound, err := open(opening, target)

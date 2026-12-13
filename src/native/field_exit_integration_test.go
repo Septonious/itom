@@ -28,7 +28,7 @@ func bindFixtureResolvers(t *testing.T, c *Client) {
 	direct := c.resolver.direct
 	address := udpResolver(t, func(q []byte) []byte {
 		var m dnsmessage.Message
-		if m.Unpack(q) != nil || len(m.Questions) != 1 || m.Questions[0].Name.String() != "paired.test." {
+		if m.Unpack(q) != nil || len(m.Questions) != 1 || m.Questions[0].Name.String() != "paired.test." && m.Questions[0].Name.String() != "socks.test." {
 			return nil
 		}
 		m.Response = true
@@ -61,6 +61,24 @@ func verifyPairedFieldFlows(t *testing.T, c *Client, app *stack.Stack) {
 		if err == nil {
 			t.Fatal("SOCKS authentication was not enforced")
 		}
+	}
+	// A client using explicit SOCKS CONNECT to a third DNS server must get
+	// local DNS service too. No mail OPEN, even with an active paired exit.
+	authenticated, err := proxy.SOCKS5("tcp", c.listener.Addr().String(), &proxy.Auth{User: "local-test", Password: "loopback-only"}, proxy.Direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := c.trafficSnapshot()
+	q, _ := dnsQuestion("socks.test")
+	queryCtx, cancel := context.WithTimeout(c.ctx, 2*time.Second)
+	defer cancel()
+	reply, err := dnsSocketExchange(queryCtx, authenticated.(proxy.ContextDialer).DialContext, "tcp", "192.0.2.1:53", q)
+	ips, _ := dnsAddresses(reply)
+	after := c.trafficSnapshot()
+	if err != nil || len(ips) != 1 || !fakePrefix.Contains(ips[0]) ||
+		after.OpenAttempts != before.OpenAttempts || after.DNSIMAPFallback ||
+		after.DNSPrimaryWins+after.DNSBackupWins != before.DNSPrimaryWins+before.DNSBackupWins+1 {
+		t.Fatal("SOCKS port 53 bypassed direct DNS", err, after)
 	}
 	// Request an A record through TUN, then use the synthetic IP for
 	// multiple differently sized datagrams on a single connected endpoint.
@@ -108,5 +126,5 @@ func verifyPairedFieldFlows(t *testing.T, c *Client, app *stack.Stack) {
 	if s.UDPVPN != 1 || s.UDPDirect != 0 || s.UDPFailures != 0 {
 		t.Fatal("wrong datagram route", s)
 	}
-	t.Log("verified SOCKS refusal, direct DNS and UDP through paired TLS exit")
+	t.Log("verified SOCKS refusal, direct DNS from authenticated SOCKS and TUN and UDP through paired TLS exit")
 }

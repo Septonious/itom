@@ -218,6 +218,7 @@ func New(raw, dir string, host Host) (*Client, error) {
 		if err != nil { return nil, err }; return fresh, nil
 	}
 	sc := socks.DefaultConfig()
+	sc.ServeDNS = c.socksDNS
 	if cfg.Socks.Authentication {
 		sc.Auth, e = socks.NewCredentials(cfg.Socks.Username, cfg.Socks.Password)
 		if e != nil {
