@@ -1,0 +1,41 @@
+name: ITOM Stage II ARM64 launch check
+on:
+  push:
+    branches: [work-2.0-stage2-development]
+    paths:
+      - .github/workflows/itom-2-arm-smoke.yml
+      - scripts/stage2/arm-smoke.*
+      - docs/stage2/field-build.json
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/stage2
+            docs/stage2
+      - name: Select the original ARM64 build
+        id: field
+        run: |
+          sha=$(jq -er .source docs/stage2/field-build.json)
+          run=$(jq -er .run docs/stage2/field-build.json)
+          [[ $sha =~ ^[0-9a-f]{40}$ && $run =~ ^[0-9]+$ ]]
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: itom-stage2-field-${{ steps.field.outputs.sha }}
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.field.outputs.run }}
+          path: pair
+      - name: Launch the unchanged ARM64 APK on an Android image with ARM translation
+        env:
+          FIELD_SHA: ${{ steps.field.outputs.sha }}
+        run: bash scripts/stage2/arm-smoke.sh
