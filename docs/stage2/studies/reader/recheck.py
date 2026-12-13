@@ -7,6 +7,7 @@ import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
 cases = parser.add_mutually_exclusive_group()
+cases.add_argument("--account-budget", action="store_true", help="Two local endpoints with shared disk, role and admission accounting")
 cases.add_argument("--opposite", action="store_true", help="Verify a reverse stream while a reader has exited and a tag is withheld")
 cases.add_argument("--consumer", action="store_true", help="Stall one independent reader and verify application credit")
 cases.add_argument("--overlap", action="store_true", help="Restart a local reader while a writer waits for confirmation")
@@ -14,7 +15,11 @@ cases.add_argument("--maintenance", action="store_true", help="Drain, join and r
 cases.add_argument("--process-pair", action="store_true", help="Check writer exit and independent reader recovery")
 cases.add_argument("--cost", action="store_true", help="Compare reader command counts and timing")
 args = parser.parse_args()
-if args.opposite:
+if args.account_budget:
+    name = "account_budget_test.go"
+    suite = "^TestSharedAccountDebt$"
+    flags = ["-race", "-count=5"]
+elif args.opposite:
     name = "opposite_test.go"
     suite = "^TestOppositeProgress$"
     flags = ["-race", "-count=3"]
@@ -49,7 +54,7 @@ if args.opposite:
     files.append(source.with_name("consumer_test.go"))
 if args.consumer or args.opposite:
     files.extend(source.with_name(n) for n in ("consumer_restart_test.go", "overlap_test.go"))
-if args.overlap or args.consumer or args.opposite:
+if args.overlap or args.consumer or args.opposite or args.account_budget:
     files.append(source.with_name("process_pair_test.go"))
 replace = {}
 for path in files:
