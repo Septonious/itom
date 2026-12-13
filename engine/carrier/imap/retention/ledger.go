@@ -55,7 +55,15 @@ type Snapshot struct {
 // durability outcome is unknown: this ledger fences itself until restored.
 type Persist func(Snapshot) error
 
+// Derived only from the last fully validated, committed state. Never
+// serialized. Both ordinary and control records count against total bytes.
+type remaining struct {
+	total, data uint64
+	records     int
+}
+
 type Ledger struct {
+	free    remaining
 	mu      sync.Mutex
 	s       Snapshot
 	persist Persist
@@ -115,7 +123,9 @@ func increasingUIDs(records []Record) bool {
 	return true
 }
 
-func validate(s Snapshot) error {
+func validate(s Snapshot) error { return validateSpace(s, nil) }
+
+func validateSpace(s Snapshot, free *remaining) error {
 	if !utf8.ValidString(s.Account) || s.Account == "" || len(s.Account) > 256 || !validLimits(s.Limits) || s.Next == 0 || len(s.Generations) > s.Limits.Slots {
 		return ErrState
 	}
@@ -179,6 +189,9 @@ func validate(s Snapshot) error {
 	if n > s.Limits.Records {
 		return ErrCapacity
 	}
+	if free != nil {
+		*free = remaining{total: s.Limits.Bytes - all, data: s.Limits.Bytes - s.Limits.Reserve - data, records: s.Limits.Records - n}
+	}
 	return nil
 }
 
@@ -188,10 +201,11 @@ func Restore(s Snapshot, account string, limits Limits, persist Persist) (*Ledge
 	if persist == nil || s.Account != account || s.Limits != limits {
 		return nil, ErrState
 	}
-	if err := validate(s); err != nil {
+	var free remaining
+	if err := validateSpace(s, &free); err != nil {
 		return nil, err
 	}
-	return &Ledger{s: clone(s), persist: persist}, nil
+	return &Ledger{s: clone(s), free: free, persist: persist}, nil
 }
 
 // New is only for a newly provisioned, empty account ledger. Existing accounts
@@ -226,23 +240,39 @@ func (l *Ledger) update(fn func(*Snapshot) error) error {
 	} else if err != nil {
 		return err
 	}
-	if err := validate(s); err != nil {
+	return l.commitLocked(s)
+}
+
+// Always validate the full candidate, even after a successful admission
+// check. Publish its derived capacity only once persistence has succeeded.
+func (l *Ledger) commitLocked(s Snapshot) error {
+	var free remaining
+	if err := validateSpace(s, &free); err != nil {
 		return err
 	}
 	if err := l.persist(clone(s)); err != nil {
 		l.fenced = true
 		return fmt.Errorf("retention persistence uncertain: %w", err)
 	}
-	l.s = s
+	l.s, l.free = s, free
 	return nil
 }
-func find(s *Snapshot, slot Slot) (*Generation, error) {
+
+func slotIndex(s *Snapshot, slot Slot) (int, error) {
 	for i := range s.Generations {
 		if s.Generations[i].Slot == slot {
-			return &s.Generations[i], nil
+			return i, nil
 		}
 	}
-	return nil, ErrEvidence
+	return 0, ErrEvidence
+}
+
+func find(s *Snapshot, slot Slot) (*Generation, error) {
+	i, err := slotIndex(s, slot)
+	if err != nil {
+		return nil, err
+	}
+	return &s.Generations[i], nil
 }
 
 // Open assigns an exact physical folder. Generation is a monotonically
@@ -269,28 +299,54 @@ func (l *Ledger) Open(slot Slot) error {
 	})
 }
 
-// Reserve must precede publication; unknown outcomes remain charged. The ID
-// is never returned before persistence has succeeded.
-func (l *Ledger) Reserve(slot Slot, bytes uint64, control bool) (uint64, error) {
-	var id uint64
-	err := l.update(func(s *Snapshot) error {
-		g, e := find(s, slot)
-		if e != nil {
-			return e
-		}
-		if g.Retired || len(g.Records) >= GenerationMessages || bytes == 0 || s.Next == ^uint64(0) {
-			return ErrState
-		}
-		id = s.Next
-		s.Next++
-		g.Records = append(g.Records, Record{ID: id, Bytes: bytes, Control: control})
-		return nil
-	})
+// CheckReserve is an advisory check for the owning scheduler before it
+// assigns a writer. It never allocates an ID or authorizes publication.
+// Concurrent reservations can consume the available space before Reserve.
+func (l *Ledger) CheckReserve(slot Slot, bytes uint64, control bool) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, err := l.checkReserveLocked(slot, bytes, control)
+	return err
+}
+
+func (l *Ledger) checkReserveLocked(slot Slot, bytes uint64, control bool) (int, error) {
+	if l.fenced {
+		return 0, ErrState
+	}
+	i, err := slotIndex(&l.s, slot)
 	if err != nil {
+		return 0, err
+	}
+	g := &l.s.Generations[i]
+	if g.Retired || len(g.Records) >= GenerationMessages || bytes == 0 || l.s.Next == ^uint64(0) {
+		return 0, ErrState
+	}
+	if l.free.records == 0 || bytes > l.free.total || (!control && bytes > l.free.data) {
+		return 0, ErrCapacity
+	}
+	return i, nil
+}
+
+// Reserve must precede publication. Unknown outcomes remain charged.
+// The ID is never returned before persistence has succeeded.
+func (l *Ledger) Reserve(slot Slot, bytes uint64, control bool) (uint64, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	i, err := l.checkReserveLocked(slot, bytes, control)
+	if err != nil {
+		return 0, err
+	}
+	s := clone(l.s)
+	id := s.Next
+	s.Next++
+	g := &s.Generations[i]
+	g.Records = append(g.Records, Record{ID: id, Bytes: bytes, Control: control})
+	if err := l.commitLocked(s); err != nil {
 		return 0, err
 	}
 	return id, nil
 }
+
 func record(g *Generation, id uint64) (*Record, error) {
 	for i := range g.Records {
 		if g.Records[i].ID == id {
