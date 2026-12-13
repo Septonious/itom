@@ -96,4 +96,14 @@ python3 -B docs/stage2/studies/allocation.py --validation --out "$OUT/validation
 python3 -B scripts/stage2/qualify.py --with-demand --out "$OUT/combined"
 ```
 
-Next check whether credit protection uses the count of ready writers in each direction when the profile has more accounts than the flight can currently use. Keep all old debt charged during a change.
+## Pressure on sparse grants
+
+[d2fc7698](https://github.com/Septonious/itom/commit/d2fc769841ffa57b0e932f91a869306d7143cf9d) · [Tests](../../engine/conductor/width_test.go) · [Results](results/d2fc769841ff.md) · [Manifest](results/d2fc769841ff.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49057587044)
+
+The profile flight used inventory size in the pressure calculation, even for unavailable or paused writers. After three windows with 250 ms completions, the preceding source allowed 1,048,576 bytes in each direction. Four usable upstream writers and two downstream should have yielded 393,216 and 196,608 bytes respectively under the existing elevated floor. The flight now counts ready handles per direction only on the profile tick. It still scans every outstanding ticket. With zero writers the arithmetic uses a minimum width of one and admission remains closed.
+
+The old single-writer reproduction diverged from the single-path control at 2.5 s, with limits of 89,784 and 24,576 bytes respectively. The fix matches every admission, retry, decision and return to full credit for 1/2/4/8 writers on high indices in a 15-slot profile. Retiring three busy owners leaves their outstanding receipts charged even above the lowered limit. The survivor remains blocked until enough work settles.
+
+An early 10 ms spacing in the isolated credit test hit the pacer before it reached the intended assertion. The fixture spaces commands by 30 ms. The independent 1 ms recovery comparison retains its original cadence. Targeted tests passed, including five race repeats across the conductor, session and IMAP packages. The same 23 log hash and baseline checks described above passed. Shared checks passed and the independent demand verdict stayed red. All four independent tables matched, as did all 148 allocation cases. This verifies behavior under pressure without demonstrating better field latency.
+
+Next run the [cellular grant study](studies/cell_grants.py) with `--out "$OUT/cell"` and again with `--validation --out "$OUT/cell-validation"`. This test-only overlay separates four and eight fixed writers from eight initially active writers with adjustable floors. Keep the shared qualification unchanged.

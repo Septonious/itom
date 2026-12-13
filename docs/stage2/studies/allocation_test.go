@@ -53,6 +53,10 @@ func (d *allocatedDevice) plan(t *testing.T, target int) {
 }
 
 func newAllocatedDevice(t *testing.T) *allocatedDevice {
+	return setupDevice(t, paths, 1, block, 4<<20)
+}
+
+func setupDevice(t *testing.T, initial, minimum int, unit, ceiling uint64) *allocatedDevice {
 	var err error
 	d := new(allocatedDevice)
 	b := conductor.ProfileBudget{Count: profileSize, Sockets: profileSize * 4}
@@ -63,12 +67,12 @@ func newAllocatedDevice(t *testing.T) *allocatedDevice {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.policy, err = conductor.NewDemandControl(1, 1, profileSize)
+	d.policy, err = conductor.NewDemandControl(1, minimum, profileSize)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.plan(t, paths)
-	d.flight, err = d.profile.Attach(d.profile.Revision(), 0, 0, conductor.Config{Accounts: profileSize, Unit: block, Ceiling: 4 << 20, Target: homeTarget})
+	d.plan(t, initial)
+	d.flight, err = d.profile.Attach(d.profile.Revision(), 0, 0, conductor.Config{Accounts: profileSize, Unit: unit, Ceiling: ceiling, Target: homeTarget})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +82,7 @@ func newAllocatedDevice(t *testing.T) *allocatedDevice {
 	}
 	for direction := estimate.Upload; direction <= estimate.Download; direction++ {
 		d.busy[direction] = true
-		if ok, err := d.model.FoldCounters(estimate.CounterSample{Generation: 1, Direction: direction, Window: 4 << 20}); !ok || err != nil {
+		if ok, err := d.model.FoldCounters(estimate.CounterSample{Generation: 1, Direction: direction, Window: ceiling}); !ok || err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -167,13 +171,13 @@ func (d *allocatedDevice) receive(t *testing.T, e exchange, now time.Duration) {
 	}
 }
 
-func (d *allocatedDevice) decide(t *testing.T, now time.Duration, pending [2]int, a allocationTrial) {
+func (d *allocatedDevice) decide(t *testing.T, now time.Duration, pending [2]uint64, a allocationTrial) {
 	tick, err := d.flight.Tick(1, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for j, v := range tick.Directions {
-		s := estimate.CounterSample{Generation: 1, At: now, Direction: estimate.Direction(j), Totals: d.totals[j], Pending: uint64(pending[j]) * block, InFlight: v.InFlight, Window: v.Limit, Busy: d.busy[j]}
+		s := estimate.CounterSample{Generation: 1, At: now, Direction: estimate.Direction(j), Totals: d.totals[j], Pending: pending[j], InFlight: v.InFlight, Window: v.Limit, Busy: d.busy[j]}
 		if ok, err := d.model.FoldCounters(s); !ok || err != nil {
 			t.Fatal(err)
 		}
@@ -238,7 +242,7 @@ func (a allocationTrial) run(t *testing.T) {
 		b.advance(t)
 		d.advance(t, now)
 		if now > 0 && now%conductor.MinTick == 0 {
-			pending := [2]int{released - b.stats[0][0].attempts, released - b.stats[0][1].attempts}
+			pending := [2]uint64{uint64(released-b.stats[0][0].attempts) * block, uint64(released-b.stats[0][1].attempts) * block}
 			d.decide(t, now, pending, a)
 		}
 		if now < load {
