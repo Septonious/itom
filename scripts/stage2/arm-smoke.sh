@@ -6,15 +6,15 @@ export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/c
 if [[ ! -w /dev/kvm ]]; then
     sudo setfacl -m "u:$(id -un):rw" /dev/kvm
 fi
-image='system-images;android-30;google_apis;x86_64'
+image='system-images;android-35;google_apis;x86_64'
 sdkmanager --sdk_root="$ANDROID_HOME" 'emulator' 'platform-tools' "$image"
 export ANDROID_USER_HOME="$HOME/.android"
 export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
 mkdir -p "$ANDROID_AVD_HOME"
-avdmanager create avd --force --name field --path "$ANDROID_AVD_HOME/field.avd" --package "$image" --device pixel_4 <<< no
+avdmanager create avd --force --name field --path "$ANDROID_AVD_HOME/field.avd" --package "$image" --device pixel_6 <<< no
 test -s "$ANDROID_AVD_HOME/field.avd/config.ini"
 if [[ ! -s $ANDROID_AVD_HOME/field.ini ]]; then
-    printf 'avd.ini.encoding=UTF-8\npath=%s/field.avd\ntarget=android-30\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/field.ini"
+    printf 'avd.ini.encoding=UTF-8\npath=%s/field.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/field.ini"
 fi
 emulator -list-avds | grep -Fx field
 adb start-server
@@ -38,6 +38,7 @@ adb shell getprop ro.product.cpu.abilist | grep -F arm64-v8a
 adb install pair/itom-2.0.0-field1-arm64-v8a.apk
 adb shell am start -W -n org.itom.client.field/org.itom.preview.MainActivity
 if ! python3 scripts/stage2/arm-smoke.py; then
+    adb logcat -d -s ndk_translation NativeBridge AndroidRuntime GoLog | tail -50
     adb logcat -d -b crash | tail -80
     exit 1
 fi

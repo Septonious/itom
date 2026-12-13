@@ -11,16 +11,27 @@ def adb(*args):
 
 
 def find(attr, label):
-    for _ in range(10):
+    seen = []
+    for _ in range(6):
         time.sleep(1)
         try:
-            adb("shell", "uiautomator", "dump", "/data/local/tmp/itom-ui.xml")
+            output = adb("shell", "uiautomator", "dump", "/data/local/tmp/itom-ui.xml")
+            if b"dumped" not in output.lower():
+                continue
             root = ElementTree.fromstring(adb("exec-out", "cat", "/data/local/tmp/itom-ui.xml"))
         except (ElementTree.ParseError, subprocess.SubprocessError):
             continue
+        seen = []
         for node in root.iter("node"):
-            if node.get("package") == "org.itom.client.field" and node.get(attr) == label:
+            if node.get("package") != "org.itom.client.field":
+                continue
+            value = node.get(attr, "")
+            if value:
+                seen.append(value[:60])
+            if label in value.splitlines():
                 return node
+    # The disposable emulator has no accounts and the test never enters any text.
+    print("Visible field labels", seen[:12])
     raise SystemExit("Field smoke failed to find " + label)
 
 
@@ -31,5 +42,8 @@ engine = "Engine " + os.environ["FIELD_SHA"][:12]
 find("text", engine)
 print("UI9 opened Diagnostics and loaded", engine)
 adb("shell", "input", "keyevent", "KEYCODE_BACK")
+# Diagnostics is a Settings child, including when launched from the planet.
+find("text", "Wi-Fi and mobile")
+adb("shell", "input", "keyevent", "KEYCODE_BACK")
 find("content-desc", "IMAP field test")
-print("Return to Home passed")
+print("Return through Settings to Home passed")
