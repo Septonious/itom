@@ -43,14 +43,26 @@ func TestHomeRampNeedsTwoCurrentRateIntervals(t *testing.T) {
 			}
 		})
 	}
+	for _, control := range []time.Duration{101 * time.Millisecond, 80 * time.Millisecond} {
+		w := window()
+		w.controlRTT = control
+		if control <= 100*time.Millisecond {
+			w.bulkRTT = w.saturatedBase + 51*time.Millisecond
+		}
+		observe(&w, now)
+		observe(&w, now.Add(250*time.Millisecond))
+		if w.homeRateCeiling() != 24e6 {
+			t.Fatal("queue inflation received wider first step")
+		}
+	}
 	w := window()
 	observe(&w, now)
 	if w.homeRateCeiling() != 16e6 {
 		t.Fatal("unconfirmed rate increase")
 	}
 	observe(&w, now.Add(250*time.Millisecond))
-	if w.homeRateCeiling() != 24e6 {
-		t.Fatal(w.homeRateCeiling())
+	if w.homeRateCeiling() != 26.4e6 || w.homeFlightCeiling() != 4_400_000 {
+		t.Fatal(w.homeRateCeiling(), w.homeFlightCeiling())
 	}
 	w.acked, w.rateSampleMax, w.rate = 6e6, 24e6, 24e6
 	observe(&w, now.Add(500*time.Millisecond))

@@ -533,6 +533,19 @@ func TestBulkControlUrgencyLeavesDataCollectionTime(t *testing.T) {
 	if !a.needsMaintenanceLocked() || a.deferMaintenanceLocked() {
 		t.Fatal("quiet tail was left uncollected")
 	}
+	l.lastInboundBulk.Store(time.Now().UnixNano())
+	if !a.deferMaintenanceLocked() {
+		t.Fatal("optional cleanup interrupted a receive-only transfer")
+	}
+	a.maintenance.initialMessages = 1024
+	if a.deferMaintenanceLocked() {
+		t.Fatal("inbound load deferred urgent collection")
+	}
+	a.maintenance.initialMessages = controlBatch
+	l.lastInboundBulk.Store(time.Now().Add(-time.Second).UnixNano())
+	if a.deferMaintenanceLocked() {
+		t.Fatal("inbound activity left stale cleanup suppression")
+	}
 	if a.spent != 2<<20 || a.reserved != 2<<20 {
 		t.Fatal("scheduling changed storage credit")
 	}

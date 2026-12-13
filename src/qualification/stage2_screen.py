@@ -41,16 +41,25 @@ def summarize(data, revision):
                               receiver_mbps=rates)
     app["post_load"] = distribution(data.get("AfterMS") or [])
     paths = collections.defaultdict(list)
+    timeline = []
     for name in ("adaptive_samples", "account_samples"):
         for probe in data.get(name) or []:
             key = probe["phase"] + "/" + (probe.get("account") or "adaptive")
-            paths[key].append(None if probe.get("error") else probe["rtt_ms"])
+            value = None if probe.get("error") else probe["rtt_ms"]
+            paths[key].append(value)
+            timeline.append([probe["since_ms"], key, value])
     failures = {p: check(data, 15, 2, revision, policy=p) for p in ("strict", "latency")}
-    return dict(application=app, paths={k: distribution(v) for k, v in paths.items()},
+    diag = data.get("diagnostics") or {}
+    session = diag.get("Session") or {}
+    return dict(application=app, granted=data.get("granted_accounts"),
+                path_samples_ms=sorted(timeline, key=lambda row: row[0]),
+                client_at_end={k: v for k, v in session.items()
+                               if k.startswith(("bulk_", "home_pacing_", "relative_queue_"))
+                               and isinstance(v, (int, float, bool))}, paths={k: distribution(v) for k, v in paths.items()},
                 failed_checks=failures, startup_ms=data.get("startup_ms"),
                 path_counters={k: v for k, v in data.items() if k.startswith("path_probe_")},
                 provider=(data.get("Provider") or {}).get("append_by_class"),
-                tcp=(data.get("diagnostics") or {}).get("QualificationAppTCP"))
+                tcp=diag.get("QualificationAppTCP"))
 
 
 def main():
@@ -71,6 +80,11 @@ def main():
         data = json.loads((dest / "result.json").read_text())
         report = summarize(data, opt.expected_revision)
         report.update(identity=identity, historical_screen=issues)
+        # A nonzero worker exit is independent of historical speed policy.
+        for misses in report["failed_checks"].values():
+            misses.extend(issue for issue in issues if issue.startswith("worker exit "))
+            if identity["dirty"]:
+                misses.append("uncommitted source changes")
         output(opt.out / "screen.json", report)
         print(identity)
         for phase in ("idle", "download", "upload", "post_load"):

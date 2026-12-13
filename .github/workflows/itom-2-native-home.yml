@@ -14,6 +14,10 @@ permissions:
   contents: read
 jobs:
   native-home:
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -44,7 +48,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-home-${{ github.sha }}-${{ github.run_attempt }}
+          name: native-home-${{ github.sha }}-${{ github.run_attempt }}-${{ matrix.trial }}
           path: ${{ runner.temp }}/native-home/screen.json
           if-no-files-found: error
           retention-days: 30

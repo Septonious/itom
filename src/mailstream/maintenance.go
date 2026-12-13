@@ -728,7 +728,10 @@ func (a *mailAccountState) deferMaintenanceLocked() bool {
 	if a.controlMessageReservationsLocked() >= 1024 || len(m.reads) >= 1024 {
 		return false
 	}
-	last := a.link.lastBulk.Load()
+	// Incoming DATA uses this end's publisher for receipts. Keep optional
+	// metadata work off that writer until the same quiet period has passed
+	// in both directions. The mandatory pressure checks above take priority.
+	last := a.link.recentFeedbackBulk()
 	return last != 0 && time.Since(time.Unix(0, last)) < 300*time.Millisecond
 }
 

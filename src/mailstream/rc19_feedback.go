@@ -72,6 +72,14 @@ func (w *deliveryWindow) observeHomeRate(sample time.Duration, now time.Time) {
 		gain := 1.25
 		if p.fastSample && fast {
 			gain = 1.5
+			// A 24 MB/s pacing cap cannot deliver 200 Mbps even without
+			// framing. Permit one slightly wider first step only when
+			// current DATA and CONTROL both have spare delay headroom.
+			// Flight is still limited by the delivered rate, not this cap.
+			if p.ceiling == rc5HomePacingCeiling && w.controlRTT <= 100*time.Millisecond &&
+				max(sample, w.bulkRTT) <= w.saturatedBase+50*time.Millisecond {
+				gain = 1.65
+			}
 		}
 		p.ceiling = min(homeMaximumProbeRate, p.ceiling*gain)
 		p.stepAt = now
