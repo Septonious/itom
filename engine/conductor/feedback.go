@@ -62,6 +62,7 @@ func (p *Profile) ApplyDemand(expected uint64, due ...*Flight) ([ProfileDevices]
 		return reasons, ErrInput
 	}
 	var seen [ProfileDevices]bool
+	vacancy := false
 	for _, f := range due {
 		if f == nil || f.binding == nil || f.binding.profile != p || p.flights[f.binding.device] != f {
 			return reasons, ErrRevision
@@ -80,6 +81,10 @@ func (p *Profile) ApplyDemand(expected uint64, due ...*Flight) ([ProfileDevices]
 			f.lanes[1].used != a.plan.Directions[1].InFlight {
 			return reasons, ErrInput
 		}
+		// Failed immediately retires the owner but leaves the last plan
+		// intact. Reconcile a vacancy once even if the target holds.
+		// Failed slots stay excluded until an explicit owner retry.
+		vacancy = vacancy || p.view.Plan.Granted(b.device)&p.view.Failed[b.device] != 0
 		seen[b.device] = true
 	}
 	demand := p.view.Demand
@@ -95,7 +100,7 @@ func (p *Profile) ApplyDemand(expected uint64, due ...*Flight) ([ProfileDevices]
 		}
 		next[i], reasons[i], demand[i].Target = c, reason, c.Target()
 	}
-	if demand != p.view.Demand {
+	if vacancy || demand != p.view.Demand {
 		if err := p.reconcile(expected, demand, Assignments{}, true); err != nil {
 			return [ProfileDevices]TargetReason{}, err
 		}

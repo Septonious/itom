@@ -23,6 +23,33 @@ type jointDevice struct {
 	delivered         time.Duration
 }
 
+func (j *jointDevice) attach(t *testing.T, ctx context.Context, p *conductor.Profile, device int, clock time.Time, accounts []string) {
+	t.Helper()
+	const ceiling = 16 * feedbackUnit
+	var err error
+	j.profile, j.clock = p, clock
+	j.life, err = session.NewLifecycle(ctx, accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.flight, err = p.Attach(p.Revision(), device, 0, conductor.Config{Accounts: len(accounts), Unit: feedbackUnit, Ceiling: ceiling, Target: 200 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.model, err = j.flight.EnableDemand(1, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for d := estimate.Upload; d <= estimate.Download; d++ {
+		if ok, err := j.model.FoldCounters(estimate.CounterSample{Generation: 1, Direction: d, Window: ceiling}); err != nil || !ok {
+			t.Fatal("baseline", err)
+		}
+	}
+	if err := j.flight.TraceDecisions(true); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (j *jointDevice) window(t *testing.T, at time.Duration, pending uint64) {
 	t.Helper()
 	tick, err := j.flight.Tick(1, at)
@@ -109,22 +136,9 @@ func TestProfileMailboxJoint(t *testing.T) {
 	check(err)
 	check(p.Reconcile(p.Revision(), conductor.ProfileDemand{{Generation: 1, Target: 2, Allowed: 15}, {Generation: 1, User: 1, Target: 2, Allowed: 15}}, conductor.Assignments{}))
 	clock := time.Now()
-	const ceiling = 16 * feedbackUnit
 	for i := range devices {
-		j := &devices[i]
-		j.clock, j.profile, j.direction = clock, p, estimate.Direction(i)
-		j.life, err = session.NewLifecycle(ctx, []string{"0", "1", "2", "3"})
-		check(err)
-		j.flight, err = p.Attach(p.Revision(), i, 0, conductor.Config{Accounts: 4, Unit: feedbackUnit, Ceiling: ceiling, Target: 200 * time.Millisecond})
-		check(err)
-		j.model, err = j.flight.EnableDemand(1, 5*time.Second)
-		check(err)
-		check(j.flight.TraceDecisions(true))
-		for d := estimate.Upload; d <= estimate.Download; d++ {
-			if ok, err := j.model.FoldCounters(estimate.CounterSample{Generation: 1, Direction: d, Window: ceiling}); err != nil || !ok {
-				t.Fatal("baseline", err)
-			}
-		}
+		devices[i].direction = estimate.Direction(i)
+		devices[i].attach(t, ctx, p, i, clock, []string{"0", "1", "2", "3"})
 	}
 	left, right := &devices[0], &devices[1]
 	debt := func(n int) {
@@ -262,5 +276,89 @@ func TestProfileMailboxJoint(t *testing.T) {
 	for i := range devices {
 		check(devices[i].life.Close(ctx))
 		check(p.Detach(p.Revision(), devices[i].flight))
+	}
+}
+
+// Keep the target at one. Losing the only writer must still make an
+// authorized spare selectable. The old owner's four roles consume the
+// entire budget until its lease is actually released.
+func TestProfileMailboxVacancy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("local TLS replacement")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	var j jointDevice
+	defer func() {
+		cancel()
+		j.workers.Wait()
+	}()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var paths [2]feedbackPath
+	cfg := [2]TLSConfig{paths[0].fixture(t, ctx), paths[1].fixture(t, ctx)}
+	budget := conductor.ProfileBudget{Count: 2, Sockets: 4}
+	budget.PerAccount[0], budget.PerAccount[1] = 4, 4
+	p, err := conductor.NewProfile(budget)
+	check(err)
+	check(p.Reconcile(p.Revision(), conductor.ProfileDemand{{Generation: 1, Target: 1, Allowed: 3}}, conductor.Assignments{}))
+	j.attach(t, ctx, p, 0, time.Now(), []string{"0", "1"})
+	g := startGrant(t, p, j.flight, j.life, cfg[0], 0, 0, j.clock)
+	paths[0].grant = g
+	uncertain := j.begin(t, &paths[0])
+	j.respond(t, uncertain, true)
+	time.Sleep(time.Until(j.clock.Add(conductor.MinTick)))
+	at := time.Since(j.clock)
+	j.window(t, at, 0)
+	rev := p.Revision()
+	why, err := p.ApplyDemand(rev, j.flight)
+	check(err)
+	v := p.Snapshot()
+	if why[0] != conductor.TargetPending || v.Revision != rev+1 || v.Demand[0].Target != 1 || v.Plan.Granted(0) != 2 ||
+		v.Failed[0] != 1 || v.Draining[0] != 1 || v.Usable[0] != 0 || v.Sockets != 4 {
+		t.Fatal("no replacement plan", why[0], v.Plan.Granted(0))
+	}
+	if _, err = p.Reserve(v.Revision, 0, 1); err != conductor.ErrBusy {
+		t.Fatal("old lease is still charged")
+	}
+	g.verify(t, session.DataReader, uncertain.record, fixtureText(int(uncertain.seq), feedbackUnit))
+	g.close()
+	check(p.Joined(g.owner))
+	paths[1].grant = startGrant(t, p, j.flight, j.life, cfg[1], 0, 1, j.clock)
+	w := j.begin(t, &paths[1])
+	j.read(t, w)
+	j.respond(t, w, false)
+	time.Sleep(time.Until(j.clock.Add(at + conductor.MinTick)))
+	j.window(t, time.Since(j.clock), 0)
+	rev = p.Revision()
+	why, err = p.ApplyDemand(rev, j.flight)
+	check(err)
+	v = p.Snapshot()
+	if why[0] != conductor.TargetHold || v.Revision != rev || v.Failed[0] != 1 || v.Usable[0] != 2 || v.Sockets != 4 ||
+		p.Failed(g.owner) != conductor.ErrRevision || j.totals.DeliveredBytes != feedbackUnit {
+		t.Fatal("unearned retry, delivery or grant")
+	}
+	var history [2]conductor.TickSummary
+	if n, omitted := j.flight.RecentDecisions(history[:]); n != 2 || omitted != 0 ||
+		history[0].Directions[estimate.Upload].Ambiguous != 1 || history[0].Usable != 0 ||
+		history[0].Draining != 1 || history[1].Usable != 1 || history[1].Failed != 1 ||
+		history[1].Directions[estimate.Upload].VerifiedBytes != feedbackUnit {
+		t.Fatal("incorrect failure or recovery observations")
+	}
+	recs := g.ledger.Snapshot().Generations[0].Records
+	if len(recs) != 2 || recs[1].UID != 0 || recs[1].Terminal || !recs[1].Received || recs[1].ReceiptUID != uint32(g.cursor.UID) ||
+		paths[0].commits.Load() != 2 || paths[1].commits.Load() != 2 {
+		t.Fatal("uncertain publication changed or replayed")
+	}
+	check(p.Reconcile(p.Revision(), conductor.ProfileDemand{}, conductor.Assignments{}))
+	paths[1].grant.close()
+	check(p.Joined(paths[1].grant.owner))
+	check(j.life.Close(ctx))
+	check(p.Detach(p.Revision(), j.flight))
+	if p.Snapshot().Sockets != 0 || j.life.Status().Owners != 0 {
+		t.Fatal("leaked roles")
 	}
 }

@@ -2,6 +2,7 @@ package conductor
 
 import (
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -310,6 +311,76 @@ func BenchmarkProfileDemand(b *testing.B) {
 			b.ResetTimer()
 			for i := range b.N {
 				step(time.Duration(i+2) * MinTick)
+			}
+		})
+	}
+}
+
+// A vacancy is not a change in demand. Rebuild the desired assignments
+// after a failure, even if no policy has enough evidence to change its
+// target. Never retry the failed slot or discharge its outstanding debt.
+func TestApplyDemandVacancy(t *testing.T) {
+	for _, n := range []int{1, 2, 3, 4, 15} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			mask := Accounts(1<<n) - 1
+			count := (n + 1) / 2
+			budget := testBudget(n, 1)
+			budget.Sockets = count * RolesPerAccount
+			p := testProfile(t, budget, ProfileDemand{testDemand(0, count, mask)})
+			f := attach(t, p, 0)
+			m, err := f.EnableDemand(1, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			feedbackCounters(t, m, Plan{}, 0)
+			var failed AccountOwner
+			for path := range count {
+				h := reserve(t, p, 0, path)
+				if path == 0 {
+					failed = h
+				}
+				verifiedPair(t, p, f, h)
+			}
+			k := writerGrant(t, f, estimate.Upload, 0, 0)
+			if err := f.WriterDone(k, false, ms); err != nil {
+				t.Fatal(err)
+			}
+			start := p.Revision()
+			for i := 1; i <= 2; i++ {
+				tick, err := f.Tick(1, time.Duration(i)*MinTick)
+				if err != nil {
+					t.Fatal(err)
+				}
+				feedbackCounters(t, m, tick, 0)
+				if _, err = p.ApplyDemand(p.Revision(), f); err != nil {
+					t.Fatal(err)
+				}
+				v := p.Snapshot()
+				want := Accounts(1<<min(n, count+1)) - 2
+				if v.Plan.Granted(0) != want || v.Failed[0] != 1 || v.Draining[0] != 1 ||
+					v.Sockets != budget.Sockets || v.Demand[0].Target != count || v.Revision != start+1 {
+					t.Fatalf("%d accounts tick %d: desired %b want %b failed %b draining %b target %d revision %d expected %d",
+						n, i, v.Plan.Granted(0), want, v.Failed[0], v.Draining[0], v.Demand[0].Target, v.Revision, start+1)
+				}
+			}
+			if n > 1 {
+				if _, err := p.Reserve(p.Revision(), 0, count); err != ErrBusy {
+					t.Fatal("overbooked")
+				}
+			}
+			if p.Joined(failed) != ErrBusy || f.Finish(k, 2*MinTick, estimate.Ambiguous) != nil || p.Joined(failed) != nil {
+				t.Fatal("unsettled command or receipt")
+			}
+			if n > 1 {
+				verifiedPair(t, p, f, reserve(t, p, 0, count))
+			}
+			v := p.Snapshot()
+			if v.Usable[0] != v.Plan.Granted(0) || v.Failed[0] != 1 || v.Draining[0] != 0 ||
+				v.Sockets != v.Usable[0].Count()*RolesPerAccount {
+				t.Fatal("wrong replacement")
+			}
+			if _, err := p.Reserve(v.Revision, 0, 0); err != ErrBudget {
+				t.Fatal("implicit retry")
 			}
 		})
 	}
