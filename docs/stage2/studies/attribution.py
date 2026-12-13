@@ -28,7 +28,7 @@ def observe(text):
     return text
 
 
-def replay(out):
+def replay(out, *, order=False):
     engine = ROOT / "engine"
     with tempfile.TemporaryDirectory() as tmp:
         files = {}
@@ -41,6 +41,16 @@ def replay(out):
                 src = Path(tmp) / name
                 src.write_text(text)
             files[str(target)] = str(src)
+        if order:
+            name = "order_test.go"
+            target = engine / "conductor" / name
+            require(not target.exists(), f"refusing to shadow {target}")
+            files[str(target)] = str(Path(__file__).resolve().with_name(name))
+            replay_file = Path(tmp) / REPLAY[0]
+            marker = "w.explain(t, d, grants[d], v, b.perPath[d])"
+            text = replay_file.read_text()
+            require(text.count(marker) == 1, "missing attribution check")
+            replay_file.write_text(text.replace(marker, marker + "\n\t\tw.orderStudy(t, d, v)"))
         overlay = Path(tmp) / "overlay.json"
         overlay.write_text(json.dumps({"Replace": files}))
         test = ["go", "test", "-mod=readonly", "-count=1", "-timeout=10m", "-v", "-overlay=" + str(overlay)]
