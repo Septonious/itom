@@ -184,13 +184,19 @@ private val LocalUiMotion = compositionLocalOf { false }
                                 }
                             } else Spacer(Modifier.height(8.dp))
                             when(screen) {
-                                Page.Home -> Home(data,connection,orbitPhase,atmospherePhase,foreground && page==Page.Home,{if(profile==null) page=Page.Profiles else if(!variant.toggle()) notice=true},variant.simulation)
+                                Page.Home -> Home(data,connection,orbitPhase,atmospherePhase,foreground && page==Page.Home,{
+                                    if (variant.field != null) page = Page.Diagnostics
+                                    else if (profile == null) page = Page.Profiles
+                                    else if (!variant.toggle()) notice = true
+                                }, variant.simulation, variant.field)
                                 Page.Profiles -> Profiles(data,update)
                                 Page.Rules -> Rules(data,update){page=it}
                                 Page.Applications -> ApplicationsPage(data,update)
                                 Page.CustomBlock,Page.CustomVPN,Page.CustomDirect -> CustomRules(data,update,when(screen){Page.CustomBlock->Policy.Block;Page.CustomDirect->Policy.Direct;else->Policy.VPN})
                                 Page.Settings -> SettingsIndex { page=it }
-                                Page.Diagnostics -> Diagnostics(data,connection,update,variant.controls)
+                                Page.Diagnostics -> if (variant.field != null) {
+                                    variant.field.Screen(started && page == Page.Diagnostics)
+                                } else Diagnostics(data,connection,update,variant.controls)
                                 else -> SettingsDetail(screen,data,connection,update)
                             }
                         }
@@ -226,7 +232,7 @@ private val LocalUiMotion = compositionLocalOf { false }
 @Composable private fun Section(name: String) {
     Text(tr(name),Modifier.padding(top=10.dp,bottom=3.dp),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
 }
-@Composable private fun Panel(compact:Boolean=false,content: @Composable ColumnScope.() -> Unit) {
+@Composable internal fun Panel(compact:Boolean=false,content: @Composable ColumnScope.() -> Unit) {
     Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),border=androidx.compose.foundation.BorderStroke(1.dp,MaterialTheme.colorScheme.onSurface.copy(alpha=.18f)),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface.copy(alpha=.96f),contentColor=MaterialTheme.colorScheme.onSurface)) {
         Column(Modifier.padding(horizontal=if(compact)14.dp else 16.dp,vertical=if(compact)12.dp else 16.dp),verticalArrangement=Arrangement.spacedBy(if(compact)4.dp else 10.dp),content=content)
     }
@@ -235,7 +241,7 @@ private val LocalUiMotion = compositionLocalOf { false }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom=18.dp),verticalArrangement=Arrangement.spacedBy(12.dp),content=content)
 }
 @Composable private fun StateLabel(state: LinkState) = tr(when(state) {LinkState.Idle->"Disconnected";LinkState.Starting->"Connecting";LinkState.Connected->"Connected";LinkState.Stopping->"Disconnecting";LinkState.Failed->"Connection failed"})
-@Composable private fun Home(data: LocalData,connection:ConnectionPresentation,orbitPhase:MutableFloatState,atmospherePhase:MutableFloatState,foreground:Boolean,toggle:()->Unit,simulation:Boolean) {
+@Composable private fun Home(data: LocalData,connection:ConnectionPresentation,orbitPhase:MutableFloatState,atmospherePhase:MutableFloatState,foreground:Boolean,toggle:()->Unit,simulation:Boolean,field:FieldView?) {
     val state=connection.state
     val dnsState=connection.dnsState
     val profile=data.profiles.firstOrNull{it.id==data.selected}
@@ -244,7 +250,7 @@ private val LocalUiMotion = compositionLocalOf { false }
     val accent=when(state){LinkState.Connected->scheme.primary;LinkState.Failed->scheme.error;else->scheme.onSurface}
     val rtt=connection.rttMs
     val sockets=connection.sockets
-    val action=tr(if(profile==null) "Select a profile" else if(connected) "Disconnect" else if(state==LinkState.Starting) "Cancel" else "Connect")
+    val action=field?.title ?: tr(if(profile==null) "Select a profile" else if(connected) "Disconnect" else if(state==LinkState.Starting) "Cancel" else "Connect")
     val motion=foreground
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact=maxHeight<540.dp
@@ -263,9 +269,9 @@ private val LocalUiMotion = compositionLocalOf { false }
             }
             Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
                 AnimatedContent(targetState=state,transitionSpec={if(motion) fadeIn(tween(220)) togetherWith fadeOut(tween(160)) else EnterTransition.None togetherWith ExitTransition.None},label="status") { s ->
-                    Text(StateLabel(s),color=accent,fontWeight=FontWeight.Normal,fontSize=if(compact)22.sp else 26.sp,maxLines=1)
+                    Text(field?.title ?: StateLabel(s),color=accent,fontWeight=FontWeight.Normal,fontSize=if(compact)22.sp else 26.sp,maxLines=1)
                 }
-                Text(tr(when(state){LinkState.Connected->if(simulation)"Simulation" else "Connected";LinkState.Starting->"Tap to cancel";LinkState.Stopping->"Disconnecting";LinkState.Failed->"Tap to retry";else->if(profile!=null&&simulation)"Simulation · tap to connect" else if(profile!=null)"Transport unavailable" else "Select a profile"}),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=1)
+                Text(field?.subtitle ?: tr(when(state){LinkState.Connected->if(simulation)"Simulation" else "Connected";LinkState.Starting->"Tap to cancel";LinkState.Stopping->"Disconnecting";LinkState.Failed->"Tap to retry";else->if(profile!=null&&simulation)"Simulation · tap to connect" else if(profile!=null)"Transport unavailable" else "Select a profile"}),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=1)
             }
             Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                 Metric(tr("Download"),connection.downloadMbps,motion,compact,Mark.Down,Modifier.weight(1f))

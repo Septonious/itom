@@ -17,9 +17,17 @@ android {
     buildFeatures { compose = true }
     flavorDimensions += "mode"
     productFlavors {
+        create("field") {
+            dimension = "mode"
+            applicationId = "org.itom.client.field"
+            versionCode = 20010
+            versionName = "2.0.0-field1"
+            proguardFiles("src/field/keep.pro")
+        }
         create("clean") { dimension = "mode" }
         create("simulation") { dimension = "mode"; applicationIdSuffix = ".simulation"; versionNameSuffix = "-sim" }
     }
+    sourceSets.getByName("field").jniLibs.srcDir(layout.buildDirectory.dir("field-jni"))
     buildTypes {
         release {
             isMinifyEnabled = true
