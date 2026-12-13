@@ -34,6 +34,7 @@ type allocatedDevice struct {
 	profile                              *conductor.Profile
 	policy                               conductor.DemandControl
 	model                                *estimate.Estimator
+	snapshot                             estimate.NetworkModel
 	accounts                             [profileSize]allocationOwner
 	totals                               [2]estimate.Counters
 	busy                                 [2]bool
@@ -183,11 +184,10 @@ func (d *allocatedDevice) decide(t *testing.T, now time.Duration, pending [2]uin
 		}
 		d.busy[j] = true
 	}
-	m, err := d.model.Model(now)
-	if err != nil {
+	if err := d.model.ModelInto(now, &d.snapshot); err != nil {
 		t.Fatal(err)
 	}
-	control, _, err := d.policy.Next(tick, m, d.usable)
+	control, _, err := d.policy.Next(tick, d.snapshot, d.usable)
 	if err != nil {
 		t.Fatal(err)
 	}

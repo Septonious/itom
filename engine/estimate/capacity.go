@@ -188,12 +188,21 @@ func (c *Capacity) Model(now time.Duration) (CapacityModel, error) {
 	if now < 0 || now < c.last || now < c.lastModel {
 		return CapacityModel{}, ErrCapacity
 	}
+	return c.modelAt(now, nil), nil
+}
+
+// modelAt assumes a validated clock. Empty tracks must replace old data.
+func (c *Capacity) modelAt(now time.Duration, dst [][directions]CapacityPath) CapacityModel {
 	c.lastModel = now
-	m := CapacityModel{Generation: c.generation, Paths: make([][directions]CapacityPath, len(c.tracks))}
+	if len(dst) != len(c.tracks) {
+		dst = make([][directions]CapacityPath, len(c.tracks))
+	}
+	m := CapacityModel{Generation: c.generation, Paths: dst}
 	for i := range c.tracks {
 		for d := Direction(0); d < directions; d++ {
 			p := &c.tracks[i][d]
 			if !p.initialized {
+				m.Paths[i][d] = CapacityPath{}
 				continue
 			}
 			q := Fresh
@@ -203,5 +212,5 @@ func (c *Capacity) Model(now time.Duration) (CapacityModel, error) {
 			m.Paths[i][d] = CapacityPath{Observed: ageWindow(p.observed, now, c.ttl), Saturated: ageWindow(p.saturated, now, c.ttl), Pending: p.last.Pending, InFlight: p.last.InFlight, Window: p.last.Window, QueueState: q, QueueAge: now - p.last.At}
 		}
 	}
-	return m, nil
+	return m
 }

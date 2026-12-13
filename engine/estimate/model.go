@@ -45,18 +45,24 @@ func (e *Estimator) Reset(generation uint64) error {
 	}
 	return e.capacity.Reset(generation)
 }
+
+// Model makes a fresh independent snapshot, safe to retain across ticks.
 func (e *Estimator) Model(now time.Duration) (NetworkModel, error) {
-	// Validate both clocks before advancing either snapshot cursor.
-	if now < 0 || now < e.timing.last || now < e.timing.lastModel || now < e.capacity.last || now < e.capacity.lastModel {
-		return NetworkModel{}, ErrObservation
+	var m NetworkModel
+	err := e.ModelInto(now, &m)
+	return m, err
+}
+
+// ModelInto overwrites a caller-owned snapshot. A zero value is valid.
+// Same-sized path slices are reused. Do not retain or publish aliases
+// across calls. Use Model if earlier snapshots must remain independent.
+// On error neither the destination nor either clock changes.
+func (e *Estimator) ModelInto(now time.Duration, dst *NetworkModel) error {
+	if dst == nil || now < 0 || now < e.timing.last || now < e.timing.lastModel || now < e.capacity.last || now < e.capacity.lastModel {
+		return ErrObservation
 	}
-	t, err := e.timing.Model(now)
-	if err != nil {
-		return NetworkModel{}, err
-	}
-	c, err := e.capacity.Model(now)
-	if err != nil {
-		return NetworkModel{}, err
-	}
-	return NetworkModel{Generation: t.Generation, At: now, Timing: t, Capacity: c}, nil
+	t := e.timing.modelAt(now, dst.Timing.Paths)
+	c := e.capacity.modelAt(now, dst.Capacity.Paths)
+	*dst = NetworkModel{Generation: t.Generation, At: now, Timing: t, Capacity: c}
+	return nil
 }

@@ -218,8 +218,16 @@ func (t *Timing) Model(now time.Duration) (Model, error) {
 	if now < 0 || now < t.last || now < t.lastModel {
 		return Model{}, ErrObservation
 	}
+	return t.modelAt(now, nil), nil
+}
+
+// modelAt assumes a validated snapshot clock and overwrites every cohort.
+func (t *Timing) modelAt(now time.Duration, dst []PathTiming) Model {
 	t.lastModel = now
-	m := Model{Generation: t.generation, Paths: make([]PathTiming, len(t.paths))}
+	if len(dst) != len(t.paths) {
+		dst = make([]PathTiming, len(t.paths))
+	}
+	m := Model{Generation: t.generation, Paths: dst}
 	for i := range t.paths {
 		for d := Direction(0); d < directions; d++ {
 			for k := Kind(0); k < kinds; k++ {
@@ -232,9 +240,13 @@ func (t *Timing) Model(now time.Duration) (Model, error) {
 			}
 		}
 	}
-	return m, nil
+	return m
 }
+
 func summarize(r *historyRing, now, ttl time.Duration) Distribution {
+	if r.n == 0 {
+		return Distribution{}
+	}
 	var d Distribution
 	var values [history]time.Duration
 	var literalTotal uint64
