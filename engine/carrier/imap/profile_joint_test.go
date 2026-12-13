@@ -12,11 +12,12 @@ import (
 	"itom.local/engine/session"
 )
 
-// Each local device exercises one traffic direction and explicitly reports
-// idle counters for the other. Grant counts and both views of profile debt
-// come from the real scheduler and lifecycle, never a simulated authority.
+// A directional stream of a local device. Opposite streams on one device
+// share the same flight, estimator, clock and lifecycle. Each keeps its
+// own sequence, delivery frontier and worker group.
 type jointDevice struct {
 	feedbackRun
+	device            int
 	life              *session.Lifecycle
 	direction         estimate.Direction
 	ordered, verified []time.Duration
@@ -27,7 +28,7 @@ func (j *jointDevice) attach(t *testing.T, ctx context.Context, p *conductor.Pro
 	t.Helper()
 	const ceiling = 16 * feedbackUnit
 	var err error
-	j.profile, j.clock = p, clock
+	j.device, j.profile, j.clock = device, p, clock
 	j.life, err = session.NewLifecycle(ctx, accounts)
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +101,7 @@ func (j *jointDevice) report(t *testing.T, want int) {
 				late++
 			}
 		}
-		t.Logf("device=%d series=%s attempts=%d lost=0 late=%d times=%+v", j.direction, [2]string{"verified", "ordered"}[i], want, late, dist)
+		t.Logf("device=%d direction=%d series=%s attempts=%d lost=0 late=%d times=%+v", j.device, j.direction, [2]string{"verified", "ordered"}[i], want, late, dist)
 	}
 }
 

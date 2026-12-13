@@ -65,22 +65,23 @@ const (
 )
 
 type feedbackRun struct {
-	clock   time.Time
-	flight  *conductor.Flight
-	profile *conductor.Profile
-	model   *estimate.Estimator
-	policy  conductor.DemandControl
-	totals  estimate.Counters
-	workers sync.WaitGroup
-	seq     uint64
-	last    time.Duration
+	clock       time.Time
+	flight      *conductor.Flight
+	profile     *conductor.Profile
+	model       *estimate.Estimator
+	policy      conductor.DemandControl
+	totals      estimate.Counters
+	workers     sync.WaitGroup
+	fixtureBase int
+	seq         uint64
+	last        time.Duration
 }
 
 func (r *feedbackRun) begin(t *testing.T, p *feedbackPath) *feedbackWrite {
 	t.Helper()
 	g := p.grant
 	r.seq++
-	w := &feedbackWrite{grant: g, seq: r.seq, message: fixtureText(int(r.seq), feedbackUnit),
+	w := &feedbackWrite{grant: g, seq: r.seq, message: fixtureText(r.fixtureBase+int(r.seq), feedbackUnit),
 		visible: make(chan struct{}), respond: make(chan bool, 1), done: make(chan struct{})}
 	for {
 		w.start = time.Since(r.clock)
@@ -134,7 +135,7 @@ func (r *feedbackRun) observe(t *testing.T, w *feedbackWrite, kind estimate.Kind
 func (r *feedbackRun) read(t *testing.T, w *feedbackWrite) {
 	t.Helper()
 	before := time.Since(r.clock)
-	w.grant.verify(t, session.DataReader, w.record, fixtureText(int(w.seq), feedbackUnit))
+	w.grant.verify(t, session.DataReader, w.record, fixtureText(r.fixtureBase+int(w.seq), feedbackUnit))
 	at := time.Since(r.clock)
 	w.received = at
 	if err := r.flight.Finish(w.ticket, at, estimate.Measured); err != nil {
@@ -169,7 +170,18 @@ func (r *feedbackRun) respond(t *testing.T, w *feedbackWrite, hide bool) {
 		t.Fatal("expected uncertain append", w.err)
 	}
 	r.observe(t, w, estimate.AppendCompletion, at, 0, estimate.Ambiguous)
-	if r.flight.WriterDone(w.ticket, false, at) != nil || r.profile.Joined(g.owner) != conductor.ErrBusy {
+	if err := r.flight.WriterDone(w.ticket, false, at); err != nil {
+		t.Fatal("uncertain writer", err)
+	}
+	if w.received != 0 {
+		// A verified receipt settled the ticket before the tag was lost.
+		// Keep its measurement and never count a second delivery outcome.
+		if r.flight.Finish(w.ticket, at, estimate.Ambiguous) != conductor.ErrTicket {
+			t.Fatal("replaced verified delivery")
+		}
+		return
+	}
+	if r.profile.Joined(g.owner) != conductor.ErrBusy {
 		t.Fatal("released unsettled writer")
 	}
 	if r.flight.Finish(w.ticket, at, estimate.Ambiguous) != nil {
@@ -327,7 +339,7 @@ func TestProfileMailboxFeedback(t *testing.T) {
 	r.respond(t, tail, false)
 	for _, w := range uncertain {
 		g := w.grant
-		g.verify(t, session.DataReader, w.record, fixtureText(int(w.seq), feedbackUnit))
+		g.verify(t, session.DataReader, w.record, fixtureText(r.fixtureBase+int(w.seq), feedbackUnit))
 		recs := g.ledger.Snapshot().Generations[0].Records
 		rec := recs[len(recs)-1]
 		if rec.ID != w.record || !rec.Received || rec.Terminal || rec.UID != 0 || rec.ReceiptUID != uint32(g.cursor.UID) {
