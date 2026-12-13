@@ -123,7 +123,7 @@ internal val ControlGap = 6.dp
 internal val OptionMinHeight = 52.dp
 
 @Composable fun PageColumn(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = PageInset, vertical = ControlGap), verticalArrangement = Arrangement.spacedBy(SectionGap), content = content)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = PageInset, vertical = SectionGap).padding(bottom = PageInset), verticalArrangement = Arrangement.spacedBy(SectionGap), content = content)
 }
 
 @Composable fun InfoCard(
@@ -149,33 +149,23 @@ internal val OptionMinHeight = 52.dp
         .padding(contentPadding), verticalArrangement = Arrangement.spacedBy(ControlGap), content = content)
 }
 
-/** Regular UI labels occupy exactly one line. Keep the unshortened text in
- * Compose semantics; explicit content views (messages, logs, dialogs) use Text. */
+/** Wrap by default. Only intrinsically single-line controls opt into truncation. */
 @Composable fun UiLabel(
     text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified,
     fontSize: TextUnit = TextUnit.Unspecified, fontWeight: FontWeight? = null,
     fontFamily: FontFamily? = null, letterSpacing: TextUnit = TextUnit.Unspecified,
     textAlign: TextAlign? = null, lineHeight: TextUnit = TextUnit.Unspecified,
-    maxLines: Int = 1, overflow: TextOverflow = TextOverflow.Ellipsis,
+    maxLines: Int = Int.MAX_VALUE, overflow: TextOverflow = TextOverflow.Ellipsis,
     style: TextStyle = LocalTextStyle.current
 ) {
     Text(text = text, modifier = modifier, color = color, fontSize = fontSize,
         fontWeight = fontWeight, fontFamily = fontFamily, letterSpacing = letterSpacing,
-        textAlign = textAlign, lineHeight = lineHeight, maxLines = 1,
-        softWrap = false, overflow = TextOverflow.Ellipsis, style = style)
+        textAlign = textAlign, lineHeight = lineHeight, maxLines = maxLines,
+        softWrap = maxLines > 1, overflow = overflow, style = style)
 }
 
-/** Long explanatory notes stay one line in the main UI. Tap an ellipsized
- * note for its complete text, rather than losing important configuration help. */
-@Composable fun SmallNote(text: String, modifier: Modifier = Modifier, color: Color = Muted, reveal: Boolean = true) {
-    var clipped by remember(text) { mutableStateOf(false) }
-    var expanded by remember(text) { mutableStateOf(false) }
-    val interactive = reveal && clipped
-    Text(text, modifier = modifier.then(if (interactive) Modifier.clickable(onClickLabel = "Read full note") { expanded = true } else Modifier),
-        color = color, style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false,
-        overflow = TextOverflow.Ellipsis, onTextLayout = { clipped = it.hasVisualOverflow || (it.lineCount > 0 && it.isLineEllipsized(0)) })
-    if (expanded) AlertDialog(onDismissRequest = { expanded = false }, title = { UiLabel("Information") },
-        text = { Text(text, style = MaterialTheme.typography.bodyMedium) }, confirmButton = { TextButton(onClick = { expanded = false }) { UiLabel("Close") } })
+@Composable fun SmallNote(text: String, modifier: Modifier = Modifier, color: Color = Muted) {
+    Text(text, modifier = modifier, color = color, style = MaterialTheme.typography.bodySmall)
 }
 
 /** Identical min-height, alignment and gaps for all toggle rows. */
@@ -184,7 +174,7 @@ internal val OptionMinHeight = 52.dp
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ControlGap)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             UiLabel(title, style = MaterialTheme.typography.bodyMedium)
-            if (subtitle != null) SmallNote(subtitle, reveal = false)
+            if (subtitle != null) SmallNote(subtitle)
         }
         ItomSwitch(checked, change, enabled = enabled)
     }

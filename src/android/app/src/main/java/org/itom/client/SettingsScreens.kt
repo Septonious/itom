@@ -36,12 +36,11 @@ import org.itom.domain.*
         }
         if (selected == 1 && canManage) AdminScreen(backend, session, onMessage)
         else PageColumn {
-            NavigationRow(Glyph.NETWORK, "VPN networks", "Kill switch, whitelist detection and UDP") { navigate(Page.NETWORKS) }
+            NavigationRow(Glyph.NETWORK, "VPN networks", "Connection and protection") { navigate(Page.NETWORKS) }
             NavigationRow(Glyph.NETWORK, "DNS", "Direct resolvers and fallback") { navigate(Page.DNS) }
             NavigationRow(Glyph.NETWORK, "SOCKS5", "Port and authentication") { navigate(Page.SOCKS) }
             NavigationRow(Glyph.BELL, "Notifications", "Permission and display") { navigate(Page.NOTIFICATION) }
             NavigationRow(Glyph.CHART, "Diagnostics", "Metrics and trace export") { navigate(Page.DIAGNOSTICS) }
-            if (!canManage) SmallNote("Server administration appears here when the connected server grants this client admin access.")
         }
     }
 }
@@ -50,31 +49,30 @@ import org.itom.domain.*
     val context = LocalContext.current
     var unavailable by remember { mutableStateOf(false) }
     PageColumn {
-        SmallNote("VPN stops when you switch to an unselected network type. Select both to keep VPN active across Wi-Fi and mobile changes.")
         InfoCard(Modifier.fillMaxWidth()) {
+            UiLabel("Allowed networks", style = MaterialTheme.typography.titleMedium)
+            SmallNote("VPN stops on disabled networks. Keep one enabled.")
             OptionRow("Wi-Fi", config.settings.networks.wifi, { onNetworksChanged(config.settings.networks.copy(wifi = it)) },
                 enabled = !busy && !config.loading && (config.settings.networks.mobile || !config.settings.networks.wifi))
             OptionRow("Mobile", config.settings.networks.mobile, { onNetworksChanged(config.settings.networks.copy(mobile = it)) },
                 enabled = !busy && !config.loading && (config.settings.networks.wifi || !config.settings.networks.mobile))
         }
-        SmallNote("At least one network type must remain selected.")
         val policy = config.settings.networks
         InfoCard(Modifier.fillMaxWidth()) {
             OptionRow("Allow UDP", policy.allowUDP, { onNetworksChanged(policy.copy(allowUDP = it)) },
-                enabled = !busy, subtitle = "Changes restart the connection. App DNS is configured separately.")
+                enabled = !busy, subtitle = "Restarts an active connection.")
             OptionRow("Whitelist detection", policy.monitorNetwork, { onNetworksChanged(policy.copy(monitorNetwork = it)) },
-                enabled = !busy, subtitle = "Uses Android validation and existing exit replies. No test traffic.")
-            if (session.phase == Phase.CONNECTED && policy.monitorNetwork) SmallNote(session.metrics.evidence.label)
-            SmallNote("A working exit on an unvalidated network can indicate a whitelist or a blocked Android check.")
+                enabled = !busy, subtitle = if (session.phase == Phase.CONNECTED && policy.monitorNetwork)
+                    session.metrics.evidence.label else "Uses existing traffic.")
         }
         InfoCard(Modifier.fillMaxWidth()) {
             UiLabel("Android kill switch", style = MaterialTheme.typography.titleMedium)
             SmallNote(if (session.phase == Phase.CONNECTED) session.metrics.protectionLabel()
-                else "Connect to check the current system setting.")
-            SmallNote("In Android VPN settings, open ITOM RC5 and enable Always-on VPN and Block connections without VPN. Android may block excluded apps. Direct rules are intentional exceptions while connected.")
+                else "Connect to check status.")
+            SmallNote("Enable Always-on VPN and Block connections without VPN. Android may block excluded apps.")
             GradientButton("Open VPN settings", {
                 unavailable = runCatching { context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }.isFailure
-            })
+            }, modifier = Modifier.fillMaxWidth())
             if (unavailable) SmallNote("Open VPN from Android network settings.", color = Red)
         }
     }
@@ -136,40 +134,37 @@ import org.itom.domain.*
             } catch (e: CancellationException) { throw e } catch (_: Exception) { onMessage("Could not save the archive.") }
         }
     }
+    val view = remember(observation) { TransportDiagnostics.parse(observation) }
+    val lines = remember(view) { view.assignedLines }
     PageColumn {
+        ConnectionReadout(session, view)
+        LiveDNS(session)
         InfoCard(Modifier.fillMaxWidth()) {
             OptionRow("Logs and tracing", config.settings.diagnosticsEnabled, onDiagnosticsChanged,
-                subtitle = if (config.settings.diagnosticsEnabled) "Last 5 minutes · clears on disconnect" else "Tracing off")
-        }
-        val dnsConfigured = false
-        StatusLabel(phaseName(session.phase), phaseColor(session.phase))
-        LiveLatencyPanel(session, dnsConfigured)
-        val view = remember(observation) { TransportDiagnostics.parse(observation) }
-        val assignedLines = remember(observation) { view.assignedLines }
-        if (assignedLines.isNotEmpty()) {
-            SmallNote("TCP connections: ${view.root.field("TCP") ?: "—"}, Tunnel streams: ${view.root.field("TransportStreams") ?: "—"}")
-            SmallNote("Streams using an account can overlap and include opening or closing streams. Account speeds include transport overhead and duplicate deliveries.")
-        }
-        if (assignedLines.isEmpty() && (!dnsConfigured || session.metrics.imapConfigured)) SmallNote("Account metrics appear when you connect.")
-        FieldMeasurements(session)
-        LiveDNS(session)
-        assignedLines.forEach { line -> TransportLine(config, session, line) }
-        // The export button already identifies the archive; no duplicate subtitle.
-        GradientButton("Export full diagnostics", onClick = {
-            scope.launch {
-                val profile = session.profileId ?: return@launch
-                val epoch = withContext(Dispatchers.IO) {
-                    runCatching { traceEpoch(context.noBackupFilesDir, profile) }.getOrNull()
+                subtitle = if (config.settings.diagnosticsEnabled) "5 min · clears on disconnect" else null)
+            GradientButton("Export diagnostics", onClick = {
+                scope.launch {
+                    val profile = session.profileId ?: return@launch
+                    val epoch = withContext(Dispatchers.IO) {
+                        runCatching { traceEpoch(context.noBackupFilesDir, profile) }.getOrNull()
+                    }
+                    if (config.settings.diagnosticsEnabled && epoch == null) {
+                        onMessage("No active trace available.")
+                        return@launch
+                    }
+                    zipGeneration = session.generation
+                    zipEpoch = epoch
+                    exportZip.launch("ITOM_diagnostics_full.zip")
                 }
-                if (config.settings.diagnosticsEnabled && epoch == null) {
-                    onMessage("No active trace available.")
-                    return@launch
-                }
-                zipGeneration = session.generation
-                zipEpoch = epoch
-                exportZip.launch("ITOM_diagnostics_full.zip")
+            }, modifier = Modifier.fillMaxWidth(), enabled = !config.loading && session.phase == Phase.CONNECTED, glyph = Glyph.DOWN)
+        }
+        if (lines.isNotEmpty() && session.phase == Phase.CONNECTED) {
+            UiLabel("Mail accounts · ${lines.size}", style = MaterialTheme.typography.titleMedium)
+            lines.forEach { line ->
+                key(session.generation, line.field("AccountID")) { TransportLine(line) }
             }
-        }, modifier = Modifier.fillMaxWidth(), enabled = !config.loading && session.phase == Phase.CONNECTED, glyph = Glyph.DOWN)
-        SmallNote("Export while connected. Stopping or restarting clears the trace.")
+        }
+        val engine = remember { org.itom.nativecore.mobile.Mobile.version() }
+        SmallNote("Engine $engine · ARM64")
     }
 }

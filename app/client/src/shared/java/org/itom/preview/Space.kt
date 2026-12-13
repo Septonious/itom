@@ -42,7 +42,7 @@ private data class Star(val x:Float,val y:Float,val radius:Float,val alpha:Float
 private data class Atmosphere(val illumination:Float,val error:Float)
 private fun target(s:LinkState)=when(s){
     LinkState.Idle,LinkState.Stopping->Atmosphere(0f,0f)
-    LinkState.Starting->Atmosphere(.72f,0f)
+    LinkState.Starting->Atmosphere(0f,0f)
     LinkState.Connected->Atmosphere(1f,0f)
     LinkState.Failed->Atmosphere(.76f,1f)
 }
@@ -92,11 +92,18 @@ private fun target(s:LinkState)=when(s){
                 if(r<=0f)return@onDrawBehind
                 val lit=light.value
                 val failed=error.value
-                val orbitTint=lerp(lerp(Color(0xFFBBC7C6),Color(0xFF56DB91),lit),Color(0xFFFF626A),failed)
+                val starting = main == LinkState.Starting
+                val orbitTint = if (starting) Color(0xFF72CAFE) else lerp(lerp(Color(0xFFBBC7C6),Color(0xFF56DB91),lit),Color(0xFFFF626A),failed)
                 drawCircle(orbitTint.copy(alpha=.34f),orbit,c,style=Stroke(1.1.dp.toPx()))
                 drawCircle(orbitTint.copy(alpha=.12f),orbit*.96f,c,style=Stroke(.7.dp.toPx()))
                 drawCircle(Brush.radialGradient(listOf(orbitTint.copy(alpha=.12f*lit),Color.Transparent),c,r*1.50f),r*1.50f,c)
-                gasGiant(c,r,lit,failed,atmospherePhase.floatValue,geometry)
+                // Reuse the atmospheric clock. Reduced motion keeps a static arc.
+                if (starting) {
+                    val angle = if (motion) atmospherePhase.floatValue * (60f * 180f / PI.toFloat()) else 0f
+                    drawArc(orbitTint, angle - 90f, 85f, false, c - Offset(orbit, orbit),
+                        Size(2 * orbit, 2 * orbit), style = Stroke(2.4.dp.toPx(), cap = StrokeCap.Round))
+                }
+                gasGiant(c,r,if (starting) 0f else lit,failed,atmospherePhase.floatValue,geometry)
             }
         })
         if(showDns && moonRadius>0.dp) {

@@ -14,8 +14,8 @@ import org.itom.domain.*
     PageColumn {
         InfoCard(Modifier.fillMaxWidth()) {
             UiLabel("Direct DNS", style = MaterialTheme.typography.titleMedium)
-            DNSNote(if (value.backup.isBlank()) "Uncached queries go directly to the primary resolver."
-                else "Uncached queries go directly to both resolvers at once. The first valid answer wins. If one reports no result, the other has until the 250 ms deadline to answer.")
+            DNSNote(if (value.backup.isBlank()) "Only the primary resolver is used."
+                else "Both resolvers run in parallel. The first valid answer wins.")
             OutlinedTextField(value.primary, { value = value.copy(primary = it.trim()); error = null },
                 label = { UiLabel("Primary resolver") }, singleLine = true, enabled = editable, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value.backup, { value = value.copy(backup = it.trim()); error = null },
@@ -28,7 +28,7 @@ import org.itom.domain.*
         }
         LiveDNS(session)
         TextButton({ value = DNSSettings(); error = null }, enabled = editable) { UiLabel("Use defaults") }
-        DNSNote("Applies to standard DNS from VPN apps and local SOCKS5. Direct DNS is unencrypted and visible to your network. Saving restarts an active connection.")
+        DNSNote("Your network can see direct DNS queries. Saving restarts an active connection.")
         error?.let { SmallNote(errorText(it), color = Red) }
         GradientButton("Save", {
             try { Validation.dns(value); onSave(value) }
@@ -56,8 +56,11 @@ internal fun LiveDNS(session: SessionSnapshot) {
         else -> "Direct only"
     }
     InfoCard(Modifier.fillMaxWidth()) {
-        Text("Live DNS · $mode", color = if (fallback) Yellow else Green)
-        DNSNote("Direct replies used · Primary ${native.optLong("DNSPrimaryWins")} · Backup ${native.optLong("DNSBackupWins")}")
-        DNSNote("Rejected ${native.optLong("DNSInvalidReplies")}   Failed lookups ${native.optLong("DNSLookupFailures")}")
+        val failed = native.optLong("DNSLookupFailures")
+        val invalid = native.optLong("DNSInvalidReplies")
+        Text("DNS · $mode", style = MaterialTheme.typography.titleSmall, color = if (fallback) Yellow else Ink)
+        Readings(Reading("Primary wins", native.optLong("DNSPrimaryWins").toString()),
+            Reading("Backup wins", native.optLong("DNSBackupWins").toString()))
+        if (failed > 0 || invalid > 0) SmallNote("$failed failed · $invalid rejected", color = Yellow)
     }
 }

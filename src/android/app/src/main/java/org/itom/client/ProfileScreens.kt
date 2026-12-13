@@ -42,7 +42,7 @@ import java.io.ByteArrayOutputStream
                         IconBadge(Glyph.SERVERS, color = if (active) Blue else Muted)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
                             ExitIdentityTitle(session.exitIdentities[profile.profileId])
-                            SmallNote("Server ${profile.serverId.take(8)}", reveal = false)
+                            SmallNote("Server ${profile.serverId.take(8)}")
                         }
                         if (active) StatusLabel("Selected", Blue)
                     }

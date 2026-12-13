@@ -119,7 +119,7 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
             IconBadge(glyph)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 UiLabel(title, style = MaterialTheme.typography.titleMedium)
-                SmallNote(subtitle, reveal = false)
+                SmallNote(subtitle)
             }
             AppIcon(Glyph.NEXT, Modifier.size(18.dp))
         }

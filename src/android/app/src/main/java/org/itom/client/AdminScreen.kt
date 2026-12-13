@@ -292,7 +292,7 @@ private enum class AdminSection(val label: String, val description: String, val 
             InfoCard(Modifier.weight(1f).fillMaxHeight(), accent = Blue, onClick = { onSelect(item) }) {
                 AppIcon(item.glyph, Modifier.size(24.dp), Blue)
                 UiLabel(item.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                SmallNote(item.description, reveal = false)
+                SmallNote(item.description)
             }
         }
     }

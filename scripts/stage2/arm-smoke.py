@@ -1,4 +1,5 @@
 """Tap the UI9 planet and require the packaged Go revision on a clean emulator."""
+from pathlib import Path
 import os
 import re
 import subprocess
@@ -12,6 +13,13 @@ package = "org.itom.client.rc5" if integrated else "org.itom.client.field"
 
 def adb(*args):
     return subprocess.check_output(["adb", *args], timeout=15)
+
+
+def capture(name):
+    # This emulator is offline, newly installed and has no imported profile.
+    folder = Path("emulator-ui")
+    folder.mkdir(exist_ok=True)
+    (folder / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p"))
 
 
 def find(attr, label, *, scroll=False):
@@ -53,24 +61,39 @@ if integrated:
     tap("Rules")
     find("text", "Applications", scroll=True)
     tap("Settings")
+    capture("settings")
     tap("DNS")
     find("text", "Direct DNS")
     find("text", "31.131.251.83")
     find("text", "185.22.234.229")
+    capture("dns")
     find("text", "IMAP fallback", scroll=True)
     find("text", "DNS stays outside IMAP and the exit server. If both resolvers fail, the lookup fails.", scroll=True)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     tap("VPN networks")
     find("text", "Whitelist detection")
+    capture("networks")
     find("text", "Android kill switch", scroll=True)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     tap("SOCKS5")
     find("text", "Authentication", scroll=True)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     tap("Diagnostics")
+    find("text", "Connection")
+    find("text", "Logs and tracing")
+    find("text", "Export diagnostics")
+    capture("diagnostics")
     find("text", "Engine itom-2-0-rc5 · ARM64", scroll=True)
     tap("Home")
     find("content-desc", "Select a profile")
+    capture("home")
+    adb("shell", "settings", "put", "system", "font_scale", "1.3")
+    time.sleep(2)
+    tap("Settings")
+    tap("VPN networks")
+    find("text", "Whitelist detection", scroll=True)
+    capture("large-type")
+    find("text", "Open VPN settings", scroll=True)
     print("Integrated UI9 navigation, direct DNS defaults and native engine passed")
     raise SystemExit(0)
 

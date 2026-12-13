@@ -16,7 +16,6 @@ import org.itom.preview.Page as UiPage
 import org.itom.preview.SocketCounts as UiSocketCounts
 import org.itom.preview.Profile as DisplayProfile
 import org.json.JSONObject
-import java.util.Locale
 
 @Composable
 internal fun IntegratedTheme(motion: Boolean, content: @Composable BoxScope.() -> Unit) {
@@ -85,31 +84,6 @@ internal fun IntegratedHome(config: PublicConfig, session: SessionSnapshot, moti
             }
         }
         Home(data, connection, orbit, atmosphere, motion, toggle, false, null, subtitle)
-    }
-}
-
-@Composable
-internal fun FieldMeasurements(session: SessionSnapshot) {
-    val window = remember(session.transport) {
-        runCatching { JSONObject(session.transport).optJSONObject("Echo30s") }.getOrNull()
-    }
-    InfoCard(Modifier.fillMaxWidth()) {
-        if (session.phase == Phase.CONNECTED) {
-            SmallNote(session.metrics.evidence.label)
-            SmallNote(session.metrics.protectionLabel())
-        }
-        Text("IMAP echo · 30 seconds")
-        if (session.phase == Phase.CONNECTED && window != null) {
-            val count = window.optInt("Replies")
-            SmallNote("$count replies · ${window.optInt("Timeouts")} timeouts · ${window.optInt("Uncertain")} uncertain")
-            if (count > 0) {
-                fun ms(key: String) = String.format(Locale.ROOT, "%.1f", window.optDouble(key))
-                SmallNote("Min ${ms("MinMS")} · median ${ms("MedianMS")} ms")
-                SmallNote("p95 ${ms("P95MS")} · p99 ${ms("P99MS")} · max ${ms("MaxMS")} ms")
-            }
-        } else SmallNote("Waiting for verified transport replies")
-        val engine = remember { org.itom.nativecore.mobile.Mobile.version() }
-        SmallNote("Engine $engine · ARM64")
     }
 }
 
