@@ -21,6 +21,7 @@ type lightCommand struct {
 type lightStream struct {
 	width    int
 	commands [2][]lightCommand
+	age      [2]pendingTime
 }
 
 func (l *lightStream) begin(t *testing.T, f *conductor.Flight, d estimate.Direction, s *segmentStats, w q.Workload, first, pending uint64, now time.Duration) (conductor.Ticket, uint64, time.Duration, error) {
@@ -65,10 +66,29 @@ func (l *lightStream) finish(t *testing.T, e exchange, now time.Duration) {
 	cmd.ended, cmd.lost = now, e.dropped
 }
 
+// A bulk source is always ready while saturated. Account for every
+// interval including initial blocking and the final unadmitted head.
+// This view does not depend on how many requests managed to start.
+type pendingTime struct {
+	span, over, longest time.Duration
+	collapse            int
+}
+
+func (p *pendingTime) record(ready, at time.Duration) {
+	wait := at - ready
+	p.span += wait
+	p.over += max(0, wait-probeDeadline)
+	p.longest = max(p.longest, wait)
+	if at >= 20*time.Second && at < 28*time.Second {
+		p.collapse++
+	}
+}
+
 type streamSummary struct {
+	age                                            pendingTime
 	light, bulk                                    []time.Duration
 	attempted, lost, commands, bulkCount, bulkLost int
-	onTimeBytes, useful, tail                      uint64
+	windowBytes, useful, tail                      uint64
 }
 
 func (s *streamSummary) record(t *testing.T, b *bidirectional, l *lightStream, d int) {
@@ -105,7 +125,19 @@ func (s *streamSummary) record(t *testing.T, b *bidirectional, l *lightStream, d
 		len(l.commands[d]) != light.attempts || light.offered != light.received+light.missing || light.received != light.confirmed+light.unconfirmed {
 		t.Fatal("light writes do not reconcile")
 	}
-	s.onTimeBytes += light.inWindow
+	w = b.campaign.Workloads[2]
+	age := l.age[d]
+	for i := range w.Up.Streams {
+		age.record(max(w.At, bulk.next[i]), w.Until)
+	}
+	if age.span != time.Duration(w.Up.Streams)*(w.Until-w.At) {
+		t.Fatal("uncovered source time")
+	}
+	s.age.span += age.span
+	s.age.over += age.over
+	s.age.longest = max(s.age.longest, age.longest)
+	s.age.collapse += age.collapse
+	s.windowBytes += light.inWindow
 	s.bulk = append(s.bulk, bulk.queued...)
 	s.bulkCount += bulk.attempts
 	s.bulkLost += bulk.lostData + bulk.lostReceipt
@@ -115,13 +147,14 @@ func (s *streamSummary) record(t *testing.T, b *bidirectional, l *lightStream, d
 
 func (s *streamSummary) report(t *testing.T, d int) {
 	t.Helper()
+	t.Logf("PENDING dir=%d span_ms=%d over_ms=%d longest_ms=%d collapse=%d", d, s.age.span.Milliseconds(), s.age.over.Milliseconds(), s.age.longest.Milliseconds(), s.age.collapse)
 	for _, v := range []struct {
 		name                      string
 		times                     []time.Duration
 		attempted, lost, commands int
 		received, tail            uint64
 	}{
-		{"light", s.light, s.attempted, s.lost, s.commands, s.onTimeBytes, 0},
+		{"light", s.light, s.attempted, s.lost, s.commands, s.windowBytes, 0},
 		{"bulk", s.bulk, s.bulkCount, s.bulkLost, s.bulkCount, s.useful, s.tail},
 	} {
 		dist, err := q.RTT(v.times)
@@ -183,5 +216,15 @@ func runStreams(t *testing.T, commands, widths []int, bps uint64, first, last in
 				})
 			}
 		}
+	}
+}
+
+func TestStreamSourceTime(t *testing.T) {
+	var age pendingTime
+	age.record(19*time.Second, 20*time.Second)
+	age.record(20*time.Second, 20*time.Second+probeDeadline)
+	age.record(20*time.Second+probeDeadline, 28*time.Second)
+	if age.span != 9*time.Second || age.over != 6750*time.Millisecond || age.longest != 7250*time.Millisecond || age.collapse != 2 {
+		t.Fatal(age)
 	}
 }

@@ -172,7 +172,7 @@ def streams(lines, status, validation):
         rates, commands, widths, seeds = (500000,), (60, 100, 120, 160, 200), (1, 2, 4, 8, 16), 8
     groups = {f"{test}/bps{r}/cmd{c}/start{n}/width{w}": (r, c, n, w)
               for r in rates for c in commands for n in (4, 8) for w in widths}
-    started, passed, rows = {}, {}, {}
+    started, passed, rows, pending = {}, {}, {}, {}
     group = None
     for line in lines:
         if line.startswith("=== RUN") and "/" in line:
@@ -181,6 +181,14 @@ def streams(lines, status, validation):
         end = re.match(r"\s*--- PASS: (\S+/\S+) ", line)
         if end:
             record(passed, groups[end[1]], True)
+        if " PENDING " in line:
+            r = fields(line.split(" PENDING ", 1)[1])
+            values = {k: int(r[k]) for k in ("span_ms", "over_ms", "longest_ms", "collapse")}
+            require(values["span_ms"] == 160000*seeds and 0 <= values["over_ms"] < values["span_ms"]
+                    and 0 < values["longest_ms"] <= 40000 and values["collapse"] >= 0,
+                    "invalid source coverage")
+            record(pending, (group, int(r["dir"])), values)
+            continue
         if " STREAM " not in line:
             continue
         r = fields(line.split(" STREAM ", 1)[1])
@@ -204,6 +212,12 @@ def streams(lines, status, validation):
         record(rows, (group, direction, phase), row)
     require(started.keys() == passed.keys() == set(groups.values()) and len(rows) == 4*len(groups),
             "incomplete stream matrix")
+    require(len(pending) == 2*len(groups), "missing source times")
+    for (group, direction, phase), row in rows.items():
+        if phase == "bulk":
+            values = pending[group, direction]
+            require(values["collapse"] <= row["commands"], "impossible admissions")
+            row.update(values)
     return list(rows.values())
 
 
@@ -236,12 +250,14 @@ def main():
         overlay = Path(work) / "test.json"
         overlay.write_text(json.dumps({"Replace": mapping}))
         run = subprocess.run(["go", "test", "-mod=readonly", "-count=1", "-v", f"-overlay={overlay}",
-                              "-run", f"^({test}|TestCellBandBoundaries)$", "./conductor"], cwd=ROOT / "engine", stdout=out, stderr=subprocess.STDOUT)
+                              "-run", f"^({test}|TestCellBandBoundaries|TestStreamSourceTime)$", "./conductor"], cwd=ROOT / "engine", stdout=out, stderr=subprocess.STDOUT)
     require(revision() == head, "source changed")
     raw = log.read_bytes()
     lines = raw.decode().splitlines()
     require(sum(line.startswith("--- PASS: TestCellBandBoundaries ") for line in lines) == 1,
             "cohort boundary test did not pass")
+    require(sum(line.startswith("--- PASS: TestStreamSourceTime ") for line in lines) == 1,
+            "source coverage test did not pass")
     if args.streams:
         rows = streams(lines, run.returncode, args.validation)
         tables = (("streams", rows),)

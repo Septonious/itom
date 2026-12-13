@@ -122,6 +122,9 @@ func (a cellGrantTrial) send(t *testing.T, b *bidirectional, d *allocatedDevice,
 		d.totals[dir].WireBytes += n
 		s.next[source] = b.now
 		e := exchange{ticket: k, started: b.now, ready: ready, dir: dir, path: source, n: n, index: s.attempts, phase: i}
+		if i == 2 && a.light != nil {
+			a.light.age[dir].record(e.ready, e.started)
+		}
 		b.send(t, &e)
 		b.events = append(b.events, e)
 		b.outstanding[dir][source]++
