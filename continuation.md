@@ -7,13 +7,19 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Independent discovery and writer tests · 13 December 2026
+
+[Results, limitations and commands](docs/stage2/imap-discovery.md) · [Shared qualification](docs/stage2/results/13a02ad9259d.md)
+
+Test-only engine checkpoint `13a02ad9259d` and external studies `83349acc5913`. Shared checks passed. Independent acceptance remains blocked. Pre-dispatch writer choice removed the additional delay from isolated pauses with spare capacity. Shared pauses, exhausted capacity and the earlier 45 ms publication failures remain open. The next local comparison should combine measured writer occupancy with independent discovery, full delivery accounting and small application transactions. No production transport or Stage III work has begun from these tests.
+
 ## Interim architecture review · 13 December 2026
 
 [Stage II substages, evidence and next decisions](docs/stage2/interim-review.md) · [Clean repeat](docs/stage2/results/f98c3925adb5.md)
 
 Estimated scope demonstrated is **46/100**. The first six local workstreams account for 43 points. Independent endpoints, dynamic allocation, product integration and owner acceptance remain open. Keep the current engine for offline work. The next priority is to put the fixed-rate and alternating verdicts alongside the shared suite, then exercise wide-window pacing in a two-endpoint mailbox fixture before changing timing constants.
 
-## Latest measured checkpoint
+## Previous controller checkpoint
 
 [Fixed-rate study](docs/stage2/home-writes.md) · [Local qualification](docs/stage2/results/ca3312b193e8.md) · [Tested code](https://github.com/Septonious/itom/commit/ca3312b193e821e45d0dc2acdfbf41c288038455)
 
@@ -21,7 +27,7 @@ The shared offline suite passed. **Hold promotion.** The additional fixed-rate t
 
 ## Next checkpoint
 
-1. Confirm a clean checkout and match the engine, fork and fixture IDs to the [manifest](docs/stage2/results/ca3312b193e8.json). Compare with `2b62a35a`. Run `python3 docs/stage2/studies/home_writes.py` in addition to the shared suite. The study exits nonzero while any case misses the target.
+1. Confirm a clean checkout and match the engine, fork and fixture IDs to the [manifest](docs/stage2/results/13a02ad9259d.json). Compare with `2b62a35a`. Run `python3 docs/stage2/studies/home_writes.py` in addition to the shared suite. The study exits nonzero while any case misses the target.
 2. Prioritize latency and stability. Retain throughput unless a large latency improvement justifies a reduction toward 150 Mbps each way. Aim for roughly 100 ms median and p95 ≤150 ms. Preserve useful-byte accounting, the 4 MiB ceiling and fixed application release times. Investigate service delay and sender wait separately at 19–20 ms write periods, including recovery when fixed demand becomes saturated. Keep the responsive controller opt-in. Repeat the [cellular evaluation](docs/stage2/cellular-requalification.md) after controller changes.
 3. Run targeted tests during edits and the full `python3 scripts/stage2/qualify.py` on a clean checkpoint. Update the register in a following commit. Keep integration and field acceptance separate from standalone checks.
 

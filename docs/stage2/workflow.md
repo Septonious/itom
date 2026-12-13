@@ -47,6 +47,10 @@ The ten estimator audit repetitions exclude the two later long simulations. Thos
 
 For changes to admission or pacing also run `python3 docs/stage2/studies/home_writes.py` on a clean checkout. Retain the output and exit status separately. This [study](home-writes.md) keeps application release times fixed when admission stalls. It exits nonzero on any missed target. The shared runner and CI report the original suite separately. A failure in the additional study blocks promotion even if the original suite passes.
 
+### Independent reader and writer studies
+
+See the [discovery and writer study](imap-discovery.md) for source identities, experimental assumptions and latency distributions. Run `python3 docs/stage2/studies/reader/recheck.py` for the extra receive-window and interrupted response tests. Run `python3 docs/stage2/studies/home_writes.py --writers` for the separate 528-case availability sweep. Preserve its nonzero exit status and failing cases separately from the original 84-case replay and shared CI.
+
 ## Read and publish evidence
 
 The runner writes `report.md`, `report.json` and individual logs as checks complete. JSON records source, engine, fork and fixture IDs, commands, durations, log SHA-256 values and parsed series. Check raw logs for individual samples and error details. A failed gate does not stop independent later checks. Missing evidence can produce **INCOMPLETE**. An otherwise successful dirty full run is **UNPINNED**. Either blocks a pass, as does a detected checkout change.
