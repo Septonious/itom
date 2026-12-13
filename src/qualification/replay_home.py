@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 from run_home import HERE, build, output, run
-from stage2_screen import summarize
+from stage2_screen import distribution, summarize
 
 
 def server_samples(directory, phases):
@@ -45,6 +45,7 @@ def main():
     parser.add_argument('out', type=Path)
     parser.add_argument('--revision', required=True)
     parser.add_argument('--dynamic', action='store_true', help='allow real grant changes above eight')
+    parser.add_argument("--pressure", action="store_true", help="RC4 slow APPEND and 32 TLS connections")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         provider, worker = Path(work)/'provider', Path(work)/'worker'
@@ -53,9 +54,9 @@ def main():
                         dirty=bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=HERE)),
                         provider=build('provider', provider), worker=build('worker', worker),
                         gomaxprocs=os.getenv('GOMAXPROCS', 'auto'))
-        issues = run(provider, worker, args.out, 15, 'minus', 0, False, encrypted=True,
+        issues = run(provider, worker, args.out, 15, 'plus' if args.pressure else 'minus', 0, False, encrypted=True,
                      profile='rc3-home', diagnostic=True, account_ceiling=0 if args.dynamic else 8,
-                     expected_revision=args.revision, trace_home=True)
+                     expected_revision=args.revision, trace_home=True, churn=args.pressure)
     data = json.loads((args.out/'result.json').read_text())
     if (data.get('diagnostics') or {}).get('Revision') != args.revision:
         issues.append('unexpected revision')
@@ -64,7 +65,13 @@ def main():
     report = summarize(data, args.revision)
     # This transfer-only diagnostic has no light cycles and cannot qualify.
     report.pop('failed_checks')
-    report.update(identity=identity, profile='rc3-home', dynamic=args.dynamic,
+    if args.pressure:
+        times = data.get("churn_ms") or []
+        report["opening_waves"] = distribution(times)
+        if len(times) != 32:
+            issues.append("incomplete TLS opening waves")
+    report.update(identity=identity, profile="rc4-pressure" if args.pressure else "rc3-home",
+                  dynamic=args.dynamic,
                   diagnostic_only=True, issues=issues, stage=data.get('stage'),
                   server=server_samples(args.out, data.get('Phases')))
     output(args.out/'replay.json', report)

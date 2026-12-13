@@ -18,6 +18,8 @@ jobs:
           - {trial: 1, args: ''}
           - {trial: 2, args: ''}
           - {trial: 3, args: '--dynamic'}
+          - {trial: 4, args: '--pressure'}
+          - {trial: 5, args: '--pressure'}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

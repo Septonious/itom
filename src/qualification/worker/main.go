@@ -128,6 +128,7 @@ type accountSample struct {
 }
 
 type result struct {
+	ChurnMS []float64 `json:"churn_ms,omitempty"`
 	RecoveryCompletedBeforePhase int      `json:"recovery_completed_before_phase,omitempty"`
 	InitialRecoveredClientBytes  int64    `json:"initial_recovered_client_bytes,omitempty"`
 	Inventory                    int      `json:"configured_accounts"`
@@ -169,6 +170,7 @@ func run() (err error) {
 	probeTimeout := flag.Duration("probe-timeout", 3*time.Second, "application echo deadline; 30s only in abrupt rate-collapse recovery model")
 	duration := flag.Duration("duration", 12*time.Second, "application send duration per phase")
 	recoveredVector := flag.String("recovered-client-bytes", "", "generated fixture only: exact per-account conservative crash debts")
+	churn := flag.Bool("churn", false, "four waves of eight additional TLS sessions around download")
 	downloadFirst := flag.Bool("download-first", false, "match download/upload speedtest ordering")
 	recoveredMiB := flag.Int("recovered-client-mib", 0, "conservative crash-retention debt per client account, seeded only in generated fixture state")
 	cycles := flag.Int("cycles", 1, "complete speedtests in the same VPN session")
@@ -191,6 +193,9 @@ func run() (err error) {
  dnsMode := flag.String("fixture-dns-mode", "off", "local generated DNS only: off, healthy, slow, outage, parallel")
  dnsRTT := flag.Duration("fixture-dns-rtt", 6*time.Millisecond, "independent local DNS propagation RTT")
 	flag.Parse()
+	if *churn && (*duplex || !*downloadFirst || *cycles != 1) {
+		return errors.New("churn requires one download-first cycle")
+	}
 	if *lightCycles < 0 || *lightCycles > 5 {
 		return errors.New("invalid light workload cycle count")
 	}
@@ -566,7 +571,8 @@ func run() (err error) {
 		r.IdleMS = append(r.IdleMS, ms)
 		time.Sleep(250 * time.Millisecond)
 	}
-	if *lightCycles > 0 {
+	var closeWaves func()
+	if *lightCycles > 0 || *churn {
 		dial := func(ctx context.Context) (net.Conn, error) {
 			raw, e := open(ctx, uint16(echo.Addr().(*net.TCPAddr).Port))
 			if e != nil {
@@ -578,6 +584,15 @@ func run() (err error) {
 				return nil, e
 			}
 			return t, nil
+		}
+		if *churn {
+			r.Stage = "opening_waves"
+			probePhase(r.Stage)
+			closeWaves, r.ChurnMS, err = openWaves(ctx, dial)
+			if err != nil {
+				return err
+			}
+			defer closeWaves()
 		}
 		if err = lightWorkload(ctx, *lightCycles, dial, ping, func(s string) { r.Stage = s; probePhase(s) }, &r.Light); err != nil {
 			return err
@@ -772,6 +787,9 @@ func run() (err error) {
 		} else {
 			if *downloadFirst {
 				if err = phase(false, true); err == nil {
+				if closeWaves != nil {
+					closeWaves()
+				}
 					err = phase(true, false)
 				}
 			} else if err = phase(true, false); err == nil {

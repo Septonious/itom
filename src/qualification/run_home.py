@@ -23,13 +23,15 @@ def build(package, dest):
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
-def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False):
+def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False):
     dest.mkdir()
     with tempfile.TemporaryDirectory() as name, (dest / "log.txt").open("w") as log:
         state = Path(name)
         descriptor = state / "provider.json"
         args = [provider, "-dir", state, "-accounts", "15", "-client-latency-profile", profile,
                 "-client-upload-mbps", str(upload_mbps), "-client-download-mbps", str(download_mbps), "-variable=true"]
+        if churn and (not trace_home or mode != "plus"):
+            raise ValueError("RC4 churn requires the encrypted LITERAL+ fixture")
         if mode == "minus":
             args.append("-literal-minus")
         if trace_home:
@@ -37,7 +39,8 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                 raise ValueError("the RC3 trace is a separate encrypted diagnostic")
             # Fast command ACKs do not imply fast APPEND visibility. The split
             # between visibility and the tag is a sensitivity assumption.
-            args.extend(["-append-service", "64ms", "-append-tag-delay", "4ms",
+            args.extend(["-append-service", "96ms" if churn else "64ms",
+                         "-append-tag-delay", "6ms" if churn else "4ms",
                          "-bulk-publish-delay", "6ms"])
         if service:
             args.extend(["-append-service", "6ms", "-download-fetch-delay", "15ms",
@@ -55,6 +58,8 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                        "-active-grant", str(fixed_accounts or 8), "-account-probes", "-light-cycles", str(cycles),
                        "-duration", f"{seconds}s", "-streams", "8", "-download-first",
                        "-idle-probes", "24", "-post-probes", "24"]
+            if churn:
+                command.append("-churn")
             if fixed_accounts is None:
                 command.append("-production-grant")
             if account_ceiling:
@@ -77,7 +82,7 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
     if encrypted and data.get("encrypted_exit") is not True:
         problems.append("missing encrypted-exit fixture evidence")
     ramp = {}
-    for phase in data.get("Phases", []):
+    for phase in data.get("Phases") or []:
         direction = phase.get("name")
         rates = phase.get(direction, {}).get("half_second_mbps", [])
         if direction in ("download", "upload") and len(rates) >= seconds * 2:
