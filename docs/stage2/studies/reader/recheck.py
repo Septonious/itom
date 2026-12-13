@@ -7,10 +7,15 @@ import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
 cases = parser.add_mutually_exclusive_group()
+cases.add_argument("--maintenance", action="store_true", help="Drain, join and reverify a live local mailbox")
 cases.add_argument("--process-pair", action="store_true", help="Check writer exit and independent reader recovery")
 cases.add_argument("--cost", action="store_true", help="Compare reader command counts and timing")
 args = parser.parse_args()
-if args.process_pair:
+if args.maintenance:
+    name = "maintenance_tls_test.go"
+    suite = "^TestMailboxMaintenanceTLS$"
+    flags = ["-race", "-count=5"]
+elif args.process_pair:
     name = "process_pair_test.go"
     suite = "^TestProcessPairEvidence$"
     flags = ["-race", "-count=3"]
