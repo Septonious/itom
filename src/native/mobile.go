@@ -17,7 +17,7 @@ import (
 	"itom.local/core/tunnel"
 	"itom.local/core/wire"
 	"itom.local/mailstream"
-	"itom.local/mobile/routepolicy"
+	"itom.local/core/routepolicy"
 	"net"
 	"net/netip"
 	"os"
@@ -451,7 +451,7 @@ func (c *Client) open(ctx context.Context, target wire.Connect) (socks.Stream, n
 	return &countStream{Stream: stream, client: c}, addr, nil
 }
 func (c *Client) openRoute(ctx context.Context, target wire.Connect) (socks.Stream, netip.AddrPort, error) {
-	target, route, err := c.resolveRoute(ctx, target)
+	target, route, hint, err := c.resolveRoute(ctx, target)
 	if err != nil {
 		return nil, netip.AddrPort{}, err
 	}
@@ -460,6 +460,8 @@ func (c *Client) openRoute(ctx context.Context, target wire.Connect) (socks.Stre
 		c.traffic.openVPN.Add(1)
 		pool := c.admissionPool()
 		if pool == nil { return nil, netip.AddrPort{}, errors.New("NETWORK_TRANSPORT_UNAVAILABLE") }
+		target.Host, err = routepolicy.NamedHost(target.Host, hint)
+		if err != nil { return nil, netip.AddrPort{}, err }
 		return pool.Open(ctx, target)
 	case "DIRECT":
 		c.traffic.openDirect.Add(1)

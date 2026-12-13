@@ -10,6 +10,7 @@ import (
 
 	"github.com/xjasonlyu/tun2socks/v2/core/adapter"
 	"itom.local/core/datagram"
+	"itom.local/core/routepolicy"
 	"itom.local/core/wire"
 )
 
@@ -41,7 +42,7 @@ func (c *Client) handleUDP(conn adapter.UDPConn) {
 func (c *Client) forwardDatagrams(conn net.Conn, target wire.Connect) {
 	ctx, cancel := context.WithTimeout(c.ctx, 15*time.Second)
 	defer cancel()
-	dest, route, err := c.resolveRoute(ctx, target)
+	dest, route, hint, err := c.resolveRoute(ctx, target)
 	if err != nil || route != "VPN" && route != "DIRECT" {
 		c.traffic.udpBlocked.Add(1)
 		return
@@ -59,6 +60,9 @@ func (c *Client) forwardDatagrams(conn net.Conn, target wire.Connect) {
 			return
 		}
 		dest.Host, err = datagram.Host(ip)
+		if err == nil {
+			dest.Host, err = routepolicy.NamedHost(dest.Host, hint)
+		}
 		if err != nil {
 			c.traffic.udpBlocked.Add(1)
 			return

@@ -91,9 +91,14 @@ func (u *UI) setupExit(path string) error {
 	if err != nil {
 		return err
 	}
-	listen, err := u.ask("Listen TCP host:port")
+	listen, err := u.ask("Listen TCP host:port (e.g. 0.0.0.0:5443)")
 	if err != nil {
 		return err
+	}
+	local, _, _ := net.SplitHostPort(listen)
+	remote, _, _ := net.SplitHostPort(address)
+	if (net.ParseIP(local).IsLoopback() || strings.EqualFold(local, "localhost")) && !(net.ParseIP(remote).IsLoopback() || strings.EqualFold(remote, "localhost")) {
+		return errors.New("loopback accepts local connections only. Choose a reachable listen address")
 	}
 	c, err = relay.SetAddresses(c, listen, address)
 	if err != nil {
@@ -197,6 +202,9 @@ func (u *UI) routeStatus() error {
 		return err
 	default:
 		fmt.Fprintln(u.Out, "Configured exit (TLS over TCP):", c.Address)
+		if err := u.exitPolicyStatus(); err != nil {
+			return err
+		}
 	}
 	b, err := os.ReadFile(filepath.Join(u.State, "exit-check.json"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -217,7 +225,18 @@ func (u *UI) routeStatus() error {
 	return nil
 }
 func (u *UI) exitRouting() error {
-	fmt.Fprintln(u.Out, "1. Import exit JSON and verify route\n2. Show routing status\n0. Back")
+	fmt.Fprintln(u.Out, `1. Import exit JSON and verify route
+2. Show routing status
+3. Show forwarding rules
+4. Replace GeoIP and GeoSite selectors
+5. Replace manual list
+6. Restore default selective preset
+7. Forward everything
+8. Disable forwarding (direct)
+9. Enable selective forwarding
+10. Refresh GeoData now
+11. Check a route
+0. Back`)
 	s, err := u.ask("Selection")
 	if err != nil {
 		return err
@@ -231,6 +250,8 @@ func (u *UI) exitRouting() error {
 		return errors.Join(err, u.routeStatus())
 	case "2":
 		return u.routeStatus()
+	case "3", "4", "5", "6", "7", "8", "9", "10", "11":
+		return u.manageExitPolicy(s)
 	default:
 		return errors.New("enter a menu number")
 	}

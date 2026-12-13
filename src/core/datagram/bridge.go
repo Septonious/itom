@@ -148,3 +148,13 @@ func transfer(src io.Reader, dst io.Writer, buf []byte, framed, upload bool) (in
 	}
 	return n, err
 }
+
+// Address extracts the numeric destination for a server routing decision.
+// The marked target itself must remain intact until the final egress.
+func Address(host string) (netip.Addr, bool) {
+	if !hasMarker(host) {
+		return netip.Addr{}, false
+	}
+	ip, err := netip.ParseAddr(host[:len(host)-len(suffix)])
+	return ip, err == nil && ip.Is4()
+}

@@ -7,16 +7,21 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
+
+	"itom.local/core/exitpolicy"
 )
 
 // Routes loads the manager's atomic replacements at the next stream open.
 // Existing streams own their connections and finish on their original route.
 type Routes struct {
-	path   string
-	mu     sync.Mutex
-	info   os.FileInfo
-	active *Dialer
-	log    func(string)
+	policy                       *exitpolicy.Live
+	selectedDirect, selectedExit atomic.Uint64
+	path                         string
+	mu                           sync.Mutex
+	info                         os.FileInfo
+	active                       *Dialer
+	log                          func(string)
 }
 
 func OpenRoutes(path string) (*Routes, error) {
@@ -90,21 +95,17 @@ func (r *Routes) current() (*Dialer, error) {
 	return d, nil
 }
 func (r *Routes) Dial(ctx context.Context, target string, direct func(context.Context, string) (net.Conn, error)) (net.Conn, error) {
-	d, err := r.current()
-	if err != nil {
-		return nil, err
-	}
-	if d == nil {
-		return direct(ctx, target)
-	}
-	return d.Dial(ctx, target, direct)
+	return r.DialNamed(ctx, target, "", direct)
 }
 func (r *Routes) NegotiationCounts() map[string]uint64 {
 	d, err := r.current()
 	if err != nil || d == nil {
 		return nil
 	}
-	return d.NegotiationCounts()
+	counts := d.NegotiationCounts()
+	counts["policy_direct"] = r.selectedDirect.Load()
+	counts["policy_exit"] = r.selectedExit.Load()
+	return counts
 }
 
 // RouteMode reports configuration, not successful delivery. Missing or invalid
@@ -116,6 +117,14 @@ func (r *Routes) RouteMode() string {
 	}
 	if d == nil {
 		return "direct"
+	}
+	if r.policy != nil {
+		switch r.policy.Current().Mode {
+		case exitpolicy.Direct:
+			return "direct"
+		case exitpolicy.Selective:
+			return "selective"
+		}
 	}
 	return d.RouteMode()
 }

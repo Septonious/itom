@@ -67,7 +67,7 @@ func TestCandidateTransportVersion(t *testing.T) {
 	// The prior assertion required the stable "-final" suffix even in a
 	// development RC. Guard the complete candidate revision instead, so a
 	// mislabeled stable or older binary cannot pass qualification.
-	if got := Version(); got != "itom-2-0-rc4" || strings.HasSuffix(got, "-final") {
-		t.Fatalf("expected exact RC41 identity; got %q", got)
+	if got := Version(); got != "itom-2-0-rc5" || strings.HasSuffix(got, "-final") {
+		t.Fatalf("expected exact RC5 identity; got %q", got)
 	}
 }

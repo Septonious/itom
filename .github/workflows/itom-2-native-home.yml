@@ -48,7 +48,7 @@ jobs:
       - name: Run both policies on one native TLS and TUN workload
         env:
           GOPROXY: 'off'
-        run: python3 src/qualification/stage2_screen.py "$RUNNER_TEMP/native-home" --expected-revision itom-2-0-rc4 ${{ matrix.exit_args }}
+        run: python3 src/qualification/stage2_screen.py "$RUNNER_TEMP/native-home" --expected-revision itom-2-0-rc5 ${{ matrix.exit_args }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -77,7 +77,7 @@ jobs:
           for module in mailstream qualification core; do
             (cd "src/$module" && go mod download)
           done
-      - name: Check delivery, mail writer, rotation, cleanup and UDP exit
+      - name: Check delivery, mail writer, rotation, cleanup and TLS exit routing
         env:
           GOPROXY: 'off'
         run: |
@@ -86,7 +86,8 @@ jobs:
           cd ../qualification
           go test -mod=readonly ./...
           cd ../core
-          go test -mod=readonly -race -count=2 -shuffle=on ./relay
+          go test -mod=readonly -race -count=2 -shuffle=on ./relay ./exitpolicy
+          go test -mod=readonly -race -count=2 -run "ExitHints|ExitMenu" ./tunnel ./manager
       - name: Verify idle writer timeout recovery during video
         working-directory: src/mailstream
         env:

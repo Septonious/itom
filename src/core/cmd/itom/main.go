@@ -214,10 +214,10 @@ func run(args []string) error {
 		if e != nil {
 			return e
 		}
-		// RC4 has one IMAP data plane. Never start a second carrier from
+		// RC5 has one IMAP data plane. Never start a second carrier from
 		// an old profile or allow a DNS-only profile to appear ready.
 		if len(cfg.Accounts) < 2 {
-			return errors.New("RC4 requires IMAP accounts")
+			return errors.New("RC5 requires IMAP accounts")
 		}
 		cfg.DNS = nil
 		if e = manager.VerifyCapacityState(*state); e != nil {
@@ -235,7 +235,7 @@ func run(args []string) error {
 		}
 		admin := adminserver.New(ctx, *state)
 		defer admin.Close()
-		upstream, e := relay.OpenRoutesWithLog(filepath.Join(*state, "egress.json"), logger)
+		upstream, e := relay.OpenManagedRoutes(ctx, filepath.Join(*state, "egress.json"), logger)
 		if e != nil {
 			return e
 		}
