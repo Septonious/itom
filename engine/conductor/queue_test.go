@@ -2,7 +2,6 @@ package conductor
 
 import (
 	"math/bits"
-
 	"testing"
 )
 
