@@ -10,10 +10,11 @@ import (
 // writers consume credit. Removing a grant must never renumber another
 // application's outstanding ticket.
 type deviceBinding struct {
-	history *decisionLog
-	blocked [2]int
-	profile *Profile
-	device  int
+	history  *decisionLog
+	feedback *feedback
+	blocked  [2]int
+	profile  *Profile
+	device   int
 }
 
 // Attach creates the single paced flight for a device generation. The
@@ -54,6 +55,7 @@ func (p *Profile) Detach(expected uint64, f *Flight) error {
 		return ErrBusy
 	}
 	f.binding.clearHistory()
+	f.binding.feedback = nil
 	p.flights[i] = nil
 	p.view.Revision++
 	return nil

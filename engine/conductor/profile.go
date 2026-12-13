@@ -56,6 +56,10 @@ func (p *Profile) current(rev uint64) bool {
 // disconnect. The caller explicitly names previously failed accounts
 // eligible for another attempt. A stale read cannot authorize a retry.
 func (p *Profile) Reconcile(expected uint64, d ProfileDemand, retry Assignments) error {
+	return p.reconcile(expected, d, retry, false)
+}
+
+func (p *Profile) reconcile(expected uint64, d ProfileDemand, retry Assignments, adaptive bool) error {
 	if !p.current(expected) {
 		return ErrRevision
 	}
@@ -98,6 +102,10 @@ func (p *Profile) Reconcile(expected uint64, d ProfileDemand, retry Assignments)
 		}
 		removed := (next.Starting[i] | next.Usable[i]) &^ keep
 		p.retire(i, removed)
+		if f := p.flights[i]; !adaptive && f != nil && v != next.Demand[i] {
+			// A manual override supersedes the entire demand streak.
+			f.binding.feedback = nil
+		}
 		next.Draining[i] |= removed
 		if v.Generation != next.Demand[i].Generation {
 			if f := p.flights[i]; f != nil {

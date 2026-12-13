@@ -362,6 +362,10 @@ func (f *Flight) Tick(epoch uint64, now time.Duration) (Plan, error) {
 	}
 	f.last = now
 	f.tick = now
+	if f.binding != nil && f.binding.feedback != nil {
+		a := f.binding.feedback
+		a.plan, a.revision, a.grants = plan, f.binding.profile.Revision(), f.seq
+	}
 	if f.binding != nil && f.binding.history != nil {
 		f.binding.record(plan, f.cfg.Target, ready)
 	}
