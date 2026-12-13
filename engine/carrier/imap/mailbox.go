@@ -164,81 +164,98 @@ func (m *Mailbox) Read(ctx context.Context, ref Reference) (body []byte, err err
 		return nil, ErrUnverified
 	}
 	err = m.operate(ctx, func() error {
-		s, e := m.client.Select(ref.Mailbox, &protocol.SelectOptions{ReadOnly: true}).Wait()
-		if e != nil {
-			return e
+		if _, err := m.selectGeneration(ref); err != nil {
+			return err
 		}
-		if s == nil || s.UIDValidity != ref.Validity {
-			return ErrUnverified
-		}
-		section := &protocol.FetchItemBodySection{Peek: true, Partial: &protocol.SectionPartial{Size: m.max + 1}}
-		cmd := m.client.Fetch(protocol.UIDSetNum(ref.UID), &protocol.FetchOptions{UID: true, RFC822Size: true, BodySection: []*protocol.FetchItemBodySection{section}})
-		complete := false
-		defer func() {
-			if !complete {
-				_ = m.Close()
-			}
-			_ = cmd.Close()
-		}()
-		var count int
-		for msg := cmd.Next(); msg != nil; msg = cmd.Next() {
-			count++
-			if count > 1 {
-				_ = m.Close()
-				return ErrUnverified
-			}
-			var uid protocol.UID
-			var size int64 = -1
-			var data []byte
-			var bodies, uids, sizes int
-			for item := msg.Next(); item != nil; item = msg.Next() {
-				switch x := item.(type) {
-				case imapclient.FetchItemDataUID:
-					uids++
-					if uids != 1 {
-						return ErrUnverified
-					}
-					uid = x.UID
-				case imapclient.FetchItemDataRFC822Size:
-					sizes++
-					if sizes != 1 {
-						return ErrUnverified
-					}
-					size = x.Size
-				case imapclient.FetchItemDataBodySection:
-					bodies++
-					if bodies != 1 {
-						return ErrUnverified
-					}
-					if x.Literal == nil || x.Section == nil || !x.MatchCommand(section) {
-						return ErrUnverified
-					}
-					data, e = io.ReadAll(io.LimitReader(x.Literal, m.max+1))
-					if e != nil {
-						return e
-					}
-					if int64(len(data)) > m.max {
-						_ = m.Close()
-						return ErrSize
-					}
-				}
-			}
-			if uid != ref.UID || size <= 0 || bodies != 1 || uids != 1 || sizes != 1 || int64(len(data)) != size {
-				return fmt.Errorf("%w: inconsistent fetch", ErrUnverified)
-			}
-			body = data
-		}
-		if e = cmd.Close(); e != nil {
-			return e
-		}
-		complete = true
-		if count != 1 {
-			return ErrUnverified
-		}
-		return nil
+		body, err = m.fetchSelected(ref.UID)
+		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	return body, nil
+}
+
+// These two helpers require exclusive operation ownership. A selection
+// cannot be reused across commands that may change the selected mailbox.
+func (m *Mailbox) selectGeneration(ref Reference) (*protocol.SelectData, error) {
+	s, err := m.client.Select(ref.Mailbox, &protocol.SelectOptions{ReadOnly: true}).Wait()
+	if err != nil {
+		return nil, err
+	}
+	if s == nil || s.UIDValidity != ref.Validity {
+		return nil, ErrUnverified
+	}
+	return s, nil
+}
+
+// Never expose the literal until tagged completion.
+func (m *Mailbox) fetchSelected(uidWanted protocol.UID) ([]byte, error) {
+	var body []byte
+	var e error
+	section := &protocol.FetchItemBodySection{Peek: true, Partial: &protocol.SectionPartial{Size: m.max + 1}}
+	cmd := m.client.Fetch(protocol.UIDSetNum(uidWanted), &protocol.FetchOptions{UID: true, RFC822Size: true, BodySection: []*protocol.FetchItemBodySection{section}})
+	complete := false
+	defer func() {
+		if !complete {
+			_ = m.Close()
+		}
+		_ = cmd.Close()
+	}()
+	var count int
+	for msg := cmd.Next(); msg != nil; msg = cmd.Next() {
+		count++
+		if count > 1 {
+			_ = m.Close()
+			return nil, ErrUnverified
+		}
+		var uid protocol.UID
+		var size int64 = -1
+		var data []byte
+		var bodies, uids, sizes int
+		for item := msg.Next(); item != nil; item = msg.Next() {
+			switch x := item.(type) {
+			case imapclient.FetchItemDataUID:
+				uids++
+				if uids != 1 {
+					return nil, ErrUnverified
+				}
+				uid = x.UID
+			case imapclient.FetchItemDataRFC822Size:
+				sizes++
+				if sizes != 1 {
+					return nil, ErrUnverified
+				}
+				size = x.Size
+			case imapclient.FetchItemDataBodySection:
+				bodies++
+				if bodies != 1 {
+					return nil, ErrUnverified
+				}
+				if x.Literal == nil || x.Section == nil || !x.MatchCommand(section) {
+					return nil, ErrUnverified
+				}
+				data, e = io.ReadAll(io.LimitReader(x.Literal, m.max+1))
+				if e != nil {
+					return nil, e
+				}
+				if int64(len(data)) > m.max {
+					_ = m.Close()
+					return nil, ErrSize
+				}
+			}
+		}
+		if uid != uidWanted || size <= 0 || bodies != 1 || uids != 1 || sizes != 1 || int64(len(data)) != size {
+			return nil, fmt.Errorf("%w: inconsistent fetch", ErrUnverified)
+		}
+		body = data
+	}
+	if e = cmd.Close(); e != nil {
+		return nil, e
+	}
+	complete = true
+	if count != 1 {
+		return nil, ErrUnverified
 	}
 	return body, nil
 }
