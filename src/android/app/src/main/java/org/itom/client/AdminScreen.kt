@@ -199,7 +199,7 @@ private enum class AdminSection(val label: String, val description: String, val 
                             if (port == null || port !in 1..65535 || fields["tls"] !in setOf("tls", "starttls")) onMessage("Enter a valid port and select tls or starttls.")
                             else change("Add mail account", "account_add") { put("mail", buildJsonObject { fields.forEach { (key, value) -> if (key == "port") put(key, port) else put(key, value) } }) }
                         }
-                    }, Modifier.fillMaxWidth(), enabled = canChange, glyph = Glyph.PLUS) }
+                    }, Modifier.fillMaxWidth(), enabled = canChange && status.accounts.size < 20, glyph = Glyph.PLUS) }
                     item { OutlinedButton(onClick = { call(request("check")) { checkID = it.id } }, enabled = !busy && checkID.isEmpty(), modifier = Modifier.fillMaxWidth()) { UiLabel("Check all accounts") } }
                     if (output.isNotEmpty()) item { AdminOutput(output) }
                 }

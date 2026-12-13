@@ -136,7 +136,7 @@ class DomainTest {
     }
     @Test fun invalidUidAndInsecureTlsRejected() {
         listOf("01234567", "1234567", "123456789", "1234567x").forEach { uid -> error("USER_ID") { Validation.profile(profile().copy(userId = uid)) } }
-        val p = profile(); error("TLS_REQUIRED") { Validation.profile(p.copy(accounts = listOf(p.accounts[0].copy(verifyCertificate = false)))) }
+        val p = profile(); error("TLS_REQUIRED") { Validation.profile(p.copy(accounts = p.accounts.map { it.copy(verifyCertificate = false) })) }
     }
     @Test fun renamingDoesNotChangeServerIdentity() {
         val old = profile(); val renamed = old.copy(name = "Renamed")
@@ -350,6 +350,8 @@ class DomainTest {
         error("ACCOUNT_COUNT") { Validation.profile(p) }
         error("ACCOUNT_COUNT") { Validation.invitation(Invitation(2, p, i.pairId, i.pskBase64, old.credentials, i.expires), 1) }
         error("ACCOUNT_COUNT") { Validation.profile(i.profile.copy(accounts = listOf(p.accounts.first(), i.profile.accounts.last().copy(enabled = false)))) }
+        val copied = i.credentials + ("keystore:extra" to MailCredential("TEST@example.invalid", "other"))
+        error("DUPLICATE_MAILBOX") { Validation.invitation(Invitation(2, i.profile, i.pairId, i.pskBase64, copied, i.expires), 1) }
         val draft = ProfileEditing.open(old, "local").initial
         error("ACCOUNT_COUNT") { ProfileEditing.apply(old, "local", old.revision, draft) }
         val repaired = ProfileEditing.apply(old, "local", old.revision, ProfileEditing.open(editorVault(), "local").initial)

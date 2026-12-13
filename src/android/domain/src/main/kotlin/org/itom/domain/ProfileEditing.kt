@@ -69,6 +69,7 @@ object ProfileEditing {
         )
         // Checks collisions against other profiles and all secret references before anything is written.
         Validation.vault(next)
+        Validation.liveAccounts(profile, credentials)
         return next
     }
 }

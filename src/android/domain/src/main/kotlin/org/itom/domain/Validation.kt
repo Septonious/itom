@@ -90,6 +90,16 @@ object Validation {
         val bytes = try { Base64.getDecoder().decode(k.pskBase64) } catch (_: IllegalArgumentException) { throw DomainError("PSK_FORMAT") }
         try { demand(bytes.size == 32 && Base64.getEncoder().encodeToString(bytes) == k.pskBase64, "PSK_FORMAT") } finally { bytes.fill(0) }
     }
+    // Distinct row IDs alone do not provide two physical mailboxes.
+    fun liveAccounts(p: ServerProfile, credentials: Map<String, MailCredential>) {
+        demand(p.profileAccountMaximum in 2..20 && p.effectiveMaximumAllocatedAccounts >= 2, "ACCOUNT_COUNT")
+        val users = HashSet<String>()
+        for (account in p.accounts) if (account.enabled) {
+            val value = credentials[account.credentialRef] ?: throw DomainError("VAULT_CREDENTIALS")
+            credential(value)
+            demand(users.add(value.username.lowercase()), "DUPLICATE_MAILBOX")
+        }
+    }
     fun invitation(i: Invitation, nowSeconds: Long) {
         demand(i.schemaVersion == 2 && i.wireVersion in 1..2, "INVITATION_VERSION")
         demand(i.expires > nowSeconds, "INVITATION_EXPIRED")
@@ -97,6 +107,7 @@ object Validation {
         key(PairSecret(i.pairId, i.pskBase64))
         demand(i.credentials.keys == i.profile.accounts.map { it.credentialRef }.toSet(), "INVITATION_CREDENTIALS")
         i.credentials.values.forEach(::credential)
+        liveAccounts(i.profile, i.credentials)
     }
     fun vault(v: VaultDocument) {
         demand(v.version == 2 && v.revision >= 0, "VAULT_VERSION")
