@@ -2,6 +2,10 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## Account startup
+
+For changes to role setup, worker limits or handoff, run [both startup groups and check their logs](startup.md#verification-and-limits). Use a clean source for timings. Keep the four-login comparison separate from the one-to-eight account worker sweep. Shared qualification exercises the same paths under the race detector without treating wall-clock timings from race builds as performance evidence.
+
 ## Variable grants
 
 Keep [profile ownership and TLS handoff](profiles.md) and [the account policy replay](account-control.md) separate from fixed-grant qualification. Run all three allocation groups from the same clean source after policy changes. Preserve their CSVs, including failing schedules. The additional set informed selection. Use new conditions for fresh validation.

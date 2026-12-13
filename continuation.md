@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Account startup · 13 December 2026
+
+[Timing and ownership](docs/stage2/startup.md) · [Local report](docs/stage2/results/7a36aa89e7de.md)
+
+The profile now supports bounded setup across users. Parallel role setup cancels siblings on failure and joins before return. Two accounts with two setup workers each are a candidate to test further. No change to live defaults. The first role CI exposed a test observation race corrected in 27a7a838. Preserve the failed run. Independent demand still blocks promotion.
+
 ## Restart boundaries and decision history · 13 December 2026
 
 [Results and reproduction](docs/stage2/history-restart.md) · [Combined run](docs/stage2/results/086266601ba1.md)
