@@ -15,10 +15,17 @@ func (w *deliveryWindow) homeBudgetActive() bool {
 }
 
 func (w *deliveryWindow) homeFlightCeiling() int {
-	if !w.homeBudgetActive() {
+	// A full-body round just over 300 ms used to turn off *both* the
+	// home rate probe and the queue bound. On RC3 a 325 ms round then
+	// bought 1150 ms of flight. Keep probing policy independent from the
+	// safety cap. A slow full-body round cannot authorize a faster rate.
+	rate := w.rate
+	if w.homeBudgetActive() {
+		rate = min(rate, w.homeRateCeiling())
+	} else if !w.adaptive || w.saturatedBase <= 300*time.Millisecond ||
+		w.controlBase <= 0 || rate < 10_000_000 {
 		return 0
 	}
-	rate := min(w.rate, w.homeRateCeiling())
 	horizon := max(w.base, w.saturatedBase) + 100*time.Millisecond
 	return max(initialDeliveryWindow, int(rate*horizon.Seconds()))
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	imap "github.com/emersion/go-imap/v2"
-	"time"
 )
 
 var errReaderPaused = errors.New("MAILSTREAM_READER_PAUSED")
@@ -18,9 +17,8 @@ type readerCheckpoint struct {
 
 func (a *mailAccountState) dataCallback(p *mailPipe) {
 	p.onPacket = func(packet []byte) {
-		if len(packet) > 4096 {
-			a.link.lastBulk.Store(time.Now().UnixNano())
-		}
+		// Inbound demand is recorded after authentication in receiveLoop.
+		// It must never extend the outbound writer's partial turn.
 		a.downBytes.Add(uint64(len(packet)))
 		a.link.note("received", a.config.ID, packet, p.generation, false)
 	}

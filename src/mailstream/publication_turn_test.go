@@ -65,3 +65,30 @@ func TestHomeFeedbackDeadline(t *testing.T) {
 		t.Fatal("stale", got)
 	}
 }
+
+func TestHomePacingClosesOnlyOnePartialTurn(t *testing.T) {
+	id := SessionID{4}
+	l := &IMAPLink{attached: id, accounts: make([]*mailAccountState, 8), bulkAccount: 1, bulkPackets: 4, bulkBytes: 128 << 10}
+	l.adaptiveAccounts.Store(true)
+	l.closePacedTurn(SessionID{2})
+	if l.bulkAccount != 1 {
+		t.Fatal("obsolete generation")
+	}
+	l.closePacedTurn(id)
+	l.closePacedTurn(id)
+	if l.bulkAccount != 2 || l.bulkPackets != 0 || l.bulkBytes != 0 {
+		t.Fatal("partial turn was not closed exactly once")
+	}
+}
+
+func TestHomeInboundCannotExtendWriterTurn(t *testing.T) {
+	l := &IMAPLink{}
+	l.lastBulk.Store(42)
+	a := &mailAccountState{link: l}
+	p := &mailPipe{}
+	a.dataCallback(p)
+	p.onPacket(make([]byte, 8192))
+	if l.lastBulk.Load() != 42 || l.lastInboundBulk.Load() != 0 || a.downBytes.Load() != 8192 {
+		t.Fatal("receive changed writer clock or authenticated demand")
+	}
+}

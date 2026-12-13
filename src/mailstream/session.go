@@ -560,6 +560,9 @@ func (s *Session) dispatchLoop() {
 					}
 					// Priority traffic was sorted first and remains immediate.
 					s.mu.Unlock()
+					if link, ok := s.link.(*IMAPLink); ok {
+						link.closePacedTurn(s.cipher.id)
+					}
 					break
 				}
 			}

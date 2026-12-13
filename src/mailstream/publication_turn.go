@@ -15,8 +15,26 @@ func (l *IMAPLink) startBulkTurn(now time.Time) int {
 		l.bulkStartupBytes = initialDeliveryWindow
 		l.bulkBytes, l.bulkPackets = 0, 0
 	} else if gap > maxBulkCoalesce && l.bulkStartupBytes <= 0 && l.bulkPackets > 0 && l.adaptiveAccounts.Load() {
-		l.bulkAccount = (l.bulkAccount + 1) % uint64(len(l.accounts))
-		l.bulkBytes, l.bulkPackets = 0, 0
+		l.advanceBulkTurn()
 	}
 	return int(l.bulkAccount % uint64(len(l.accounts)))
+}
+
+// Called under l.mu. Only the next scheduling choice changes.
+func (l *IMAPLink) advanceBulkTurn() {
+	l.bulkAccount = (l.bulkAccount + 1) % uint64(len(l.accounts))
+	l.bulkBytes, l.bulkPackets = 0, 0
+}
+
+// A full paced quantum ends even when the next timer gap will be under
+// eight ms. Never let a deferral skip an unused account or restart discovery.
+func (l *IMAPLink) closePacedTurn(id SessionID) {
+	if !l.adaptiveAccounts.Load() {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.attached == id && l.bulkStartupBytes <= 0 && l.bulkPackets > 0 {
+		l.advanceBulkTurn()
+	}
 }

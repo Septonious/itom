@@ -683,8 +683,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 					l.bulkStartupBytes -= len(body)
 				}
 				if l.bulkPackets >= maxBulkMailPackets || l.bulkBytes+len(body)+4+6 > quantum {
-					l.bulkAccount = (index + 1) % uint64(len(l.accounts))
-					l.bulkBytes, l.bulkPackets = 0, 0
+					l.advanceBulkTurn()
 				}
 				l.mu.Unlock()
 			}
