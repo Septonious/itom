@@ -158,3 +158,51 @@ func TestHomeControlVarianceRequiresCurrentDelivery(t *testing.T) {
 		t.Fatal(w.homeRateCeiling(), w.homeFlightCeiling())
 	}
 }
+
+func TestHomeLoadedProbeNeedsTwoFundedRounds(t *testing.T) {
+	now := time.Unix(100, 0)
+	window := func() deliveryWindow {
+		return deliveryWindow{adaptive: true, rate: 16e6, base: 70 * time.Millisecond,
+			saturatedBase: 150 * time.Millisecond, bulkRTT: 220 * time.Millisecond,
+			controlRTT: 105 * time.Millisecond, controlBase: 80 * time.Millisecond,
+			bulkFlight: 2 << 20, acked: 4_000_000, rateSampleMax: 16e6}
+	}
+	round := func(w *deliveryWindow, at time.Time, degrade func(*deliveryWindow)) {
+		w.start = at.Add(-250 * time.Millisecond)
+		w.controlAt = w.start.Add(-20 * time.Millisecond)
+		w.bulkSampleAt = at
+		if degrade != nil {
+			degrade(w)
+		}
+		w.observeHomeRate(w.bulkRTT, at)
+	}
+	for name, degrade := range map[string]func(*deliveryWindow){
+		"stale peak":    func(w *deliveryWindow) { w.acked = 150000 },
+		"send clock":    func(w *deliveryWindow) { w.rateSampleMax = 12e6 },
+		"small flight":  func(w *deliveryWindow) { w.bulkFlight = 512 << 10 },
+		"control":       func(w *deliveryWindow) { w.controlRTT = 121 * time.Millisecond },
+		"data":          func(w *deliveryWindow) { w.bulkRTT = 241 * time.Millisecond },
+		"guard":         func(w *deliveryWindow) { w.pacer.guarded = true },
+		"stale control": func(w *deliveryWindow) { w.controlAt = w.start.Add(-101 * time.Millisecond) },
+		"healthy":       nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, first := range []bool{false, true} {
+				a, b := window(), window()
+				d1, d2 := degrade, (func(*deliveryWindow))(nil)
+				if !first {
+					d1, d2 = d2, d1
+				}
+				round(&a, now, d1)
+				if a.homeRateCeiling() != 16e6 {
+					t.Fatal("unconfirmed step")
+				}
+				b.homeProbe = a.homeProbe
+				round(&b, now.Add(250*time.Millisecond), d2)
+				if (b.homeRateCeiling() == 26.4e6) != (degrade == nil) {
+					t.Fatalf("gain %.1f", b.homeRateCeiling())
+				}
+			}
+		})
+	}
+}
