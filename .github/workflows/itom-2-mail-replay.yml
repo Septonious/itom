@@ -41,7 +41,7 @@ jobs:
       - name: Exercise fast commands with delayed APPEND service
         env:
           GOPROXY: 'off'
-        run: python3 src/qualification/replay_home.py "$RUNNER_TEMP/replay" --revision itom-2-0-rc3 ${{ matrix.args }}
+        run: python3 src/qualification/replay_home.py "$RUNNER_TEMP/replay" --revision itom-2-0-rc4 ${{ matrix.args }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

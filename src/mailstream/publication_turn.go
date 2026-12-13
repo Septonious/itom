@@ -38,3 +38,11 @@ func (l *IMAPLink) closePacedTurn(id SessionID) {
 		l.advanceBulkTurn()
 	}
 }
+
+// The routing turn moves on once another same-sized sealed packet will
+// not fit. Drain anything already queued, but never start an extra 2–8 ms
+// wait for the next turn on a nearly full DATA message. Mixed small
+// records can still use the remaining space without waiting.
+func waitForBulkFill(used, last, limit int) bool {
+	return used+min(last+4, 4096) <= limit
+}

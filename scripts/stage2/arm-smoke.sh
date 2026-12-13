@@ -48,8 +48,8 @@ adb shell settings put global animator_duration_scale 0
 adb shell getprop ro.dalvik.vm.native.bridge
 adb shell getprop ro.product.cpu.abilist | grep -F arm64-v8a
 if [[ ${FIELD_INTEGRATED:-0} == 1 ]]; then
-    adb install pair/itom-2.0-rc3-arm64.apk
-    adb shell am start -W -n org.itom.client.rc3/org.itom.client.MainActivity
+    adb install pair/itom-2.0-rc4-arm64.apk
+    adb shell am start -W -n org.itom.client.rc4/org.itom.client.MainActivity
 else
     adb install pair/itom-2.0.0-field1-arm64-v8a.apk
     adb shell am start -W -n org.itom.client.field/org.itom.preview.MainActivity

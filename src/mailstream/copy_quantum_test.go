@@ -37,6 +37,12 @@ func TestHomeSealedQuantum(t *testing.T) {
 		}
 		n := len(packMail(packets))
 		t.Logf("read %d x 8, authenticated bundle %d, capacity %d", size, n, maxMailPlain)
+		if size == StreamCopySize {
+			last := len(packets[7])
+			if waitForBulkFill(n, last, maxMailPlain) || !waitForBulkFill(n-last-4, last, maxMailPlain) {
+				t.Fatal("only the unfilled batch should wait", n, last)
+			}
+		}
 		if (size == StreamCopySize) != (n <= maxMailPlain) {
 			t.Fatal(n)
 		}

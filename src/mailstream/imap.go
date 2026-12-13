@@ -1564,7 +1564,7 @@ func (a *mailAccountState) run() {
 			select {
 			case next = <-q:
 			default:
-				if coalesced == nil || !work.control && len(a.fast) > 0 {
+				if coalesced == nil || !work.control && (len(a.fast) > 0 || !waitForBulkFill(batchBytes, len(packets[len(packets)-1]), plainLimit)) {
 					break collect
 				}
 				select {
