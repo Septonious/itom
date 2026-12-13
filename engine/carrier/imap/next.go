@@ -28,21 +28,7 @@ func (m *Mailbox) ReadNext(ctx context.Context, after Reference) (Reference, []b
 		if err != nil {
 			return err
 		}
-		if selected.NumMessages > retention.GenerationMessages {
-			return ErrSize
-		}
-		if selected.UIDNext != 0 && selected.UIDNext <= after.UID {
-			return ErrUnverified
-		}
-		// An explicit numeric upper bound avoids the inclusive backwards
-		// range that a wildcard can produce at the mailbox tail.
-		var uids protocol.UIDSet
-		uids.AddRange(after.UID+1, ^protocol.UID(0))
-		data, err := m.client.UIDSearch(&protocol.SearchCriteria{UID: []protocol.UIDSet{uids}}, nil).Wait()
-		if err != nil {
-			return err
-		}
-		uid, err := firstAfter(data, after.UID)
+		uid, err := m.nextUID(selected, after.UID)
 		if err != nil || uid == 0 {
 			return err
 		}
@@ -60,6 +46,37 @@ func (m *Mailbox) ReadNext(ctx context.Context, after Reference) (Reference, []b
 		return Reference{}, nil, ErrNoMessage
 	}
 	return next, body, nil
+}
+
+// The N live UIDs must be distinct positive numbers below UIDNEXT. If
+// UIDNEXT == N+1, the entire range 1..N is present at selection time.
+// This only chooses a candidate. A concurrent removal still has to fail
+// the exact FETCH, and later arrivals require another call with the cursor.
+func (m *Mailbox) nextUID(selected *protocol.SelectData, after protocol.UID) (protocol.UID, error) {
+	if selected.NumMessages > retention.GenerationMessages {
+		return 0, ErrSize
+	}
+	if next := selected.UIDNext; next != 0 {
+		count := protocol.UID(selected.NumMessages)
+		switch {
+		case next <= after || next <= count:
+			return 0, ErrUnverified
+		case next == after+1:
+			return 0, nil
+		case next == count+1:
+			return after + 1, nil
+		}
+	}
+
+	// Unknown or sparse inventory. A numeric upper bound avoids the
+	// backwards inclusive range a wildcard can produce at the tail.
+	var uids protocol.UIDSet
+	uids.AddRange(after+1, ^protocol.UID(0))
+	data, err := m.client.UIDSearch(&protocol.SearchCriteria{UID: []protocol.UIDSet{uids}}, nil).Wait()
+	if err != nil {
+		return 0, err
+	}
+	return firstAfter(data, after)
 }
 
 // Inspect compact ranges directly. Expanding a range into individual UIDs

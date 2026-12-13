@@ -35,7 +35,7 @@ def checks(quick):
     race = test + ["-race", "-timeout=180s"]
     yield "race", race + ["-short", "-count=20", "./..."]
     # Preserve the non-short checks from the historical branch workflows.
-    yield "loopback", race + ["-count=3", "-run=^TestLoopbackConcurrentMailboxEvidence$", "./carrier/imap"]
+    yield "loopback", race + ["-count=3", "-run=^Test(LoopbackConcurrentMailboxEvidence|IndependentWriterPair)$", "./carrier/imap"]
     yield "adapter", race + [
         "-count=10", "-run=TestAdapterAudit|TestMailboxQueuedCancellationDoesNotRetireOwner|TestBlockedOperationRetired",
         "./carrier/imap",
