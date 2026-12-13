@@ -113,11 +113,35 @@ internal val LocalUiMotion = compositionLocalOf { false }
                 OrbitScene(state,dnsState,profile?.dnsConfigured==true,motion,orbitPhase,atmospherePhase,Modifier.size(diameter).scale(pressScale).clip(CircleShape)
                     .semantics{contentDescription=action}.clickable(interactionSource=interaction,indication=null,enabled=state!=LinkState.Stopping,role=Role.Button,onClick=toggle))
             }
-            Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
-                AnimatedContent(targetState=state,transitionSpec={if(motion) fadeIn(tween(220)) togetherWith fadeOut(tween(160)) else EnterTransition.None togetherWith ExitTransition.None},label="status") { s ->
-                    Text(field?.title ?: StateLabel(s),color=accent,fontWeight=FontWeight.Normal,fontSize=if(compact)22.sp else 26.sp,maxLines=1)
+            val statusInset = when {
+                tiny -> 2.dp
+                compact -> 8.dp
+                else -> (maxHeight * .032f).coerceIn(16.dp, 32.dp)
+            }
+            val subtitle = liveSubtitle ?: field?.subtitle ?: tr(when (state) {
+                LinkState.Connected -> if (simulation) "Simulation" else "Connected"
+                LinkState.Starting -> "Tap to cancel"
+                LinkState.Stopping -> "Disconnecting"
+                LinkState.Failed -> "Tap to retry"
+                else -> if (profile != null && simulation) "Simulation · tap to connect"
+                    else if (profile != null) "Transport unavailable" else "Select a profile"
+            })
+            Column(Modifier.fillMaxWidth().padding(bottom = statusInset),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                AnimatedContent(targetState = state, modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                    transitionSpec = { if (motion) fadeIn(tween(220)) togetherWith fadeOut(tween(160))
+                        else EnterTransition.None togetherWith ExitTransition.None }, label = "status") { s ->
+                    Text(field?.title ?: StateLabel(s), modifier = Modifier.fillMaxWidth(),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = accent,
+                        fontWeight = FontWeight.Normal, fontSize = if (compact) 22.sp else 26.sp,
+                        lineHeight = if (compact) 28.sp else 32.sp, maxLines = 1)
                 }
-                Text(liveSubtitle ?: field?.subtitle ?: tr(when(state){LinkState.Connected->if(simulation)"Simulation" else "Connected";LinkState.Starting->"Tap to cancel";LinkState.Stopping->"Disconnecting";LinkState.Failed->"Tap to retry";else->if(profile!=null&&simulation)"Simulation · tap to connect" else if(profile!=null)"Transport unavailable" else "Select a profile"}),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=1)
+                if (subtitle.isNotBlank()) {
+                    Text(subtitle, modifier = Modifier.fillMaxWidth(), color = scheme.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                }
             }
             Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                 Metric(tr("Download"),connection.downloadMbps,motion,compact,Mark.Down,Modifier.weight(1f))
@@ -152,7 +176,11 @@ internal val LocalUiMotion = compositionLocalOf { false }
                     Column(Modifier.weight(1.45f),horizontalAlignment=Alignment.CenterHorizontally,
                         verticalArrangement=Arrangement.spacedBy(3.dp)) {
                         Text(tr("IMAP sockets"),style=headerStyle,color=scheme.onSurfaceVariant,maxLines=1)
-                        Text(sockets.label,color=healthColor(sockets.health),fontFamily=FontFamily.Monospace,fontSize=if(sockets.label.length>12)13.sp else valueSize,lineHeight=20.sp,maxLines=1)
+                        Text(sockets.label, color = healthColor(sockets.health), fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.semantics {
+                                contentDescription = "${sockets.connected} active, ${sockets.allocated ?: "unknown"} targeted, ${sockets.available ?: "unknown"} maximum IMAP sockets"
+                            }, fontSize = if (narrow || sockets.label.length >= 12) 13.sp else valueSize,
+                            lineHeight = 20.sp, maxLines = 1)
                     }
                 }
             }

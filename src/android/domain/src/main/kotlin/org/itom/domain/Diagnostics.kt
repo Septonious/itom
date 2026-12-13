@@ -32,11 +32,13 @@ data class TransportDiagnostics(val root: JsonObject, val lines: List<JsonObject
         val live = phase == Phase.CONNECTED || phase == Phase.CONNECTING
         if (!live) return SocketCounts(0, null, null)
         if (root.field("GrantNegotiated") != "true") return SocketCounts(active.coerceAtLeast(0), null, null)
-        val allocated = root.field("AllocatedAccounts")?.toIntOrNull()?.takeIf { it in 0..configured }
-        val maximum = (root.field("MaximumAllocatedAccounts")?.toIntOrNull()?.takeIf { it in (allocated ?: 0)..configured } ?: allocated)?.times(4)
+        val count = root.field("ConfiguredAccounts")?.toIntOrNull()?.takeIf { it in 1..20 }
+            ?: configured.coerceIn(0, 20)
+        val allocated = root.field("AllocatedAccounts")?.toIntOrNull()?.takeIf { it in 0..count }
+        val maximum = (root.field("MaximumAllocatedAccounts")?.toIntOrNull()?.takeIf { it in (allocated ?: 0)..count } ?: allocated)?.times(4)
         val target = maximum?.let { max ->
             root.field("TargetSocketCapacity")?.toIntOrNull()?.takeIf { it in 0..max }
-                ?: root.field("CellularDesiredAccounts")?.toIntOrNull()?.takeIf { it > 0 }?.coerceAtMost(allocated!!)?.times(4) ?: allocated?.times(4) ?: max
+                ?: root.field("CellularDesiredAccounts")?.toIntOrNull()?.takeIf { it > 0 }?.coerceAtMost(allocated ?: max / 4)?.times(4) ?: allocated?.times(4) ?: max
         }
         return SocketCounts(active.coerceAtLeast(0), target, maximum)
     }

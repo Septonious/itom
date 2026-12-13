@@ -3,6 +3,17 @@ package org.itom.domain
 import kotlin.test.*
 
 class DiagnosticsTest {
+    @Test fun liveHomeUsesNegotiatedMaximumAcrossChanges() {
+        val fields = """{"GrantNegotiated":true,"ConfiguredAccounts":15,"AllocatedAccounts":8,"TargetSocketCapacity":32,"MaximumAllocatedAccounts":15}"""
+        for (text in listOf(fields, """{"Client":$fields}""")) {
+            assertEquals(SocketCounts(32,32,60), TransportDiagnostics.parse(text).socketCounts(Phase.CONNECTED,32,0))
+        }
+        val reduced = fields.replace(":32", ":16").replace(":15}", ":10}")
+        assertEquals(SocketCounts(20,16,40), TransportDiagnostics.parse(reduced).socketCounts(Phase.CONNECTED,20,15))
+        val partial = TransportDiagnostics.parse("""{"GrantNegotiated":true,"MaximumAllocatedAccounts":8,"CellularDesiredAccounts":5}""")
+        assertEquals(SocketCounts(16,20,32), partial.socketCounts(Phase.CONNECTED,16,15))
+    }
+
     @Test fun liveRatesAndCountsReachScreenAndExportWithoutTracing() {
         val live = """{"Native":{"ActiveTCP":6},"TCP":6,"TransportStreams":11,"Lines":[{"AccountID":"a01","Account":"user","RateReady":true,"UpBps":8000,"DownBps":0,"TCPStreams":4}]}"""
         val session = SessionSnapshot(phase = Phase.CONNECTED, transport = live, sampledAt = 1)

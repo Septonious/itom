@@ -43,10 +43,13 @@ internal fun IntegratedNavigation(page: Page, motion: Boolean, navigate: (Page) 
 
 @Composable
 internal fun IntegratedHome(config: PublicConfig, session: SessionSnapshot, motion: Boolean, toggle: () -> Unit) {
-    val profile = config.selected?.let { DisplayProfile(it.profileId, it.name, it.serverId) }
+    val profile = config.selected?.let { DisplayProfile(it.profileId, "", it.serverId) }
     val data = LocalData(profiles = listOfNotNull(profile), selected = profile?.id.orEmpty())
     val connected = session.phase == Phase.CONNECTED
     val m = session.metrics
+    val diagnostics = remember(session.transport) { TransportDiagnostics.parse(session.transport) }
+    val configured = config.selected?.accounts?.count { it.enabled } ?: 0
+    val sockets = diagnostics.socketCounts(session.phase, m.activeLines, configured)
     val connection = ConnectionPresentation(
         state = when (session.phase) {
             Phase.OFF -> LinkState.Idle
@@ -59,17 +62,17 @@ internal fun IntegratedHome(config: PublicConfig, session: SessionSnapshot, moti
         downloadMbps = if (connected) m.downBps / 1e6 else null,
         uploadMbps = if (connected) m.upBps / 1e6 else null,
         streams = m.tcp,
-        sockets = UiSocketCounts(m.activeLines, m.totalLines.takeIf { it > 0 }, null)
+        sockets = UiSocketCounts(sockets.active, sockets.target, sockets.maximum)
     )
     val orbit = rememberSaveable { mutableFloatStateOf(0f) }
     val atmosphere = rememberSaveable { mutableFloatStateOf(0f) }
     val subtitle = when (session.phase) {
         Phase.ERROR -> session.error?.let { errorText(it) }
         Phase.CONNECTING -> "Tap to cancel"
-        Phase.OFF -> profile?.let { "${it.name} · tap to connect" }
+        Phase.OFF -> profile?.let { "Tap to connect" }
         Phase.CONNECTED -> when (m.evidence) {
             NetworkEvidence.POSSIBLE_WHITELIST, NetworkEvidence.CAPTIVE -> m.evidence.label
-            else -> profile?.name
+            else -> ""
         }
     }
     val notice = remember(session.transport, connected) {

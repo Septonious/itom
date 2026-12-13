@@ -42,7 +42,7 @@ import java.io.ByteArrayOutputStream
                         IconBadge(Glyph.SERVERS, color = if (active) Blue else Muted)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
                             ExitIdentityTitle(session.exitIdentities[profile.profileId])
-                            SmallNote(profile.name, reveal = false)
+                            SmallNote("Server ${profile.serverId.take(8)}", reveal = false)
                         }
                         if (active) StatusLabel("Selected", Blue)
                     }
@@ -56,7 +56,6 @@ import java.io.ByteArrayOutputStream
                     if (expanded == profile.profileId) {
                         HorizontalDivider(color = Outline)
                         SmallNote("Server ID: ${profile.serverId}")
-                        SmallNote("User ID: ${profile.userId}")
                         SmallNote("Maximum allocated accounts: ${profile.effectiveMaximumAllocatedAccounts}")
                         SmallNote(if (profile.profileId in config.incompleteProfileIds) "Remove this profile and import a complete invitation." else "The key is protected by Android Keystore.")
                         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

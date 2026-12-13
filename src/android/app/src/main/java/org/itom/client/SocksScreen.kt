@@ -76,7 +76,7 @@ class SocksEditor : ViewModel() {
             OptionRow("Authentication", d.authentication, editor::authentication, enabled = !editor.busy)
             if (d.authentication) {
                 OutlinedTextField(d.username, { if (it.toByteArray(Charsets.UTF_8).size <= 255) editor.change(d.copy(username = it)) },
-                    label = { UiLabel("Username") }, singleLine = true, enabled = !editor.busy, modifier = Modifier.fillMaxWidth(),
+                    label = { UiLabel("Username") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, enabled = !editor.busy, modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                 OutlinedTextField(d.password, { if (it.toByteArray(Charsets.UTF_8).size <= 255) editor.change(d.copy(password = it)) },
                     label = { UiLabel("Password") }, singleLine = true, enabled = !editor.busy, modifier = Modifier.fillMaxWidth(),

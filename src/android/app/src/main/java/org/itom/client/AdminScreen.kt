@@ -144,7 +144,7 @@ private enum class AdminSection(val label: String, val description: String, val 
             if (status == null) item { InfoCard(Modifier.fillMaxWidth()) { UiLabel("Connecting to the server manager", style = MaterialTheme.typography.titleMedium); SmallNote("Keep the VPN connected. Admin access is verified by the server.") } }
             if (status != null) when (section) {
                 AdminSection.OVERVIEW -> {
-                    item { InfoCard(Modifier.fillMaxWidth(), accent = Green) { StatusLabel("ADMIN: ${status.current_uid}", Green); UiLabel(status.provider, style = MaterialTheme.typography.headlineSmall); SmallNote("Service ${status.service}, ${status.accounts.size} accounts, ${status.users.size}/10 clients"); SmallNote(if (status.watchdog_available) "Automatic rollback protection is available." else "Changes require the installed Linux service and an independent rollback watchdog.") } }
+                    item { InfoCard(Modifier.fillMaxWidth(), accent = Green) { StatusLabel("Server administration", Green); UiLabel(status.provider, style = MaterialTheme.typography.headlineSmall); SmallNote("Service ${status.service}, ${status.accounts.size} accounts, ${status.users.size}/10 clients"); SmallNote(if (status.watchdog_available) "Automatic rollback protection is available." else "Changes require the installed Linux service and an independent rollback watchdog.") } }
                     item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { AdminStat("Accounts", status.accounts.size.toString(), Modifier.weight(1f)); AdminStat("Clients", status.users.size.toString(), Modifier.weight(1f)) } }
                     status.traffic?.let { traffic -> item { AdminTraffic(traffic, status.users) } }
                     item { AdminHeading("Access & communication", "Manage who connects and what clients see.") }
@@ -158,21 +158,21 @@ private enum class AdminSection(val label: String, val description: String, val 
                 AdminSection.CLIENTS -> {
                     item { AdminHeading("Clients", "Client identities and mailbox journals are preserved when a registration is removed.") }
                     items(status.users, key = { it.id }) { user -> InfoCard(Modifier.fillMaxWidth()) {
-                        Row(Modifier.fillMaxWidth()) { UiLabel(user.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); StatusLabel(if (user.enabled) "ENABLED" else "DISABLED", if (user.enabled) Green else Muted) }
-                        SmallNote("UID ${user.id}${if (user.id == status.current_uid) ", This client" else ""}")
+                        Row(Modifier.fillMaxWidth()) { UiLabel("Client ${user.id}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium); StatusLabel(if (user.enabled) "ENABLED" else "DISABLED", if (user.enabled) Green else Muted) }
+                        if (user.id == status.current_uid) SmallNote("This device")
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                            TextButton(onClick = { textForm("Rename client", "Name", user.name) { value -> change("Rename ${user.name}", "client_rename") { put("uid", user.id); put("name", value) } } }, enabled = canChange) { UiLabel("Rename") }
+                            TextButton(onClick = { textForm("Rename client", "New name", secret = true) { value -> change("Rename client ${user.id}", "client_rename") { put("uid", user.id); put("name", value) } } }, enabled = canChange) { UiLabel("Rename") }
                             TextButton(onClick = { change(if (user.enabled) "Disable client" else "Enable client", "client_enabled") { put("uid", user.id); put("enabled", !user.enabled) } }, enabled = canChange) { UiLabel(if (user.enabled) "Disable" else "Enable") }
-                            TextButton(onClick = { change("Remove ${user.name}", "client_remove") { put("uid", user.id) } }, enabled = canChange) { UiLabel("Remove", color = if (canChange) Red else Muted) }
+                            TextButton(onClick = { change("Remove client ${user.id}", "client_remove") { put("uid", user.id) } }, enabled = canChange) { UiLabel("Remove", color = if (canChange) Red else Muted) }
                         }
                         OutlinedButton(onClick = { call(request("profile") { put("uid", user.id) }) { reply -> demand(Codec.requiresInvitationKey(reply.text) && reply.unlock_key.isNotBlank(), "ADMIN_PROFILE_UNAVAILABLE"); form = AdminForm("Encrypted invitation", emptyList(), submit = {}); invitation = reply.text; unlockKey = reply.unlock_key } }, enabled = !busy && user.enabled) { UiLabel("Export Android invitation") }
                     } }
-                    item { GradientButton("Add client", { textForm("Add client", "Client name") { value -> change("Add client", "client_add") { put("name", value) } } }, Modifier.fillMaxWidth(), enabled = canChange && status.users.size < 2, glyph = Glyph.PLUS) }
+                    item { GradientButton("Add client", { textForm("Add client", "Client name", secret = true) { value -> change("Add client", "client_add") { put("name", value) } } }, Modifier.fillMaxWidth(), enabled = canChange && status.users.size < 2, glyph = Glyph.PLUS) }
                 }
                 AdminSection.ACCOUNTS -> {
                     item { AdminHeading("Mail accounts", "Keep at least two accounts. Issue new encrypted invitations after changing credentials or membership.") }
                     items(status.accounts, key = { it.id }) { account -> InfoCard(Modifier.fillMaxWidth()) {
-                        UiLabel(account.username, style = MaterialTheme.typography.titleMedium)
+                        UiLabel("Mailbox ${account.id}", style = MaterialTheme.typography.titleMedium)
                         SmallNote("${account.id}, ${account.host}:${account.port}, ${if (account.tls == "tls") "TLS" else "STARTTLS"}")
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                             TextButton(onClick = { call(request("check") { put("account_id", account.id) }) { checkID = it.id } }, enabled = !busy && checkID.isEmpty()) { UiLabel("Check") }
@@ -194,7 +194,7 @@ private enum class AdminSection(val label: String, val description: String, val 
                     } }
                     item { GradientButton("Add mail account", {
                         val first = status.accounts.firstOrNull()
-                        form = AdminForm("Add mail account", listOf(AdminField("host", "IMAP hostname", first?.host ?: ""), AdminField("port", "Port", (first?.port ?: 993).toString()), AdminField("tls", "Connection security", first?.tls ?: "tls", choices = listOf("tls" to "TLS", "starttls" to "STARTTLS")), AdminField("username", "Username"), AdminField("password", "Application password", secret = true))) { fields ->
+                        form = AdminForm("Add mail account", listOf(AdminField("host", "IMAP hostname", first?.host ?: ""), AdminField("port", "Port", (first?.port ?: 993).toString()), AdminField("tls", "Connection security", first?.tls ?: "tls", choices = listOf("tls" to "TLS", "starttls" to "STARTTLS")), AdminField("username", "Username", secret = true), AdminField("password", "Application password", secret = true))) { fields ->
                             val port = fields.getValue("port").toIntOrNull()
                             if (port == null || port !in 1..65535 || fields["tls"] !in setOf("tls", "starttls")) onMessage("Enter a valid port and select tls or starttls.")
                             else change("Add mail account", "account_add") { put("mail", buildJsonObject { fields.forEach { (key, value) -> if (key == "port") put(key, port) else put(key, value) } }) }
@@ -207,9 +207,9 @@ private enum class AdminSection(val label: String, val description: String, val 
                     item { AdminHeading("Client messages", "Only the selected client receives an individual override.") }
                     status.users.forEach { user ->
                         item(key = "message-" + user.id) {
-                            AdminMessageCard(user.name + " · " + user.id, user.message, "Clear to inherit the server notice",
+                            AdminMessageCard("Client ${user.id}", user.message, "Clear to inherit the server notice",
                                 canChange, status.global_message) { text ->
-                                change("Update client message", "client_message", "Apply this change to " + user.name + "?") {
+                                change("Update client message", "client_message", "Apply this change to client ${user.id}?") {
                                     put("uid", user.id)
                                     put("text", text)
                                 }
@@ -298,7 +298,7 @@ private enum class AdminSection(val label: String, val description: String, val 
             val id = value("uid", "ID", "id")
             val up = value("upload_bytes", "Upload", "upload").toLongOrNull() ?: 0
             val down = value("download_bytes", "Download", "download").toLongOrNull() ?: 0
-            UiLabel(users.firstOrNull { it.id == id }?.name ?: id, style = MaterialTheme.typography.labelLarge)
+            UiLabel(if (users.any { it.id == id }) "Client $id" else "Unknown client", style = MaterialTheme.typography.labelLarge)
             val before=oldRows.firstOrNull { (it["uid"] as? JsonPrimitive)?.contentOrNull==id }
             val upRate=if(sameInstance && before!=null && up>=number(before,"upload_bytes")) "%.1f".format((up-number(before,"upload_bytes"))*8.0/elapsed/1000) else "—"
             val downRate=if(sameInstance && before!=null && down>=number(before,"download_bytes")) "%.1f".format((down-number(before,"download_bytes"))*8.0/elapsed/1000) else "—"
