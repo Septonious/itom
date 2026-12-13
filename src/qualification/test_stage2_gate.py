@@ -61,5 +61,7 @@ class StageTwo(unittest.TestCase):
         self.assertEqual([x["error"] for x in out["path_failures"]], ["TIMEOUT", "UNAVAILABLE"])
         self.assertEqual(out["path_failures"][0]["elapsed_us"], 2012500)
         self.assertEqual(out["paths"]["idle/a01"]["lost"], 1)
+        self.assertEqual(out["application_samples_ms"]["upload"], [100, 100, 150])
+        self.assertEqual(out["application_samples_ms"].keys(), out["application"].keys())
         self.assertNotIn("private error text", str(out))
         self.assertTrue(all(out["failed_checks"].values()))

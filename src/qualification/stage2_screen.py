@@ -34,22 +34,27 @@ def path_failure(probe, key):
 
 
 def summarize(data, revision):
-    app = {"idle": distribution(data.get("IdleMS") or [])}
+    series = {"idle": data.get("IdleMS") or []}
+    app = {"idle": distribution(series["idle"])}
     for i, phase in enumerate(data.get("light") or []):
-        app[f"{i+1}_{phase['name']}"] = distribution(phase["application_ms"])
+        key = f"{i+1}_{phase['name']}"
+        series[key] = phase["application_ms"]
+        app[key] = distribution(series[key])
     for phase in data.get("Phases") or []:
         direction = phase["name"]
         transfer = phase[direction]
         rates = transfer["half_second_mbps"]
         active = rates[:2 * phase["send_seconds"]]
         windows = [sum(active[i:i+20])/20 for i in range(10, len(active)-19)]
-        app[direction] = dict(distribution(phase["loaded_ms"]),
+        series[direction] = phase["loaded_ms"]
+        app[direction] = dict(distribution(series[direction]),
                               mbps=transfer["full_phase_mbps"],
                               verified_bytes=transfer["verified_bytes"],
                               elapsed_s=phase["elapsed_seconds"],
                               minimum_10s_mbps=min(windows, default=None),
                               receiver_mbps=rates)
-    app["post_load"] = distribution(data.get("AfterMS") or [])
+    series["post_load"] = data.get("AfterMS") or []
+    app["post_load"] = distribution(series["post_load"])
     paths = collections.defaultdict(list)
     timeline = []
     path_failures = []
@@ -64,7 +69,7 @@ def summarize(data, revision):
     failures = {p: check(data, 15, 2, revision, policy=p) for p in ("strict", "latency")}
     diag = data.get("diagnostics") or {}
     session = diag.get("Session") or {}
-    return dict(application=app, granted=data.get("granted_accounts"),
+    return dict(application=app, application_samples_ms=series, granted=data.get("granted_accounts"),
                 path_failures=path_failures,
                 path_samples_ms=sorted(timeline, key=lambda row: row[0]),
                 client_at_end={k: v for k, v in session.items()

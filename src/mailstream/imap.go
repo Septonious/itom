@@ -481,6 +481,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	start := int(l.roundRobin % uint64(len(l.accounts)))
 	ordinary := matched && priority && !feedback && !recovery && !negotiation
 	var turn uint64
+	freshFeedback := false
 	if ordinary {
 		turn = l.interactiveTurn
 		l.interactiveTurn++
@@ -489,6 +490,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 			l.feedbackAccount = l.roundRobin % uint64(len(l.accounts))
 			l.roundRobin++
 			l.feedbackAt, l.feedbackPackets = time.Now(), 0
+			freshFeedback = matched && time.Since(time.Unix(0, l.recentFeedbackBulk())) < 300*time.Millisecond
 		}
 		start = int(l.feedbackAccount)
 	} else if priority {
@@ -540,17 +542,22 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	// An unused tag does not imply immediate publication: some providers
 	// serialize APPEND commands on the same connection. For small urgent
 	// work, first look for a completely empty independent writer.
-	emptyFirst := rc35EmptyFirstEnabled && preferIdle && !negotiation && len(body) <= 4096+13+headerSize+16
+	// A fresh feedback burst also gets one empty-writer pass. Once it
+	// starts, keep coalescing on that account. The final pass keeps the
+	// original bounded admission when every independent writer is busy.
+	emptyFirst := freshFeedback || (rc35EmptyFirstEnabled || l.adaptiveAccounts.Load()) && ordinary && len(body) <= 4096+13+headerSize+16
 	if preferIdle {
 		scans += count
-		if emptyFirst {scans += count}
+	}
+	if emptyFirst {
+		scans += count
 	}
 	for n := 0; n < scans; n++ {
 		index := (start + n) % count
 		if order != nil {
 			index = order[n%count]
 		}
-		idlePass := preferIdle && n < scans-count
+		idlePass := n < scans-count
 		emptyPass := emptyFirst && n<count
 		a := l.accounts[index]
 		if !peerAllowed[index] {
@@ -593,7 +600,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if negotiation {
 			available = available && independent
 		}
-		if !available || idlePass && (!independent || !rc35UrgentWriterAvailable(len(a.interactive),a.controlWriter.rc35WriterUsed(),cap(a.controlWriter.interactiveTags),emptyPass)) {
+		if !available || idlePass && (!independent || !a.preferredControlWriterLocked(emptyPass)) {
 			a.mu.Unlock()
 			continue
 		}

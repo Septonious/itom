@@ -279,3 +279,13 @@ func (p *mailPipe) closeInteractiveWriter() {
 	p.interactiveWait.Wait()
 	p.interactiveMu.Unlock()
 }
+
+// Caller holds the account mutex. These are placement hints only. Ordinary
+// admission still checks grant, debt, generation and queue reservations.
+func (a *mailAccountState) preferredControlWriterLocked(empty bool) bool {
+	p := a.controlWriter
+	if empty && (p.actorControlActive.Load() != 0 || len(a.feedbackQueue) != 0 || a.reclaiming.Load()) {
+		return false
+	}
+	return rc35UrgentWriterAvailable(len(a.interactive), p.rc35WriterUsed(), cap(p.interactiveTags), empty)
+}
