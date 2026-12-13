@@ -285,7 +285,7 @@ func (p *mailPipe) closeInteractiveWriter() {
 // admission still checks grant, debt, generation and queue reservations.
 func (a *mailAccountState) preferredControlWriterLocked(empty bool) bool {
 	p := a.controlWriter
-	if empty && (p.actorControlActive.Load() != 0 || len(a.feedbackQueue) != 0 || a.reclaiming.Load()) {
+	if empty && (a.controlQueued > 0 || p.actorControlActive.Load() != 0 || len(a.feedbackQueue) != 0 || a.reclaiming.Load()) {
 		return false
 	}
 	return rc35UrgentWriterAvailable(len(a.interactive), p.rc35WriterUsed(), cap(p.interactiveTags), empty)

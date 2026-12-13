@@ -106,3 +106,26 @@ func TestPublisherKeepaliveUsesOnlySamePipeConfirmation(t *testing.T) {
 		t.Fatal("clock reversal suppressed keepalive")
 	}
 }
+
+func TestHomeAvoidBusyOptionalMirror(t *testing.T) {
+	id := SessionID{2}
+	l := &IMAPLink{ctx: t.Context(), attached: id, peerSession: id, grantSession: id, grant: map[string]bool{"a": true, "b": true}, peers: map[string]bool{"a": true, "b": true}}
+	l.adaptiveAccounts.Store(true)
+	for _, name := range []string{"a", "b"} {
+		a := &mailAccountState{link: l, id: id, ready: true, config: MailAccount{ID: name}, controlWriter: &mailPipe{interactiveTags: make(chan struct{}, 2)}, fast: make(chan mailWork, 4), interactive: make(chan mailWork, 4), feedbackQueue: make(chan mailWork, 4)}
+		l.accounts = append(l.accounts, a)
+	}
+	first, other := l.accounts[0], l.accounts[1]
+	other.controlQueued = 1 // Already dequeued, not yet holding a tag.
+	if _, e := l.send(t.Context(), header(sealed, id, 4), true, first); e == nil || len(other.interactive) > 0 {
+		t.Fatal("optional copy joined occupied queue")
+	}
+	other.controlQueued = 0
+	if a, e := l.send(t.Context(), header(sealed, id, 5), true, first); e != nil || a != other {
+		t.Fatal("empty alternate was not used", e)
+	}
+	first.controlQueued = 1
+	if _, e := l.send(t.Context(), header(sealed, id, 6), true, nil); e != nil {
+		t.Fatal("busy hint caused loss", e)
+	}
+}

@@ -580,6 +580,12 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		}
 		idlePass := n < scans-count
 		emptyPass := emptyFirst && n<count
+		// The first copy has already been accepted. An optional hedge
+		// on a busy writer cannot preempt an in-flight APPEND. Preserve
+		// the full fallback for first sends, repairs and negotiation.
+		if ordinary && exclude != nil && emptyFirst && !emptyPass && l.adaptiveAccounts.Load() {
+			break
+		}
 		a := l.accounts[index]
 		if !peerAllowed[index] {
 			continue

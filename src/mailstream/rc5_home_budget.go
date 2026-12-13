@@ -22,8 +22,8 @@ func (w *deliveryWindow) homeFlightCeiling() int {
 	rate := w.rate
 	if w.homeBudgetActive() {
 		rate = min(rate, w.homeRateCeiling())
-	} else if !w.adaptive || w.saturatedBase <= 300*time.Millisecond ||
-		w.controlBase <= 0 || rate < 10_000_000 {
+	} else if !w.adaptive || w.controlBase <= 0 || w.saturatedBase <= 0 ||
+		!w.longFlightBound && (w.saturatedBase <= 300*time.Millisecond || rate < 10_000_000) {
 		return 0
 	}
 	horizon := max(w.base, w.saturatedBase) + 100*time.Millisecond

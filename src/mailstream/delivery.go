@@ -18,6 +18,7 @@ type deliveryWindow struct {
 	bulkSampleAt time.Time // latest unambiguous DATA RTT observation
 	warmRestarts, warmAccepted uint64
 	homeProbe homeProbeState
+	longFlightBound bool
 	queueGuardSince, queueHealthyAt time.Time
 	queueGuardRecoveries uint64
 	pacer                            bulkPacer
@@ -200,6 +201,7 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 		w.newBulkEpoch = false
 		w.bulkEpochResets++
 		w.start, w.acked, w.rate = now, 0, 0
+		w.longFlightBound = false
 		w.limit = initialDeliveryWindow
 		w.bulkRTT, w.horizon = 0, 0
 		w.rateSampleMax = 0
@@ -297,6 +299,11 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 			w.ratePeak, w.ratePeakAt = rate, now
 		}
 		w.rate = w.ratePeak
+		if w.adaptive && w.saturatedBase > 300*time.Millisecond && w.controlBase > 0 && w.rate >= 10_000_000 {
+			// A rate decrease must never reopen the former, longer queue.
+			// Retain the safety bound for this burst, not its peak rate.
+			w.longFlightBound = true
+		}
 		w.observeHomeRate(sample, now)
 		w.rateSampleMax = 0
 		// Use the minimum bulk path RTT plus a finite queue allowance. A

@@ -65,3 +65,30 @@ func TestHomeLongRoundOnlyRestrictsMeasuredFlight(t *testing.T) {
 		t.Fatal("cold flight increased")
 	}
 }
+
+// A rate drop through the discovery threshold must not relax a previously
+// earned queue bound, even if the negotiated grant has not changed.
+func TestHomeRateDropKeepsFlightBoundUntilIdle(t *testing.T) {
+	now := time.Unix(100, 0)
+	w := deliveryWindow{adaptive: true, base: 170 * time.Millisecond, controlBase: 140 * time.Millisecond, saturatedBase: 325 * time.Millisecond,
+		limit: 24 << 20, rate: 11e6, flight: 5 << 20, bulkFlight: 5 << 20, bulkRTT: 320 * time.Millisecond, last: now, start: now.Add(-time.Second), acked: 11_000_000 - 1024}
+	w.delivered(1024, 325*time.Millisecond, now, true)
+	atPeak := w.allowance()
+	if atPeak != 4675000 {
+		t.Fatal(atPeak, w.rate)
+	}
+	for _, rate := range []float64{9999999, 6e6, 2e6, 300000} {
+		w.rate = rate
+		if got := w.allowance(); got > atPeak || got > max(initialDeliveryWindow, int(rate*.425)) {
+			t.Fatalf("rate %.0f reopened %d from %d", rate, got, atPeak)
+		}
+	}
+	w.bulkFlight, w.flight = 0, 0
+	w.sent(32768, now.Add(3*time.Second), true)
+	w.delivered(32768, 180*time.Millisecond, now.Add(3200*time.Millisecond), true)
+	w.saturatedBase = 325 * time.Millisecond
+	w.rate, w.limit = 5e6, 6<<20
+	if got := w.allowance(); got != w.limit {
+		t.Fatalf("inherited old burst queue bound %d", got)
+	}
+}
