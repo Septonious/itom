@@ -11,6 +11,7 @@ import (
 	"itom.local/engine/carrier/imap/retention"
 	"itom.local/engine/conductor"
 	"itom.local/engine/estimate"
+	q "itom.local/engine/qualification"
 )
 
 // The parent owns admission, reservations and the fault fixture. Each
@@ -50,11 +51,11 @@ func (l *processLane) setup(t *testing.T, owner conductor.AccountOwner, n int) {
 }
 
 type processWrite struct {
-	ticket         conductor.Ticket
-	id             uint64
-	hold           *feedbackWrite
-	start, visible time.Time
-	reserve        time.Duration
+	ticket                    conductor.Ticket
+	id                        uint64
+	hold                      *feedbackWrite
+	start, submitted, visible time.Time
+	reserve                   time.Duration
 }
 
 // One decision owner. A negative check must leave no occupied writer.
@@ -90,6 +91,7 @@ func (l *processLane) begin(t *testing.T, ctx context.Context) (*processWrite, e
 	if !r.path.armed.CompareAndSwap(nil, w.hold) {
 		t.Fatal("unexpected overlap")
 	}
+	w.submitted = time.Now()
 	l.source.call(t, "begin")
 	select {
 	case <-w.hold.visible:
@@ -113,6 +115,9 @@ func (l *processLane) verify(t *testing.T, w *processWrite) {
 	l.sink.cursor = ref
 	settled := time.Now()
 	assertProcessOK(t, l.d.flight.Finish(w.ticket, settled.Sub(l.d.clock), estimate.Measured))
+	l.observe(t, w, estimate.ReadCompletion, before, end, false)
+	l.observe(t, w, estimate.VerifiedDelivery, w.start, settled, false)
+	l.d.verified = append(l.d.verified, settled.Sub(w.start))
 	t.Logf("SAMPLE gen=%d id=%d visible=%d reserve=%d wait=%d call=%d service=%d persist=%d total=%d", l.slot.Generation, w.id, w.visible.Sub(w.start), w.reserve, before.Sub(w.visible), end.Sub(before), result.Service, settled.Sub(end), settled.Sub(w.start))
 }
 
@@ -120,6 +125,7 @@ func (l *processLane) finish(t *testing.T, w *processWrite, hide bool) {
 	t.Helper()
 	w.hold.respond <- hide
 	result := l.source.call(t, "finish")
+	completed := time.Now()
 	if result.Service <= 0 || result.Service > time.Since(w.start) {
 		t.Fatal("command duration")
 	}
@@ -134,6 +140,7 @@ func (l *processLane) finish(t *testing.T, w *processWrite, hide bool) {
 		}
 		assertProcessOK(t, l.r.store.Ledger().Confirm(l.slot, w.id, uint32(result.Ref.UID)))
 	}
+	l.observe(t, w, estimate.AppendCompletion, w.submitted, completed, hide)
 	d := l.d
 	assertProcessOK(t, d.flight.WriterDone(w.ticket, !hide, time.Since(d.clock)))
 	if d.flight.Finish(w.ticket, time.Since(d.clock), estimate.Ambiguous) != conductor.ErrTicket {
@@ -207,6 +214,7 @@ func processCycle(t *testing.T, ctx context.Context, r *sharedBudgetRun, fixture
 	if !p.DrainReady(owner) {
 		t.Fatal("command remained charged")
 	}
+	checkProcessTiming(t, r, round)
 	for _, e := range []*budgetEndpoint{a, b} {
 		e.call(t, "close")
 	}
@@ -307,4 +315,60 @@ func reconciles(g retention.Generation, writes, reads []endpointEvidence, n int,
 		}
 	}
 	return true
+}
+
+// Observe only durations on the parent's monotonic clock. The child's
+// service interval is diagnostic and never paired with a parent timestamp.
+func (l *processLane) observe(t *testing.T, w *processWrite, kind estimate.Kind, start, end time.Time, ambiguous bool) {
+	t.Helper()
+	o := estimate.Observation{Generation: 1, Direction: l.d.direction, Sequence: w.id, Kind: kind,
+		Phase: estimate.Loaded, LiteralBytes: l.r.literal, At: end.Sub(l.d.clock)}
+	if ambiguous {
+		o.Outcome = estimate.Ambiguous
+	} else {
+		o.Duration = end.Sub(start)
+	}
+	if ok, err := l.d.model.Fold(o); !ok || err != nil {
+		t.Fatal("missing timing", o, err)
+	}
+	if ok, err := l.d.model.Fold(o); ok || err != nil {
+		t.Fatal("accepted duplicate timing", o, err)
+	}
+}
+
+// A missing terminal tag cannot turn a verified arrival into loss or an
+// invented zero-duration sample. Include the previous generation on retry.
+func checkProcessTiming(t *testing.T, r *sharedBudgetRun, round int) {
+	t.Helper()
+	up := &r.devices[0]
+	m, err := up.model.Model(time.Since(up.clock))
+	assertProcessOK(t, err)
+	for i := range r.devices {
+		d := &r.devices[i]
+		want := (round + 1) * [2]int{1, 17}[i]
+		stats, err := q.RTT(d.verified)
+		assertProcessOK(t, err)
+		if stats.Count != want {
+			t.Fatal("missing receipt", stats)
+		}
+		path := m.Timing.Paths[0]
+		for _, kind := range []estimate.Kind{estimate.AppendCompletion, estimate.ReadCompletion, estimate.VerifiedDelivery} {
+			missing := 0
+			if i == 0 && kind == estimate.AppendCompletion {
+				missing = want
+			}
+			dist := path.Measurements[i][kind][estimate.Loaded]
+			if dist != path.BySize[i][kind][estimate.ClassifyLiteral(r.literal)][estimate.Loaded] ||
+				dist.Count != want-missing || dist.KnownSizes != dist.Count || dist.Ambiguous != missing || dist.Timeouts != 0 {
+				t.Fatal("wrong timing population", i, kind, dist)
+			}
+			if missing != 0 && (dist.State != estimate.Unknown || dist.Max != 0) {
+				t.Fatal("timed an uncertain command")
+			}
+			if kind == estimate.VerifiedDelivery && (dist.Min != stats.Min || dist.Median != stats.Median ||
+				dist.P95 != stats.P95 || dist.P99 != stats.P99 || dist.Max != stats.Max) {
+				t.Fatal("changed delivery", stats, dist)
+			}
+		}
+	}
 }
