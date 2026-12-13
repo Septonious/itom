@@ -72,7 +72,7 @@ func (g *grantFixture) close() {
 func startGrant(t *testing.T, p *conductor.Profile, f *conductor.Flight, s *session.Lifecycle, cfg TLSConfig, device, path int, clock time.Time) *grantFixture {
 	t.Helper()
 	g := reserveGrant(t, p, f, s, device, path)
-	if err := g.openFixture(cfg); err != nil {
+	if err := g.openFixture(cfg, 1); err != nil {
 		t.Fatal(err)
 	}
 	g.verifyGrant(t, p, s, device, clock)
@@ -102,16 +102,15 @@ func leaseGrant(t *testing.T, owner conductor.AccountOwner, f *conductor.Flight,
 }
 
 // The owning scheduler observes g only after the worker reports completion.
-func (g *grantFixture) openFixture(cfg TLSConfig) error {
-	ctx := g.lease.Context()
-	for i := range g.conn {
+func (g *grantFixture) openFixture(cfg TLSConfig, parallel int) error {
+	return g.lease.StartRoles(parallel, func(ctx context.Context, role session.Role) error {
 		m, err := ConnectTLS(ctx, cfg, "test-user", "test-password")
 		if err != nil {
 			return err
 		}
-		g.conn[i] = m
-	}
-	return nil
+		g.conn[role] = m
+		return nil
+	})
 }
 
 func (g *grantFixture) verifyGrant(t *testing.T, p *conductor.Profile, s *session.Lifecycle, device int, clock time.Time) {

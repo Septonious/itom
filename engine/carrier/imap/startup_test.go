@@ -23,10 +23,10 @@ func TestProfileStartup(t *testing.T) {
 	}
 	for _, workers := range []int{1, 2, 4, 8} {
 		t.Run(fmt.Sprintf("workers%d", workers), func(t *testing.T) {
-			startupTrial(t, workers, false, 0)
+			startupTrial(t, workers, 1, false, 0)
 		})
 	}
-	t.Run("stalled", func(t *testing.T) { startupTrial(t, 2, true, 0) })
+	t.Run("stalled", func(t *testing.T) { startupTrial(t, 2, 1, true, 0) })
 }
 
 // Attribute a known delay to each of the four role logins. The loopback
@@ -47,12 +47,29 @@ func TestProfileStartupDelayed(t *testing.T) {
 	}
 	for _, workers := range []int{1, 2, 4, 8} {
 		t.Run(fmt.Sprintf("workers%d", workers), func(t *testing.T) {
-			startupTrial(t, workers, false, 40*time.Millisecond)
+			startupTrial(t, workers, 1, false, 40*time.Millisecond)
 		})
 	}
 }
 
-func startupTrial(t *testing.T, workers int, stall bool, delay time.Duration) {
+// Keep at most four concurrent role logins and 32 charged sockets. Vary
+// the division between accounts and roles within an account.
+func TestProfileStartupEqualBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timed loopback study")
+	}
+	for _, delay := range []time.Duration{0, 40 * time.Millisecond} {
+		for _, workers := range []int{1, 2, 4} {
+			roles := 4 / workers
+			t.Run(fmt.Sprintf("login%dms/accounts%d/roles%d", delay.Milliseconds(), workers, roles), func(t *testing.T) {
+				startupTrial(t, workers, roles, false, delay)
+			})
+		}
+	}
+	t.Run("stalled", func(t *testing.T) { startupTrial(t, 2, 2, true, 0) })
+}
+
+func startupTrial(t *testing.T, workers, roles int, stall bool, delay time.Duration) {
 	const accounts = 8
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	var wg sync.WaitGroup
@@ -110,7 +127,7 @@ func startupTrial(t *testing.T, workers int, stall bool, delay time.Duration) {
 			if hold {
 				// Four live connections, no verified publication. The
 				// account cannot admit work and still owns its sockets.
-				if err := g.openFixture(configs[path]); err != nil {
+				if err := g.openFixture(configs[path], roles); err != nil {
 					done <- event{path, err}
 					return
 				}
@@ -119,7 +136,7 @@ func startupTrial(t *testing.T, workers int, stall bool, delay time.Duration) {
 				done <- event{path, g.lease.Context().Err()}
 				return
 			}
-			done <- event{path, g.openFixture(configs[path])}
+			done <- event{path, g.openFixture(configs[path], roles)}
 		})
 	}
 	next := 0
@@ -215,8 +232,86 @@ func startupTrial(t *testing.T, workers int, stall bool, delay time.Duration) {
 	if p.Snapshot().Sockets != 0 || p.Detach(p.Revision(), f) != nil || s.Status().Owners != 0 || s.Close(ctx) != nil {
 		t.Fatal("unsettled account")
 	}
-	if first < 4*delay || full < 4*delay*time.Duration(accounts/workers) || first > full || warmFirst > warmFull {
+	roleDelay := time.Duration(conductor.RolesPerAccount/roles) * delay
+	if first < roleDelay || full < roleDelay*time.Duration(accounts/workers) || first > full || warmFirst > warmFull {
 		t.Fatal("impossible setup timing", first, full, warmFirst, warmFull)
 	}
-	t.Logf("START workers=%d login_ms=%d stall=%t first=%v full=%v warm=%v warmFull=%v", workers, delay/time.Millisecond, stall, first, full, warmFirst, warmFull)
+	t.Logf("START workers=%d roles=%d login_ms=%d stall=%t first=%v full=%v warm=%v warmFull=%v", workers, roles, delay/time.Millisecond, stall, first, full, warmFirst, warmFull)
+}
+
+// Two live control sockets, a blocked reader and a failed data writer.
+// The completed sockets must still be closed by the owner before join.
+func TestProfileStartupPartial(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	cfg, count := tlsFixture(t)
+	budget := conductor.ProfileBudget{Count: 1, Sockets: 4}
+	budget.PerAccount[0] = 4
+	p, err := conductor.NewProfile(budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := conductor.ProfileDemand{{Generation: 1, Target: 1, Allowed: 1}}
+	if err = p.Reconcile(p.Revision(), d, conductor.Assignments{}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := session.NewLifecycle(ctx, []string{"0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := p.ReserveNext(p.Revision(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := leaseGrant(t, first.Owner, nil, s, 0)
+	live := make(chan struct{}, 2)
+	reader := make(chan struct{})
+	stop := errors.New("injected writer setup failure")
+	err = g.lease.StartRoles(4, func(ctx context.Context, r session.Role) error {
+		switch r {
+		case session.DataWriter:
+			for range 2 {
+				select {
+				case <-live:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			select {
+			case <-reader:
+				return stop
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		case session.DataReader:
+			close(reader)
+			<-ctx.Done()
+			return ctx.Err()
+		default:
+			m, err := ConnectTLS(ctx, cfg, "test-user", "test-password")
+			if err != nil {
+				return err
+			}
+			g.conn[r] = m
+			live <- struct{}{}
+			return nil
+		}
+	})
+	if err != stop || count.Load() != 2 || s.CurrentAccount(g.lease) || p.Failed(g.owner) != nil {
+		t.Fatal("partial failure", err)
+	}
+	v := p.Snapshot()
+	if v.Usable[0] != 0 || v.Draining[0] != 1 || v.Sockets != 4 || s.Status().Owners != 4 || p.Verified(g.owner) != conductor.ErrRevision {
+		t.Fatal("partial setup released or published")
+	}
+	a, b := g.conn[session.ControlReader], g.conn[session.ControlWriter]
+	g.close()
+	for _, m := range []*Mailbox{a, b} {
+		if _, err := m.Inspect(ctx, "fixture-retention"); !errors.Is(err, ErrClosed) {
+			t.Fatal("control socket not closed", err)
+		}
+	}
+	if p.Joined(g.owner) != nil || p.Snapshot().Sockets != 0 || s.Status().Owners != 0 || s.Close(ctx) != nil {
+		t.Fatal("stale charge")
+	}
 }

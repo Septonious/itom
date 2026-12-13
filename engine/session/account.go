@@ -7,8 +7,9 @@ import "context"
 // The shared context permits stopping just this account without rotating
 // the other accounts of the same session.
 type AccountLease struct {
-	cancel context.CancelFunc
-	roles  [DataWriter + 1]Lease
+	started bool // protected by the lifecycle mutex
+	cancel  context.CancelFunc
+	roles   [DataWriter + 1]Lease
 }
 
 func (g *AccountLease) Context() context.Context { return g.roles[0].ctx }
@@ -49,6 +50,10 @@ func (s *Lifecycle) CurrentAccount(g *AccountLease) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.currentAccountLocked(g)
+}
+
+func (s *Lifecycle) currentAccountLocked(g *AccountLease) bool {
 	return s.activeLocked(g.Epoch()) == nil && g.Context().Err() == nil && s.roles[g.roles[0].k] == &g.roles[0]
 }
 
