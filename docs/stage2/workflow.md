@@ -35,7 +35,7 @@ Set `GOPROXY=off` to forbid dependency downloads with a populated module cache. 
 | Module | Scope |
 |---|---|
 | Runner, modules and vet | Parser tests, dependency verification and all engine packages |
-| Regression | Full uncached Go tests with coverage and JSON output. Capture standard home and cellular series |
+| Regression | Full uncached Go tests with coverage and JSON output. Capture standard home and cellular series and [42 transition cases](../../engine/conductor/home_transition_test.go) in the full run. Short mode omits the transition sweep |
 | Sensitivity | [Eleven home variants](experiments/home_boundary_test.go) using an external Go overlay. Any RTT over 200 ms fails |
 | Benchmarks | Three samples per timing, receive and retention benchmark. Report median ns/op, bytes and allocations. Compare only under matched conditions |
 | Race | Twenty short repetitions across all packages, plus loopback ×3, adapter ×10, persistence ×3, lifecycle ×20 and estimator audit ×10 |

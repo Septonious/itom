@@ -9,14 +9,14 @@ The integration baseline remains `2.0-rework`.
 
 ## Latest measured checkpoint
 
-[Home pacing review](docs/stage2/home-pacing.md) · [Local qualification](docs/stage2/results/abcff57dadbf.md) · [Tested code](https://github.com/Septonious/itom/commit/abcff57dadbfb2fe64d243103fc66838621419b8)
+[Home transition review](docs/stage2/home-transitions.md) · [Local qualification](docs/stage2/results/2b62a35aa8b6.md) · [Tested code](https://github.com/Septonious/itom/commit/2b62a35aa8b6060cca7685361d934c372d5aae03)
 
-The 11-case home sensitivity study passed with the original 200 ms ceiling. The 28 supplemental runs also passed, with only 1 ms of margin in one case. Cellular recovery, throughput and recorded latency matched the previous engine across the three schedules. The strict home median goal remains open. Production and field results are unassessed.
+All 19 checks passed locally and in Actions. The 42 changing-load cases went from 27 late receipts to zero. Fifteen reached exactly 200 ms. Cellular records matched the previous engine. The strict home median goal remains open. Production and field results are unassessed.
 
 ## Next checkpoint
 
-1. Confirm a clean checkout and match the engine, fork and fixture IDs to the [manifest](docs/stage2/results/abcff57dadbf.json). Use `d87639b0` for the previous pacing comparison. Preserve the existing timing fixtures, deadlines and resource bounds.
-2. Independently validate pacing with variable publication delay, changes in stream count and mixed window sizes across network transitions. Track sender wait, the light-load median, throughput and delayed recovery independently. Keep the responsive controller opt-in. The [prior cellular evaluation](docs/stage2/cellular-requalification.md) records the remaining sender delay.
+1. Confirm a clean checkout and match the engine, fork and fixture IDs to the [manifest](docs/stage2/results/2b62a35aa8b6.json). Use `abcff57d` for the previous pacing comparison. Preserve the existing timing fixtures, deadlines and resource bounds.
+2. Prioritize lower latency and stability. Retain throughput unless a large latency improvement justifies a reduction toward 150 Mbps each way. Aim for roughly 100 ms median and p95 ≤150 ms. Separate physical service, sender wait and time spent forming batches. Compare equal application workloads and count mailbox operations before promoting a smaller unit. Keep the responsive controller opt-in. Repeat the [cellular evaluation](docs/stage2/cellular-requalification.md) after controller changes.
 3. Run targeted tests during edits and the full `python3 scripts/stage2/qualify.py` on a clean checkpoint. Update the register in a following commit. Keep integration and field acceptance separate from standalone checks.
 
 ## Earlier handoffs
