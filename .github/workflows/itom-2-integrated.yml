@@ -148,6 +148,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > dist/package-info.txt
           grep -F "name='org.itom.client.rc1'" dist/package-info.txt
           grep -F "versionName='2.0.0-rc1'" dist/package-info.txt
+          if grep -Fq 'application-debuggable' dist/package-info.txt; then exit 1; fi
           unzip -tq "$apk"
           test "$(unzip -Z1 "$apk" | awk -F/ '/^lib\// {print $2}' | sort -u)" = arm64-v8a
           unzip -p "$apk" lib/arm64-v8a/libgojni.so > "$RUNNER_TEMP/rc1-native.so"
