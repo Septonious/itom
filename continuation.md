@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Planned account retirement · 13 December 2026
+
+[Maintenance comparison and local TLS](docs/stage2/maintenance.md) · [Engine qualification](docs/stage2/results/df04d0464f66.md)
+
+Keep planned maintenance opt-in. A receipt can precede the command tag. Join the actual workers and reverify the replacement before any further voluntary interruption. The local mailbox survived 10 isolated restarts without repetition or loss. In the model a shorter drain did not compensate for a saturated writer pool. Both orderings missed nine of 40 cases at each setup cost. Do not advance the oldest-first rule. Carry the independent failures forward. Next combine concurrent peer discovery, reader restart and durable reconciliation, keeping stalled readers distinct from stalled commands.
+
 ## Duplex loopback and waiting limits · 13 December 2026
 
 [Joint duplex checks and queue measurements](docs/stage2/duplex-limits.md) · [Confirmed reference](docs/stage2/results/22ca37524058.md)

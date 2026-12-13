@@ -20,6 +20,8 @@ For duplex or clock changes, run the [two-device TLS, grid accounting and intern
 
 ## Account turnover
 
+When changing planned retirement, run the [same-generation TLS checks and fixed-load drain trials](maintenance.md#reproduction). Keep the steady control, count both command and receipt debt, charge setup and preserve all interrupted schedules. Record how many required actions are deferred. A slower maintenance schedule alone cannot demonstrate better recovery.
+
 For demand or allocation changes, run [joint TLS recovery, the additional turnover holdout and the vacancy matrix](joint-recovery.md#verification). Preserve explicit replan and reversed-order controls, uncertainty, time to first service and time to restore every affected device. Keep zero-service cases visible.
 
 For matching changes, retain the [first-grant and turnover comparisons](waiting.md#verification-and-limits) in addition to fixed and adaptive schedules. Preserve exact demand streams, requested versus verified capacity, cold starts, joins, coverage losses and long waits. Clear waiting order on generation change. A planning decision has no implied elapsed time.
