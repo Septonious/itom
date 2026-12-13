@@ -14,7 +14,11 @@ For full-command cadence changes, run the [writer lower bound and extra 96 sched
 
 For planned pauses, compare [equal downtime with the unchanged correlated controls](rotation.md#reproduction). The paired fixture removes access to new grants only. Retain the primary and shifted times, all directional distributions and the maximum rolling-window shortfall.
 
+For admission changes, reproduce [the delay and ordering studies](admission-delay.md#reproduction). Match the aggregate from each physical writer and logical stream partition to the same clean qualification. Include ordered delay after verification.
+
 ## Account turnover
+
+For demand or allocation changes, run [joint TLS recovery, the additional turnover holdout and the vacancy matrix](joint-recovery.md#verification). Preserve explicit replan and reversed-order controls, uncertainty, time to first service and time to restore every affected device. Keep zero-service cases visible.
 
 For matching changes, retain the [first-grant and turnover comparisons](waiting.md#verification-and-limits) in addition to fixed and adaptive schedules. Preserve exact demand streams, requested versus verified capacity, cold starts, joins, coverage losses and long waits. Clear waiting order on generation change. A planning decision has no implied elapsed time.
 

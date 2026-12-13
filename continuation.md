@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Joint decisions and admission delay · 13 December 2026
+
+[Multi-device recovery](docs/stage2/joint-recovery.md) · [Where writes waited](docs/stage2/admission-delay.md) · [Tested engine](docs/stage2/results/5fa0e8a3d13c.md)
+
+Use one scheduler owner for the opt-in demand round. Preserve the queued allocator's unchanged-plan and borrower tests. Under oversubscription, a device can still wait indefinitely. Keep denied offers separate from uncertain grants and verified delivery. The shared suite passes. Independent demand remains red with 137/288 exclusive-writer failures. Tie rotation redistributed late writes without reducing the total. Next isolate overlapping credit, writer and pacing limits at admission and extend concurrent TLS coverage to both directions on each device. Keep the unchanged fixed schedules, shared outage and cellular controls.
+
 ## Planned pauses and recovery · 13 December 2026
 
 [Matched interruption studies](docs/stage2/rotation.md) · [Independent process recovery](docs/stage2/process-pair.md) · [Current engine](docs/stage2/results/94c59c0a5d1c.md)
