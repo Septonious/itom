@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Loopback feedback · 13 December 2026
+
+[Measured account transitions](docs/stage2/feedback.md) · [Combined qualification](docs/stage2/results/94c59c0a5d1c.md)
+
+The passive observation, decision, grant and physical writer interfaces now run together under real local TLS in a single process. Preserve delayed responses, isolated failure, late audit and explicit idle coverage. Separate endpoint processes and durable restart remain open. No carrier or product changes.
+
 ## Exclusive writer pacing · 13 December 2026
 
 [Stage II progress](docs/stage2/progress.md) · [Writer evidence](docs/stage2/refill.md) · [Combined qualification](docs/stage2/results/489a1e7579d3.md)

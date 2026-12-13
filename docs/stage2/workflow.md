@@ -28,6 +28,8 @@ For the [three-way persistence comparison](snapshot-cost.md#reproduce), require 
 
 Use [all complete rolling windows](rolling-estimator.md) on new home and demand runs. Preserve aligned bytes and earliest minimum offsets alongside exact receiver counts. Historical aligned-only logs require their original parser. For estimator changes compare cold and dense models, fresh and reused storage, both cellular groups and all three allocation groups.
 
+The non-short race selection includes [loopback account feedback](feedback.md). Keep the explicit idle direction, withheld confirmations, stale tick and revision checks, failed path retirement and later independent audit. A successful scheduler test cannot establish field performance.
+
 ## Account startup
 
 For changes to role setup, worker limits or handoff, run [both startup groups and check their logs](startup.md#verification-and-limits). Use a clean source for timings. Keep the four-login comparison separate from the one-to-eight account worker sweep. Shared qualification exercises the same paths under the race detector without treating wall-clock timings from race builds as performance evidence.

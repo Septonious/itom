@@ -12,7 +12,8 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / "scripts/stage2"))
-from demand import parse_row, fields, require
+from demand import require
+from writer_events import read_cases
 
 BASE = "6f23d8097dc3b302b86f8c8ffcee9bacb1977667"
 NEW = "489a1e7579d344c9ef9cfa4244e6844739c6e68a"
@@ -45,54 +46,7 @@ def schedules():
 
 
 def read(raw, status):
-    expected, passed, started, owners, rows = dict(schedules()), {}, set(), {}, {}
-    opened, closed = False, None
-    for event in map(json.loads, raw.splitlines()):
-        require(event["Package"] == "itom.local/engine/conductor" and closed is None, "unexpected package event")
-        action = event["Action"]
-        label = event.get("Test")
-        if action == "start":
-            require(not opened and not label, "duplicate package start")
-            opened = True
-            continue
-        require(opened, "missing package start")
-        if not label:
-            require(action in ("pass", "fail", "output"), "unexpected package action")
-            if action != "output":
-                require(SUITE in passed, "missing suite verdict")
-                closed = action == "pass"
-            continue
-        require(label in expected or label == SUITE, "unknown case")
-        require(SUITE not in passed and label not in passed, "test already closed")
-        if action == "run":
-            require(label not in started and (label == SUITE or SUITE in started), "invalid test start")
-            started.add(label)
-        elif action in ("fail", "pass"):
-            require(label in started, "stray verdict")
-            passed[label] = action == "pass"
-        else:
-            require(action == "output" and label in started, "unexpected test action")
-        line = event.get("Output", "")
-        if "verified units dir=" in line:
-            key = label, fields(line)["dir"]
-            counts = list(map(int, line.split("[")[-1].split("]")[0].split()))
-            require(len(counts) == 8 and min(counts) > 0 and key not in owners, "writer census")
-            owners[key] = counts
-        elif "writes={" in line:
-            key = label, fields(line)["dir"]
-            require(key not in rows and key in owners, "duplicate or missing series")
-            row = parse_row(line, expected[label])
-            require(sum(owners[key]) == row["attempts"], "writer totals")
-            rows[key] = row
-    keys = set(product(expected, ("0", "1")))
-    require(started == passed.keys() == expected.keys() | {SUITE} and rows.keys() == owners.keys() == keys,
-            "incomplete supplemental campaign")
-    for label in expected:
-        missed = any(rows[label, d]["miss"] for d in ("0", "1"))
-        require(missed != passed[label], "case verdict mismatch")
-    misses = sum(not passed[label] for label in expected)
-    require((misses == 0) == passed[SUITE] == closed and status == int(misses != 0), "suite verdict mismatch")
-    return [rows[k] for k in sorted(rows)], misses
+    return read_cases(raw, status, SUITE, schedules())
 
 
 def run(revision, out):
