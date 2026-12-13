@@ -307,6 +307,8 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 					exitCounts = upstream.NegotiationCounts()
 				}
 				snapshot := map[string]any{"Event": "runtime", "Revision": TransportRevision, "User": p.User.ID, "Mail": mail, "Session": session, "EncryptedExit": mode != "direct", "ExitRouteMode": mode, "ExitNegotiation": exitCounts, "ExitUploadBytes": traffic.upload.Load(), "ExitDownloadBytes": traffic.download.Load(), "SampledAtMS": time.Now().UnixMilli()}
+				snapshot["ExitGatherAttempts"] = traffic.exitGatherAttempts.Load()
+				snapshot["ExitExtraReads"] = traffic.exitExtraReads.Load()
 				_ = trace.record(snapshot)
 				if !trace.disabled {
 					_ = writePrivate(filepath.Join(filepath.Dir(trace.path), "mailstream-"+p.User.ID+".json"), snapshot)
@@ -511,6 +513,7 @@ const TrafficFile = "traffic.json"
 // retransmissions, mailbox headers and receipts are excluded.
 type trafficCounters struct {
 	upload, download atomic.Uint64
+	exitGatherAttempts, exitExtraReads atomic.Uint64
 	sockets          atomic.Int64
 }
 type countedExit struct {

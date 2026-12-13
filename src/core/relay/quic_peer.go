@@ -231,3 +231,10 @@ func (s *streamConn) abort() {
 		s.CancelWrite(1)
 	}
 }
+
+// IsTCPStream identifies an authenticated TCP byte stream. Datagram pipes and
+// direct sockets keep their own read boundaries.
+func IsTCPStream(conn net.Conn) bool {
+	_, ok := conn.(*streamConn)
+	return ok
+}

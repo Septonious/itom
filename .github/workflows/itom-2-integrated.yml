@@ -46,6 +46,10 @@ jobs:
           mkdir -p ../../dist
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -mod=readonly -trimpath -ldflags='-s -w' -o ../../dist/itom-2.0-rc3-linux-amd64.bin ./cmd/itom
           ../../dist/itom-2.0-rc3-linux-amd64.bin version | grep -F 'itom-2-0-rc3'
+      - name: Check staged bootstrap and encrypted exit bursts
+        run: |
+          (cd src/mailstream && go test -mod=readonly -count=1 -run '^TestBootstrapReply' .)
+          (cd src/core && go test -mod=readonly -count=1 -run '^TestExitBurst' ./tunnel)
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
