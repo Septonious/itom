@@ -164,8 +164,14 @@ func (m *Mailbox) waitForInventory(ctx context.Context, wait time.Duration) erro
 	case <-ctx.Done():
 	case <-m.client.Closed():
 	}
+	// A successful DONE is only a command acknowledgement. Cancellation of
+	// the caller may still be propagating to operate's bounded context.
+	var joinErr error
 	if done != nil {
-		return done()
+		joinErr = done()
 	}
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return joinErr
 }

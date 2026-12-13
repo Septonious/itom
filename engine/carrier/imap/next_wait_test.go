@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	protocol "github.com/emersion/go-imap/v2"
-	"github.com/emersion/go-imap/v2/imapserver"
 	"testing"
 	"time"
+
+	protocol "github.com/emersion/go-imap/v2"
+	"github.com/emersion/go-imap/v2/imapserver"
 )
 
 type wakeFixture struct {
@@ -90,5 +91,42 @@ func TestWaitNextWakeAndRepair(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A caller's Done channel can close before cancellation has propagated to
+// the socket owner. Keep its deadline independent to exercise that ordering
+// deterministically. Even a successful DONE response must preserve cancel.
+func TestInventoryCancelBeforeOwnerTeardown(t *testing.T) {
+	waiting := make(chan struct{})
+	cfg, _ := tlsFixtureWithCaps(t, func(s imapserver.Session) imapserver.Session {
+		return wakeFixture{s, waiting, make(chan struct{})}
+	}, protocol.CapSet{protocol.CapIMAP4rev1: {}, protocol.CapUIDPlus: {}, protocol.CapIdle: {}})
+	reader := fixtureOwner(t, cfg)
+	slot := fixtureSlot(t, reader)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- reader.operate(t.Context(), func() error {
+			if _, err := reader.selectGeneration(Reference{Mailbox: slot.Folder, Validity: slot.Validity}); err != nil {
+				return err
+			}
+			return reader.waitForInventory(ctx, 500*time.Millisecond)
+		})
+	}()
+	select {
+	case <-waiting:
+		cancel()
+	case <-time.After(time.Second):
+		t.Fatal("IDLE never started")
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected cancellation after DONE, got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancel did not join IDLE")
 	}
 }
