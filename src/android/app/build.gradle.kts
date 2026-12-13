@@ -1,19 +1,16 @@
 plugins { id("com.android.application"); kotlin("plugin.serialization"); id("org.jetbrains.kotlin.plugin.compose") }
 val itomSigningStore = providers.environmentVariable("ITOM_ANDROID_SIGNING_STORE_FILE").orNull
-// A compact device APK uses one complete Go transport ABI; the universal option
-// retains 32-bit compatibility without forcing all users to download both.
-val itomAbi = providers.gradleProperty("itom.abi").orNull ?: "arm64"
-require(itomAbi == "arm64" || itomAbi == "universal") { "itom.abi must be arm64 or universal" }
 android {
     namespace = "org.itom.client"
+    sourceSets.getByName("main").java.srcDir("../../../app/client/src/shared/java")
     compileSdk = 37
     compileSdkMinor = 0
     defaultConfig {
         applicationId = "org.itom.client"
         minSdk = 29; targetSdk = 37
-        versionCode = 10749; versionName = "1.7.0-rc41"
-        ndk { abiFilters.addAll(if (itomAbi == "arm64") listOf("arm64-v8a") else listOf("arm64-v8a", "armeabi-v7a")) }
-        buildConfigField("String", "UI_BASELINE", "\"ui-rev21-stateful-slate\"")
+        versionCode = 20020; versionName = "2.0.0-field2"
+        ndk { abiFilters += "arm64-v8a" }
+        buildConfigField("String", "UI_BASELINE", "\"ui9-integrated\"")
         buildConfigField("int", "CONFIG_SCHEMA", "5")
     }
     signingConfigs {
@@ -30,15 +27,15 @@ android {
         debug {
             // Independently installable internal build. Only the signed
             // release variant may be published as the standard ITOM app.
-            applicationIdSuffix = ".testing"
-            versionNameSuffix = "-testing"
+            applicationIdSuffix = ".field2"
+
             // Field-testing APK is not debuggable: R8 cannot optimize debuggable builds.
             isDebuggable = false
             // Shrink *the distributed testing APK* as well, not just the release.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            resValue("string", "app_name", "ITOM Development")
+            resValue("string", "app_name", "ITOM Field 2")
             if (itomSigningStore != null) signingConfig = signingConfigs.getByName("itomField")
         }
         release { isDebuggable = false; isMinifyEnabled = true; isShrinkResources = true;

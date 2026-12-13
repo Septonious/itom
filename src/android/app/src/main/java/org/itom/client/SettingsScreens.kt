@@ -33,7 +33,7 @@ import org.itom.domain.*
             Tab(selected = selected == 0, onClick = { selected = 0 }, text = { UiLabel("App settings") })
             Tab(selected = selected == 1, onClick = { selected = 1 }, text = { UiLabel("Server admin") })
         }
-        if (selected == 1 && admin.authorized) AdminScreen(backend, session, onMessage) { navigate(Page.MESSAGES) }
+        if (selected == 1 && admin.authorized) AdminScreen(backend, session, onMessage)
         else PageColumn {
             NavigationRow(Glyph.NETWORK, "VPN networks", "Wi-Fi and mobile") { navigate(Page.NETWORKS) }
             NavigationRow(Glyph.NETWORK, "DNS", "Resolvers and fallback") { navigate(Page.DNS) }
@@ -113,7 +113,7 @@ import org.itom.domain.*
             OptionRow("Logs and tracing", config.settings.diagnosticsEnabled, onDiagnosticsChanged,
                 subtitle = if (config.settings.diagnosticsEnabled) "Recording transport events" else "Last connection saved")
         }
-        val dnsConfigured = (config.profiles.find { it.profileId == session.profileId } ?: config.selected)?.dnsTransport != null
+        val dnsConfigured = false
         StatusLabel(phaseName(session.phase), phaseColor(session.phase))
         LiveLatencyPanel(session, dnsConfigured)
         val view = remember(observation) { TransportDiagnostics.parse(observation) }
@@ -123,21 +123,8 @@ import org.itom.domain.*
             SmallNote("Streams using an account can overlap and include opening or closing streams. Account speeds include transport overhead and duplicate deliveries.")
         }
         if (assignedLines.isEmpty() && (!dnsConfigured || session.metrics.imapConfigured)) SmallNote("Account metrics appear when you connect.")
-        var dnsTab by rememberSaveable { mutableStateOf(false) }
-        if (dnsConfigured) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (!dnsTab) Button(onClick = { dnsTab = false }, modifier = Modifier.weight(1f)) { Text("IMAP") }
-                else OutlinedButton(onClick = { dnsTab = false }, modifier = Modifier.weight(1f)) { Text("IMAP") }
-                if (dnsTab) Button(onClick = { dnsTab = true }, modifier = Modifier.weight(1f)) { Text("DNS") }
-                else OutlinedButton(onClick = { dnsTab = true }, modifier = Modifier.weight(1f)) { Text("DNS") }
-            }
-        }
-        if (dnsConfigured && dnsTab) {
-            ResolverDiagnostics(session)
-            DNSDiagnosticPanel(config, session, vault, onMessage)
-        } else {
-            assignedLines.forEach { line -> TransportLine(config, session, line) }
-        }
+        FieldMeasurements(session)
+        assignedLines.forEach { line -> TransportLine(config, session, line) }
         // The export button already identifies the archive; no duplicate subtitle.
         GradientButton("Export full diagnostics", onClick = {
             zipReport = currentReport()

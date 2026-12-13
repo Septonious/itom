@@ -126,22 +126,13 @@ enum class Glyph { HOME, SERVERS, ROUTES, SETTINGS, APPS, BELL, CHART, BACK, NEX
     }
 }
 
-@Composable fun ItomTopBar(page: Page, back: () -> Unit, session: SessionSnapshot? = null, onMessages: () -> Unit = {}) {
+@Composable fun ItomTopBar(page: Page, back: () -> Unit) {
     val isRoot = page in listOf(Page.HOME, Page.PROFILES, Page.RULES, Page.SETTINGS)
     Row(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         .fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 12.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         if (!isRoot) GlyphButton(Glyph.BACK, "Back", back, Blue) else Spacer(Modifier.width(8.dp))
-        if (page == Page.HOME) {
-            UiLabel("ITOM", fontSize = 28.sp, fontWeight = FontWeight.Medium, letterSpacing = 3.sp,
-                maxLines = 1, modifier = Modifier.padding(end = 12.dp))
-            InfoCard(Modifier.weight(1f), onClick = onMessages, contentPadding = 10.dp) {
-                UiLabel("Conversations", color = Ink, style = MaterialTheme.typography.titleMedium)
-                UiLabel("Encrypted messaging", color = Muted, style = MaterialTheme.typography.labelSmall)
-            }
-        } else {
-            UiLabel(page.title, Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+        UiLabel(page.title, Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.Medium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

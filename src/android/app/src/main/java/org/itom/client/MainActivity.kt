@@ -1,6 +1,13 @@
 package org.itom.client
 
 import android.os.Bundle
+import android.animation.ValueAnimator
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -23,17 +30,43 @@ import androidx.compose.ui.platform.LocalContext
 import org.itom.domain.*
 
 class MainActivity : ComponentActivity() {
+    private var started by mutableStateOf(false)
+    private var resumed by mutableStateOf(false)
+    private var focused by mutableStateOf(false)
+    private var motionAllowed by mutableStateOf(false)
+    private val powerReceiver=object:BroadcastReceiver() {
+        override fun onReceive(context:Context,intent:Intent) { refreshMotionPolicy() }
+    }
+
+    private fun refreshMotionPolicy() {
+        motionAllowed = ValueAnimator.areAnimatorsEnabled() &&
+            !getSystemService(PowerManager::class.java).isPowerSaveMode
+    }
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(this,powerReceiver,IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),ContextCompat.RECEIVER_NOT_EXPORTED)
+        refreshMotionPolicy()
+        started = true
+    }
+    override fun onResume() { super.onResume(); refreshMotionPolicy(); resumed = true }
+    override fun onPause() { resumed = false; super.onPause() }
+    override fun onStop() { started = false; unregisterReceiver(powerReceiver); super.onStop() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        focused = hasFocus
+        if(hasFocus) refreshMotionPolicy()
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         val graph = (application as ItomApplication).graph
-        setContent { ItomApp(graph) }
+        setContent { ItomApp(graph, started && resumed && focused && motionAllowed) }
     }
 }
 
 enum class Page(val title: String, val root: String) {
-    HOME("ITOM", "home"), MESSAGES("Conversations", "home"), PROFILES("Profiles", "profiles"), RULES("Rules", "rules"), SETTINGS("Settings", "settings"),
+    HOME("ITOM", "home"), PROFILES("Profiles", "profiles"), RULES("Rules", "rules"), SETTINGS("Settings", "settings"),
     APPS("Applications", "rules"), EDIT_PROFILE("Profile editor", "profiles"), DASHBOARD("Statistics", "home"),
     SOCKS("SOCKS5", "settings"), NETWORKS("VPN networks", "settings"), DNS("DNS", "settings"), NOTIFICATION("Notification", "settings"), DIAGNOSTICS("Diagnostics", "settings")
 }
@@ -71,6 +104,7 @@ fun errorText(code: String) = when (code) {
     "VAULT_UNAVAILABLE" -> "Secure storage is unavailable. Your data is retained; retry after unlocking the device."
     "VAULT_WRITE_FAILED" -> "Saving could not be confirmed. Check available storage and tap Retry to reload."
     "VPN_PERMISSION_REQUIRED", "VPN_PERMISSION_REVOKED" -> "Allow ITOM to create a VPN connection."
+    "LOCKDOWN_REQUIRED" -> "In Android VPN settings enable Always-on VPN and Block connections without VPN for ITOM Field 2."
     "NO_NETWORK", "UNDERLYING_DNS_MISSING" -> "No available network or DNS servers."
     "UNDERLYING_NETWORK_FAILED" -> "Android could not use the selected network. Check the connection and reconnect."
     "IMAP_MAILBOX_STATE_CHANGED" -> "The mail server changed mailbox state. ITOM is reconnecting."
@@ -83,7 +117,7 @@ fun errorText(code: String) = when (code) {
     "V2_STARTUP_RENDEZVOUS" -> "The app could not read a matching server offer through IMAP. Export app and server diagnostics."
     "V2_STARTUP_REQUEST" -> "The app found the server offer but could not send its session request. Export app and server diagnostics."
     "V2_STARTUP_INVITATION" -> "The app found the server but did not receive a session response. Export app and server diagnostics."
-    "MAILSTREAM_MINIMUM_THREE_ACCOUNTS" -> "ITOM requires at least three usable mail accounts. Check account availability and update the server profile."
+    "MAILSTREAM_MINIMUM_THREE_ACCOUNTS" -> "ITOM requires at least two usable mail accounts. Check account availability and update the server profile."
     "MAILSTREAM_SERVER_BUSY" -> "The server has no free connection capacity. Disconnect another device and try again."
     "MAILSTREAM_STARTUP_STORAGE" -> "Saved transport state could not be opened. Keep the app data and export diagnostics."
     "MAILSTREAM_STARTUP_ROSTER", "MAILSTREAM_STARTUP_CONTROL_BOOTSTRAP", "MAILSTREAM_STARTUP_ROLE_ATTACH" -> "Could not initialize the granted mail lines. Export app and server diagnostics."
@@ -100,7 +134,7 @@ fun errorText(code: String) = when (code) {
     else -> "Operation failed: $code"
 }
 
-@Composable fun ItomApp(graph: AppGraph) {
+@Composable fun ItomApp(graph: AppGraph, motion: Boolean = false) {
     val context = LocalContext.current
     val config by graph.vault.state.collectAsStateWithLifecycle()
     val session by graph.backend.snapshot.collectAsStateWithLifecycle()
@@ -127,7 +161,6 @@ fun errorText(code: String) = when (code) {
     }
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
     var editingProfileId by rememberSaveable { mutableStateOf<String?>(null) }
-    var orbit by rememberSaveable { mutableFloatStateOf(35f) }
     var operationIssue by remember { mutableStateOf<String?>(null) }
     var lockedInvitation by remember { mutableStateOf<String?>(null) }
     var invitationKey by remember { mutableStateOf("") }
@@ -182,7 +215,7 @@ fun errorText(code: String) = when (code) {
     fun back() { page = when (page.root) { "rules" -> Page.RULES; "profiles" -> Page.PROFILES; "settings" -> Page.SETTINGS; else -> Page.HOME } }
     BackHandler(page !in listOf(Page.HOME, Page.PROFILES, Page.RULES, Page.SETTINGS)) { back() }
     ItomTheme {
-      ItomBackdrop(homePhase = session.phase.takeIf { page == Page.HOME }) {
+      IntegratedTheme(motion) {
         lockedInvitation?.let { raw ->
             AlertDialog(onDismissRequest = { if (!busy) { lockedInvitation = null; invitationKey = "" } },
                 title = { UiLabel("Unlock invitation") },
@@ -206,18 +239,17 @@ fun errorText(code: String) = when (code) {
                 confirmButton = { TextButton(onClick = { operationIssue = null }) { UiLabel("OK") } })
         }
         Scaffold(containerColor = Color.Transparent, contentColor = Ink, contentWindowInsets = WindowInsets.safeDrawing, topBar = {
-            if (page !in listOf(Page.APPS, Page.EDIT_PROFILE)) ItomTopBar(page, ::back, session) { page = Page.MESSAGES }
+            if (page !in listOf(Page.APPS, Page.EDIT_PROFILE, Page.HOME)) ItomTopBar(page, ::back)
         }, bottomBar = {
             // Editors own their header, Back handling and save bar.
-            if (page !in listOf(Page.APPS, Page.EDIT_PROFILE, Page.MESSAGES)) ItomBottomBar(page, session.phase) { page = it }
+            if (page !in listOf(Page.APPS, Page.EDIT_PROFILE)) IntegratedNavigation(page, motion) { page = it }
         }) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                 when {
                     config.loading -> CircularProgressIndicator(Modifier.padding(24.dp))
                     config.error != null -> PageColumn { UiLabel(errorText(config.error!!)); GradientButton("Retry", { scope.launch { graph.vault.load() } }) }
                     else -> when (page) {
-                        Page.MESSAGES -> ConversationsScreen(graph, config.selected?.profileId, config.revision, session.generation)
-                        Page.HOME -> HomeScreen(config, session, { orbit }, { orbit = it }, ::toggle, { page = Page.PROFILES })
+                        Page.HOME -> IntegratedHome(config, session, motion, ::toggle)
                         Page.PROFILES -> ProfilesScreen(config, session, busy, onSelect = { id -> perform { graph.vault.select(id); restartIfActive() } },
                             onEdit = { id -> editingProfileId = id; page = Page.EDIT_PROFILE }, onDelete = { id -> perform {
                                 if (graph.backend.snapshot.value.profileId == id) graph.backend.stop()

@@ -3,6 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 android {
+    sourceSets.getByName("main").java.srcDir("src/shared/java")
     namespace = "org.itom.preview"
     compileSdk = 37
     compileSdkMinor = 0

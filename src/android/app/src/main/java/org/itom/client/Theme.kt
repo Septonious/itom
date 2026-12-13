@@ -34,15 +34,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.itom.domain.*
 
-val Blue = Color(0xFF53C8FF)
-val ActionBlue = Color(0xFF85DEFF)
+val Blue = Color(0xFF35D995)
+val ActionBlue = Color(0xFF76D8BA)
 val Green = Color(0xFF27E6A0)
 val Yellow = Color(0xFFFFC34F)
 val Red = Color(0xFFFF5555)
 val Ink = Color(0xFFF8FAFB)
 val Muted = Color(0xFFB8C0C6)
-val Panel = Color(0xFF121619)
-val Background = Color(0xFF080A0C)
+val Panel = Color(0xFF151B1E)
+val Background = Color(0xFF090D10)
 val OnAccent = Color(0xFF06101C)
 val Silver = Color(0xFFD0D5DA)
 val Outline = Color(0xFF78858D)
