@@ -1,0 +1,621 @@
+{
+  "source": {
+    "commit": "28b15a790aa2d3a6f534eb7507248162df9fa937",
+    "engine": "1e090a5e93f2d0f3d29cdfc316b2f73c04aa9ded",
+    "fork": "298b5a705cedb62ac6c6636608d72dcaaee6c286",
+    "fixtures": "b96a053fa49b702c4e056274065b40e8e7b5628b",
+    "dirty": false
+  },
+  "started": "2026-12-13T02:50:45.768895+00:00",
+  "go": "go1.27.1",
+  "quick": false,
+  "checks": {
+    "runner": {
+      "command": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 -m unittest discover -s ../scripts/stage2",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 0.153,
+      "sha256": "d8916dc8acae44903d1d025ce43bd5122d2a57ab2bae480a7303d5809eb80e6c"
+    },
+    "modules": {
+      "command": "go mod verify",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 0.155,
+      "sha256": "b4537ed75f533f993f371954de47e42a793b8e5b0587577de7e27fb3e50696bd"
+    },
+    "vet": {
+      "command": "go vet -mod=readonly ./...",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 0.396,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "regression": {
+      "command": "go test -mod=readonly -count=1 -cover -timeout=120s -json ./...",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 67.059,
+      "sha256": "232861a0d5be7426e8f8dfe441209bd94e474df58cad29b26a32000f21ea09eb"
+    },
+    "sensitivity": {
+      "command": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 ../docs/stage2/experiments/home_boundary.py",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 6.878,
+      "sha256": "7629378eb14ace3c0ee19a6f38880fb3d605709077776099afb05595e51e5b6c"
+    },
+    "benchmarks": {
+      "command": "go test -mod=readonly '-run=^$' '-bench=^Benchmark(Audit|Receive)' -benchmem -benchtime=100ms -count=3 ./estimate ./session ./carrier/imap/retention",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 6.417,
+      "sha256": "127eece49677be157db82c795d0f9b7a4ebf86548f4a840e8600c7e00213af00"
+    },
+    "race": {
+      "command": "go test -mod=readonly -race -timeout=180s -short -count=20 ./...",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 139.291,
+      "sha256": "835460b20f341e9f512d38ba6d512d9070afdf7802e43fd3e25de8925aac98a4"
+    },
+    "loopback": {
+      "command": "go test -mod=readonly -race -timeout=180s -count=3 '-run=^Test(LoopbackConcurrentMailboxEvidence|IndependentWriterPair|RotatingWriterPair)$' ./carrier/imap",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 24.575,
+      "sha256": "2ea50bfaf126a16edcb1317a56d891a8790f455998d81e51686620a596180523"
+    },
+    "adapter": {
+      "command": "go test -mod=readonly -race -timeout=180s -count=10 '-run=TestAdapterAudit|TestMailboxQueuedCancellationDoesNotRetireOwner|TestBlockedOperationRetired' ./carrier/imap",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 5.251,
+      "sha256": "714e04ddc88e0465b94b2a1aeb004f82e3de27d31aefbb41a37ae9d5f710dc1b"
+    },
+    "persistence": {
+      "command": "go test -mod=readonly -race -timeout=180s -count=3 '-run=TestSnapshotChecksum|TestDiskStore|TestRetentionPersistenceFailure' ./carrier/imap/retention",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 1.898,
+      "sha256": "98fd98736091e1f876499a7736540c00ec64ff3338b2fdb0d0bfd739da87367e"
+    },
+    "lifecycle": {
+      "command": "go test -mod=readonly -race -timeout=180s -count=20 '-run=TestLifecycle|TestParentCancellation|TestEpochFencing|TestCloseWins|TestConcurrentAdvance|TestDrainTimeout' ./session",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 1.686,
+      "sha256": "b7619298c3d20f02d1cb90fdadd06cc50513bf7c5b4058a12b823fdf93b25598"
+    },
+    "estimator": {
+      "command": "go test -mod=readonly -race -timeout=180s -count=10 '-skip=^TestSimulatedEstimator' ./estimate",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 1.339,
+      "sha256": "bc5d94c424d7c8ecd59912b2349b3db934ac79bf91c80abd1d50d32e3c75405d"
+    },
+    "fuzz-AuditRateArithmetic": {
+      "command": "go test -mod=readonly '-run=^$' '-fuzz=^FuzzAuditRateArithmetic$' -fuzztime=10s -parallel=2 ./estimate",
+      "status": "PASS",
+      "exit": 0,
+      "executions": 770770,
+      "seconds": 10.298,
+      "sha256": "35e067834ec4df4ec14512e5ed2618e8c725603dcc8a8ce6c4524253e58b6c9c"
+    },
+    "fuzz-AuditLiteralTotals": {
+      "command": "go test -mod=readonly '-run=^$' '-fuzz=^FuzzAuditLiteralTotals$' -fuzztime=10s -parallel=2 ./estimate",
+      "status": "PASS",
+      "exit": 0,
+      "executions": 751331,
+      "seconds": 10.28,
+      "sha256": "62fac6bd45087a7b3fe37363eb4f0fed6d3994749f7bfa28671852a3c56f1d18"
+    },
+    "fuzz-AuditSequenceWindow": {
+      "command": "go test -mod=readonly '-run=^$' '-fuzz=^FuzzAuditSequenceWindow$' -fuzztime=10s -parallel=2 ./estimate",
+      "status": "PASS",
+      "exit": 0,
+      "executions": 6528,
+      "seconds": 11.179,
+      "sha256": "f3ba4c9444e42014375309c5107ed452b9de154aeb4f50369f69c071e3c4bfe3"
+    },
+    "fuzz-DataAuditByteOracle": {
+      "command": "go test -mod=readonly '-run=^$' '-fuzz=^FuzzDataAuditByteOracle$' -fuzztime=15s -parallel=2 ./session",
+      "status": "PASS",
+      "exit": 0,
+      "executions": 35805,
+      "seconds": 16.167,
+      "sha256": "b6e3ff93b8cf4958f0c9746c0e1a33fe3585c058ad29a41b34c0b74c785c1ac0"
+    },
+    "fuzz-DataAuditSendOracle": {
+      "command": "go test -mod=readonly '-run=^$' '-fuzz=^FuzzDataAuditSendOracle$' -fuzztime=15s -parallel=2 ./session",
+      "status": "PASS",
+      "exit": 0,
+      "executions": 90517,
+      "seconds": 16.212,
+      "sha256": "2fe05f9e75bd09a8187a3efa0d2a04e15723921a361dbd7f64801dcaeee75e1f"
+    },
+    "fuzz-ReceiveOverlap": {
+      "command": "go test -mod=readonly '-run=^$' '-fuzz=^FuzzReceiveOverlap$' -fuzztime=10s -parallel=2 ./session",
+      "status": "PASS",
+      "exit": 0,
+      "executions": 450729,
+      "seconds": 10.24,
+      "sha256": "d2e7de72df1b3b86f145b8fa7bb57406854065b6a4f7f13f6a26b8e749ea18fe"
+    },
+    "fuzz-AuditCanonicalSnapshot": {
+      "command": "go test -mod=readonly '-run=^$' '-fuzz=^FuzzAuditCanonicalSnapshot$' -fuzztime=15s -parallel=2 ./carrier/imap/retention",
+      "status": "PASS",
+      "exit": 0,
+      "executions": 8847,
+      "seconds": 16.214,
+      "sha256": "7cbe1b747d2dbc8b2c6eb40c1fbc58ae9c8f520cd6459b6eea494f21d88ee7f5"
+    },
+    "fixed": {
+      "command": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 ../docs/stage2/studies/home_writes.py",
+      "status": "FAIL",
+      "exit": 1,
+      "missed": 6,
+      "cases": 84,
+      "attempts": 3717696,
+      "late": 40369,
+      "lost": 0,
+      "up": 154.98,
+      "down": 154.98,
+      "seconds": 21.692,
+      "sha256": "8036c147ed853612bf7591374efb580a33a3ad0b041420964904b5f8f807a178"
+    },
+    "additional": {
+      "command": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 ../docs/stage2/studies/home_writes.py --additional",
+      "status": "PASS",
+      "exit": 0,
+      "missed": 0,
+      "cases": 24,
+      "attempts": 1100640,
+      "late": 0,
+      "lost": 0,
+      "up": 182.033,
+      "down": 182.033,
+      "seconds": 5.343,
+      "sha256": "5b3402f3028b8a8d216a02c23852adf9ead80b659c87a443287daeebfb2e219c"
+    },
+    "alternating": {
+      "command": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 ../docs/stage2/studies/home_writes.py --alternating",
+      "status": "FAIL",
+      "exit": 1,
+      "missed": 4,
+      "cases": 24,
+      "attempts": 1152000,
+      "late": 6150,
+      "lost": 0,
+      "up": 208.667,
+      "down": 208.667,
+      "seconds": 5.429,
+      "sha256": "15330a9f9de25eb5843ebaa23322c2e6ca2a11cadef9952e0dfb564541ee75a3"
+    },
+    "owners": {
+      "command": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 ../docs/stage2/studies/home_writes.py --owners",
+      "status": "FAIL",
+      "exit": 1,
+      "missed": 141,
+      "cases": 288,
+      "attempts": 13335040,
+      "late": 614028,
+      "lost": 0,
+      "up": 154.98,
+      "down": 154.98,
+      "seconds": 67.259,
+      "sha256": "a8fb381e369487a1bb5a8898da272968dd3281d0063f7795fab0f9d4c647c9f1"
+    }
+  },
+  "offline": "PASS",
+  "integration": "NOT ASSESSED",
+  "field": "NOT ASSESSED",
+  "independent": "FAIL",
+  "studies": "2eabc0094af5347f10057d0c394a6f404a589c33",
+  "packages": 11,
+  "tests": 321,
+  "fuzz_seeds": 8,
+  "cellular": {
+    "asymmetric up observer": {
+      "lost": 201,
+      "replies": 10039,
+      "late": 13,
+      "Min": 146.0,
+      "Median": 273.0,
+      "P95": 546.0,
+      "P99": 607.0,
+      "Max": 812.0
+    },
+    "asymmetric up ready": {
+      "lost": 580,
+      "replies": 83558,
+      "late": 3929,
+      "Min": 171.0,
+      "Median": 263.0,
+      "P95": 714.0,
+      "P99": 1314.0,
+      "Max": 3156.0
+    },
+    "asymmetric down observer": {
+      "lost": 181,
+      "replies": 10059,
+      "late": 20,
+      "Min": 144.0,
+      "Median": 274.0,
+      "P95": 536.0,
+      "P99": 608.0,
+      "Max": 809.0
+    },
+    "asymmetric down ready": {
+      "lost": 587,
+      "replies": 83546,
+      "late": 3908,
+      "Min": 176.0,
+      "Median": 263.0,
+      "P95": 714.0,
+      "P99": 1305.0,
+      "Max": 3093.0
+    },
+    "delayed-rtt up observer": {
+      "lost": 190,
+      "replies": 10050,
+      "late": 12,
+      "Min": 146.0,
+      "Median": 267.0,
+      "P95": 569.0,
+      "P99": 677.0,
+      "Max": 829.0
+    },
+    "delayed-rtt up ready": {
+      "lost": 554,
+      "replies": 84279,
+      "late": 3490,
+      "Min": 171.0,
+      "Median": 263.0,
+      "P95": 714.0,
+      "P99": 1356.0,
+      "Max": 3062.0
+    },
+    "delayed-rtt down observer": {
+      "lost": 228,
+      "replies": 10012,
+      "late": 23,
+      "Min": 144.0,
+      "Median": 268.0,
+      "P95": 572.0,
+      "P99": 666.0,
+      "Max": 957.0
+    },
+    "delayed-rtt down ready": {
+      "lost": 553,
+      "replies": 84490,
+      "late": 3428,
+      "Min": 176.0,
+      "Median": 263.0,
+      "P95": 710.0,
+      "P99": 1358.0,
+      "Max": 3323.0
+    },
+    "original up observer": {
+      "lost": 1402,
+      "replies": 70278,
+      "late": 369,
+      "Min": 146.0,
+      "Median": 267.0,
+      "P95": 563.0,
+      "P99": 671.0,
+      "Max": 921.0
+    },
+    "original up ready": {
+      "lost": 3947,
+      "replies": 588130,
+      "late": 24724,
+      "Min": 171.0,
+      "Median": 263.0,
+      "P95": 714.0,
+      "P99": 1356.0,
+      "Max": 3565.0
+    },
+    "original down observer": {
+      "lost": 1348,
+      "replies": 70332,
+      "late": 308,
+      "Min": 144.0,
+      "Median": 268.0,
+      "P95": 568.0,
+      "P99": 681.0,
+      "Max": 954.0
+    },
+    "original down ready": {
+      "lost": 3808,
+      "replies": 592499,
+      "late": 24697,
+      "Min": 176.0,
+      "Median": 263.0,
+      "P95": 703.0,
+      "P99": 1356.0,
+      "Max": 3565.0
+    }
+  },
+  "home": {
+    "15s/1ms": {
+      "lost": 0,
+      "worst10": 242.431,
+      "replies": 38985,
+      "late": 0,
+      "Min": 118.0,
+      "Median": 150.0,
+      "P95": 175.0,
+      "P99": 180.0,
+      "Max": 186.0
+    },
+    "60s/1ms": {
+      "lost": 0,
+      "worst10": 242.378,
+      "replies": 123279,
+      "late": 0,
+      "Min": 118.0,
+      "Median": 151.0,
+      "P95": 175.0,
+      "P99": 180.0,
+      "Max": 186.0
+    },
+    "15s/500\u00b5s": {
+      "lost": 0,
+      "worst10": 244.108,
+      "replies": 39171,
+      "late": 0,
+      "Min": 117.0,
+      "Median": 149.5,
+      "P95": 173.0,
+      "P99": 178.0,
+      "Max": 185.0
+    },
+    "60s/500\u00b5s": {
+      "lost": 0,
+      "worst10": 244.004,
+      "replies": 123991,
+      "late": 0,
+      "Min": 117.0,
+      "Median": 149.5,
+      "P95": 174.0,
+      "P99": 179.0,
+      "Max": 185.0
+    }
+  },
+  "sensitivity": [
+    {
+      "grid_us": 1000,
+      "shift_ms": 0,
+      "store_ms": 40,
+      "lost": 0,
+      "exact": 0,
+      "fixture": "87a8e6aac3d827300b8acde0013fc26676b691c8198df001546c293e63bdcf03",
+      "replies": 123279,
+      "late": 0,
+      "Min": 118.0,
+      "Median": 151.0,
+      "P95": 175.0,
+      "P99": 180.0,
+      "Max": 186.0
+    },
+    {
+      "grid_us": 500,
+      "shift_ms": 0,
+      "store_ms": 40,
+      "lost": 0,
+      "exact": 0,
+      "fixture": "87a8e6aac3d827300b8acde0013fc26676b691c8198df001546c293e63bdcf03",
+      "replies": 123991,
+      "late": 0,
+      "Min": 117.0,
+      "Median": 149.5,
+      "P95": 174.0,
+      "P99": 179.0,
+      "Max": 185.0
+    },
+    {
+      "grid_us": 250,
+      "shift_ms": 0,
+      "store_ms": 40,
+      "lost": 0,
+      "exact": 0,
+      "fixture": "87a8e6aac3d827300b8acde0013fc26676b691c8198df001546c293e63bdcf03",
+      "replies": 124552,
+      "late": 0,
+      "Min": 116.0,
+      "Median": 148.25,
+      "P95": 173.25,
+      "P99": 177.25,
+      "Max": 183.25
+    },
+    {
+      "grid_us": 100,
+      "shift_ms": 0,
+      "store_ms": 40,
+      "lost": 0,
+      "exact": 0,
+      "fixture": "87a8e6aac3d827300b8acde0013fc26676b691c8198df001546c293e63bdcf03",
+      "replies": 124898,
+      "late": 0,
+      "Min": 115.4,
+      "Median": 147.7,
+      "P95": 172.6,
+      "P99": 176.1,
+      "Max": 182.0
+    },
+    {
+      "grid_us": 1000,
+      "shift_ms": 35,
+      "store_ms": 40,
+      "lost": 0,
+      "exact": 0,
+      "fixture": "64e8855c81cd8877cf6352e2ddb6379a7ef8f6d759d46d84dde00e75a973d610",
+      "replies": 123275,
+      "late": 0,
+      "Min": 118.0,
+      "Median": 151.0,
+      "P95": 175.0,
+      "P99": 180.0,
+      "Max": 186.0
+    },
+    {
+      "grid_us": 1000,
+      "shift_ms": 125,
+      "store_ms": 40,
+      "lost": 0,
+      "exact": 0,
+      "fixture": "c50e74e59f88aea7b4c8660b3f658f2b746283695380b62082c49721666f9c64",
+      "replies": 123275,
+      "late": 0,
+      "Min": 118.0,
+      "Median": 151.0,
+      "P95": 175.0,
+      "P99": 180.0,
+      "Max": 187.0
+    },
+    {
+      "grid_us": 1000,
+      "shift_ms": 225,
+      "store_ms": 40,
+      "lost": 0,
+      "exact": 0,
+      "fixture": "e45e703307ca43c9cd1c8d8965dca5db3407c34166026127aa3d75aee9bcd95b",
+      "replies": 123276,
+      "late": 0,
+      "Min": 118.0,
+      "Median": 151.0,
+      "P95": 175.0,
+      "P99": 180.0,
+      "Max": 186.0
+    },
+    {
+      "grid_us": 250,
+      "shift_ms": 125,
+      "store_ms": 40,
+      "lost": 0,
+      "exact": 0,
+      "fixture": "c50e74e59f88aea7b4c8660b3f658f2b746283695380b62082c49721666f9c64",
+      "replies": 124547,
+      "late": 0,
+      "Min": 116.0,
+      "Median": 148.25,
+      "P95": 173.25,
+      "P99": 177.25,
+      "Max": 183.25
+    },
+    {
+      "grid_us": 1000,
+      "shift_ms": 0,
+      "store_ms": 41,
+      "lost": 0,
+      "exact": 0,
+      "fixture": "1dcfc97803a4c20749dd6424dbadc216867fa1bb1309b65f4968d37a84aab9ec",
+      "replies": 121523,
+      "late": 0,
+      "Min": 120.0,
+      "Median": 154.0,
+      "P95": 177.0,
+      "P99": 179.0,
+      "Max": 186.0
+    },
+    {
+      "grid_us": 1000,
+      "shift_ms": 0,
+      "store_ms": 45,
+      "lost": 0,
+      "exact": 0,
+      "fixture": "57f0ec7c6408f6d4031782f51ed0069ebcd8173a063bb6b0e66d3de0c99e5923",
+      "replies": 116427,
+      "late": 0,
+      "Min": 128.0,
+      "Median": 163.0,
+      "P95": 186.0,
+      "P99": 188.0,
+      "Max": 195.0
+    },
+    {
+      "grid_us": 250,
+      "shift_ms": 0,
+      "store_ms": 45,
+      "lost": 0,
+      "exact": 0,
+      "fixture": "57f0ec7c6408f6d4031782f51ed0069ebcd8173a063bb6b0e66d3de0c99e5923",
+      "replies": 117930,
+      "late": 0,
+      "Min": 126.0,
+      "Median": 160.25,
+      "P95": 183.25,
+      "P99": 185.25,
+      "Max": 195.75
+    }
+  ],
+  "benchmarks": {
+    "BenchmarkAuditTimingSnapshot/paths_1": [
+      12947.0,
+      10880.0,
+      1.0
+    ],
+    "BenchmarkAuditTimingSnapshot/paths_8": [
+      105145.0,
+      90112.0,
+      1.0
+    ],
+    "BenchmarkAuditTimingSnapshot/paths_32": [
+      446866.0,
+      344064.0,
+      1.0
+    ],
+    "BenchmarkReceiveOrdered1K": [
+      206.4,
+      1024.0,
+      1.0
+    ],
+    "BenchmarkReceiveOrdered16K": [
+      1839.0,
+      16384.0,
+      1.0
+    ],
+    "BenchmarkReceiveReverse16x1K": [
+      3783.0,
+      17344.0,
+      20.0
+    ],
+    "BenchmarkReceivePartialTail": [
+      193999.0,
+      1049600.0,
+      2.0
+    ],
+    "BenchmarkAuditSnapshotEncoding/128_records/legacy": [
+      74238.0,
+      27721.0,
+      8.0
+    ],
+    "BenchmarkAuditSnapshotEncoding/128_records/single": [
+      41833.0,
+      27354.0,
+      4.0
+    ],
+    "BenchmarkAuditSnapshotEncoding/1024_records/legacy": [
+      598977.0,
+      216208.0,
+      8.0
+    ],
+    "BenchmarkAuditSnapshotEncoding/1024_records/single": [
+      363055.0,
+      217458.0,
+      4.0
+    ],
+    "BenchmarkAuditSnapshotEncoding/8192_records/legacy": [
+      5259441.0,
+      1622704.0,
+      9.0
+    ],
+    "BenchmarkAuditSnapshotEncoding/8192_records/single": [
+      2744210.0,
+      1716173.0,
+      5.0
+    ]
+  },
+  "source_changed": false
+}

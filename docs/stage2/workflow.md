@@ -6,6 +6,8 @@ Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2
 
 Keep [profile ownership and TLS handoff](profiles.md) and [the account policy replay](account-control.md) separate from fixed-grant qualification. Run all three allocation groups from the same clean source after policy changes. Preserve their CSVs, including failing schedules. The additional set informed selection. Use new conditions for fresh validation.
 
+For account count and recovery changes, also run [cellular grant comparisons](cell-grants.md) with and without `--validation`. Keep the fixed-depth reference and the separate four- and eight-writer controls. Use new seeds and conditions for future validation after reviewing both groups.
+
 ## Start a session
 
 From a clean Git clone with the pinned local IMAP fork, use Linux, Git, Python 3.10+ and Go 1.27.1 with cgo and a C compiler for race tests. Fetch dependencies once on a connected build machine or use an already verified Go module cache.

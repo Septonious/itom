@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Cellular pressure and recovery · 13 December 2026
+
+[Cellular grant study](docs/stage2/cell-grants.md) · [Pressure on sparse grants](docs/stage2/account-control.md#pressure-on-sparse-grants) · [Combined result](docs/stage2/results/28b15a790aa2.md)
+
+On the new cellular schedules, better recovery reduced directional misses from 386 to 335 of 640. Absolute peaks remained unchanged. All 148 home allocation trials reproduced the previous tables. Preserve independent failures. Next exercise whole-process ledger boundaries and bound diagnostic cost, then continue investigating delay at load transitions. No product default or integration decision.
+
 ## Profile ownership and passive demand · 13 December 2026
 
 [Grants and live handoff](docs/stage2/profiles.md) · [Independent setup and demand comparison](docs/stage2/account-control.md) · [Latest combined report](docs/stage2/results/2b68cb1ddea5.md)
