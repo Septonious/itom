@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Full snapshot writes · 13 December 2026
+
+[Three-way cost comparison](docs/stage2/snapshot-cost.md) · [Clean qualification](docs/stage2/results/ee2186f79c54.md)
+
+Keep the canonical single-output encoding. It eliminated the measured regression against both earlier revisions. Only two of six large-inventory means fit the 200 Mbps illustrative budget even on memory-backed storage. Preserve full commit, corruption and reopen checks. No network result changed.
+
 ## Delayed starts and validation · 13 December 2026
 
 [Matched evidence](docs/stage2/ordered-evidence.md) · [Combined qualification](docs/stage2/results/c4f147f08a92.md)

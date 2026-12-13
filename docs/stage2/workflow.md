@@ -20,6 +20,8 @@ Run the [delayed-start comparison](ordered-evidence.md#verification) with the or
 
 For ledger validation changes compare [full synchronous mutations and validation](retention-cost.md#reproduce) on the same storage class with the same toolchain. Record full reopen checks and active generation counts. Keep the previous version reader, corruption, ambiguous debt, restart and process-exit tests. Memory-backed performance cannot establish device durability or throughput.
 
+For the [three-way persistence comparison](snapshot-cost.md#reproduce), require the reference and ordered engine to differ only in ledger.go, and the ordered and candidate engine only in store.go. Use the pinned ee2186f7 checkout to reproduce the original trial. Keep full commit timings separate from encoding costs.
+
 ## Receiver and estimator evidence
 
 Use [all complete rolling windows](rolling-estimator.md) on new home and demand runs. Preserve aligned bytes and earliest minimum offsets alongside exact receiver counts. Historical aligned-only logs require their original parser. For estimator changes compare cold and dense models, fresh and reused storage, both cellular groups and all three allocation groups.

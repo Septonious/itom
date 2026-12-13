@@ -1,0 +1,61 @@
+{
+  "sources": {
+    "original": "5a0bbf9c043a146122ce6e438ca577fd4fc452a6",
+    "ordered": "c4f147f08a92f816010d93a314ff702ccb65e6ab",
+    "candidate": "ee2186f79c54c19e93063132fc45e7328d2fce12"
+  },
+  "processors": 1,
+  "orders": [
+    [
+      "original",
+      "ordered",
+      "candidate"
+    ],
+    [
+      "original",
+      "candidate",
+      "ordered"
+    ],
+    [
+      "ordered",
+      "original",
+      "candidate"
+    ],
+    [
+      "ordered",
+      "candidate",
+      "original"
+    ],
+    [
+      "candidate",
+      "original",
+      "ordered"
+    ],
+    [
+      "candidate",
+      "ordered",
+      "original"
+    ]
+  ],
+  "logs": {
+    "1-original.log": "9abbb4afd229a29264fd35ec95b6f23690c030662579be70f82b314dd1b60998",
+    "1-ordered.log": "e161c6c828ee00b978eb3479b0dd4cbeee23f3ea45bf89c4fc50b766e8460bbc",
+    "1-candidate.log": "41f376de9481c535492d46aef27c0c4a6c041e546a03189acf1559df18e41984",
+    "2-original.log": "47376b697b8e8a4b902f99bbe89ffcb69a95f777f8b2dc0fdb963f1e8997a9e8",
+    "2-candidate.log": "137e81946ed3daa24223053d90d423129e7811e48c9e30ac31a9e2ddc1cdc053",
+    "2-ordered.log": "fc85a8d4a49bb2d2fecf74ecd102f489db245183bf8cb6d309f1866f01e6be55",
+    "3-ordered.log": "ccd0e36bee63e673ff3104efa96cd00c7492e11198d0fb23502134134b875c32",
+    "3-original.log": "0e5ae97e3654ed538b8ec5b236c61f155ed58cc4364a20166cdd78555f4ed8ac",
+    "3-candidate.log": "5cd1e3091d9eecf9bea10a1eb87c06d7b3a9f1066d67ccc96aa4d179ed5cfb35",
+    "4-ordered.log": "cadcd8e50515ae66c78c797884bd3b9ddf27128327bd8185a7a5bf018577d784",
+    "4-candidate.log": "1c25e140f0759c3ec83f2ce45f83e4ad288af080c6ad0485901264be3f2dfe2a",
+    "4-original.log": "dc6c4218f66e38511c7350d29e7ae9d2cb41cb2a821a082a8020623d34993e2c",
+    "5-candidate.log": "7481b89701bdf55b4577cbff550769aa24c65cc7da118e56845570bfc29712eb",
+    "5-original.log": "088cf41ec9f1b6b5b5198b186dd165ac9b26af1a75b8e6f7c338e9272a6bfbd4",
+    "5-ordered.log": "41960fd4d2654080d280d7edca59eacce71f53c2ec48b12d98240f71d2b454c5",
+    "6-candidate.log": "79887f01cec61b2dc27c03ef38f3f0973a96341d1e6b88ec9136581873a6b52a",
+    "6-ordered.log": "5879ee4ae3158a91e79f7413954dd6883b66c24fda16be5c08c314f1e31cdd20",
+    "6-original.log": "6028da006b4ae87b9b5e68fb9cf5abc9bc93e3aed80a6bd777c33765b4c20cf2"
+  },
+  "go": "go version go1.27.1 linux/amd64"
+}
