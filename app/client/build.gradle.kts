@@ -27,7 +27,7 @@ android {
         create("clean") { dimension = "mode" }
         create("simulation") { dimension = "mode"; applicationIdSuffix = ".simulation"; versionNameSuffix = "-sim" }
     }
-    sourceSets.getByName("field").jniLibs.srcDir(layout.buildDirectory.dir("field-jni"))
+    sourceSets.getByName("field").jniLibs.srcDir(layout.buildDirectory.dir("field-jni").get().asFile)
     buildTypes {
         release {
             isMinifyEnabled = true
