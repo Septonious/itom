@@ -225,9 +225,6 @@ func New(account string, limits Limits, persist Persist) (*Ledger, error) {
 // After a persistence error it must not be used to replace durable state.
 func (l *Ledger) Snapshot() Snapshot { l.mu.Lock(); defer l.mu.Unlock(); return clone(l.s) }
 
-// errUnchanged denotes an already committed identical mutation.
-var errUnchanged = errors.New("retention state already committed")
-
 func (l *Ledger) update(fn func(*Snapshot) error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -235,9 +232,7 @@ func (l *Ledger) update(fn func(*Snapshot) error) error {
 		return ErrState
 	}
 	s := clone(l.s)
-	if err := fn(&s); err == errUnchanged {
-		return nil
-	} else if err != nil {
+	if err := fn(&s); err != nil {
 		return err
 	}
 	return l.commitLocked(s)
@@ -347,96 +342,101 @@ func (l *Ledger) Reserve(slot Slot, bytes uint64, control bool) (uint64, error) 
 	return id, nil
 }
 
-func record(g *Generation, id uint64) (*Record, error) {
-	for i := range g.Records {
-		if g.Records[i].ID == id {
-			return &g.Records[i], nil
-		}
-	}
-	return nil, ErrEvidence
-}
-
 // Confirm records an exact terminal APPENDUID observation. The caller must
 // already have verified the tagged response, account and mailbox generation.
 // A missing or ambiguous response must not call Confirm.
 func (l *Ledger) Confirm(slot Slot, id uint64, uid uint32) error {
-	return l.update(func(s *Snapshot) error {
-		g, e := find(s, slot)
-		if e != nil {
-			return e
-		}
-		r, e := record(g, id)
-		if e != nil {
-			return e
-		}
-		if uid == 0 || (r.Terminal && r.UID != uid) || (r.Received && r.ReceiptUID != uid) {
-			return ErrEvidence
-		}
-		for _, o := range g.Records {
-			if o.ID != id && (o.UID == uid || o.ReceiptUID == uid) {
-				return ErrEvidence
-			}
-		}
-		if r.Terminal {
-			return errUnchanged
-		}
-		r.UID = uid
-		r.Terminal = true
-		return nil
-	})
+	return l.applyEvidence(slot, id, uid, terminalTag)
 }
 
 // Receive records an already authenticated delivery receipt, not app credit.
 // Receipts may arrive before the writer receives its terminal response.
 func (l *Ledger) Receive(slot Slot, id uint64, uid uint32) error {
-	return l.update(func(s *Snapshot) error {
-		g, e := find(s, slot)
-		if e != nil {
-			return e
-		}
-		r, e := record(g, id)
-		if e != nil {
-			return e
-		}
-		if uid == 0 || (r.Terminal && r.UID != uid) || (r.Received && r.ReceiptUID != uid) {
-			return ErrEvidence
-		}
-		for _, o := range g.Records {
-			if o.ID != id && (o.UID == uid || o.ReceiptUID == uid) {
+	return l.applyEvidence(slot, id, uid, deliveryReceipt)
+}
+
+type evidenceKind bool
+
+const (
+	terminalTag     evidenceKind = true
+	deliveryReceipt evidenceKind = false
+)
+
+// Look only in the exact committed generation while holding the same lock
+// through the decision and commit. A replay must match both sources if
+// present. Only new evidence needs a detached candidate snapshot.
+func (l *Ledger) applyEvidence(slot Slot, id uint64, uid uint32, kind evidenceKind) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.fenced {
+		return ErrState
+	}
+	if uid == 0 {
+		return ErrEvidence
+	}
+	i, err := slotIndex(&l.s, slot)
+	if err != nil {
+		return err
+	}
+	records := l.s.Generations[i].Records
+	target := -1
+	for j := range records {
+		r := &records[j]
+		if r.ID != id {
+			if r.UID == uid || r.ReceiptUID == uid {
 				return ErrEvidence
 			}
+			continue
 		}
-		if r.Received {
-			return errUnchanged
+		if (r.Terminal && r.UID != uid) || (r.Received && r.ReceiptUID != uid) {
+			return ErrEvidence
 		}
-		r.ReceiptUID = uid
-		r.Received = true
-		return nil
-	})
+		if (kind == terminalTag && r.Terminal) || (kind == deliveryReceipt && r.Received) {
+			// Committed state has already passed generation-wide UID uniqueness.
+			return nil
+		}
+		target = j
+	}
+	if target < 0 {
+		return ErrEvidence
+	}
+	s := clone(l.s)
+	r := &s.Generations[i].Records[target]
+	if kind == terminalTag {
+		r.UID, r.Terminal = uid, true
+	} else {
+		r.ReceiptUID, r.Received = uid, true
+	}
+	return l.commitLocked(s)
 }
 
 // Retire requires the reader to have verified and left the full generation.
 // Retirement need not wait for terminal writer responses. Collection does.
 func (l *Ledger) Retire(slot Slot) error {
-	return l.update(func(s *Snapshot) error {
-		g, e := find(s, slot)
-		if e != nil {
-			return e
-		}
-		if g.Retired {
-			return errUnchanged
-		}
-		if len(g.Records) != GenerationMessages {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.fenced {
+		return ErrState
+	}
+	i, err := slotIndex(&l.s, slot)
+	if err != nil {
+		return err
+	}
+	g := &l.s.Generations[i]
+	if g.Retired {
+		return nil
+	}
+	if len(g.Records) != GenerationMessages {
+		return ErrEvidence
+	}
+	for _, r := range g.Records {
+		if !r.Received {
 			return ErrEvidence
 		}
-		for _, r := range g.Records {
-			if !r.Received {
-				return ErrEvidence
-			}
-		}
-		g.Retired = true
-		return nil
-	})
+	}
+	s := clone(l.s)
+	s.Generations[i].Retired = true
+	return l.commitLocked(s)
 }
 
 type Collection struct {
