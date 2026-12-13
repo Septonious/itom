@@ -12,14 +12,14 @@ func (a *mailAccountState) publishInteractive() {
 	var pending []mailWork
 	var carry *mailWork
 	var urgentCarry *mailWork
-	publish := func(works []mailWork) {
-		if err := a.writeInteractiveBatch(works); err != nil && a.ctx.Err() == nil {
+	publish := func(works []mailWork, collect func(mailWork) []mailWork) {
+		if err := a.publishWithSlot(works, collect); err != nil && a.ctx.Err() == nil {
 			a.failedStage("interactive_append", err)
 			// Uncertain attempts retain their durable charge.
 			works[0].target.conn.NetConn().Close()
 		}
 	}
-	publishUrgent := func(work mailWork) {
+	collectUrgent := func(work mailWork) []mailWork {
 		batch, next := collectReadyInteractive(work, a.interactive)
 		urgentCarry = next
 		if work.joinFeedback {
@@ -34,7 +34,10 @@ func (a *mailAccountState) publishInteractive() {
 			}
 			batch, pending = foldFeedback(batch, pending)
 		}
-		publish(batch)
+		return batch
+	}
+	publishUrgent := func(work mailWork) {
+		publish([]mailWork{work}, collectUrgent)
 	}
 	for {
 		// A dequeued incompatible item must precede all later urgent work.
@@ -127,7 +130,7 @@ func (a *mailAccountState) publishInteractive() {
 		if len(pending) == 0 || urgentCarry != nil || len(a.interactive) != 0 || len(p.interactiveTags) >= cap(p.interactiveTags)-1 {
 			continue
 		}
-		publish(pending)
+		publish(pending, nil)
 		pending = pending[:0]
 	}
 }
@@ -163,6 +166,13 @@ func (a *mailAccountState) writeInteractive(work mailWork) error {
 }
 
 func (a *mailAccountState) writeInteractiveBatch(works []mailWork) error {
+	return a.publishWithSlot(works, nil)
+}
+
+// Only the CONTROL owner can collect. A blocked publisher keeps the head
+// record and takes compatible successors once the slot becomes usable.
+// There is no additional delay, read goroutine or change in queue order.
+func (a *mailAccountState) publishWithSlot(works []mailWork, collect func(mailWork) []mailWork) error {
 	if len(works) == 0 || len(works) > 16 {
 		return ErrProtocol
 	}
@@ -200,6 +210,9 @@ func (a *mailAccountState) writeInteractiveBatch(works []mailWork) error {
 			a.dropInteractive(w)
 		}
 		return err
+	}
+	if collect != nil {
+		works = collect(work)
 	}
 	packets := make([][]byte, 0, len(works))
 	charge := 0
