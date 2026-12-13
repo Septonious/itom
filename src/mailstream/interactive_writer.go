@@ -22,9 +22,6 @@ func (a *mailAccountState) publishInteractive() {
 	publishUrgent := func(work mailWork) {
 		batch, next := collectReadyInteractive(work, a.interactive)
 		urgentCarry = next
-		if len(pending) > 0 && a.link.adaptiveAccounts.Load() {
-			batch, pending = foldFeedback(batch, pending)
-		}
 		publish(batch)
 	}
 	for {
@@ -115,7 +112,7 @@ func (a *mailAccountState) publishInteractive() {
 		timer.Stop()
 		// Urgent publication may have used the last spare tag. Preserve
 		// the immutable accepted batch until one independent slot is free.
-		if len(pending) == 0 || urgentCarry != nil || len(a.interactive) != 0 || len(p.interactiveTags) >= cap(p.interactiveTags)-1 {
+		if urgentCarry != nil || len(a.interactive) != 0 || len(p.interactiveTags) >= cap(p.interactiveTags)-1 {
 			continue
 		}
 		publish(pending)

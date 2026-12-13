@@ -30,26 +30,24 @@ class NativeBackend(private val context: Context, val vault: VaultStore) : Sessi
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { throw DomainError("ADMIN_CONNECTION_FAILED") }
     }
     override val snapshot = machine.state
-    private val startupFile = AtomicFile(File(context.noBackupFilesDir, "startup-diagnostics.json"))
-    private var lastStartup = runCatching {
-        if (startupFile.baseFile.length() > 16_384) "{}" else startupFile.openRead().use { JSONObject(it.readBytes().toString(Charsets.UTF_8)).toString() }
-    }.getOrDefault("{}")
-    val diagnosticState = kotlinx.coroutines.flow.MutableStateFlow(if (lastStartup == "{}") "{}" else JSONObject().put("LastStartup", JSONObject(lastStartup)).toString())
+    init {
+        // Remove the previous RC's persisted startup report on upgrade.
+        AtomicFile(File(context.noBackupFilesDir, "startup-diagnostics.json")).delete()
+    }
+    private var lastStartup = "{}"
+    val diagnosticState = kotlinx.coroutines.flow.MutableStateFlow("{}")
+    @Synchronized fun clearDiagnostics(generation: Long) {
+        if (snapshot.value.generation != generation) return
+        lastStartup = "{}"
+        diagnosticState.value = "{}"
+        adminState.value = "{}"
+    }
     @Synchronized fun recordStartup(generation: Long, raw: String, outcome: StartupOutcome = StartupOutcome.STARTING, failure: String? = null) {
         if (snapshot.value.generation != generation) return
         val source = if (TransportDiagnostics.parse(raw).root.field("StartupStage") == null) lastStartup else raw
         val report = startupEvidence(source, outcome, failure, System.currentTimeMillis())
         diagnosticState.value = runCatching { JSONObject(diagnosticState.value).put("LastStartup", JSONObject(report.toString())).toString() }.getOrDefault("{}")
-        val before = TransportDiagnostics.parse(lastStartup).root
         lastStartup = report.toString()
-        // Persist stage/count/outcome transitions, not every heartbeat or packet.
-        if (listOf("StartupStage", "SelectedLines", "TotalLines", "Outcome", "StartupFailure", "FailureReason", "RequestKeywordBytes").all { before[it] == report[it] }) return
-        var stream: java.io.FileOutputStream? = null
-        try {
-            stream = startupFile.startWrite()
-            stream.write(lastStartup.toByteArray(Charsets.UTF_8))
-            startupFile.finishWrite(stream)
-        } catch (_: Exception) { stream?.let { startupFile.failWrite(it) } }
     }
     override val diagnostics: kotlinx.coroutines.flow.StateFlow<String> = diagnosticState
     @Volatile var service: ItomVpnService? = null
@@ -57,9 +55,8 @@ class NativeBackend(private val context: Context, val vault: VaultStore) : Sessi
         if (VpnService.prepare(context) != null) {
             machine.reject(profile.profileId, revision, profile.totalLines, "VPN_PERMISSION_REQUIRED"); return
         }
-        diagnosticState.value = "{}"
-        adminState.value = "{}"
         val generation = machine.begin(profile.profileId, revision, profile.totalLines)
+        clearDiagnostics(generation)
         recordStartup(generation, JSONObject().put("StartupStage", "PROFILE").put("SelectedLines", 0)
             .put("TotalLines", profile.totalLines).put("ElapsedMS", 0).toString())
         try {
@@ -75,6 +72,7 @@ class NativeBackend(private val context: Context, val vault: VaultStore) : Sessi
     @Synchronized fun restartAfterHandover(expected: Long, profileId: String, revision: Long, totalLines: Int): Boolean {
         if (snapshot.value.generation != expected || snapshot.value.phase !in setOf(Phase.CONNECTING, Phase.CONNECTED)) return false
         val next = machine.begin(profileId, revision, totalLines)
+        clearDiagnostics(next)
         recordStartup(next, JSONObject().put("StartupStage", "PROFILE").put("SelectedLines", 0)
             .put("TotalLines", totalLines).put("ElapsedMS", 0).toString())
         return try {
@@ -89,7 +87,7 @@ class NativeBackend(private val context: Context, val vault: VaultStore) : Sessi
     }
     override fun stop() {
         val generation = snapshot.value.generation
-        recordStartup(generation, "{}", StartupOutcome.STOPPED)
+        clearDiagnostics(generation)
         service?.requestStop(generation) ?: machine.stop(generation)
     }
 }

@@ -101,7 +101,7 @@ class ItomVpnService : VpnService() {
     fun requestStop(expected: Long) {
         if (backend.snapshot.value.generation != expected) return
         restoring?.cancel()
-        backend.recordStartup(expected, "{}", StartupOutcome.STOPPED)
+        backend.clearDiagnostics(expected)
         backend.machine.stop(expected)
         running?.cancel()
         scope.launch { lifecycle.withLock { }
@@ -148,6 +148,7 @@ class ItomVpnService : VpnService() {
         suspend fun serve() {
             currentCoroutineContext().ensureActive()
             if (backend.snapshot.value.generation != g) return
+            org.itom.client.clearTraceHistory(noBackupFilesDir)
             val manager = getSystemService(ConnectivityManager::class.java)
             connectivity = manager
             val underlying = ConcurrentHashMap<Network, List<String>>()
@@ -489,19 +490,11 @@ class ItomVpnService : VpnService() {
                 policyWatcher?.cancelAndJoin()
                 defaultNetworkCallback?.let { callback -> runCatching { connectivity?.unregisterNetworkCallback(callback) } }
                 networkCallback?.let { callback -> runCatching { connectivity?.unregisterNetworkCallback(callback) } }
-                if (diagnosticsEnabled && backend.snapshot.value.generation == g) {
-                    native?.let { client -> backend.diagnosticState.value = runCatching { client.diagnostics() }.getOrDefault(backend.diagnosticState.value) }
-                    if (native == null && failure != null) {
-                        backend.diagnosticState.value = JSONObject(backend.diagnosticState.value).put("StartupFailure", failure)
-                            .put("SampledAtMS", System.currentTimeMillis()).toString()
-                    }
-                }
-                val last = TransportDiagnostics.parse(backend.diagnosticState.value).root.objectField("LastStartup")?.toString() ?: "{}"
-                backend.recordStartup(g, last, if (failure == null) StartupOutcome.STOPPED else StartupOutcome.FAILED, failure)
-                runCatching { networkEvent("session_stop", null) }
+                backend.clearDiagnostics(g)
                 traceClient.set(null)
                 if (backend.snapshot.value.generation == g) { backend.adminClient = null; backend.adminState.value = "{}" }
                 try { native?.close() } catch (_: Exception) { failure = failure ?: "NATIVE_CLOSE_FAILED" }
+                org.itom.client.clearTraceHistory(noBackupFilesDir)
                 exitLookup?.join()
                 if (backend.snapshot.value.generation == g) {
                     // Never restart a user-stopped generation. A handover must

@@ -15,7 +15,6 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -202,7 +201,7 @@ func StartClientWithOptions(ctx context.Context, p servercfg.Profile, dir string
 	timer:=time.NewTimer(750*time.Millisecond)
 	defer timer.Stop()
 	select {case <-ctx.Done():return nil,ctx.Err();case <-timer.C:}
-	if trace,e:=newTrace(dir);e==nil {trace.event("peer_verification_retry")}
+	// The retry starts a new trace after the failed attempt has retired.
 	return startClientAttempt(ctx,p,dir,d,o)
 }
 
@@ -216,6 +215,7 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 	if err != nil {
 		return nil, err
 	}
+	trace.disabled = !o.Diagnostics
 	stage := "PROFILE"
 	identity := profileIdentity(p)
 	configHash := profileConfigHash(p)
@@ -249,6 +249,7 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 	defer func() {
 		if err != nil {
 			report(failureCode(err), nil)
+			_ = trace.close()
 			err = &startupError{stage, err}
 		}
 	}()
@@ -483,9 +484,9 @@ func (c *Client) Close() error {
 		}
 		c.workers.Wait()
 		c.closeErr = errors.Join(sessionErr, linkErr)
-		// Closing the ledger does not prove that provider folders are absent.
+		// Diagnostic cleanup never modifies the durable retention ledger.
 		if c.trace != nil {
-			_ = c.trace.record(map[string]any{"Event": "client_closed", "Revision": TransportRevision, "StorageCleanup": "UNVERIFIED_RETENTION_PRESERVED", "Failure": failureCode(c.closeErr), "SampledAtMS": time.Now().UnixMilli()})
+			_ = c.trace.close()
 		}
 	})
 	return c.closeErr
@@ -656,7 +657,7 @@ func (c *Client) Open(ctx context.Context, target wire.Connect) (socks.Stream, n
 	return stream, netip.AddrPort{}, nil
 }
 
-func diagnosticPath(dir string) string { return filepath.Join(dir, "transport-trace.jsonl") }
+
 
 func (c *Client) PingAccount(ctx context.Context, account string) (time.Duration, error) {
 	return c.session.PingAccount(ctx, account)

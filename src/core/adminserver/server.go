@@ -263,8 +263,16 @@ func (s *Server) Execute(ctx context.Context, user servercfg.User, q adminapi.Re
 		}
 		return ok(text)
 	case "trace":
-		text, e := tailFile(filepath.Join(s.State, "tunnel-server", "transport-trace.jsonl"), 64<<10)
-		if e != nil {
+		var text string
+		dir := filepath.Join(s.State, "tunnel-server")
+		epoch := manager.TraceEpoch(dir)
+		for _, name := range []string{tunnel.TraceBase, tunnel.TracePeer} {
+			part, e := tailFile(filepath.Join(dir, name), 32<<10)
+			if e == nil {
+				text += part
+			}
+		}
+		if epoch == "" || epoch != manager.TraceEpoch(dir) || text == "" {
 			return fail("ADMIN_TRACE_UNAVAILABLE")
 		}
 		return ok(text)
@@ -307,12 +315,21 @@ func (s *Server) Execute(ctx context.Context, user servercfg.User, q adminapi.Re
 		}
 		entries, _ := os.ReadDir(dir)
 		for _, entry := range entries {
-			if st, e := entry.Info(); e == nil && (strings.HasPrefix(entry.Name(), user.ID+"-") || s.Now().Sub(st.ModTime()) > 10*time.Minute) {
+			if st, e := entry.Info(); e == nil && (strings.HasPrefix(entry.Name(), user.ID+"-") || s.Now().Sub(st.ModTime()) >= tunnel.TraceRetentionSeconds*time.Second) {
 				_ = os.Remove(filepath.Join(dir, entry.Name()))
 			}
 		}
-		path := filepath.Join(dir, user.ID+"-"+id+".zip")
+		epoch := manager.TraceEpoch(filepath.Join(s.State, "tunnel-server"))
+		if epoch == "" {
+			return fail("ADMIN_EXPORT_FAILED")
+		}
+		path := filepath.Join(dir, user.ID+"-"+epoch+"-"+id+".zip")
 		if manager.ExportDiagnostics(s.State, path) != nil {
+			return fail("ADMIN_EXPORT_FAILED")
+		}
+		time.AfterFunc(tunnel.TraceRetentionSeconds*time.Second, func() { _ = os.Remove(path) })
+		if epoch != manager.TraceEpoch(filepath.Join(s.State, "tunnel-server")) {
+			_ = os.Remove(path)
 			return fail("ADMIN_EXPORT_FAILED")
 		}
 		st, e := os.Stat(path)
@@ -324,13 +341,17 @@ func (s *Server) Execute(ctx context.Context, user servercfg.User, q adminapi.Re
 		if !validID(q.ID) || q.Offset < 0 || q.Offset > 64<<20 {
 			return fail("ADMIN_EXPORT_INVALID")
 		}
-		f, e := os.Open(filepath.Join(s.State, "admin-exports", user.ID+"-"+q.ID+".zip"))
+		epoch := manager.TraceEpoch(filepath.Join(s.State, "tunnel-server"))
+		if epoch == "" {
+			return fail("ADMIN_EXPORT_NOT_FOUND")
+		}
+		f, e := os.Open(filepath.Join(s.State, "admin-exports", user.ID+"-"+epoch+"-"+q.ID+".zip"))
 		if e != nil {
 			return fail("ADMIN_EXPORT_NOT_FOUND")
 		}
 		defer f.Close()
 		st, e := f.Stat()
-		if e != nil || s.Now().Sub(st.ModTime()) > 10*time.Minute || q.Offset > st.Size() {
+		if e != nil || s.Now().Sub(st.ModTime()) >= tunnel.TraceRetentionSeconds*time.Second || q.Offset > st.Size() {
 			return fail("ADMIN_EXPORT_NOT_FOUND")
 		}
 		b := make([]byte, min(int64(128<<10), st.Size()-q.Offset))

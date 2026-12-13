@@ -232,7 +232,10 @@ func exerciseNativeVPN(t *testing.T, paired bool) {
 		}
 		return
 	}
-	phoneTrace, err := os.ReadFile(filepath.Join(root, "phone", "transport", "transport-trace.jsonl"))
+	if _,err := os.Stat(filepath.Join(root, "phone", "transport", "transport-trace.jsonl")); !os.IsNotExist(err) {
+		t.Fatal("stopped client retained trace",err)
+	}
+	phoneTrace, err := os.ReadFile(filepath.Join(root, "native-evidence.json.live"))
 	if err != nil {
 		t.Fatal(err)
 	}

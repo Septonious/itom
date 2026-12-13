@@ -16,8 +16,9 @@ def server_samples(directory, phases):
         return []
     out = []
     first = phases[0]['phase_started_ms']
-    with (directory/'candidate-server-trace.jsonl').open() as stream:
-        for line in stream:
+    paths = sorted(directory.glob('candidate-server-trace.jsonl*'), reverse=True)
+    for path in paths:
+        for line in path.read_text().splitlines():
             row = json.loads(line)
             if row['Event'] != 'runtime' or not row.get('Session'):
                 continue
@@ -34,6 +35,8 @@ def server_samples(directory, phases):
                     if isinstance(value, (int, float)):
                         sample[key] = value
             out.append(sample)
+    if not out:
+        raise ValueError("missing running server trace")
     return out
 
 

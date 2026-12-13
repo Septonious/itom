@@ -160,6 +160,10 @@ func TestRealNativeClientProcessHelper(t *testing.T) {
 	if e != nil || !bytes.Contains(trace, []byte(`"client_runtime"`)) {
 		t.Fatal("running client omitted runtime trace", e)
 	}
+	// Snapshot the running second process before Close clears this session.
+	if os.Getenv("ITOM_NATIVE_TEST_CRASH") != "1" {
+		if err = os.WriteFile(os.Getenv("ITOM_NATIVE_TEST_EVIDENCE")+".live",trace,0600); err!=nil {t.Fatal(err)}
+	}
 	if err = os.WriteFile(os.Getenv("ITOM_NATIVE_TEST_STOP"), []byte("intentional fixture owner shutdown"), 0600); err != nil {
 		t.Fatal(err)
 	}

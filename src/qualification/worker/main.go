@@ -211,10 +211,10 @@ func run() (err error) {
 		defer func() { pprof.StopCPUProfile(); f.Close() }()
 	}
 	r := result{Version: *label, Stage: "configuration", EncryptedExit: *encryptedExit}
-	// Preserve bounded local fixture traces on functional failure as well.
-	defer func() {
+	// Capture the running fixture before session teardown purges its files.
+	capture := func() {
 		for _, side := range []string{"server", "client"} {
-			for _, suffix := range []string{"", ".1", ".2"} {
+			for _, suffix := range []string{"", ".1", ".2", ".3", ".4", ".5", ".6"} {
 				traceDir := filepath.Join(*state, side)
 				if side == "client" && *frontend != "direct" {
 					traceDir = filepath.Join(traceDir, "transport")
@@ -225,7 +225,7 @@ func run() (err error) {
 				}
 			}
 		}
-	}()
+	}
 	defer func() {
 		if err != nil {
 			r.Error = err.Error()
@@ -422,6 +422,7 @@ func run() (err error) {
 	}
 	r.ClientStartMS = time.Since(started).Milliseconds()
 	defer client.Close()
+	defer capture()
 	defer func() { r.Diagnostics = json.RawMessage(client.Diagnostics()) }()
 	ready := time.NewTimer(45 * time.Second)
 	defer ready.Stop()

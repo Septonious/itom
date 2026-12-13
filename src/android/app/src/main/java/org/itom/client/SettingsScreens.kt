@@ -116,15 +116,21 @@ import org.itom.domain.*
                 put("transport", runCatching { Codec.json.parseToJsonElement(observation) }.getOrDefault(JsonObject(emptyMap())))
             })
     }
-    var zipReport by rememberSaveable { mutableStateOf<String?>(null) }
-    var zipProfile by rememberSaveable { mutableStateOf<String?>(null) }
+    var zipGeneration by remember { mutableStateOf<Long?>(null) }
+    var zipEpoch by remember { mutableStateOf<String?>(null) }
     val exportZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        val text = zipReport; val profile = zipProfile; zipReport = null; zipProfile = null
-        if (uri != null && text != null) scope.launch {
+        val selected = zipGeneration
+        val epoch = zipEpoch
+        zipGeneration = null
+        zipEpoch = null
+        if (uri != null && selected != null) scope.launch {
             try {
+                require(selected == session.generation && session.phase == Phase.CONNECTED)
+                val profile = if (epoch != null) requireNotNull(session.profileId) else null
+                val text = currentReport()
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri, "wt")?.use { output ->
-                        exportTransportTrace(context.noBackupFilesDir, profile, text, output)
+                        exportTransportTrace(context.noBackupFilesDir, profile, text, output, epoch)
                     } ?: throw DomainError("EXPORT_FAILED")
                 }
             } catch (e: CancellationException) { throw e } catch (_: Exception) { onMessage("Could not save the archive.") }
@@ -133,7 +139,7 @@ import org.itom.domain.*
     PageColumn {
         InfoCard(Modifier.fillMaxWidth()) {
             OptionRow("Logs and tracing", config.settings.diagnosticsEnabled, onDiagnosticsChanged,
-                subtitle = if (config.settings.diagnosticsEnabled) "Recording transport events" else "Last connection saved")
+                subtitle = if (config.settings.diagnosticsEnabled) "Last 5 minutes · clears on disconnect" else "Tracing off")
         }
         val dnsConfigured = false
         StatusLabel(phaseName(session.phase), phaseColor(session.phase))
@@ -150,9 +156,20 @@ import org.itom.domain.*
         assignedLines.forEach { line -> TransportLine(config, session, line) }
         // The export button already identifies the archive; no duplicate subtitle.
         GradientButton("Export full diagnostics", onClick = {
-            zipReport = currentReport()
-            zipProfile = session.profileId ?: config.selectedProfileId
-            exportZip.launch("ITOM_diagnostics_full.zip")
-        }, modifier = Modifier.fillMaxWidth(), enabled = !config.loading, glyph = Glyph.DOWN)
+            scope.launch {
+                val profile = session.profileId ?: return@launch
+                val epoch = withContext(Dispatchers.IO) {
+                    runCatching { traceEpoch(context.noBackupFilesDir, profile) }.getOrNull()
+                }
+                if (config.settings.diagnosticsEnabled && epoch == null) {
+                    onMessage("No active trace available.")
+                    return@launch
+                }
+                zipGeneration = session.generation
+                zipEpoch = epoch
+                exportZip.launch("ITOM_diagnostics_full.zip")
+            }
+        }, modifier = Modifier.fillMaxWidth(), enabled = !config.loading && session.phase == Phase.CONNECTED, glyph = Glyph.DOWN)
+        SmallNote("Export while connected. Stopping or restarting clears the trace.")
     }
 }

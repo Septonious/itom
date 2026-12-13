@@ -41,15 +41,20 @@ func ServeManagedWithExit(ctx context.Context, c servercfg.Config, dir string, l
 }
 
 func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, log func(string), managed func(context.Context, servercfg.User, wire.Connect) (*net.TCPConn, bool, error), upstream ExitRoute) error {
-	trace, err := newTrace(dir)
-	if err != nil {
+	if err := c.Validate(); err != nil {
 		return err
 	}
-	trace.disabled = c.DiagnosticsMode == "off"
+	writers, err := serverTraces(dir, len(c.Users), c.DiagnosticsMode == "off")
+	if err != nil {return err}
+	for _, writer := range writers { defer writer.close() }
+	// Remove only numeric runtime snapshots, including retired identities.
+	old, err := filepath.Glob(filepath.Join(dir, "mailstream-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].json"))
+	if err != nil {return err}
+	for _, name := range old {
+		if err := removeTraceFile(name); err != nil {return err}
+	}
+	trace := writers[0]
 	trace.event("server_start")
-	if err = c.Validate(); err != nil {
-		return err
-	}
 	if !servercfg.ValidProfileSize(len(c.Accounts)) || len(c.Accounts) > maxPlanAccounts {
 		return servercfg.ErrConfig
 	}
@@ -162,6 +167,7 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 		if !u.Enabled {
 			continue
 		}
+		profileTrace := writers[active]
 		active++
 		p := servercfg.Profile{Settings: c.SettingsForClient(u.ID), DNS: c.DNSProfile(), Schema: 1, Kind: "itom-imap-probe", Server: c.Server, Provider: c.Provider, User: u, Accounts: c.Accounts, Transport: c.TransportForUsers()}
 		if authority == nil {
@@ -175,7 +181,7 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 			if authority != nil && (len(c.Accounts) == 0 || c.DNS.HybridData) {
 				aux = authority.Carrier(u.ID)
 			}
-			done <- serveProfile(ctx, p, trace, traffic[u.ID], admission, reclaimer, log, managed, upstream, aux, authority)
+			done <- serveProfile(ctx, p, profileTrace, traffic[u.ID], admission, reclaimer, log, managed, upstream, aux, authority)
 		}()
 	}
 	if active == 0 {
@@ -291,7 +297,8 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 				return
 			case <-ticker.C:
 				var session any
-				if s := current.Load(); s != nil {
+				s := current.Load()
+				if s != nil {
 					session = s.Snapshot()
 				}
 				mail := link.Snapshot()
@@ -307,10 +314,7 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 					exitCounts = upstream.NegotiationCounts()
 				}
 				snapshot := map[string]any{"Event": "runtime", "Revision": TransportRevision, "User": p.User.ID, "Mail": mail, "Session": session, "EncryptedExit": mode != "direct", "ExitRouteMode": mode, "ExitNegotiation": exitCounts, "ExitUploadBytes": traffic.upload.Load(), "ExitDownloadBytes": traffic.download.Load(), "SampledAtMS": time.Now().UnixMilli()}
-				_ = trace.record(snapshot)
-				if !trace.disabled {
-					_ = writePrivate(filepath.Join(filepath.Dir(trace.path), "mailstream-"+p.User.ID+".json"), snapshot)
-				}
+				_ = trace.sessionRecord(s, snapshot, true)
 			}
 		}
 	}()
@@ -339,7 +343,7 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 					link.SetCarrierMode(mode)
 					if changed || d.Reason != state.lastReason || mode != priorMode || state.peerSeq != 0 {
 						state.lastReason = d.Reason
-						_ = trace.record(map[string]any{"Event": "account_controller", "Revision": TransportRevision, "User": p.User.ID, "Reason": d.Reason, "TargetAccounts": d.Target, "CarrierMode": int(mode), "Local": state.local, "Peer": state.peer, "PeerSequence": state.peerSeq, "PeerAgeMS": state.peerAgeMS, "PeerReportValid": state.peerValid, "PeerEpoch": state.epoch, "BaselineAccounts": state.baseline, "EffectiveCeiling": state.ceiling, "EligibleSpareAccounts": state.spareCount, "SampledAtMS": now.UnixMilli()})
+						_ = trace.sessionRecord(sess, map[string]any{"Event": "account_controller", "Revision": TransportRevision, "User": p.User.ID, "Reason": d.Reason, "TargetAccounts": d.Target, "CarrierMode": int(mode), "Local": state.local, "Peer": state.peer, "PeerSequence": state.peerSeq, "PeerAgeMS": state.peerAgeMS, "PeerReportValid": state.peerValid, "PeerEpoch": state.epoch, "BaselineAccounts": state.baseline, "EffectiveCeiling": state.ceiling, "EligibleSpareAccounts": state.spareCount, "SampledAtMS": now.UnixMilli()}, false)
 					}
 				}
 			}
@@ -350,14 +354,20 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 		return admission.acquirePreferred(p.User.ID, initialGrantPreference(admission.accounts, link.Snapshot().Lines))
 	}, AccountCeiling: func(ceiling int) { admission.setCeiling(p.User.ID, ceiling) }, AccountScope: func(ceiling int, ids []string) { admission.setScope(p.User.ID, ceiling, ids) }, Disconnected: func(s *mailstream.Session) {
 		if feedback!=nil {feedback.UnbindFeedbackSession(p.User.ID,s)}
-		current.CompareAndSwap(s, nil)
-		_ = trace.record(map[string]any{"Event": "session_retired", "Revision": TransportRevision, "User": p.User.ID, "Mail": link.Snapshot(), "Failure": failureCode(s.Err()), "StorageCleanup": "UNVERIFIED_RETENTION_PRESERVED", "SampledAtMS": time.Now().UnixMilli()})
+		if current.CompareAndSwap(s, nil) {
+			if err := trace.changeSession(s, nil, ""); err != nil && log != nil {
+				log("event=trace_reset_failed")
+			}
+		}
 	}, HandshakeFailure: func(stage string, err error) {
 		_ = trace.record(map[string]any{"Event": "session_start_failure", "Revision": TransportRevision, "User": p.User.ID, "Stage": stage, "Failure": failureCode(err), "Mail": link.Snapshot(), "SampledAtMS": time.Now().UnixMilli()})
 	}, InitialAccountGrant: func() []string { return admission.grant(p.User.ID) }, LiveAccountGrant: func() []string { return admission.grant(p.User.ID) }, IdleTimeout: 30 * time.Second, Connected: func(s *mailstream.Session) {
+		if err := trace.changeSession(nil, s, "mailstream-"+p.User.ID+".json"); err != nil && log != nil {
+			log("event=trace_reset_failed")
+		}
 		current.Store(s)
 		if feedback!=nil {feedback.BindFeedbackSession(p.User.ID,s)}
-		_ = trace.record(map[string]any{"Event": "session_ready", "Revision": TransportRevision, "User": p.User.ID, "Mail": link.Snapshot(), "SampledAtMS": time.Now().UnixMilli()})
+		_ = trace.sessionRecord(s, map[string]any{"Event": "session_ready", "Revision": TransportRevision, "User": p.User.ID, "Mail": link.Snapshot(), "SampledAtMS": time.Now().UnixMilli()}, false)
 		if log != nil {
 			log("event=mailstream_session state=ready user=" + p.User.ID)
 		}

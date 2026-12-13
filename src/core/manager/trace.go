@@ -28,7 +28,11 @@ func (u *UI) followTrace() error {
 	fmt.Fprintln(u.Out, "Latest 30 transport events, then live updates. Ctrl+C returns to the menu.")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	cmd := exec.CommandContext(ctx, "tail", "-n", "30", "-F", "--", filepath.Join(u.State, "tunnel-server", "transport-trace.jsonl"))
+	args := []string{"-n", "30", "-F", "--", filepath.Join(u.State, "tunnel-server", tunnel.TraceBase)}
+	if c, e := servercfg.Load(u.db()); e == nil && len(c.Users) > 1 {
+		args = append(args, filepath.Join(u.State, "tunnel-server", tunnel.TracePeer))
+	}
+	cmd := exec.CommandContext(ctx, "tail", args...)
 	cmd.Stdout = u.Out
 	cmd.Stderr = u.Out
 	err := cmd.Run()
@@ -62,8 +66,12 @@ func writeTraceBundle(dir, path string) (err error) {
 		}
 	}()
 	// Keep descriptors open through rotation and copy only the snapshotted length.
-	names := tunnel.TraceNames()
-	current, err := filepath.Glob(filepath.Join(dir, "mailstream-????????.json"))
+	epoch := TraceEpoch(dir)
+	if epoch == "" {
+		return errTraceChanged
+	}
+	names := append(tunnel.TraceNames(), tunnel.PeerTraceNames()...)
+	current, err := filepath.Glob(filepath.Join(dir, "mailstream-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].json"))
 	if err != nil {
 		return err
 	}
@@ -85,6 +93,10 @@ func writeTraceBundle(dir, path string) (err error) {
 			return e
 		}
 		sources = append(sources, source{name, f, min(st.Size(), tunnel.TraceFileBytes)})
+	}
+	now := time.Now()
+	if TraceEpoch(dir) != epoch {
+		return errTraceChanged
 	}
 	if len(sources) == 0 {
 		return fmt.Errorf("no trace available; start the service")
@@ -114,9 +126,12 @@ func writeTraceBundle(dir, path string) (err error) {
 		if e != nil {
 			return e
 		}
-		if _, e = io.Copy(w, io.LimitReader(s.file, s.size)); e != nil {
+		if e = copyTraceRows(w, io.LimitReader(s.file, s.size), now); e != nil {
 			return e
 		}
+	}
+	if TraceEpoch(dir) != epoch {
+		return errTraceChanged
 	}
 	return z.Close()
 }

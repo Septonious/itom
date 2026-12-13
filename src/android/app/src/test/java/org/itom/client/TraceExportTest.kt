@@ -1,74 +1,70 @@
 package org.itom.client
 
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.file.Files
 import java.util.zip.ZipInputStream
 import kotlin.test.*
 import org.junit.Test
 
 class TraceExportTest {
-    @Test fun immediateFailureExportsStartupTraceWithoutRuntimeTraceOrClient() {
-        val root = Files.createTempDirectory("itom-startup-export").toFile()
+    private val now = 800_000L
+    private val marker = ".transport-trace.jsonl.epoch"
+    private val token = "1234567890123456"
+    private fun fixture(block: (File, File) -> Unit) {
+        val root = Files.createTempDirectory("itom-trace").toFile()
         try {
             val directory = root.resolve("transport/profile1/transport").apply { mkdirs() }
-            val trace = """{"Event":"client_startup","Stage":"REQUEST","FailureReason":"IMAP_TAGGED_REFUSAL"}""" + "\n"
-            directory.resolve("startup-trace.jsonl").writeText(trace)
-            val output = ByteArrayOutputStream()
-            exportTransportTrace(root, "profile1", "{}", output)
-            val entries = mutableMapOf<String, String>()
-            ZipInputStream(output.toByteArray().inputStream()).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    entries[entry.name] = zip.readBytes().toString(Charsets.UTF_8)
-                }
-            }
-            assertEquals(trace, entries["startup-trace.jsonl"])
-            assertEquals("{}", entries["diagnostics.json"])
-            assertTrue(entries.getValue("capture.json").contains("\"startup_trace_files\":1"))
-            assertTrue(entries.getValue("capture.json").contains("\"transport_trace_files\":0"))
-            assertFalse(entries.containsKey("transport-trace.jsonl"))
-        } finally { root.deleteRecursively() }
-    }
-    @Test fun multipleRotatedTraceGenerationsSurviveNetworkHandover() {
-        val root = Files.createTempDirectory("itom-handover-trace").toFile()
-        try {
-            val directory = root.resolve("transport/profile1/transport").apply { mkdirs() }
-            directory.resolve("transport-trace.jsonl.6").writeText("before-wifi\n")
-            directory.resolve("transport-trace.jsonl.3").writeText("on-mobile\n")
-            directory.resolve("transport-trace.jsonl").writeText("after-wifi\n")
-            val output = ByteArrayOutputStream()
-            exportTransportTrace(root, "profile1", "{}", output)
-            val names = mutableListOf<String>()
-            ZipInputStream(output.toByteArray().inputStream()).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    names += entry.name
-                    zip.readBytes()
-                }
-            }
-            assertTrue(names.indexOf("transport-trace.jsonl.6") < names.indexOf("transport-trace.jsonl.3"))
-            assertTrue(names.indexOf("transport-trace.jsonl.3") < names.indexOf("transport-trace.jsonl"))
-        } finally { root.deleteRecursively() }
-    }
-    @Test fun allSevenTransportGenerationsAreExportedInOrder() {
-        val root = Files.createTempDirectory("itom-ten-minute-export").toFile()
-        try {
-            val directory = root.resolve("transport/profile1/transport").apply { mkdirs() }
-            val names = (6 downTo 1).map { "transport-trace.jsonl.$it" } + "transport-trace.jsonl"
-            for (name in names) directory.resolve(name).writeText("$name\n")
-            val output = ByteArrayOutputStream()
-            exportTransportTrace(root, "profile1", "{}", output)
-            val entries = linkedMapOf<String, String>()
-            ZipInputStream(output.toByteArray().inputStream()).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    entries[entry.name] = zip.readBytes().toString(Charsets.UTF_8)
-                }
-            }
-            assertEquals(names, entries.keys.filter { it.startsWith("transport-trace") })
-            for (name in names) assertEquals("$name\n", entries[name])
-            assertTrue(entries.getValue("capture.json").contains("\"retention_target_seconds\":600"))
+            directory.resolve(marker).writeText(token)
+            block(root, directory)
         } finally { root.deleteRecursively() }
     }
 
+    private fun export(root: File): Map<String, String> {
+        val bytes = ByteArrayOutputStream()
+        exportTransportTrace(root, "profile1", "{}", bytes, token, now)
+        val entries = linkedMapOf<String, String>()
+        ZipInputStream(bytes.toByteArray().inputStream()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                entries[entry.name] = zip.readBytes().toString(Charsets.UTF_8)
+            }
+        }
+        return entries
+    }
+
+    @Test fun exactRollingWindowAndOrderedRotation() = fixture { root, directory ->
+        val names = (6 downTo 1).map { "transport-trace.jsonl.$it" } + "transport-trace.jsonl"
+        fun row(ms: Long) = """{"SampledAtMS":$ms}""" + "\n"
+        names.forEachIndexed { index, name ->
+            directory.resolve(name).writeText(row(500000L) + row(500001L + index) + row(now) + row(now + 1) + "truncated")
+        }
+        directory.resolve("startup-trace.jsonl").writeText(row(now))
+        val entries = export(root)
+        assertEquals(names, entries.keys.filter { it.startsWith("transport-trace") })
+        names.forEachIndexed { i, name -> assertEquals(row(500001L + i) + row(now), entries[name]) }
+        assertFalse(entries.containsKey("startup-trace.jsonl"))
+        assertTrue(entries.getValue("capture.json").contains("\"retention_target_seconds\":300"))
+        assertEquals("{}", entries["diagnostics.json"])
+    }
+
+    @Test fun pickerAcrossReconnectFailsClosed() = fixture { root, directory ->
+        assertEquals(token, traceEpoch(root, "profile1"))
+        directory.resolve(marker).writeText("9876543210987654")
+        assertFailsWith<IllegalArgumentException> { export(root) }
+        directory.resolve(marker).delete()
+        assertFailsWith<IllegalArgumentException> { export(root) }
+    }
+
+    @Test fun sessionResetRemovesOnlyTraces() = fixture { root, directory ->
+        val second = root.resolve("transport/profile2/transport").apply { mkdirs() }
+        for (dir in listOf(directory, second)) {
+            for (file in listOf("transport-trace.jsonl.6", "startup-trace.jsonl", "transport-trace.jsonl", "ledger")) {
+                dir.resolve(file).writeText("previous")
+            }
+        }
+        clearTraceHistory(root)
+        for (dir in listOf(directory, second)) assertEquals(listOf("ledger"), dir.list()?.toList())
+        assertFailsWith<IllegalArgumentException> { traceEpoch(root, "../other") }
+    }
 }
