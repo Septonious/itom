@@ -122,5 +122,20 @@ func (w *deliveryWindow) discoveryGain(now time.Time, gain float64) float64 {
 		w.bulkRTT > baseline+max(80*time.Millisecond, baseline/4) {
 		return min(gain, 1.05)
 	}
+	// A 1.30 gain from the initial 16 MB/s ceiling only buys 20.8
+	// MB/s, even after the estimator confirmed a wider step twice.
+	// Use a single rate interval of that headroom. Never enlarge the
+	// measured flight, extend a guard, or authorize a step here.
+	if w.adaptive && !w.pacer.guarded && w.homeProbe.ceiling >= 26_400_000 &&
+		w.homeProbe.raises > 0 && w.rate >= 12_500_000 && w.rate < 20_000_000 &&
+		rc35Fresh(w.homeProbe.stepAt, now, 250*time.Millisecond) &&
+		rc35Fresh(w.controlAt, now, 250*time.Millisecond) &&
+		rc35Fresh(w.bulkSampleAt, now, 250*time.Millisecond) &&
+		w.controlRTT > 0 && w.controlRTT <= min(100*time.Millisecond, w.controlBase+45*time.Millisecond) &&
+		w.saturatedBase > 0 && w.saturatedBase <= 250*time.Millisecond &&
+		w.bulkRTT > 0 && w.bulkRTT <= w.saturatedBase+50*time.Millisecond &&
+		!now.Before(w.controlSlowUntil) && !now.Before(w.queueGuardUntil) {
+		return max(gain, 1.55)
+	}
 	return gain
 }

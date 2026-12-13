@@ -493,8 +493,14 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	// A committed adaptive session already owns the bounded feedback
 	// queue. Keep using its reserved-slot discipline when bulk goes quiet
 	// instead of competing with storage commands on the DATA actor.
-	steadyFeedback := feedback && matched && l.adaptiveAccounts.Load() && !l.grantChanging &&
+	committed := matched && l.adaptiveAccounts.Load() && !l.grantChanging &&
 		l.grantSession == packetID && l.peerSession == packetID
+	steadyFeedback := feedback && committed
+	// After negotiation, use a single publisher for the same socket.
+	// Parallel housekeeping APPENDs on the DATA actor otherwise bypass
+	// tag accounting and serialize ahead of a latency-sensitive send.
+	// Bootstrap, grant turnover and the storage reserve are unchanged.
+	ownedProof := committed && sequence != 0 && recovery
 	freshFeedback := false
 	var feedbackUntil time.Time
 	join := -1
@@ -653,7 +659,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		// A storage proof uses the same authenticated CONTROL folder and
 		// reservation accounting. Do not make it wait for DATA APPEND tags
 		// when its independent publisher is already available.
-		independent := matched && priority && (!feedback || separateFeedback) && (!recovery || rc35RecoveryPublisherEnabled) && a.controlWriter != nil && !a.parking.Load() && a.interactive != nil
+		independent := matched && priority && (!feedback || separateFeedback) && (!recovery || ownedProof || rc35RecoveryPublisherEnabled) && a.controlWriter != nil && !a.parking.Load() && a.interactive != nil
 		available := a.ready && !a.failed && !a.writerRecovering && (!a.reclaiming.Load() || independent && !recovery) && (priority || a.id != (SessionID{}) && a.writer != nil && !a.parking.Load() && !a.bulkBlocked) && a.spent+a.queuedBytes+work.charge <= budget
 		messageBudget := uint64(controlMessageLimit)
 		if recovery {
