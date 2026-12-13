@@ -1,0 +1,21 @@
+{
+  "base": "748c3a9acad1fc5dc32f53342cc278450280d00d",
+  "candidate": "eef086bae1516376e6a250ad6d9736479b93901e",
+  "harness": "eef086bae1516376e6a250ad6d9736479b93901e",
+  "processors": 1,
+  "logs": {
+    "1-base.log": "9dead710e327ab07e1959b565fe3bd93ad600f1e904b95f351eed388ae30a648",
+    "1-candidate.log": "b33e59b8f3f51d61e10f44b41e9c91db6a7d70acca9868a40f10f84d251cdb57",
+    "2-candidate.log": "7403fd1bface078d16438362b4a5a3b3105392efb1f385d68e9d521ad52fcef1",
+    "2-base.log": "d0cb512e2d3930be358e5234dad4e4c7fc5fb68d2943057391e4d5e36ddb8cd0",
+    "3-base.log": "a0cfe6befe4733ad2c4316af9fc0134fb3479231384001e93e2f5e75f789f99d",
+    "3-candidate.log": "68c5c67d28474843c26fc3a3dc6c7a1adbda45cfa17bb939129b791b653e40e7",
+    "4-candidate.log": "18c3f4d9a37bd7f9798ea38f4115f8eb45ef0df84f469acd66c59f1310d9b1c7",
+    "4-base.log": "0458201761b7e47f4f54a491630201918f2346aae9baaa5993fbe84f2bbeb288",
+    "5-base.log": "938aef8c4812c0fef2954c79810a0009a42b79b11a35ddc11b0c3a6c932ae6ee",
+    "5-candidate.log": "315b11d6cad84935dd109d87a789f2b3470e789ef91e545ef47e8aff80c2b9c7",
+    "6-candidate.log": "1fdc056c1958325269f03a3fd0e6f423e29894bdadf7b56170cc41143b0cfd9d",
+    "6-base.log": "075ea26de296737b1736cb41cb9eb2b18944f8c2fa7cf79614f99ca35bdc070b"
+  },
+  "go": "go version go1.27.1 linux/amd64"
+}

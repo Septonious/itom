@@ -1,4 +1,4 @@
-"""Run the same rejection benchmark and ordinary commit study on two engines."""
+"""Compare rejected requests, optional replay and synchronous writes on pinned engines."""
 import argparse
 import csv
 import hashlib
@@ -14,17 +14,24 @@ from measure import ENGINE, HERE, LEDGER, PKG, ROOT, SIZES, git, read, require, 
 
 BASE = "748c3a9acad1fc5dc32f53342cc278450280d00d"
 CANDIDATE = "eef086bae1516376e6a250ad6d9736479b93901e"
+REPLAY = "629dfc9660eec220df3d65e48e9aeec7db366b1e"
 
 
-def build(work, name, rev):
+def build(work, name, rev, replay):
     changes = git("diff", "--name-only", rev, "HEAD", "--", "engine",
                   "src/core/third_party/go-imap", str(HERE.relative_to(ROOT) / "commit_test.go")).splitlines()
     tests = ["engine/" + PKG + "/" + p for p in ("reservation_test.go", "reservation_benchmark_test.go")]
+    if replay:
+        tests.append("engine/" + PKG + "/replay_test.go")
     expected = [LEDGER, *tests] if rev == BASE else []
     require(sorted(changes) == sorted(expected), "unmatched inputs")
     target = ENGINE / PKG / "commit_test.go"
     require(not target.exists(), "study target already exists")
     files = {str(target): str(HERE / target.name)}
+    if replay:
+        oracle = Path(__file__).with_name("replay_comparison_test.go")
+        require(not (target.parent / oracle.name).exists(), "comparison already exists in package")
+        files[str(target.parent / oracle.name)] = str(oracle)
     # Drop only the tests of the new API in BOTH builds, keep the same benchmark.
     empty = work / "empty.go"
     empty.write_text("package retention\n")
@@ -41,25 +48,29 @@ def build(work, name, rev):
     return binary
 
 
-def costs(lines):
+def costs(lines, replay):
     rows = list(read(lines))
-    means, reject = {}, {}
+    means, reject, repeated = {}, {}, {}
     for line in lines:
         if " COMMIT " in line:
             n = int(line.split("records=")[1].split()[0])
             means[n] = []
         elif " COST " in line:
             means[n].append(int(line.split(" ns=")[1]))
-        elif line.startswith("BenchmarkReservationLimit/") and "ns/op" in line:
+        elif line.startswith(("BenchmarkReservationLimit/", "BenchmarkEvidenceReplay/")) and "ns/op" in line:
             w = line.split()
             k = int(w[0].split("/")[1])
-            require(k not in reject and int(w[1]) > 0, "duplicate or empty benchmark")
-            reject[k] = [float(w[w.index(unit)-1]) for unit in ("ns/op", "B/op", "allocs/op")]
+            target = repeated if "EvidenceReplay" in line else reject
+            require(k not in target and int(w[1]) > 0, "duplicate or empty benchmark")
+            target[k] = [float(w[w.index(unit)-1]) for unit in ("ns/op", "B/op", "allocs/op")]
     require(sorted(reject) == [n-1 for n in SIZES], "incomplete rejection data")
+    require(sorted(repeated) == (list(SIZES) if replay else []), "wrong replay coverage")
     for row in rows:
         n, kind = row[:2]
         if kind == "commits":
             yield [n-1, "reject", *reject[n-1], *([""] * 8)]
+            if replay:
+                yield [n, "replay", *repeated[n], *([""] * 8)]
             yield [*row, sum(means[n]) / len(means[n])]
         else:
             yield [*row, ""]
@@ -68,25 +79,43 @@ def costs(lines):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--replay", action="store_true", help="Compare the later duplicate-evidence revision")
     args = parser.parse_args()
+    pattern = "BenchmarkAuditRetentionValidation|BenchmarkReservationLimit"
+    if args.replay:
+        pattern += "|BenchmarkEvidenceReplay"
     head = revision()
     args.out.mkdir(parents=True)
-    manifest = dict(base=BASE, candidate=CANDIDATE, harness=head, processors=1, logs={},
+    manifest = dict(base=BASE, candidate=REPLAY if args.replay else CANDIDATE,
+                    harness=head, processors=1, logs={},
                     go=subprocess.check_output(["go", "version"], text=True).strip())
     data = []
     with tempfile.TemporaryDirectory() as work:
-        cases = {k: build(Path(work), k, manifest[k]) for k in ("base", "candidate")}
+        cases = {k: build(Path(work), k, manifest[k], args.replay) for k in ("base", "candidate")}
+        if args.replay:
+            summaries = []
+            for name, binary in cases.items():
+                log = args.out / (name + "-comparison.log")
+                with log.open("wb") as out:
+                    subprocess.run([str(binary), "-test.v", "-test.run=^TestEvidenceComparison$"],
+                                   cwd=ENGINE, check=True, stdout=out, stderr=subprocess.STDOUT)
+                manifest["logs"][log.name] = hashlib.sha256(log.read_bytes()).hexdigest()
+                (summary,) = [line.split("REPLAY ")[1] for line in log.read_text().splitlines() if "REPLAY " in line]
+                summaries.append(summary)
+            require(summaries[0] == summaries[1], "replay evidence changed")
+            manifest["comparison"] = summaries[0]
+            print(summaries[0], flush=True)
         for i in range(6):
             for name in (list(cases) if i % 2 == 0 else reversed(cases)):
                 log = args.out / f"{i+1}-{name}.log"
                 print(log.name, flush=True)
                 with log.open("wb") as out:
                     subprocess.run([str(cases[name]), "-test.v", "-test.run=^TestLocalCommitCost$",
-                                    "-test.bench=^(BenchmarkAuditRetentionValidation|BenchmarkReservationLimit)$",
+                                    f"-test.bench=^({pattern})$",
                                     "-test.benchtime=150ms", "-test.benchmem"], cwd=ENGINE, check=True,
                                    env=dict(os.environ, GOMAXPROCS="1"), stdout=out, stderr=subprocess.STDOUT)
                 manifest["logs"][log.name] = hashlib.sha256(log.read_bytes()).hexdigest()
-                data.extend([i+1, name, *row] for row in costs(log.read_text().splitlines()))
+                data.extend([i+1, name, *row] for row in costs(log.read_text().splitlines(), args.replay))
     require(revision() == head, "source changed during run")
     with (args.out / "cost.csv").open("w", newline="") as out:
         writer = csv.writer(out, lineterminator="\n")
