@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Duplex loopback and waiting limits · 13 December 2026
+
+[Joint duplex checks and queue measurements](docs/stage2/duplex-limits.md) · [Confirmed reference](docs/stage2/results/22ca37524058.md)
+
+Both devices now exercise both directions in the same decision window on separate mailbox owners. A lost tag and a missing counter no longer require separate fixtures for coverage. Use the original timing gates. With no writer paused, 98.46% of all waiting time on late writes involved the hard byte ceiling. The alternative publication clock still missed all 112 common outages. Next measure actual receiver scheduling and planned drain costs. Keep correlated outages, explicit probe and data timing, owner joins, bounded retention and sparse cellular controls.
+
 ## Joint decisions and admission delay · 13 December 2026
 
 [Multi-device recovery](docs/stage2/joint-recovery.md) · [Where writes waited](docs/stage2/admission-delay.md) · [Tested engine](docs/stage2/results/5fa0e8a3d13c.md)

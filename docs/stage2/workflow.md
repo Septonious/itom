@@ -16,6 +16,8 @@ For planned pauses, compare [equal downtime with the unchanged correlated contro
 
 For admission changes, reproduce [the delay and ordering studies](admission-delay.md#reproduction). Match the aggregate from each physical writer and logical stream partition to the same clean qualification. Include ordered delay after verification.
 
+For duplex or clock changes, run the [two-device TLS, grid accounting and internal publication comparisons](duplex-limits.md#reproduction). Compare all original writer rows before interpreting a supplemental result. Waiting time at the front is part of total waiting time, and simultaneous barriers belong to one row. Keep the acceptance grid unchanged.
+
 ## Account turnover
 
 For demand or allocation changes, run [joint TLS recovery, the additional turnover holdout and the vacancy matrix](joint-recovery.md#verification). Preserve explicit replan and reversed-order controls, uncertainty, time to first service and time to restore every affected device. Keep zero-service cases visible.
