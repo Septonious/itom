@@ -10,11 +10,16 @@ android {
         applicationId = "org.itom.client.preview"
         minSdk = 29
         targetSdk = 37
-        versionCode = 20008
-        versionName = "2.0.0-ui8"
+        versionCode = 20009
+        versionName = "2.0.0-ui9"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildFeatures { compose = true }
+    flavorDimensions += "mode"
+    productFlavors {
+        create("clean") { dimension = "mode" }
+        create("simulation") { dimension = "mode"; applicationIdSuffix = ".simulation"; versionNameSuffix = "-sim" }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true

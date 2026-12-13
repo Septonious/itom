@@ -43,3 +43,17 @@ UI8 compact candidate: removes the import plus icon, unused material-icons-core 
 ## Stage I acceptance — 2026-12-12
 
 **COMPLETE — explicitly accepted by the project owner.** Accepted UI baseline: UI8 compact, source `d8f1077379455fe2b3fa1015a1bb369ad1f571b4`, [successful CI run 48906568952](https://github.com/Septonious/itom/actions/runs/48906568952). This acceptance is of the UI milestone, not a production VPN release or independent physical-device test report. Stage II continues on its isolated work branch. No app/server transport integration until standalone synthetic qualification passes; Stage III DNS remains deferred until IMAP field acceptance. Do not reopen Stage I unless a concrete defect or integration requirement warrants it.
+
+## UI9 integration handoff
+
+Separate clean and simulation product flavors. Clean preserves the accepted offline UI, no invented profile or telemetry, no network/notification permissions and no simulator source. Simulation uses a separate application ID and local fictional data; notifications are visibly labeled and only posted while the simulated link is connected and the activity is foregrounded. No network probes, VPN, proxy, transport or automatic pause behavior are implemented. Network switches are saved preferences only. Home summary is informational; Diagnostics uses compact spacing and scrolls only on overflow. Notification rows use trailing arrows and hide DNS when not configured. Both are optimized and test-signed, not production-signed.
+
+DNS visual identity: a cratered silver-gray moon in live state, smoothly separating into three rocky fragments on DNS failure and rejoining on recovery. Launcher uses the intact moon. No change to network functionality.
+
+## Final Stage I closure — 2026-12-12
+
+**COMPLETE — owner-directed final source freeze.** UI9 on `work-2.0-ui-final` supersedes UI8 as the authoritative application source for Stage II. The owner tested the clean/simulation candidate and requested only the final Network option subtitles and Home summary typography, tighter IMAP/DNS line spacing and vertically centered statistics columns, with no rebuild. These final adjustments are source-only. The latest verified binary baseline is `cfc4d1ddd08007629565f2dda2578d376571f43e`, [successful clean and simulation CI run 49020816671](https://github.com/Septonious/itom/actions/runs/49020816671). The closure commit deliberately skips CI at the owner's request; its exact binaries and on-device rendering have not been independently verified. Do not confuse the previous verified APKs with the final source revision.
+
+Preserve the accepted UI, separate clean/simulation variants, seamless independent cloud and moon animation, hidden-UI suspension, reduced-motion and battery-saver policy, and default-off hotspot and kill-switch preferences. All networking behavior remains unimplemented in this standalone app; preferences do not imply enforcement. Stage II becomes the active development milestone, subject to the existing standalone qualification and integration gates. Stage III remains deferred. No further Stage I work unless explicitly reopened.
+
+Final source-only visual correction: removed the Home Traffic header row entirely, including its reserved space. Keep the area above the download/upload cards free of Traffic and IDLE/LIVE badges. Stage I remains closed; no rebuild requested.

@@ -10,7 +10,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
-import android.view.WindowManager
+import android.animation.ValueAnimator
+import android.os.PowerManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -66,23 +70,38 @@ import java.util.UUID
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
-    private var foreground by mutableStateOf(false)
+    private var started by mutableStateOf(false)
+    private var resumed by mutableStateOf(false)
+    private var focused by mutableStateOf(false)
+    private var motionAllowed by mutableStateOf(false)
+    private val powerReceiver=object:BroadcastReceiver() {
+        override fun onReceive(context:Context,intent:Intent) { refreshMotionPolicy() }
+    }
+
+    private fun refreshMotionPolicy() {
+        motionAllowed = ValueAnimator.areAnimatorsEnabled() &&
+            !getSystemService(PowerManager::class.java).isPowerSaveMode
+    }
     override fun onStart() {
         super.onStart()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        foreground = true
+        ContextCompat.registerReceiver(this,powerReceiver,IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),ContextCompat.RECEIVER_NOT_EXPORTED)
+        refreshMotionPolicy()
+        started = true
     }
-    override fun onStop() {
-        foreground = false
-        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        super.onStop()
+    override fun onResume() { super.onResume(); refreshMotionPolicy(); resumed = true }
+    override fun onPause() { resumed = false; super.onPause() }
+    override fun onStop() { started = false; unregisterReceiver(powerReceiver); super.onStop() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        focused = hasFocus
+        if(hasFocus) refreshMotionPolicy()
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         val store = Store(this)
-        setContent { PreviewApp(store,foreground) }
+        setContent { PreviewApp(store,started,started && resumed && focused,motionAllowed) }
     }
 }
 
@@ -95,8 +114,13 @@ private val Dark = darkColorScheme(primary = Mint, onPrimary = Color(0xFF06251C)
 
 private val LocalRussian = compositionLocalOf { false }
 private val ru = mapOf(
+    "Use VPN on Wi-Fi networks" to "VPN в сетях Wi-Fi", "Use VPN on mobile networks" to "VPN в мобильных сетях",
+    "Connect automatically" to "Автоматическое подключение", "Permit UDP traffic" to "Разрешить трафик UDP",
+    "Share VPN with hotspot devices" to "VPN для устройств точки доступа", "Block traffic if VPN fails" to "Блокировать трафик при сбое VPN",
+    "Check internet availability" to "Проверять доступность интернета", "Resume when restrictions return" to "Возобновить при ограничениях",
+    "Preferences only · engine unavailable" to "Только настройки · движок недоступен",
     "Home" to "Главная", "Profiles" to "Профили", "Rules" to "Правила", "Settings" to "Настройки",
-    "Diagnostics" to "Диагностика",
+    "Diagnostics" to "Диагностика", "Network" to "Сеть", "Hotspot traffic through VPN" to "Трафик точки доступа через VPN", "VPN kill switch" to "Блокировка без VPN", "Saved preferences · enforcement unavailable" to "Настройки сохранены · защита недоступна", "Network monitoring" to "Мониторинг сети", "Pause on normal networks" to "Пауза в обычной сети", "Notification layout" to "Вид уведомления", "No internet" to "Нет интернета", "Whitelists" to "Белые списки", "Normal" to "Обычная сеть", "Uncertain" to "Не определено",
     "Active profile" to "Активный профиль", "Disconnected" to "Отключено", "Connecting" to "Подключение", 
     "Connect" to "Подключить", "Disconnect" to "Отключить", "Cancel" to "Отмена", "Download" to "Загрузка", "Upload" to "Отдача", "Latency" to "Задержка", "Network activity" to "Активность сети",
     "No profile selected" to "Профиль не выбран", "New profile" to "Новый профиль", "Import from clipboard" to "Импорт из буфера", "Name" to "Название", "Server label" to "Название сервера",
@@ -106,28 +130,36 @@ private val ru = mapOf(
     "Allow UDP preference" to "Разрешить UDP", "Trace logging preference" to "Трассировка", "Copy summary" to "Копировать сводку", "Share summary" to "Поделиться сводкой", 
     "No destination rules" to "Нет правил назначения", "No profiles" to "Нет профилей", "Back" to "Назад",
     "Destination" to "Назначение", "Domain" to "Домен", "Port" to "Порт", "CIDR" to "CIDR", "Type" to "Тип", "Policy" to "Политика", "Remove override" to "Сбросить правило",
-    "Invalid link" to "Неверная ссылка", "Clipboard is empty" to "Буфер обмена пуст", "Clipboard unavailable" to "Буфер обмена недоступен", "Import unavailable" to "Импорт недоступен", "Copied" to "Скопировано", "Copy failed" to "Не удалось скопировать", "Service" to "Сервис", "Unavailable" to "Недоступен", "Local port" to "Локальный порт", "Traffic" to "Трафик", "Connected" to "Подключено", "Connection failed" to "Ошибка подключения", "Connection unavailable" to "Подключение недоступно", "Transport is not installed." to "Транспорт не установлен.", "Transport unavailable" to "Транспорт недоступен", "Select a profile" to "Выберите профиль", "Tap to cancel" to "Нажмите для отмены", "Tap to retry" to "Нажмите для повтора", "Import a server profile to get started." to "Импортируйте профиль сервера.", "Auto-connect" to "Автоподключение", "Allow UDP" to "Разрешить UDP", "Export diagnostics" to "Экспорт диагностики", "Auto" to "Авто", "Block" to "Блок", "Close" to "Закрыть", "Edit rule" to "Изменить правило", "Rule type" to "Тип правила", "Profile" to "Профиль", "Server" to "Сервер", "Other profiles" to "Другие профили", "Delete profile" to "Удалить профиль", "Wi-Fi and mobile" to "Wi-Fi и мобильная сеть", "Resolvers and fallback" to "Резолверы и резерв", "Local proxy preferences" to "Параметры локального прокси", "Display preferences" to "Параметры уведомлений", "Metrics and trace export" to "Метрики и экспорт логов",
+    "Invalid link" to "Неверная ссылка", "Clipboard is empty" to "Буфер обмена пуст", "Clipboard unavailable" to "Буфер обмена недоступен", "Import unavailable" to "Импорт недоступен", "Copied" to "Скопировано", "Copy failed" to "Не удалось скопировать", "Service" to "Сервис", "Unavailable" to "Недоступен", "Local port" to "Локальный порт", "Traffic" to "Трафик", "TCP streams" to "TCP потоки", "IMAP sockets" to "IMAP сокеты", "Connected" to "Подключено", "Connection failed" to "Ошибка подключения", "Connection unavailable" to "Подключение недоступно", "Transport is not installed." to "Транспорт не установлен.", "Transport unavailable" to "Транспорт недоступен", "Select a profile" to "Выберите профиль", "Tap to cancel" to "Нажмите для отмены", "Tap to retry" to "Нажмите для повтора", "Import a server profile to get started." to "Импортируйте профиль сервера.", "Auto-connect" to "Автоподключение", "Allow UDP" to "Разрешить UDP", "Export diagnostics" to "Экспорт диагностики", "Auto" to "Авто", "Block" to "Блок", "Close" to "Закрыть", "Edit rule" to "Изменить правило", "Rule type" to "Тип правила", "Profile" to "Профиль", "Server" to "Сервер", "Other profiles" to "Другие профили", "Delete profile" to "Удалить профиль", "Wi-Fi and mobile" to "Wi-Fi и мобильная сеть", "Resolvers and fallback" to "Резолверы и резерв", "Local proxy preferences" to "Параметры локального прокси", "Display preferences" to "Параметры уведомлений", "Metrics and trace export" to "Метрики и экспорт логов",
     "Direct" to "Напрямую", "Blocking" to "Блокировка", "Russian sites" to "Российские сайты", "Russian IP addresses" to "Российские IP-адреса", "Russian applications" to "Российские приложения", "Automatic app detection" to "Автоопределение приложений", "Ads and trackers" to "Реклама и трекеры", "Malicious sites" to "Вредоносные сайты", "HaGeZi threat list" to "HaGeZi · список угроз", "Applications" to "Приложения", "Automatic" to "Автоматически", "Configured" to "Настроенные", "All" to "Все", "Custom rules" to "Свои правила", "Server profiles" to "Профили серверов", "Profile details" to "Сведения о профиле", "Account health" to "Состояние аккаунтов", "Capacity estimate" to "Оценка пропускной способности", "Unknown" to "Неизвестно"
 )
 @Composable private fun tr(s: String): String = if (LocalRussian.current) ru[s] ?: s else s
 
-private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"), Rules("Rules"), Settings("Settings"), Networks("VPN networks"), Dns("DNS"), Socks("SOCKS5"), Notifications("Notifications"), Diagnostics("Diagnostics"), Applications("Applications"), CustomBlock("Block"), CustomVPN("VPN"), CustomDirect("Direct") }
-@Composable private fun PreviewApp(store: Store, foreground: Boolean) {
-    var data by remember { mutableStateOf(store.read()) }
+private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"), Rules("Rules"), Settings("Settings"), Networks("Network"), Dns("DNS"), Socks("SOCKS5"), Notifications("Notifications"), Diagnostics("Diagnostics"), Applications("Applications"), CustomBlock("Block"), CustomVPN("VPN"), CustomDirect("Direct") }
+private val LocalUiMotion = compositionLocalOf { false }
+
+@Composable private fun PreviewApp(store: Store, started: Boolean, visible: Boolean, motionAllowed: Boolean) {
+    val foreground = visible && motionAllowed
+    var data by remember { mutableStateOf(variantInitialData(store.read())) }
     var page by remember { mutableStateOf(Page.Home) }
     val orbitPhase = rememberSaveable { mutableFloatStateOf(0f) }
-    val connection = remember { ConnectionPresentation() }
+    val atmospherePhase = rememberSaveable { mutableFloatStateOf(0f) }
+    val telemetryVisible = visible && (page == Page.Home || page == Page.Diagnostics || page == Page.Notifications)
+    val variant = rememberVariantSession(data,started && (telemetryVisible || data.prefs.notifications))
+    val connection = variant.connection
     var notice by remember { mutableStateOf(false) }
     val russian = androidx.compose.ui.platform.LocalLocale.current.platformLocale.language == "ru"
     val profile = data.profiles.firstOrNull { it.id == data.selected }
     val update: (LocalData) -> Unit = { data = it; store.write(it) }
-    // Until the engine is integrated, never invent a connected state or live samples.
+    // The clean variant never invents measurements. The simulation variant is isolated in its source set.
+    VariantNotification(data,connection,started)
     val tabs = listOf(Page.Home,Page.Profiles,Page.Rules,Page.Settings)
     val rulePages = setOf(Page.Applications,Page.CustomBlock,Page.CustomVPN,Page.CustomDirect)
     val selectedTab = if(page in tabs) page else if(page in rulePages) Page.Rules else Page.Settings
     fun back() { page = if(page in tabs) Page.Home else if(page in rulePages) Page.Rules else Page.Settings }
     BackHandler(page != Page.Home) { back() }
-    CompositionLocalProvider(LocalRussian provides russian) {
+    if(!started) return
+    CompositionLocalProvider(LocalRussian provides russian, LocalUiMotion provides foreground) {
         MaterialTheme(colorScheme = Dark) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 SpaceBackdrop()
@@ -152,14 +184,14 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                                 }
                             } else Spacer(Modifier.height(8.dp))
                             when(screen) {
-                                Page.Home -> Home(data,connection,orbitPhase,foreground && page==Page.Home,{if(profile==null) page=Page.Profiles else notice=true},{page=Page.Diagnostics})
+                                Page.Home -> Home(data,connection,orbitPhase,atmospherePhase,foreground && page==Page.Home,{if(profile==null) page=Page.Profiles else if(!variant.toggle()) notice=true},variant.simulation)
                                 Page.Profiles -> Profiles(data,update)
                                 Page.Rules -> Rules(data,update){page=it}
                                 Page.Applications -> ApplicationsPage(data,update)
                                 Page.CustomBlock,Page.CustomVPN,Page.CustomDirect -> CustomRules(data,update,when(screen){Page.CustomBlock->Policy.Block;Page.CustomDirect->Policy.Direct;else->Policy.VPN})
                                 Page.Settings -> SettingsIndex { page=it }
-                                Page.Diagnostics -> Diagnostics(data,connection,update)
-                                else -> SettingsDetail(screen,data,update)
+                                Page.Diagnostics -> Diagnostics(data,connection,update,variant.controls)
+                                else -> SettingsDetail(screen,data,connection,update)
                             }
                         }
                     }
@@ -203,7 +235,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom=18.dp),verticalArrangement=Arrangement.spacedBy(12.dp),content=content)
 }
 @Composable private fun StateLabel(state: LinkState) = tr(when(state) {LinkState.Idle->"Disconnected";LinkState.Starting->"Connecting";LinkState.Connected->"Connected";LinkState.Stopping->"Disconnecting";LinkState.Failed->"Connection failed"})
-@Composable private fun Home(data: LocalData,connection:ConnectionPresentation,orbitPhase:MutableFloatState,foreground:Boolean,toggle:()->Unit,diagnostics:()->Unit) {
+@Composable private fun Home(data: LocalData,connection:ConnectionPresentation,orbitPhase:MutableFloatState,atmospherePhase:MutableFloatState,foreground:Boolean,toggle:()->Unit,simulation:Boolean) {
     val state=connection.state
     val dnsState=connection.dnsState
     val profile=data.profiles.firstOrNull{it.id==data.selected}
@@ -216,6 +248,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     val motion=foreground
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact=maxHeight<540.dp
+        val narrow=maxWidth<310.dp
         val tiny=maxHeight<410.dp
         val gap=if(tiny)4.dp else if(compact)8.dp else 12.dp
         Column(Modifier.fillMaxSize().padding(bottom=4.dp),verticalArrangement=Arrangement.spacedBy(gap)) {
@@ -225,45 +258,72 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
                 val interaction=remember { MutableInteractionSource() }
                 val pressed by interaction.collectIsPressedAsState()
                 val pressScale by animateFloatAsState(if(pressed&&motion) .965f else 1f,animationSpec=if(motion)tween(150,easing=FastOutSlowInEasing) else snap(),label="planet press")
-                OrbitScene(state,dnsState,profile?.dnsConfigured==true,motion,orbitPhase,Modifier.size(diameter).scale(pressScale).clip(CircleShape)
+                OrbitScene(state,dnsState,profile?.dnsConfigured==true,motion,orbitPhase,atmospherePhase,Modifier.size(diameter).scale(pressScale).clip(CircleShape)
                     .semantics{contentDescription=action}.clickable(interactionSource=interaction,indication=null,enabled=state!=LinkState.Stopping,role=Role.Button,onClick=toggle))
             }
             Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally) {
                 AnimatedContent(targetState=state,transitionSpec={if(motion) fadeIn(tween(220)) togetherWith fadeOut(tween(160)) else EnterTransition.None togetherWith ExitTransition.None},label="status") { s ->
                     Text(StateLabel(s),color=accent,fontWeight=FontWeight.Normal,fontSize=if(compact)22.sp else 26.sp,maxLines=1)
                 }
-                Text(tr(when(state){LinkState.Connected->"Connected";LinkState.Starting->"Tap to cancel";LinkState.Stopping->"Disconnecting";LinkState.Failed->"Tap to retry";else->if(profile!=null)"Transport unavailable" else "Select a profile"}),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=1)
-            }
-            if(!tiny) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Text(tr("Traffic"),Modifier.weight(1f),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
+                Text(tr(when(state){LinkState.Connected->if(simulation)"Simulation" else "Connected";LinkState.Starting->"Tap to cancel";LinkState.Stopping->"Disconnecting";LinkState.Failed->"Tap to retry";else->if(profile!=null&&simulation)"Simulation · tap to connect" else if(profile!=null)"Transport unavailable" else "Select a profile"}),color=scheme.onSurfaceVariant,style=MaterialTheme.typography.bodySmall,maxLines=1)
             }
             Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                 Metric(tr("Download"),connection.downloadMbps,motion,compact,Mark.Down,Modifier.weight(1f))
                 Metric(tr("Upload"),connection.uploadMbps,motion,compact,Mark.Up,Modifier.weight(1f))
             }
-            Card(onClick=diagnostics,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),border=BorderStroke(1.dp,scheme.onSurface.copy(alpha=.21f)),
+            Card(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),border=BorderStroke(1.dp,scheme.onSurface.copy(alpha=.21f)),
                 colors=CardDefaults.cardColors(containerColor=scheme.surface.copy(alpha=.96f),contentColor=scheme.onSurface)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=if(compact)10.dp else 14.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Column(Modifier.weight(1.05f),horizontalAlignment=Alignment.CenterHorizontally){
-                        Text("RTT",style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant)
-                        Text(rtt?.let{"$it ms"} ?: "—",color=healthColor(rttHealth(rtt,connection.network)),fontFamily=FontFamily.Monospace,fontSize=if(compact)15.sp else 17.sp,maxLines=1)
-                        if(profile?.dnsConfigured==true&&!tiny) Text(connection.dnsRttMs?.let{"DNS $it ms"} ?: "DNS —",style=MaterialTheme.typography.labelSmall,color=healthColor(rttHealth(connection.dnsRttMs,connection.network)),maxLines=1)
+                val dnsConfigured=profile?.dnsConfigured==true
+                val valueSize=if(compact || narrow) 14.sp else 16.sp
+                val rttSize=if(narrow)13.sp else valueSize
+                val valueHeight=if(compact || narrow)16.sp else 18.sp
+                val headerStyle=MaterialTheme.typography.labelMedium.copy(
+                    fontSize=if(narrow)11.sp else 13.sp,lineHeight=16.sp)
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+                    .padding(horizontal=8.dp,vertical=if(compact)10.dp else 12.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1.3f),horizontalAlignment=Alignment.CenterHorizontally,
+                        verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Text(if(dnsConfigured)"RTT" else "IMAP RTT",style=headerStyle,color=scheme.onSurfaceVariant,maxLines=1)
+                        Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                            TransportRtt(if(dnsConfigured)"IMAP" else null,rtt,connection.network,rttSize,valueHeight)
+                            if(dnsConfigured) TransportRtt("DNS",connection.dnsRttMs,connection.network,rttSize,valueHeight)
+                        }
                     }
-                    Box(Modifier.width(1.dp).height(28.dp).background(scheme.onSurface.copy(alpha=.22f)))
-                    Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
-                        Text("TCP streams",style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant,maxLines=1)
-                        Text(connection.streams.toString(),fontFamily=FontFamily.Monospace,fontSize=if(compact)15.sp else 19.sp)
+                    Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical=4.dp).background(scheme.onSurface.copy(alpha=.22f)))
+                    Column(Modifier.weight(1.05f),horizontalAlignment=Alignment.CenterHorizontally,
+                        verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Text(tr("TCP streams"),style=headerStyle,color=scheme.onSurfaceVariant,maxLines=1)
+                        Text(connection.streams.toString(),fontFamily=FontFamily.Monospace,fontSize=if(narrow)16.sp else 19.sp,lineHeight=22.sp,maxLines=1)
                     }
-                    Box(Modifier.width(1.dp).height(28.dp).background(scheme.onSurface.copy(alpha=.22f)))
-                    Column(Modifier.weight(1.45f),horizontalAlignment=Alignment.CenterHorizontally){
-                        Text("IMAP sockets",style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant,maxLines=1)
-                        Text(sockets.label,color=healthColor(sockets.health),fontFamily=FontFamily.Monospace,fontSize=if(compact)13.sp else 15.sp,maxLines=1)
+                    Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical=4.dp).background(scheme.onSurface.copy(alpha=.22f)))
+                    Column(Modifier.weight(1.45f),horizontalAlignment=Alignment.CenterHorizontally,
+                        verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Text(tr("IMAP sockets"),style=headerStyle,color=scheme.onSurfaceVariant,maxLines=1)
+                        Text(sockets.label,color=healthColor(sockets.health),fontFamily=FontFamily.Monospace,fontSize=if(sockets.label.length>12)13.sp else valueSize,lineHeight=20.sp,maxLines=1)
                     }
                 }
             }
         }
     }
 }
+/** Keep both transport RTT lines typographically identical and color only the measured value. */
+@Composable private fun TransportRtt(label:String?,rtt:Int?,network:PreviewNetwork,size:androidx.compose.ui.unit.TextUnit,lineHeight:androidx.compose.ui.unit.TextUnit) {
+    val scheme=MaterialTheme.colorScheme
+    val valueColor=healthColor(rttHealth(rtt,network))
+    val display=androidx.compose.ui.text.buildAnnotatedString {
+        if(label!=null) {
+            pushStyle(androidx.compose.ui.text.SpanStyle(color=scheme.onSurfaceVariant))
+            append(label)
+            append(" ")
+            pop()
+        }
+        append(rtt?.let{"$it ms"} ?: "—")
+    }
+    Text(display,color=valueColor,fontSize=size,lineHeight=lineHeight,maxLines=1,
+        softWrap=false,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+}
+
 @Composable private fun Metric(name:String,value:Double?,motion:Boolean,compact:Boolean,mark:Mark,modifier:Modifier=Modifier) {
     val scheme=MaterialTheme.colorScheme
     val v by animateFloatAsState((value ?: 0.0).toFloat(),animationSpec=if(motion)tween(450) else snap(),label="rate")
@@ -389,15 +449,19 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
     val shake=remember { Animatable(0f) }
     val interaction=remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if(pressed).98f else 1f,tween(130),label="feedback press")
+    val motion=LocalUiMotion.current
+    val scale by animateFloatAsState(if(pressed&&motion) .98f else 1f,if(motion)tween(130) else snap(),label="feedback press")
     val error=feedback?.error==true
     val result=feedback
     val currentLabel=if(result!=null) feedbackLabel(result.label) else label
-    val start by animateColorAsState(if(error)Color(0xFFB83B4E) else if(outlined)scheme.surface else scheme.secondary,tween(140),label="feedback start")
-    val end by animateColorAsState(if(error)Color(0xFFE06472) else if(outlined)scheme.surface else scheme.primary,tween(140),label="feedback end")
-    val ink by animateColorAsState(if(error)Color.White else if(outlined)scheme.onSurface else scheme.onPrimary,tween(140),label="feedback ink")
-    LaunchedEffect(attempt) {
-        if(feedback!=null){
+    val start by animateColorAsState(if(error)Color(0xFFB83B4E) else if(outlined)scheme.surface else scheme.secondary,if(motion)tween(140) else snap(),label="feedback start")
+    val end by animateColorAsState(if(error)Color(0xFFE06472) else if(outlined)scheme.surface else scheme.primary,if(motion)tween(140) else snap(),label="feedback end")
+    val ink by animateColorAsState(if(error)Color.White else if(outlined)scheme.onSurface else scheme.onPrimary,if(motion)tween(140) else snap(),label="feedback ink")
+    LaunchedEffect(attempt,motion) {
+        if(!motion) {
+            shake.snapTo(0f)
+            if(feedback!=null){delay(1000L);feedback=null}
+        } else if(feedback!=null){
             shake.snapTo(0f)
             if(error) {
                 shake.animateTo(0f,keyframes{durationMillis=280; 0f at 0; -1f at 55; 1f at 110; -.6f at 165; .4f at 220; 0f at 280})
@@ -415,7 +479,7 @@ private enum class Page(val label: String) { Home("Home"), Profiles("Profiles"),
         .semantics{liveRegion=LiveRegionMode.Polite;stateDescription=currentLabel}
         .clickable(interactionSource=interaction,indication=null,role=Role.Button,onClick={feedback=action();attempt++}),
         contentAlignment=Alignment.Center) {
-        AnimatedContent(targetState=currentLabel,transitionSpec={fadeIn(tween(130)) togetherWith fadeOut(tween(90))},label="button label"){
+        AnimatedContent(targetState=currentLabel,transitionSpec={if(motion) fadeIn(tween(130)) togetherWith fadeOut(tween(90)) else EnterTransition.None togetherWith ExitTransition.None},label="button label"){
             Row(Modifier.padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 if(mark!=null && it==label) Glyph(mark,ink,Modifier.size(21.dp))
                 Text(it,color=ink,fontSize=15.sp,lineHeight=18.sp,maxLines=2,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
@@ -640,17 +704,35 @@ private data class InstalledApp(val pkg:String,val label:String,val icon:ImageBi
     }
 }
 
-@Composable private fun SettingsDetail(screen:Page,data:LocalData,update:(LocalData)->Unit) {
+@Composable private fun SettingsDetail(screen:Page,data:LocalData,connection:ConnectionPresentation,update:(LocalData)->Unit) {
     val p=data.prefs
     fun save(next:Preferences)=update(data.copy(prefs=next))
     ScrollPage {
         when(screen){
-            Page.Networks->Panel(compact=true) {
-                Toggle("Wi-Fi",p.wifi){if(it||p.mobile)save(p.copy(wifi=it))}
-                Toggle("Mobile",p.mobile){if(it||p.wifi)save(p.copy(mobile=it))}
-                HorizontalDivider(Modifier.padding(vertical=4.dp),color=MaterialTheme.colorScheme.onSurface.copy(alpha=.13f))
-                Toggle("Auto-connect",p.autoConnect){save(p.copy(autoConnect=it))}
-                Toggle("Allow UDP",p.udp){save(p.copy(udp=it))}
+            Page.Networks->{
+                Panel(compact=true) {
+                    RuleToggle("Wi-Fi","Use VPN on Wi-Fi networks",p.wifi){if(it||p.mobile)save(p.copy(wifi=it))}
+                    RuleToggle("Mobile","Use VPN on mobile networks",p.mobile){if(it||p.wifi)save(p.copy(mobile=it))}
+                    HorizontalDivider(Modifier.padding(vertical=4.dp),color=MaterialTheme.colorScheme.onSurface.copy(alpha=.13f))
+                    RuleToggle("Auto-connect","Connect automatically",p.autoConnect){save(p.copy(autoConnect=it))}
+                    RuleToggle("Allow UDP","Permit UDP traffic",p.udp){save(p.copy(udp=it))}
+                }
+                Panel(compact=true) {
+                    RuleToggle("Hotspot traffic through VPN","Share VPN with hotspot devices",p.hotspotThroughVpn){save(p.copy(hotspotThroughVpn=it))}
+                    RuleToggle("VPN kill switch","Block traffic if VPN fails",p.killSwitch){save(p.copy(killSwitch=it))}
+                }
+                Panel(compact=true) {
+                    RuleToggle("Network monitoring","Check internet availability",p.monitorNetwork){save(p.copy(monitorNetwork=it,pauseOnNormal=if(it)p.pauseOnNormal else false))}
+                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("Pause on normal networks"),fontSize=15.sp,lineHeight=18.sp,color=MaterialTheme.colorScheme.onSurface)
+                            Text(tr("Resume when restrictions return"),fontSize=11.sp,lineHeight=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        }
+                        Switch(checked=p.pauseOnNormal,onCheckedChange={save(p.copy(pauseOnNormal=it))},enabled=p.monitorNetwork,
+                            modifier=Modifier.semantics{contentDescription="Pause on normal networks"})
+                    }
+                }
+                Text(tr("Preferences only · engine unavailable"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Page.Dns->Panel {
                 val profile=data.profiles.firstOrNull{it.id==data.selected}
@@ -664,21 +746,21 @@ private data class InstalledApp(val pkg:String,val label:String,val icon:ImageBi
                 Row(Modifier.fillMaxWidth().heightIn(min=36.dp),verticalAlignment=Alignment.CenterVertically){Text(tr("Local port"),Modifier.weight(1f));Text(p.socksPort.toString(),fontFamily=FontFamily.Monospace)}
                 Row(Modifier.fillMaxWidth().heightIn(min=36.dp),verticalAlignment=Alignment.CenterVertically){Text(tr("Service"),Modifier.weight(1f));Text(tr("Unavailable"),color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.labelMedium)}
             }
-            Page.Notifications->Panel {Toggle("Connection notifications",p.notifications){save(p.copy(notifications=it))}}
+            Page.Notifications->{Panel {Toggle("Connection notifications",p.notifications){save(p.copy(notifications=it))}};Text(tr("Notification layout"),style=MaterialTheme.typography.titleMedium);NotificationPreview(connection,data.profiles.firstOrNull{it.id==data.selected}?.dnsConfigured==true);VariantNotificationControls()}
             else->Unit
         }
     }
 }
 
-@Composable private fun Diagnostics(data:LocalData,connection:ConnectionPresentation,update:(LocalData)->Unit) {
+@Composable private fun Diagnostics(data:LocalData,connection:ConnectionPresentation,update:(LocalData)->Unit,controls:@Composable ()->Unit) {
     val ctx=LocalContext.current
     val scheme=MaterialTheme.colorScheme
     var tab by remember{mutableStateOf("IMAP")}
     val configured=data.profiles.firstOrNull{it.id==data.selected}?.dnsConfigured==true
-    val summary="ITOM 2.0.0-ui8\nTransport unavailable\nIMAP: ${connection.state.name}\nDNS: ${if(configured)connection.dnsState.name else "Not configured"}\nProfiles: ${data.profiles.size}\nRules: ${data.rules.size}\nTrace preference: ${data.prefs.trace}\nNo network measurements available."
-    ScrollPage {
+    val summary="ITOM 2.0.0-ui9\nUI-only presentation\nIMAP: ${connection.state.name}\nDNS: ${if(configured)connection.dnsState.name else "Not configured"}\nProfiles: ${data.profiles.size}\nRules: ${data.rules.size}\nTrace preference: ${data.prefs.trace}\nRTT: ${connection.rttMs ?: "—"}\nSockets: ${connection.sockets.label}\nNo real network measurements available."
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom=4.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Panel(compact=true) {Toggle(tr("Logs and tracing"),data.prefs.trace){update(data.copy(prefs=data.prefs.copy(trace=it)))}}
-        Panel {
+        Panel(compact=true) {
             Text(tr("Latency"),fontSize=18.sp)
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                 Column(Modifier.weight(1f)){Text(tr("Exit RTT"),style=MaterialTheme.typography.labelMedium,color=scheme.onSurfaceVariant);Text(connection.rttMs?.let{"$it ms"} ?: "—",fontFamily=FontFamily.Monospace)}
@@ -688,22 +770,42 @@ private data class InstalledApp(val pkg:String,val label:String,val icon:ImageBi
         }
         FlowActions { listOf("IMAP","DNS").forEach{v->FilterChip(selected=tab==v,onClick={tab=v},label={Text(v)},enabled=v=="IMAP"||configured,shape=RoundedCornerShape(14.dp))} }
         if(tab=="IMAP"||!configured) {
-            Panel{Text("IMAP sockets",fontWeight=FontWeight.Medium);Text(connection.sockets.label,fontFamily=FontFamily.Monospace,fontSize=22.sp,color=healthColor(connection.sockets.health));Text(tr("Connected / allocated / profile total"),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)}
-        } else Panel {Text("DNS");Text(StateLabel(connection.dnsState),color=scheme.onSurfaceVariant)}
-        Panel {Text(tr("Capacity estimate"),fontWeight=FontWeight.Medium);Text(tr("Unknown"),color=scheme.onSurfaceVariant)}
+            Panel(compact=true){Text("IMAP sockets",fontWeight=FontWeight.Medium);Text(connection.sockets.label,fontFamily=FontFamily.Monospace,fontSize=22.sp,color=healthColor(connection.sockets.health));Text(tr("Connected / allocated / profile total"),style=MaterialTheme.typography.bodySmall,color=scheme.onSurfaceVariant)}
+        } else Panel(compact=true) {Text("DNS");Text(StateLabel(connection.dnsState),color=scheme.onSurfaceVariant)}
+        Panel(compact=true) {Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(tr("Capacity estimate"),Modifier.weight(1f),fontWeight=FontWeight.Medium);Text(connection.capacityMbps?.let{"%.0f Mbps".format(Locale.ROOT,it)} ?: tr("Unknown"),color=scheme.onSurfaceVariant)}}
         Button(onClick={ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,summary),"ITOM"))},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(16.dp)){Text(tr("Export diagnostics"))}
         FeedbackButton(label=tr("Copy summary"),feedbackLabel={tr(it)},outlined=true,action={
             runCatching {(ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("ITOM",summary));ActionFeedback.Copied}.getOrElse{ActionFeedback.CopyFailed}
         })
+        controls()
     }
 }
 
-@Composable private fun healthColor(health:HealthLevel):Color {
+@Composable internal fun healthColor(health:HealthLevel):Color {
     val scheme=MaterialTheme.colorScheme
     return when(health) {
         HealthLevel.Unknown->scheme.onSurfaceVariant
         HealthLevel.Good->Color(0xFF49DB91)
         HealthLevel.Warning->Color(0xFFFFCF64)
         HealthLevel.Critical->Color(0xFFFF747D)
+    }
+}
+
+@Composable private fun NotificationPreview(connection:ConnectionPresentation,dnsConfigured:Boolean) {
+    val scheme=MaterialTheme.colorScheme
+    Panel(compact=true) {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Text("ITOM",Modifier.weight(1f),fontWeight=FontWeight.Medium)
+            Text(tr(connection.condition.label),color=healthColor(conditionHealth(connection.condition)),style=MaterialTheme.typography.labelMedium)
+        }
+        notificationLines(connection,dnsConfigured).forEach { line ->
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                Text(line.transport,Modifier.weight(.8f),style=MaterialTheme.typography.labelSmall)
+                Text(line.down,Modifier.weight(1.3f),style=MaterialTheme.typography.labelSmall,maxLines=1)
+                Text(line.up,Modifier.weight(1.3f),style=MaterialTheme.typography.labelSmall,maxLines=1)
+                Text(line.rtt,Modifier.weight(.8f),color=healthColor(line.health),style=MaterialTheme.typography.labelSmall,maxLines=1)
+            }
+        }
+        if(connection.state==LinkState.Idle)Text("Layout preview",color=scheme.onSurfaceVariant,style=MaterialTheme.typography.labelSmall)
     }
 }

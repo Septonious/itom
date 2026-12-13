@@ -1,0 +1,15 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+    <TextView android:id="@+id/net_status" android:layout_width="match_parent" android:layout_height="16dp" android:gravity="center_vertical|end" android:textSize="11sp" android:singleLine="true"/>
+    <LinearLayout android:id="@+id/imap_row" android:layout_width="match_parent" android:layout_height="16dp" android:orientation="horizontal">
+        <TextView android:layout_width="0dp" android:layout_weight="0.8" android:layout_height="match_parent" android:gravity="center_vertical" android:text="IMAP" android:textSize="11sp" android:singleLine="true"/>
+        <TextView android:id="@+id/imap_down" android:layout_width="0dp" android:layout_weight="1.45" android:layout_height="match_parent" android:gravity="center_vertical" android:textSize="11sp" android:singleLine="true"/>
+        <TextView android:id="@+id/imap_up" android:layout_width="0dp" android:layout_weight="1.45" android:layout_height="match_parent" android:gravity="center_vertical" android:textSize="11sp" android:singleLine="true"/>
+        <TextView android:id="@+id/imap_rtt" android:layout_width="0dp" android:layout_weight="0.85" android:layout_height="match_parent" android:gravity="center_vertical|end" android:textSize="11sp" android:singleLine="true"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/dns_row" android:layout_width="match_parent" android:layout_height="16dp" android:orientation="horizontal">
+        <TextView android:layout_width="0dp" android:layout_weight="0.8" android:layout_height="match_parent" android:gravity="center_vertical" android:text="DNS" android:textSize="11sp" android:singleLine="true"/>
+        <TextView android:id="@+id/dns_down" android:layout_width="0dp" android:layout_weight="1.45" android:layout_height="match_parent" android:gravity="center_vertical" android:textSize="11sp" android:singleLine="true"/>
+        <TextView android:id="@+id/dns_up" android:layout_width="0dp" android:layout_weight="1.45" android:layout_height="match_parent" android:gravity="center_vertical" android:textSize="11sp" android:singleLine="true"/>
+        <TextView android:id="@+id/dns_rtt" android:layout_width="0dp" android:layout_weight="0.85" android:layout_height="match_parent" android:gravity="center_vertical|end" android:textSize="11sp" android:singleLine="true"/>
+    </LinearLayout>
+</LinearLayout>
