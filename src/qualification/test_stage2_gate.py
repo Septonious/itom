@@ -46,3 +46,20 @@ class StageTwo(unittest.TestCase):
             r = case(220)
             r["Phases"][0]["download"]["half_second_mbps"][:12] = [0, 440]*6
             self.assertTrue(any("ramp" in e for e in check(r, 15, 1, policy=policy)))
+
+    def test_failed_probe_visible_and_counted(self):
+        from stage2_screen import summarize
+        from home_gate import REVISION
+        r = case(210)
+        for phase in r["Phases"]:
+            phase[phase["name"]]["full_phase_mbps"] = 210
+        for probe in r["account_samples"] + r["adaptive_samples"]:
+            probe.update(since_ms=1000, elapsed_us=100000)
+        for probe, code in zip(r["account_samples"], ("TIMEOUT", "private error text")):
+            probe.update(error=code, elapsed_us=2012500, scope=0, rtt_ms=0)
+        out = summarize(r, REVISION)
+        self.assertEqual([x["error"] for x in out["path_failures"]], ["TIMEOUT", "UNAVAILABLE"])
+        self.assertEqual(out["path_failures"][0]["elapsed_us"], 2012500)
+        self.assertEqual(out["paths"]["idle/a01"]["lost"], 1)
+        self.assertNotIn("private error text", str(out))
+        self.assertTrue(all(out["failed_checks"].values()))

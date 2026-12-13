@@ -206,22 +206,15 @@ func (s *Session) pathEchoGeneration(ctx context.Context,cancel context.CancelFu
  defer stop()
  pending:=make(chan pathEchoRequest,pathProbeLimit)
  done:=make(chan struct{})
+ // Stop admission before the hard lifetime. A planned rotation drains
+ // issued challenges under their original deadline. Failures still cancel.
+ deadline,_:=ctx.Deadline()
+ rotate:=time.NewTimer(time.Until(deadline)-pathProbeTimeout-time.Second)
+ defer rotate.Stop()
  go func(){
   defer close(done)
   defer close(pending)
-  defer cancel()
-  request:=first
-  var challenge [16]byte
-  for {
-   if time.Since(request.received)<pathProbeTimeout {
-    binary.BigEndian.PutUint64(challenge[:8],request.token)
-    binary.BigEndian.PutUint64(challenge[8:],uint64(request.mode))
-    select {case pending<-request:case <-ctx.Done():return}
-    _=conn.SetWriteDeadline(time.Now().Add(pathProbeTimeout))
-    if n,e:=conn.Write(challenge[:]);e!=nil || n!=len(challenge) {return}
-   }
-   select {case <-ctx.Done():return;case request=<-s.pathEcho:}
-  }
+  if err:=writePathChallenges(ctx,conn,first,s.pathEcho,pending,rotate.C);err!=nil {cancel()}
  }()
  defer func(){cancel();conn.Close();<-done}()
  l:=s.link.(*IMAPLink)

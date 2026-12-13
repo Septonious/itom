@@ -10,11 +10,11 @@ type homeProbeState struct {
 	ceiling float64
 	healthyAt, controlSeen, stepAt time.Time
 	raises, cuts uint64
-	fastSample bool
+	fastSample, headroom bool
 }
 
 func (p *homeProbeState) reset() {
-	p.fastSample = false
+	p.fastSample, p.headroom = false, false
 	p.ceiling = 0
 	p.healthyAt, p.controlSeen, p.stepAt = time.Time{}, time.Time{}, time.Time{}
 }
@@ -53,18 +53,23 @@ func (w *deliveryWindow) observeHomeRate(sample time.Duration, now time.Time) {
 	// The rate sample must be near the current cap, with a real DATA receipt
 	// and a fresh independent CONTROL sample. A sparse or duplicated control
 	// callback cannot be counted as two observations.
+	// Only a delivery interval with corroborating send and receive clocks
+	// can use the lower threshold. Requiring 85% of the current pacing cap
+	// after framing stalls discovery on unevenly distributed receipts.
+	fast := w.fastHomeSample(sample, now)
+	room := fast && w.controlRTT <= 100*time.Millisecond &&
+		max(sample, w.bulkRTT) <= w.saturatedBase+50*time.Millisecond
 	healthy := sample > 0 && controlFresh && w.controlRTT <= w.controlBase+max(45*time.Millisecond, w.controlBase/2) &&
-		w.bulkRTT > 0 && w.bulkRTT <= baseline+150*time.Millisecond && w.rate >= p.ceiling*.85
+		w.bulkRTT > 0 && w.bulkRTT <= baseline+150*time.Millisecond && (w.rate >= p.ceiling*.85 || room)
 	if !healthy {
 		p.healthyAt = time.Time{}
 		return
 	}
 	if !w.controlAt.After(p.controlSeen) { return }
 	p.controlSeen = w.controlAt
-	fast := w.fastHomeSample(sample, now)
 	if p.healthyAt.IsZero() || now.Sub(p.healthyAt) > 750*time.Millisecond {
 		p.healthyAt = now
-		p.fastSample = fast
+		p.fastSample, p.headroom = fast, room
 		return
 	}
 	if now.Sub(p.healthyAt) < 200*time.Millisecond || (!p.stepAt.IsZero() && now.Sub(p.stepAt) < 500*time.Millisecond) { return }
@@ -76,8 +81,7 @@ func (w *deliveryWindow) observeHomeRate(sample time.Duration, now time.Time) {
 			// framing. Permit one slightly wider first step only when
 			// current DATA and CONTROL both have spare delay headroom.
 			// Flight is still limited by the delivered rate, not this cap.
-			if p.ceiling == rc5HomePacingCeiling && w.controlRTT <= 100*time.Millisecond &&
-				max(sample, w.bulkRTT) <= w.saturatedBase+50*time.Millisecond {
+			if p.ceiling == rc5HomePacingCeiling && p.headroom && room {
 				gain = 1.65
 			}
 		}
@@ -94,14 +98,14 @@ func (w *deliveryWindow) observeHomeRate(sample time.Duration, now time.Time) {
 // The delivery allowance, physical reservations and 32 MB/s cap still apply.
 func (w *deliveryWindow) fastHomeSample(sample time.Duration, now time.Time) bool {
 	elapsed := now.Sub(w.start)
-	if w.pacer.guarded || elapsed < 250*time.Millisecond || elapsed > 500*time.Millisecond ||
+	if sample <= 0 || w.controlRTT <= 0 || w.pacer.guarded || elapsed < 250*time.Millisecond || elapsed > 500*time.Millisecond ||
 		!w.bulkSampleAt.Equal(now) || w.controlAt.Before(w.start) ||
 		w.controlRTT > 125*time.Millisecond || w.saturatedBase > 250*time.Millisecond ||
 		sample > w.saturatedBase+100*time.Millisecond || w.bulkRTT > w.saturatedBase+100*time.Millisecond {
 		return false
 	}
 	floor := w.homeProbe.ceiling * .75
-	return w.rateSampleMax >= floor && float64(w.acked) >= floor*elapsed.Seconds()
+	return w.rate >= floor && w.rateSampleMax >= floor && float64(w.acked) >= floor*elapsed.Seconds()
 }
 
 // Keep the existing guard entry and maximum hold. Recover early only after

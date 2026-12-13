@@ -120,6 +120,7 @@ type accountSample struct {
 	Account string  `json:"account"`
 	Phase   string  `json:"phase"`
 	SinceMS int64   `json:"since_ms"`
+	ElapsedUS int64 `json:"elapsed_us"`
 	RTTMS   float64 `json:"rtt_ms"`
 	Error   string  `json:"error,omitempty"`
  Scope byte `json:"scope"`

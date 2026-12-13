@@ -42,7 +42,7 @@ func collectPathEvidence(raw string,marks []pathPhaseMark,cutoff int64,started t
   }
   if tokens[p.Token] {return fmt.Errorf("duplicate path probe token %d",p.Token)}
   tokens[p.Token]=true
-  sample:=accountSample{Token:p.Token,Account:p.Account,Phase:phase,SinceMS:(p.StartedAtUS-started.UnixMicro())/1000,RTTMS:float64(p.RTTUS)/1000,Scope:p.Scope,Error:p.Failure}
+  sample:=accountSample{Token:p.Token,ElapsedUS:max(0,p.CompletedAtUS-p.StartedAtUS),Account:p.Account,Phase:phase,SinceMS:(p.StartedAtUS-started.UnixMicro())/1000,RTTMS:float64(p.RTTUS)/1000,Scope:p.Scope,Error:p.Failure}
   if sample.Error=="" && (p.Token==0 || p.Scope!=wantScope || p.RTTUS<=0 || p.CompletedAtUS<p.StartedAtUS) {sample.Error="INVALID_PATH_EVIDENCE"}
   if p.Account=="" {r.AdaptiveSamples=append(r.AdaptiveSamples,sample)} else {r.AccountSamples=append(r.AccountSamples,sample)}
  }

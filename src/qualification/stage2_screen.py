@@ -23,6 +23,16 @@ def distribution(values):
                 late=sum(x > 200 for x in ok), **stats)
 
 
+def path_failure(probe, key):
+    # No raw errors or exception text in published evidence.
+    code = probe["error"]
+    if code not in ("TIMEOUT", "CANCELED", "CAPACITY", "CARRIER_CLOSED", "INVALID_PATH_EVIDENCE",
+                    "SERVER_BUSY", "STORAGE_IO", "AUTHENTICATION", "PROTOCOL"):
+        code = "UNAVAILABLE"
+    return dict(token=probe["token"], path=key, start_ms=probe["since_ms"],
+                elapsed_us=probe.get("elapsed_us"), scope=probe["scope"], error=code)
+
+
 def summarize(data, revision):
     app = {"idle": distribution(data.get("IdleMS") or [])}
     for i, phase in enumerate(data.get("light") or []):
@@ -42,16 +52,20 @@ def summarize(data, revision):
     app["post_load"] = distribution(data.get("AfterMS") or [])
     paths = collections.defaultdict(list)
     timeline = []
+    path_failures = []
     for name in ("adaptive_samples", "account_samples"):
         for probe in data.get(name) or []:
             key = probe["phase"] + "/" + (probe.get("account") or "adaptive")
             value = None if probe.get("error") else probe["rtt_ms"]
+            if probe.get("error"):
+                path_failures.append(path_failure(probe, key))
             paths[key].append(value)
             timeline.append([probe["since_ms"], key, value])
     failures = {p: check(data, 15, 2, revision, policy=p) for p in ("strict", "latency")}
     diag = data.get("diagnostics") or {}
     session = diag.get("Session") or {}
     return dict(application=app, granted=data.get("granted_accounts"),
+                path_failures=path_failures,
                 path_samples_ms=sorted(timeline, key=lambda row: row[0]),
                 client_at_end={k: v for k, v in session.items()
                                if k.startswith(("bulk_", "home_pacing_", "relative_queue_"))

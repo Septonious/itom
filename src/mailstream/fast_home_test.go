@@ -76,3 +76,48 @@ func TestHomeRampNeedsTwoCurrentRateIntervals(t *testing.T) {
 		t.Fatal("guard failed to cut rate")
 	}
 }
+
+func TestHomeRampUnderUnevenReceipts(t *testing.T) {
+	// Receiver is sustaining 80% of the cap in two independent intervals.
+	// Only promote the pacing rate. The flight must still reflect deliveries.
+	now := time.Unix(100, 0)
+	w := deliveryWindow{adaptive: true, rate: 12.8e6, base: 70 * time.Millisecond,
+		saturatedBase: 150 * time.Millisecond, bulkRTT: 175 * time.Millisecond,
+		controlBase: 65 * time.Millisecond, controlRTT: 85 * time.Millisecond,
+		acked: 3_200_000, rateSampleMax: 12.8e6}
+	observe := func(w *deliveryWindow, at time.Time) {
+		w.start = at.Add(-250 * time.Millisecond)
+		w.controlAt = at.Add(-time.Millisecond)
+		w.bulkSampleAt = at
+		w.observeHomeRate(w.bulkRTT, at)
+	}
+	for name, degrade := range map[string]func(*deliveryWindow){
+		"stale peak": func(d *deliveryWindow) { d.acked = 100000 },
+		"send clock": func(d *deliveryWindow) { d.rateSampleMax = 2e6 },
+		"guard":      func(d *deliveryWindow) { d.pacer.guarded = true },
+		"control":    func(d *deliveryWindow) { d.controlRTT = 101 * time.Millisecond },
+		"data":       func(d *deliveryWindow) { d.bulkRTT = 201 * time.Millisecond },
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, first := range []bool{false, true} {
+				a, b := w, w
+				if first {
+					degrade(&a)
+				} else {
+					degrade(&b)
+				}
+				observe(&a, now)
+				b.homeProbe = a.homeProbe
+				observe(&b, now.Add(250*time.Millisecond))
+				if b.homeRateCeiling() != 16e6 {
+					t.Fatal(b.homeRateCeiling())
+				}
+			}
+		})
+	}
+	observe(&w, now)
+	observe(&w, now.Add(250*time.Millisecond))
+	if w.homeRateCeiling() != 26.4e6 || w.homeFlightCeiling() != 3_200_000 {
+		t.Fatal(w.homeRateCeiling(), w.homeFlightCeiling())
+	}
+}

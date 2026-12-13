@@ -48,7 +48,7 @@ jobs:
       - name: Run both policies on one native TLS and TUN workload
         env:
           GOPROXY: 'off'
-        run: python3 src/qualification/stage2_screen.py "$RUNNER_TEMP/native-home" --expected-revision itom-2-0-rc1 ${{ matrix.exit_args }}
+        run: python3 src/qualification/stage2_screen.py "$RUNNER_TEMP/native-home" --expected-revision itom-2-0-rc2 ${{ matrix.exit_args }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

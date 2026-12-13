@@ -16,7 +16,7 @@ func TestRC34EvidenceAttributesByLaunchAndRejectsLegacy(t *testing.T) {
  raw,_:=json.Marshal(map[string]any{"Samples":samples})
  r:=result{EncryptedExit:true}
  if e:=collectPathEvidence(string(raw),marks,3000,time.UnixMicro(1000),&r);e!=nil {t.Fatal(e)}
- if len(r.AdaptiveSamples)!=2 || len(r.AccountSamples)!=1 || r.AdaptiveSamples[0].Phase!="idle" || r.AccountSamples[0].Phase!="download" || r.AdaptiveSamples[1].Error=="" {t.Fatalf("bad evidence %+v",r)}
+ if len(r.AdaptiveSamples)!=2 || len(r.AccountSamples)!=1 || r.AdaptiveSamples[0].Phase!="idle" || r.AccountSamples[0].ElapsedUS!=400 || r.AccountSamples[0].Phase!="download" || r.AdaptiveSamples[1].Error=="" {t.Fatalf("bad evidence %+v",r)}
  r=result{EncryptedExit:true}
  if e:=collectPathEvidence("{}",marks,3000,time.UnixMicro(1000),&r);e==nil {t.Fatal("missing production evidence accepted")}
  raw,_=json.Marshal(map[string]any{"Samples":samples,"Dropped":1})
