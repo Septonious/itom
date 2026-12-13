@@ -103,6 +103,11 @@ internal val LocalUiMotion = compositionLocalOf { false }
         val narrow=maxWidth<310.dp
         val tiny=maxHeight<410.dp
         val gap=if(tiny)4.dp else if(compact)8.dp else 12.dp
+        val statusInset = when {
+            tiny -> 2.dp
+            compact -> 8.dp
+            else -> (maxHeight * .032f).coerceIn(16.dp, 32.dp)
+        }
         Column(Modifier.fillMaxSize().padding(bottom=4.dp),verticalArrangement=Arrangement.spacedBy(gap)) {
             // Reserve the bottom cards first. The orbit receives the remaining viewport, never a fixed height.
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center) {
@@ -112,11 +117,6 @@ internal val LocalUiMotion = compositionLocalOf { false }
                 val pressScale by animateFloatAsState(if(pressed&&motion) .965f else 1f,animationSpec=if(motion)tween(150,easing=FastOutSlowInEasing) else snap(),label="planet press")
                 OrbitScene(state,dnsState,profile?.dnsConfigured==true,motion,orbitPhase,atmospherePhase,Modifier.size(diameter).scale(pressScale).clip(CircleShape)
                     .semantics{contentDescription=action}.clickable(interactionSource=interaction,indication=null,enabled=state!=LinkState.Stopping,role=Role.Button,onClick=toggle))
-            }
-            val statusInset = when {
-                tiny -> 2.dp
-                compact -> 8.dp
-                else -> (maxHeight * .032f).coerceIn(16.dp, 32.dp)
             }
             val subtitle = liveSubtitle ?: field?.subtitle ?: tr(when (state) {
                 LinkState.Connected -> if (simulation) "Simulation" else "Connected"
