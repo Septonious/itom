@@ -68,3 +68,74 @@ The field instrument can check real account timing, reachability, cancellation a
 [Shared qualification](results/e304308a591e.md) passed 19 checks at e304308a. The independent suite failed 147 of 420 cases. No timing threshold or load was changed. The [first successful pair](https://github.com/Septonious/itom/actions/runs/49100658184) and [shared CI](https://github.com/Septonious/itom/actions/runs/49100658198) used dc7bed79. The change between these two source revisions affects only the Gradle field directory.
 
 Artifact 16670667384 matched GitHub's SHA-256 `1ef86a8f931d63e0d1e3114030ba987373bd33dc4c5a7e508f2a26bce25c850e`. Its binary, APK and source checksums verified. The Linux executable reported the expected source revision. The APK carried the ARM64 and x86-64 engine libraries with 16 KiB ELF alignment. Inspection also found two 32-bit graphics libraries with no matching engine. This package was held for correction.
+
+## ARM64 field pair
+
+The paired package uses [9eb1455a](https://github.com/Septonious/itom/commit/9eb1455abe9ec4ca41e5dc9c9455b9b113b787ce). The [field build](https://github.com/Septonious/itom/actions/runs/49101996270) and [shared checks](https://github.com/Septonious/itom/actions/runs/49101996271) passed. Use the [field guide](field-guide.md) for the single-account trial. The trial does not carry other applications' traffic.
+
+| Source | Git object |
+|---|---|
+| Package and peer | `9eb1455abe9ec4ca41e5dc9c9455b9b113b787ce` |
+| Integrated app | `5c5b5ed0579ab49bf500b9202dbe56a1d69d845a` |
+| Engine | `8d6585028d573b7f898789ba38ba1d205658287a` |
+| Mail fork | `298b5a705cedb62ac6c6636608d72dcaaee6c286` |
+| Field test overlays and checker | `25bbb3bcabbd01f38236292916732959f26a7abf` |
+
+### Held build and cancellation correction
+
+The [4ec1d511 run](results/4ec1d5110450.md) passed 400 ordinary tests but failed the cancellation subtest in the race suite. The older two-ABI emulator job also stopped before launching Android because the runner could not locate its virtual device. Do not use that package.
+
+The caller could cancel an IDLE wait while the bounded operation was still propagating cancellation. A successful DONE then allowed an empty read to escape as `ErrNoMessage`. The real caller check failed once in 100 repetitions. A deterministic test isolated the gap before connection teardown and failed all three repetitions on the old implementation. [5795a8b4](https://github.com/Septonious/itom/commit/5795a8b4ae2042b1d66a6704df90af911dbfa62d) still joins the IDLE worker and now checks the caller context after joining. Both the deterministic and ordinary cancel cases passed 300 repetitions each under the race detector. No deadlines were extended.
+
+### Build verification
+
+The build uses Go 1.27.1, the pinned Android NDK, a checked host JNI invocation, all three debug unit test variants, field release lint, shrinking and APK signature verification. The field APK has package ID `org.itom.client.field`, minimum API 29, version code 20010 and APK Signature Scheme v2 with a test certificate. Only `arm64-v8a` appears in the APK. Both native libraries are under that directory. The extracted engine has 16 KiB ELF load alignment, the full source ID and exported revision, begin, cancel and execute bridge methods. The Linux peer is `amd64` with GOAMD64 v1. A separate local build from the clean detached revision matched it byte for byte.
+
+| Download | SHA-256 |
+|---|---|
+| GitHub artifact 16671387379 | `0a63cd566bdecba1e6d03bba6f26318f1e6ac4e302c6189589a5d433e030840f` |
+| itom-2.0.0-field1-arm64-v8a.apk | `eb5486426f522e8c462ad74d9869d46659a8e8c9a9771c50f95eb320f9890d73` |
+| itom-field-linux-amd64 | `1c1c27a3fdf1edbc6fc458773f87d01f6f7f3cb3d562c705bfe2f78dd1312064` |
+| Test signing certificate | `d1cd808d0aa3293f12b430334b0f0988a11ea56a08936bd96985181d4e77ca0e` |
+
+The downloaded ZIP matched GitHub's digest. All eight checksums verified on extraction. The packaged checker accepted two opposite-role reports from the same local TLS session with the embedded source ID. It rejected a repeated phone report in the peer slot. The checker validates consistency only.
+
+### Exact-source replay
+
+Run `python3 -B docs/stage2/field-tests/field_delivery.py` from the package revision. All nine owner exit and restart cases passed. The table shows serial RTT in milliseconds. Each row has 20 attempts, 20 verified replies and zero lost. The first two rows are from the separate unshaped local TLS test with the release revision injected. The remaining rows used a rate-limited local fixture during background qualification. Scheduling and disk timing vary. A silent reader gets no notification.
+
+| Mbps | Wake | Role | Over 200 ms | Min | Median | p95 | p99 | Max |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| Unshaped | Normal | Phone | 0 | 0.438 | 1.576 | 21.980 | 122.467 | 122.467 |
+| Unshaped | Normal | Linux | 0 | 0.479 | 1.475 | 11.724 | 15.104 | 15.104 |
+| 2 | Normal | Phone | 5 | 16.698 | 92.666 | 479.390 | 575.009 | 575.009 |
+| 2 | Normal | Linux | 10 | 21.661 | 152.515 | 305.002 | 370.351 | 370.351 |
+| 2 | Silent | Phone | 9 | 75.640 | 153.277 | 510.852 | 511.169 | 511.169 |
+| 2 | Silent | Linux | 10 | 81.548 | 172.588 | 376.137 | 390.471 | 390.471 |
+| 5 | Normal | Phone | 5 | 13.224 | 72.017 | 251.758 | 254.030 | 254.030 |
+| 5 | Normal | Linux | 0 | 15.311 | 104.296 | 182.591 | 185.818 | 185.818 |
+| 5 | Silent | Phone | 5 | 69.615 | 88.282 | 238.829 | 252.652 | 252.652 |
+| 5 | Silent | Linux | 3 | 81.486 | 124.509 | 205.714 | 230.949 | 230.949 |
+
+There were 47 late observations among 160 overlapping endpoint measurements on the two constrained links. This is one more than in the earlier recorded pass. No comparative latency gain is claimed. No physical phone, live mailbox, multi-account application or external network was exercised by these fixtures.
+
+### Qualification across the fix
+
+Both clean revisions ran `python3 -B scripts/stage2/qualify.py --with-demand`. The [older report](results/4ec1d5110450.md) failed the shared race check. The [package report](results/9eb1455abe9e.md) passed 19 shared checks including 401 ordinary tests and 8 fuzz seed suites. The combined command returned 1 both times because the independent matrix remained red. The home, cellular and sensitivity series match exactly. All four independent CSVs are byte-identical between revisions. The independent totals are 19,305,376 writes, zero lost and 602,391 over 200 ms. The miss count is 147 of 420 duplex cases. The fix addresses cancellation only.
+
+For the additional exact-source checks run the following from the engine directory.
+
+```bash
+go test -race -count=300 -run '^TestInventoryCancelBeforeOwnerTeardown$|^TestWaitNextWakeAndRepair$/^cancel$' ./carrier/imap
+go test -race -count=8 -run 'TestWaitNextWakeAndRepair|TestReadNext|TestFieldPair|TestInventoryCancel|TestStopBeforeDispatch' ./carrier/imap ./field ./internal/fieldhost
+go test -count=1 -ldflags="-X itom.local/engine/field.Revision=$(git rev-parse HEAD)" -run '^TestFieldPair$/^complete$' -v ./field
+python3 -B ../docs/stage2/field-tests/test_verify_pair.py
+```
+
+### Android launch checks
+
+The [Android 11 check](https://github.com/Septonious/itom/actions/runs/49102511410) verified the package, installed it and found the UI9 Home action. Opening Diagnostics failed with SIGILL on a worker thread. The recorded stack includes the x86-64 emulator's `libndk_translation.so` instruction decoder. The packaged library reports `GOOS=android`, `GOARCH=arm64` and `GOARM64=v8.0`. These facts cannot establish whether a physical device will reproduce the failure. An independent test harness issue also expected Home after one Back press. Diagnostics belongs to Settings in UI9 and the updated check follows both steps.
+
+The [Android 15 check](https://github.com/Septonious/itom/actions/runs/49102794648) downloaded the same artifact from run 49101996270. It verified all eight checksums, installed only the ARM64 APK on a translation-capable image, launched Home, opened Diagnostics through the planet, read **Engine 9eb1455abe9e** from the native bridge and returned through Settings to Home. Wi-Fi and mobile data were disabled in the emulator before installation. No account data was entered. The harness changes at `c3808ec60db9face1797101a5ff6dc9f198be6e9` leave the app and engine trees identical to the package source. This test covers launch and JNI loading. Physical ARMv8 execution and mailbox delivery remain unverified.
+
+An offline walkthrough of the Linux instructions used synthetic input for the Python prompt, confirmed mode 0600 and the two expected keys, and replaced the fixture with an empty JSON object before invoking the packaged executable. The peer rejected that object with exit 2 before creating any trial state. No login was attempted.

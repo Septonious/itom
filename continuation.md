@@ -7,6 +7,16 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## UI9 measurement checkpoint · 13 December 2026
+
+[Field 1 setup](docs/stage2/field-guide.md) · [Exact package and evidence](docs/stage2/field-evidence.md#arm64-field-pair) · [Qualification](docs/stage2/results/9eb1455abe9e.md) · [Actions package](https://github.com/Septonious/itom/actions/runs/49101996270)
+
+Use UI9 from `work-2.0-ui-final` at `94b7edb21521b567ee27578bfd2293591e82299a`. UI8 on the CP14 integration baseline is historical. Continue on this dedicated development branch. Preserve the clean and simulation flavors. The Android ARMv8 and Linux amd64 measurement build is pinned at `9eb1455abe9ec4ca41e5dc9c9455b9b113b787ce`. The [Android 15 emulator](https://github.com/Septonious/itom/actions/runs/49102794648) loaded that exact engine. [Android 11 under ARM translation](https://github.com/Septonious/itom/actions/runs/49102511410) hit SIGILL. Physical phone behavior is unverified. Do not mix builds or replace a deployed server with this one-shot peer.
+
+Owner interruption after reservation, publication and receipt passed nine local checks. The 2 and 5 Mbps reader replay completed 160 endpoint measurements with 47 above 200 ms. The caller cancellation check now survives a successful IDLE join. Shared checks passed. Independent home demand still missed 147 of 420 cases. No timing requirements changed. The field pair tests one dedicated account and fixed payloads only.
+
+Next collect matching phone and Linux reports on authorized Wi-Fi and cellular paths. Keep setup, APPEND and full reply timing separate. Check the effect of missed notifications against local results before changing scheduling. Remaining product work includes multi-account restart and shared credit across independent endpoints, the independent home and cellular gates, application traffic and device lifecycle tests. No automatic maintenance or Stage III promotion.
+
 ## Matched ledger recovery · 13 December 2026
 
 [Replayed evidence and open gates](docs/stage2/ledger-replay.md) · [Two independent endpoints](docs/stage2/account-budget.md) · [Clean qualification](docs/stage2/results/629dfc9660ee.md)

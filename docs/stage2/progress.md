@@ -2,7 +2,11 @@
 
 13 December 2026 · [Architecture](../ITOM-2.0-PLAN.md) · [Qualification](results/629dfc9660ee.md) · [Writer study](refill.md) · [Results register](results/README.md)
 
-**Stay in standalone Stage II. Estimated coverage is 64/100. Promotion is blocked.** This is a judgment about demonstrated scope using the [previous review's rubric](interim-review.md). It cannot predict elapsed time, field latency or the probability of shipping. Each of the ten rows retains the same five deliverables. A completed local check gets two points, a partial demonstration one, and missing evidence zero. The score rises from 46 because there is now evidence for startup, multi-user grants, restart, receiver timing, shared queues and guarded pacing. A passing unit suite cannot substitute for a working product pair.
+**Current field checkpoint.** The [UI9 field pair](field-guide.md) adds a bounded serial IMAP trial on one dedicated mailbox. [Build and test evidence](field-evidence.md#arm64-field-pair) covers the exact APK, Linux peer and local fixtures. Application traffic, distributed account allocation, eight-account field throughput and phone stability remain unverified. Stage II is open. Stage III is deferred.
+
+## Earlier standalone assessment at 629dfc96
+
+**Estimated coverage was 64/100. Promotion was blocked.** This is a judgment about demonstrated scope using the [previous review's rubric](interim-review.md). It cannot predict elapsed time, field latency or the probability of shipping. Each of the ten rows retains the same five deliverables. A completed local check gets two points, a partial demonstration one, and missing evidence zero. The score rises from 46 because there is now evidence for startup, multi-user grants, restart, receiver timing, shared queues and guarded pacing. A passing unit suite cannot substitute for a working product pair.
 
 ## What changed and how to interpret the numbers
 
