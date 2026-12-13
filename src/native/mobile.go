@@ -16,6 +16,7 @@ import (
 	"itom.local/core/socks"
 	"itom.local/core/tunnel"
 	"itom.local/core/wire"
+	"itom.local/mailstream"
 	"itom.local/mobile/routepolicy"
 	"net"
 	"net/netip"
@@ -497,7 +498,7 @@ func (c *Client) handleTCP(conn adapter.TCPConn) {
 		done := make(chan struct{}, 1)
 		go func() {
 			defer func() { done <- struct{}{} }()
-			n, e, stage := copyApplicationSocket(upstream, conn, make([]byte, 32<<10))
+			n, e, stage := copyApplicationSocket(upstream, conn, make([]byte, mailstream.StreamCopySize))
 			c.recordCopyStage(upstream, "upload", n, e, stage)
 			if e == nil {
 				e = upstream.CloseWrite()

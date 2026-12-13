@@ -485,7 +485,14 @@ func bridge(a, b net.Conn) {
 	wg.Add(2)
 	copyOne := func(dst, src net.Conn) {
 		defer wg.Done()
-		_, err := io.Copy(dst, src)
+		var err error
+		if _, ok := dst.(*Stream); ok {
+			// Limit the read size even for TCPConn.WriteTo. The stream
+			// accepts bytes in order and needs no additional read-ahead.
+			_, err = io.CopyBuffer(dst, struct{ io.Reader }{src}, make([]byte, StreamCopySize))
+		} else {
+			_, err = io.Copy(dst, src)
+		}
 		if err == nil || errors.Is(err, io.EOF) {
 			if closer, ok := dst.(interface{ CloseWrite() error }); ok {
 				_ = closer.CloseWrite()

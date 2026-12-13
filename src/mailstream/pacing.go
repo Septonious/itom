@@ -71,10 +71,22 @@ func (p *bulkPacer) ready(n int, rate float64, now time.Time) bool {
 		p.started, p.bytes = time.Time{}, 0
 		return true
 	}
+	// A larger encoded envelope is not permission to double the initial
+	// burst on a measured slow or guarded link. Preserve the legacy
+	// pacing quantum in that regime regardless of negotiated geometry.
+	plain := maxBulkMailPlain
+	if p.guarded || rate < 2_500_000 {
+		plain = maxMailPlain
+	}
+	quantum := max(plain, min(4*plain, int(rate*0.008)))
 	interval := time.Duration(float64(p.bytes) / rate * float64(time.Second))
 	if p.started.IsZero() {
 		p.started, p.bytes = now, 0
-	} else if deadline := p.started.Add(interval); !now.Before(deadline) {
+	} else if deadline := p.started.Add(interval); !now.Before(deadline) &&
+		(p.bytes+n > quantum || now.Sub(deadline) > 5*time.Millisecond) {
+		// During a late wake, the first few records may each fit the
+		// scheduling remainder. Resetting bytes on each such record
+		// gives the same burst a partial second MIME publication.
 		// Keep the fractional scheduling remainder across dispatcher ticks.
 		// Starting each burst at the late wake rounds every interval upward
 		// and can systematically depress the measured delivery rate. Bound
@@ -84,14 +96,6 @@ func (p *bulkPacer) ready(n int, rate float64, now time.Time) bool {
 		}
 		p.started, p.bytes = deadline, 0
 	}
-	// A larger encoded envelope is not permission to double the initial
-	// burst on a measured slow or guarded link. Preserve the legacy
-	// pacing quantum in that regime regardless of negotiated geometry.
-	plain := maxBulkMailPlain
-	if p.guarded || rate < 2_500_000 {
-		plain = maxMailPlain
-	}
-	quantum := max(plain, min(4*plain, int(rate*0.008)))
 	if p.bytes+n <= quantum {
 		return true
 	}
