@@ -52,7 +52,7 @@ func (f *Flight) BeginReady(epoch uint64, d estimate.Direction, heads []WriteHea
 	if err != nil {
 		return -1, Ticket{}, retry, err
 	}
-	f.lanes[d].nextHead = uint8(chosen + 1)
+	f.lanes[d].advance(chosen)
 	return chosen, k, 0, nil
 }
 
@@ -80,13 +80,39 @@ type StreamHead struct {
 // from one slot. Advance only that slot by the returned number of writes.
 // No source, length slice or payload is retained.
 func (f *Flight) BeginReadyStreams(epoch uint64, d estimate.Direction, heads []StreamHead, at time.Duration) (int, StreamGrant, time.Duration, error) {
+	return f.beginStreams(epoch, d, heads, nil, at)
+}
+
+// BeginTimedStreams uses the original ready time of each eligible head.
+// Supply one monotonic offset per stable slot. Entries with empty lengths
+// are ignored. At most two earlier heads can precede a normal turn, so
+// an old backlog cannot permanently lock out a newly ready source.
+// A rotating head waiting at least 15% of target keeps its turn.
+// Equal release times use rotation. No clock read or waiting is introduced.
+func (f *Flight) BeginTimedStreams(epoch uint64, d estimate.Direction, heads []StreamHead, since []time.Duration, at time.Duration) (int, StreamGrant, time.Duration, error) {
+	if epoch != f.epoch {
+		return -1, StreamGrant{}, 0, ErrEpoch
+	}
+	if len(since) != len(heads) {
+		return -1, StreamGrant{}, 0, ErrInput
+	}
+	return f.beginStreams(epoch, d, heads, since, at)
+}
+
+func (l *lane) advance(slot int) {
+	l.nextHead = uint8(slot + 1)
+	l.earlyGrants = 0
+}
+
+func (f *Flight) beginStreams(epoch uint64, d estimate.Direction, heads []StreamHead, since []time.Duration, at time.Duration) (int, StreamGrant, time.Duration, error) {
 	if epoch != f.epoch {
 		return -1, StreamGrant{}, 0, ErrEpoch
 	}
 	if f.writers == nil || d > estimate.Download || at < f.last || len(heads) == 0 || len(heads) > MaxHeads {
 		return -1, StreamGrant{}, 0, ErrInput
 	}
-	var ready uint64
+	var ready, oldest uint64
+	first := at
 	for i, h := range heads {
 		if len(h.Lengths) == 0 {
 			continue
@@ -95,17 +121,39 @@ func (f *Flight) BeginReadyStreams(epoch uint64, d estimate.Direction, heads []S
 			return -1, StreamGrant{}, 0, ErrInput
 		}
 		ready |= 1 << i
+		if since != nil {
+			if since[i] < 0 || since[i] > at {
+				return -1, StreamGrant{}, 0, ErrInput
+			}
+			if since[i] < first {
+				first, oldest = since[i], 0
+			}
+			if since[i] == first {
+				oldest |= 1 << i
+			}
+		}
 	}
-	chosen := f.lanes[d].choose(ready)
+	l := &f.lanes[d]
+	chosen := l.choose(ready)
 	if chosen < 0 {
 		f.last = at
 		return -1, StreamGrant{}, 0, ErrBusy
+	}
+	turn := chosen
+	// Once the rotating head has waited 15% of the target, protect
+	// its next opportunity even if other streams have older backlogs.
+	if oldest != 0 && l.earlyGrants < 2 && at-since[turn] < f.cfg.Target*3/20 {
+		chosen = l.choose(oldest)
 	}
 	h := heads[chosen]
 	g, retry, err := f.BeginStream(epoch, d, h.Preferred, h.Lengths, at)
 	if err != nil {
 		return -1, StreamGrant{}, retry, err
 	}
-	f.lanes[d].nextHead = uint8(chosen + 1)
+	if chosen == turn {
+		l.advance(chosen)
+	} else {
+		l.earlyGrants++
+	}
 	return chosen, g, 0, nil
 }

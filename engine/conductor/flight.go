@@ -53,6 +53,7 @@ const (
 )
 
 type lane struct {
+	earlyGrants  uint8 // consecutive grants ahead of the rotating stream
 	nextHead     uint8 // next independent application head after a grant
 	floor        responseFloor
 	threshold    time.Duration
