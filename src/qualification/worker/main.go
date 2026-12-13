@@ -128,6 +128,7 @@ type accountSample struct {
 }
 
 type result struct {
+	PacketTrain map[string][]float64 `json:"packet_train,omitempty"`
 	ChurnMS []float64 `json:"churn_ms,omitempty"`
 	RecoveryCompletedBeforePhase int      `json:"recovery_completed_before_phase,omitempty"`
 	InitialRecoveredClientBytes  int64    `json:"initial_recovered_client_bytes,omitempty"`
@@ -170,6 +171,7 @@ func run() (err error) {
 	probeTimeout := flag.Duration("probe-timeout", 3*time.Second, "application echo deadline; 30s only in abrupt rate-collapse recovery model")
 	duration := flag.Duration("duration", 12*time.Second, "application send duration per phase")
 	recoveredVector := flag.String("recovered-client-bytes", "", "generated fixture only: exact per-account conservative crash debts")
+	packets := flag.Bool("packet-train", false, "add timed 40/20 pps native UDP echo trains")
 	churn := flag.Bool("churn", false, "four waves of eight additional TLS sessions around download")
 	downloadFirst := flag.Bool("download-first", false, "match download/upload speedtest ordering")
 	recoveredMiB := flag.Int("recovered-client-mib", 0, "conservative crash-retention debt per client account, seeded only in generated fixture state")
@@ -193,6 +195,9 @@ func run() (err error) {
  dnsMode := flag.String("fixture-dns-mode", "off", "local generated DNS only: off, healthy, slow, outage, parallel")
  dnsRTT := flag.Duration("fixture-dns-rtt", 6*time.Millisecond, "independent local DNS propagation RTT")
 	flag.Parse()
+	if *packets && (!*churn || !*encryptedExit || *frontend != "native-tun" || *duration != 15*time.Second) {
+		return errors.New("packet train requires the 15 second native paired churn fixture")
+	}
 	if *churn && (*duplex || !*downloadFirst || *cycles != 1) {
 		return errors.New("churn requires one download-first cycle")
 	}
@@ -371,9 +376,21 @@ func run() (err error) {
 		}
 		cfg.Accounts = append(cfg.Accounts, servercfg.Account{ID: name, Mail: mailbox.Config{Host: "127.0.0.1", Port: p.ServerPort, TLS: "tls", Username: name, Password: "fixture-only"}})
 	}
+	var packetTarget string
+	var packetPort uint16
+	if *packets {
+		sock, err := packetEcho()
+		if err != nil {
+			return err
+		}
+		defer sock.Close()
+		packetTarget = sock.LocalAddr().String()
+		packetPort = uint16(sock.LocalAddr().(*net.UDPAddr).Port)
+		r.PacketTrain = make(map[string][]float64)
+	}
 	serverDone := make(chan error, 1)
 	go func() {
-		serverDone <- serveFixture(ctx, cfg, filepath.Join(*state, "server"), listener.Addr().String(), echo.Addr().String(), *encryptedExit)
+		serverDone <- serveFixture(ctx, cfg, filepath.Join(*state, "server"), listener.Addr().String(), echo.Addr().String(), packetTarget, *encryptedExit)
 	}()
 	defer func() {
 		cancel()
@@ -421,7 +438,7 @@ func run() (err error) {
 	}
 	r.Stage = "startup"
 	started := time.Now()
-	client, err := startPerformanceClient(ctx, profile, filepath.Join(*state, "client"), *frontend)
+	client, err := startPerformanceClient(ctx, profile, filepath.Join(*state, "client"), *frontend, *packets)
 	if err != nil {
 		return err
 	}
@@ -603,7 +620,7 @@ func run() (err error) {
 	}}
 	defer transport.CloseIdleConnections()
 	httpClient := &http.Client{Transport: transport, Timeout: *duration + 30*time.Second}
-	phase := func(upload, download bool) error {
+	phase := func(upload, download bool) (phaseErr error) {
 		name := "upload"
 		if !upload {
 			name = "download"
@@ -615,6 +632,17 @@ func run() (err error) {
 		probePhase(name)
 		if e := mark(); e != nil {
 			return e
+		}
+		if *packets {
+			finish, e := startTrain(ctx, client.(*nativePerformanceClient), packetPort, download)
+			if e != nil {
+				return e
+			}
+			defer func() {
+				samples, e := finish()
+				r.PacketTrain[name] = samples
+				phaseErr = errors.Join(phaseErr, e)
+			}()
 		}
 		loadedStart := len(r.LoadedMS)
 		begin := time.Now()

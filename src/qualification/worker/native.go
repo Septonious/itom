@@ -17,6 +17,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 	"itom.local/core/servercfg"
 	"itom.local/core/socks"
 	"itom.local/core/tunnel"
@@ -77,7 +78,7 @@ func (c *nativePerformanceClient) Open(ctx context.Context, target wire.Connect)
 	return conn, netip.AddrPort{}, nil
 }
 
-func startPerformanceClient(ctx context.Context, p servercfg.Profile, dir, frontend string) (performanceClient, error) {
+func startPerformanceClient(ctx context.Context, p servercfg.Profile, dir, frontend string, packets bool) (performanceClient, error) {
 	if frontend == "direct" {
 		return tunnel.StartClientWithOptions(ctx, p, dir, nil, tunnel.ClientOptions{Diagnostics: true})
 	}
@@ -90,7 +91,7 @@ func startPerformanceClient(ctx context.Context, p servercfg.Profile, dir, front
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
-	raw, e := json.Marshal(map[string]any{"Profile": p, "DNS": []string{"127.0.0.1"}, "Socks": map[string]any{"Port": port, "Authentication": false}, "Diagnostics": true})
+	raw, e := json.Marshal(map[string]any{"AllowUDP": packets, "Profile": p, "DNS": []string{"127.0.0.1"}, "Socks": map[string]any{"Port": port, "Authentication": false}, "Diagnostics": true})
 	if e != nil {
 		return nil, e
 	}
@@ -133,7 +134,11 @@ func startPerformanceClient(ctx context.Context, p servercfg.Profile, dir, front
 		unix.Close(pair[1])
 		return fail(e)
 	}
-	app := stack.New(stack.Options{NetworkProtocols: []stack.NetworkProtocolFactory{ipv4.NewProtocol}, TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol}})
+	protocols := []stack.TransportProtocolFactory{tcp.NewProtocol}
+	if packets {
+		protocols = append(protocols, udp.NewProtocol)
+	}
+	app := stack.New(stack.Options{NetworkProtocols: []stack.NetworkProtocolFactory{ipv4.NewProtocol}, TransportProtocols: protocols})
 	if e := app.CreateNIC(1, link); e != nil {
 		app.Close()
 		unix.Close(pair[1])

@@ -1,4 +1,4 @@
-name: Stage II RC3 home sensitivity
+name: Stage II field sensitivity
 on:
   push:
     branches: [work-2.0-stage2-development]
@@ -20,6 +20,10 @@ jobs:
           - {trial: 3, args: '--dynamic'}
           - {trial: 4, args: '--pressure'}
           - {trial: 5, args: '--pressure'}
+          - {trial: 6, args: '--packets'}
+          - {trial: 7, args: '--packets'}
+          - {trial: 8, args: '--packets', archived: true}
+          - {trial: 9, args: '--packets', archived: true}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -33,16 +37,29 @@ jobs:
             src
             engine
           persist-credentials: false
+      - uses: actions/checkout@v4
+        if: matrix.archived
+        with:
+          path: archived
+          ref: b0f82f3935de785d56661790671a66c5b54dc7c4
+          sparse-checkout: |
+            src
+            engine
+          persist-credentials: false
+      - name: Apply only the measurement harness to the frozen RC4 checkout
+        if: matrix.archived
+        run: cp -R src/qualification/. archived/src/qualification/
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.1'
           cache: false
       - name: Fetch pinned dependencies
-        working-directory: src/qualification
+        working-directory: ${{ matrix.archived && 'archived/src/qualification' || 'src/qualification' }}
         run: go mod download
       - name: Exercise fast commands with delayed APPEND service
         env:
           GOPROXY: 'off'
+        working-directory: ${{ matrix.archived && 'archived' || '.' }}
         run: python3 src/qualification/replay_home.py "$RUNNER_TEMP/replay" --revision itom-2-0-rc4 ${{ matrix.args }}
       - uses: actions/upload-artifact@v4
         if: always()

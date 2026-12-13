@@ -46,7 +46,10 @@ def main():
     parser.add_argument('--revision', required=True)
     parser.add_argument('--dynamic', action='store_true', help='allow real grant changes above eight')
     parser.add_argument("--pressure", action="store_true", help="RC4 slow APPEND and 32 TLS connections")
+    parser.add_argument("--packets", action="store_true", help="add measured RC4 UDP cadence")
     args = parser.parse_args()
+    if args.packets:
+        args.pressure = True
     with tempfile.TemporaryDirectory() as work:
         provider, worker = Path(work)/'provider', Path(work)/'worker'
         identity = dict(source=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=HERE,
@@ -56,7 +59,7 @@ def main():
                         gomaxprocs=os.getenv('GOMAXPROCS', 'auto'))
         issues = run(provider, worker, args.out, 15, 'plus' if args.pressure else 'minus', 0, False, encrypted=True,
                      profile='rc3-home', diagnostic=True, account_ceiling=0 if args.dynamic else 8,
-                     expected_revision=args.revision, trace_home=True, churn=args.pressure)
+                     expected_revision=args.revision, trace_home=True, churn=args.pressure, packets=args.packets)
     data = json.loads((args.out/'result.json').read_text())
     if (data.get('diagnostics') or {}).get('Revision') != args.revision:
         issues.append('unexpected revision')
@@ -70,6 +73,13 @@ def main():
         report["opening_waves"] = distribution(times)
         if len(times) != 32:
             issues.append("incomplete TLS opening waves")
+    if args.packets:
+        series = data.get("packet_train") or {}
+        report["udp_ms"] = series
+        report["udp"] = {k: distribution(v) for k,v in series.items()}
+        for direction, count in (("download",600),("upload",300)):
+            if len(series.get(direction, [])) != count:
+                issues.append("incomplete UDP train " + direction)
     report.update(identity=identity, profile="rc4-pressure" if args.pressure else "rc3-home",
                   dynamic=args.dynamic,
                   diagnostic_only=True, issues=issues, stage=data.get('stage'),

@@ -12,9 +12,9 @@ import (
 	"itom.local/core/wire"
 )
 
-func serveFixture(ctx context.Context, cfg servercfg.Config, dir, origin, echo string, encrypted bool) error {
+func serveFixture(ctx context.Context, cfg servercfg.Config, dir, origin, echo, packetTarget string, encrypted bool) error {
 	if encrypted {
-		return serveEncryptedFixture(ctx, cfg, dir, origin, echo)
+		return serveEncryptedFixture(ctx, cfg, dir, origin, echo, packetTarget)
 	}
 	return tunnel.ServeManaged(ctx, cfg, dir, nil, func(call context.Context, _ servercfg.User, target wire.Connect) (*net.TCPConn, bool, error) {
 		address := net.JoinHostPort(target.Host, strconv.Itoa(int(target.Port)))
@@ -37,7 +37,7 @@ func serveFixture(ctx context.Context, cfg servercfg.Config, dir, origin, echo s
 
 // Paired QUIC endpoints over UDP, same tunnel server and native
 // TCP frontend. Only this fixture can dial its generated loopback origins.
-func serveEncryptedFixture(ctx context.Context, cfg servercfg.Config, dir, origin, echo string) error {
+func serveEncryptedFixture(ctx context.Context, cfg servercfg.Config, dir, origin, echo, packetTarget string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ln, e := net.ListenPacket("udp", "127.0.0.1:0")
@@ -68,7 +68,9 @@ func serveEncryptedFixture(ctx context.Context, cfg servercfg.Config, dir, origi
 			if host == "203.0.113.80" {
 				address = net.JoinHostPort("127.0.0.1", port)
 			}
-			if network != "tcp" || address != origin && address != echo {
+			tcpAllowed := network == "tcp" && (address == origin || address == echo)
+			udpAllowed := network == "udp" && packetTarget != "" && address == packetTarget
+			if !tcpAllowed && !udpAllowed {
 				return nil, errors.New("fixture relay target denied")
 			}
 			return (&net.Dialer{}).DialContext(call, network, address)
