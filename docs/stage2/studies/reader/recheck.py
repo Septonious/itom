@@ -7,12 +7,17 @@ import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
 cases = parser.add_mutually_exclusive_group()
+cases.add_argument("--consumer", action="store_true", help="Stall one independent reader and verify application credit")
 cases.add_argument("--overlap", action="store_true", help="Restart a local reader while a writer waits for confirmation")
 cases.add_argument("--maintenance", action="store_true", help="Drain, join and reverify a live local mailbox")
 cases.add_argument("--process-pair", action="store_true", help="Check writer exit and independent reader recovery")
 cases.add_argument("--cost", action="store_true", help="Compare reader command counts and timing")
 args = parser.parse_args()
-if args.overlap:
+if args.consumer:
+    name = "consumer_test.go"
+    suite = "^TestConsumerPressure$"
+    flags = ["-race", "-count=5"]
+elif args.overlap:
     name = "overlap_test.go"
     suite = "^TestOverlappingProcesses$"
     flags = ["-race", "-count=3"]
@@ -35,7 +40,7 @@ else:
 source = Path(__file__).resolve().with_name(name)
 engine = source.parents[4] / "engine"
 files = [source]
-if args.overlap:
+if args.overlap or args.consumer:
     files.append(source.with_name("process_pair_test.go"))
 replace = {}
 for path in files:
