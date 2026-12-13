@@ -71,7 +71,10 @@ def main():
     parser.add_argument("--packets", action="store_true", help="add measured RC4 UDP cadence")
     parser.add_argument("--field-mix", choices=["direct","exit"], help="RC5 simultaneous TLS openings, short writes and six UDP streams")
     parser.add_argument("--field-tail", action="store_true", help="time-varying endpoint service from the RC5 download")
+    parser.add_argument("--early-visible", action="store_true", help="control visibility sensitivity with constant tag budget")
     args = parser.parse_args()
+    if args.early_visible and not args.field_tail:
+        parser.error("--early-visible requires --field-tail")
     if args.field_tail and not args.field_mix:
         parser.error("--field-tail requires --field-mix")
     if args.field_mix:
@@ -88,7 +91,7 @@ def main():
         issues = run(provider, worker, args.out, 15, 'plus' if args.pressure else 'minus', 0, False, encrypted=args.field_mix != 'direct',
                      profile='rc3-home', diagnostic=True, account_ceiling=0 if args.dynamic else 8,
                      expected_revision=args.revision, trace_home=True, churn=args.pressure, packets=args.packets, field_mix=bool(args.field_mix),
-                     field_tail=args.field_tail)
+                     field_tail=args.field_tail, early_visible=args.early_visible)
     data = json.loads((args.out/'result.json').read_text())
     if (data.get('diagnostics') or {}).get('Revision') != args.revision:
         issues.append('unexpected revision')
@@ -128,7 +131,7 @@ def main():
         report["tail_samples"] = {k: commands.get(k, 0) for k in ("TAIL_PHONE", "TAIL_SERVER")}
         if not all(report["tail_samples"].values()):
             issues.append("missing asymmetric service samples")
-    report.update(identity=identity, profile="rc5-tail" if args.field_tail else "rc5-mix" if args.field_mix else "rc4-pressure" if args.pressure else "rc3-home",
+    report.update(identity=identity, early_visible=args.early_visible, profile="rc5-tail" if args.field_tail else "rc5-mix" if args.field_mix else "rc4-pressure" if args.pressure else "rc3-home",
                   dynamic=args.dynamic,
                   diagnostic_only=True, issues=issues, stage=data.get('stage'),
                   server=server_samples(args.out, data.get('Phases')))

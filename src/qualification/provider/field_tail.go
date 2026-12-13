@@ -57,9 +57,10 @@ var exitServer = envelope{
 }
 
 type fieldTail struct {
-	route   string
-	start   atomic.Pointer[time.Time]
-	applied [2]atomic.Uint64
+	earlyVisible bool
+	route        string
+	start        atomic.Pointer[time.Time]
+	applied      [2]atomic.Uint64
 }
 
 func (f *fieldTail) mark(phase string, now time.Time) {
@@ -113,4 +114,15 @@ func (f *fieldTail) serviceForControl(now time.Time, control bool, user string, 
 		return 0
 	}
 	return f.service(now, user, server, tag)
+}
+
+// splitControlTime brackets an unobservable quantity in RC5. A tag
+// measures connection occupancy, not the instant the reader could FETCH.
+// In this sensitivity arm only, move half of the modeled CONTROL service
+// behind visibility without making that connection available any earlier.
+func (f *fieldTail) splitControlTime(control bool, service, tag time.Duration) (time.Duration, time.Duration) {
+	if f != nil && f.earlyVisible && control && service > 0 {
+		return service - service/2, tag + service/2
+	}
+	return service, tag
 }

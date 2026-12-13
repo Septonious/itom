@@ -82,7 +82,7 @@ jobs:
           GOPROXY: 'off'
         run: |
           cd src/mailstream
-          go test -mod=readonly -race -count=3 -shuffle=on -run 'Test.*(LiveControlPage|PublisherKeepalive|RC5FeedbackBatch|CommittedIdleFeedback|ControlWriterFresh|Interactive|FeedbackBursts|RC35Urgent|RC35Shared|PinnedProbe|IdleSelection|Home|Pacing|Delivery|PathEcho|Probe|QueueGuard|Guard|RC2[12]|RC19|Radio|ControlTail|MaintenanceRefuses)' .
+          go test -mod=readonly -race -count=3 -shuffle=on -run 'Test.*(ControlWake|ControlBurst|ControlTurn|FeedbackProgress|SmallReceipt|LiveControlPage|PublisherKeepalive|RC5FeedbackBatch|CommittedIdleFeedback|ControlWriterFresh|Interactive|FeedbackBursts|RC35Urgent|RC35Shared|PinnedProbe|IdleSelection|Home|Pacing|Delivery|PathEcho|Probe|QueueGuard|Guard|RC2[12]|RC19|Radio|ControlTail|MaintenanceRefuses)' .
           cd ../qualification
           go test -mod=readonly ./...
           cd ../core

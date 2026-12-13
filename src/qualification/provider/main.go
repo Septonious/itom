@@ -182,14 +182,17 @@ func (s *session) Append(folder string, r imap.LiteralReader, o *imap.AppendOpti
 	} else {
 		s.count("APPEND_DATA")
 	}
-	if d := s.tail.serviceForControl(started, control, s.user, s.serverSide, s.appendTagDelay); d > 0 {
-		time.Sleep(d)
-	} else if s.appendService > 0 {
+	service := s.tail.serviceForControl(started, control, s.user, s.serverSide, s.appendTagDelay)
+	if service == 0 && s.appendService > 0 {
 		s.appendOrdinal++
 		// Fixed metadata/service cost, distinct from low NOOP/network RTT.
 		// Independent account/command phases prevent synchronized ACK trains.
 		phase := int(s.appendOrdinal+uint64(len(s.user))+uint64(s.user[len(s.user)-1]))%5 - 2
-		time.Sleep(s.appendService + time.Duration(phase)*s.appendService/6)
+		service = s.appendService + time.Duration(phase)*s.appendService/6
+	}
+	before, after := s.tail.splitControlTime(control, service, s.appendTagDelay)
+	if before > 0 {
+		time.Sleep(before)
 	}
 	// Provider work is distinct from TCP RTT. Serial DATA publication can
 	// remain slow even while NOOP/control is fast, as in RC7 field uploads.
@@ -203,7 +206,7 @@ func (s *session) Append(folder string, r imap.LiteralReader, o *imap.AppendOpti
 		// Mail is committed and available to readers before the tagged
 		// APPEND response. This separate stress arm models command-slot
 		// occupancy, not a second pre-visibility delivery delay.
-		if s.appendTagDelay>0 {time.Sleep(s.appendTagDelay)}
+		if after > 0 { time.Sleep(after) }
 		tagged:=time.Since(started)
 		bucket := "over_64k"
 		for _, limit := range []int64{1024, 4096, 16384, 65536} {
@@ -543,6 +546,7 @@ func run() error {
 	missingControlDelay := flag.Duration("missing-control-delay", 0, "missing control SELECT/STATUS stall; LIST and creation remain available")
 	unavailableControlAccounts := flag.Int("unavailable-control-accounts", 0, "first N accounts refuse control lookup while healthy accounts continue")
 	mutationRowCost := flag.Duration("mutation-row-cost", 0, "per UID STORE service time; independent of APPEND and NOOP")
+	earlyVisible := flag.Bool("early-visible", false, "shift half of CONTROL service after publication in a field-tail diagnostic")
 	tailRoute := flag.String("field-tail", "", "optional RC5 CONTROL service envelope for direct or exit download")
 	appendService := flag.Duration("append-service", 0, "all APPEND per-command provider cost before mailbox visibility, with independent bounded jitter")
 	appendTagDelay := flag.Duration("append-tag-delay",0,"additional tagged-response delay after mailbox commit; independent diagnostic stress")
@@ -613,12 +617,15 @@ func run() error {
 		backend.AddUser(imapmemserver.NewUser(fmt.Sprintf("a%02d", n+1), "fixture-only"))
 	}
 	stats := &counts{messageSizes: map[string]map[imap.UID]int64{}, deletedUIDs: map[string]map[imap.UID]bool{}, metadata: map[string]*sync.RWMutex{}, largeData: map[string]bool{}, seeded: map[string]bool{}, live: map[string]int{}, peak: map[string]int{}, logins: map[string]int{}, commands: map[string]uint64{}, appendSizes: map[string]uint64{}}
+	if *earlyVisible && *tailRoute == "" {
+		return fmt.Errorf("early-visible requires field-tail")
+	}
 	var tail *fieldTail
 	if *tailRoute != "" {
 		if *tailRoute != "direct" && *tailRoute != "exit" {
 			return fmt.Errorf("unknown field tail %q", *tailRoute)
 		}
-		tail = &fieldTail{route: *tailRoute}
+		tail = &fieldTail{route: *tailRoute, earlyVisible: *earlyVisible}
 	}
 	var uploadReaderPort atomic.Int32
 	caps := imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapIdle: {}, imap.CapUIDPlus: {}, imap.CapUnselect: {}}

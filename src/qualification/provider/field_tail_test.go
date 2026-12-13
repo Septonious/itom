@@ -49,3 +49,21 @@ func TestFieldTailCompactNames(t *testing.T) {
 		}
 	}
 }
+
+func TestEarlyVisibilityPreservesSerializedBudget(t *testing.T) {
+	for _, f := range []*fieldTail{nil, {}, {earlyVisible: true}} {
+		for _, control := range []bool{false, true} {
+			for _, d := range []time.Duration{0, 1, 93 * time.Millisecond, 802 * time.Millisecond} {
+				const tag = 6 * time.Millisecond
+				before, after := f.splitControlTime(control, d, tag)
+				want := d
+				if f != nil && f.earlyVisible && control {
+					want -= d / 2
+				}
+				if before != want || before+after != d+tag {
+					t.Fatalf("%v %v %v %v", control, d, before, after)
+				}
+			}
+		}
+	}
+}
