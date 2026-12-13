@@ -93,6 +93,9 @@ func (p *Profile) Reconcile(expected uint64, d ProfileDemand, retry Assignments)
 		p.retire(i, removed)
 		next.Draining[i] |= removed
 		if v.Generation != next.Demand[i].Generation {
+			if f := p.flights[i]; f != nil {
+				f.binding.clearHistory()
+			}
 			p.fenced[i] = next.Draining[i]
 		}
 		next.Starting[i] &= keep

@@ -306,6 +306,7 @@ func (f *Flight) Tick(epoch uint64, now time.Duration) (Plan, error) {
 		return Plan{}, ErrInput
 	}
 	f.revision++
+	var ready [2]int
 	plan := Plan{Epoch: epoch, Revision: f.revision, At: now, Span: now - f.tick}
 	for i := range f.lanes {
 		l := &f.lanes[i]
@@ -334,6 +335,7 @@ func (f *Flight) Tick(epoch uint64, now time.Duration) (Plan, error) {
 					active++
 				}
 			}
+			ready[i] = active
 			cfg.Accounts = max(1, active)
 		}
 		pressure := s
@@ -357,6 +359,9 @@ func (f *Flight) Tick(epoch uint64, now time.Duration) (Plan, error) {
 	}
 	f.last = now
 	f.tick = now
+	if f.binding != nil && f.binding.history != nil {
+		f.binding.record(plan, f.cfg.Target, ready)
+	}
 	return plan, nil
 }
 

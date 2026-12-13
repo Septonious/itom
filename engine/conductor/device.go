@@ -10,6 +10,7 @@ import (
 // writers consume credit. Removing a grant must never renumber another
 // application's outstanding ticket.
 type deviceBinding struct {
+	history *decisionLog
 	blocked [2]int
 	profile *Profile
 	device  int
@@ -52,6 +53,7 @@ func (p *Profile) Detach(expected uint64, f *Flight) error {
 	if p.view.Starting[i]|p.view.Usable[i]|p.view.Draining[i] != 0 {
 		return ErrBusy
 	}
+	f.binding.clearHistory()
 	p.flights[i] = nil
 	p.view.Revision++
 	return nil
