@@ -6,11 +6,22 @@ import subprocess
 import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--cost", action="store_true", help="Compare reader command counts and timing")
+cases = parser.add_mutually_exclusive_group()
+cases.add_argument("--process-pair", action="store_true", help="Check writer exit and independent reader recovery")
+cases.add_argument("--cost", action="store_true", help="Compare reader command counts and timing")
 args = parser.parse_args()
-name = "selection_cost_test.go" if args.cost else "reader_recheck_test.go"
-suite = "^TestSelectionCost$" if args.cost else "^TestReader(WindowRecheck|TruncatedResponse)$"
-flags = ["-count=3"] if args.cost else ["-race", "-count=20"]
+if args.process_pair:
+    name = "process_pair_test.go"
+    suite = "^TestProcessPairEvidence$"
+    flags = ["-race", "-count=3"]
+elif args.cost:
+    name = "selection_cost_test.go"
+    suite = "^TestSelectionCost$"
+    flags = ["-count=3"]
+else:
+    name = "reader_recheck_test.go"
+    suite = "^TestReader(WindowRecheck|TruncatedResponse)$"
+    flags = ["-race", "-count=20"]
 source = Path(__file__).resolve().with_name(name)
 engine = source.parents[4] / "engine"
 target = engine / "carrier" / "imap" / source.name
