@@ -7,6 +7,7 @@ import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
 cases = parser.add_mutually_exclusive_group()
+cases.add_argument("--process-budget", action="store_true", help="Independent local endpoints with one admission owner across replacements")
 cases.add_argument("--account-budget", action="store_true", help="Two local endpoints with shared disk, role and admission accounting")
 cases.add_argument("--opposite", action="store_true", help="Verify a reverse stream while a reader has exited and a tag is withheld")
 cases.add_argument("--consumer", action="store_true", help="Stall one independent reader and verify application credit")
@@ -14,8 +15,15 @@ cases.add_argument("--overlap", action="store_true", help="Restart a local reade
 cases.add_argument("--maintenance", action="store_true", help="Drain, join and reverify a live local mailbox")
 cases.add_argument("--process-pair", action="store_true", help="Check writer exit and independent reader recovery")
 cases.add_argument("--cost", action="store_true", help="Compare reader command counts and timing")
+parser.add_argument("--timing", action="store_true", help="Repeat the process-budget study 20 times without race instrumentation")
 args = parser.parse_args()
-if args.account_budget:
+if args.timing and not args.process_budget:
+    parser.error("--timing requires --process-budget")
+if args.process_budget:
+    name = "process_budget_test.go"
+    suite = "^TestProcessBudget$"
+    flags = ["-count=20"] if args.timing else ["-race", "-count=3"]
+elif args.account_budget:
     name = "account_budget_test.go"
     suite = "^TestSharedAccountDebt$"
     flags = ["-race", "-count=5"]
@@ -54,7 +62,9 @@ if args.opposite:
     files.append(source.with_name("consumer_test.go"))
 if args.consumer or args.opposite:
     files.extend(source.with_name(n) for n in ("consumer_restart_test.go", "overlap_test.go"))
-if args.overlap or args.consumer or args.opposite or args.account_budget:
+if args.process_budget:
+    files.extend(source.with_name(n) for n in ("account_budget_test.go", "budget_endpoint_test.go"))
+if args.overlap or args.consumer or args.opposite or args.account_budget or args.process_budget:
     files.append(source.with_name("process_pair_test.go"))
 replace = {}
 for path in files:

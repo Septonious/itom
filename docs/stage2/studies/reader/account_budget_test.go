@@ -212,13 +212,51 @@ func exerciseSharedBudget(t *testing.T, mode string) {
 	var r sharedBudgetRun
 	defer func() {
 		cancel()
-		for i := range r.devices {
-			r.devices[i].workers.Wait()
-		}
-		if r.store != nil {
-			assertProcessOK(t, r.store.Close())
-		}
+		r.close(t)
 	}()
+	demand := r.start(t, ctx)
+	up, down := &r.devices[0], &r.devices[1]
+	p := up.profile
+	old := r.cycle(t, 0, mode == "early", conductor.AccountOwner{})
+	if _, err := p.Reserve(p.Revision(), 0, 0); err != conductor.ErrBusy {
+		t.Fatal("unapproved retry", err)
+	}
+	assertProcessOK(t, p.Reconcile(p.Revision(), demand, conductor.Assignments{1}))
+	r.cycle(t, 1, mode == "late", old)
+	if p.Failed(old) != conductor.ErrRevision || r.path.commits.Load() != 40 {
+		t.Fatal("stale owner or publication count")
+	}
+	r.checkDebt(t)
+	assertProcessOK(t, p.Detach(p.Revision(), up.flight))
+	for _, life := range r.endpoints {
+		assertProcessOK(t, life.Close(ctx))
+	}
+	up.report(t, 2)
+	down.report(t, 34)
+	for i := range r.devices {
+		var samples []int64
+		for k, d := range r.devices[i].verified {
+			if d != r.devices[i].ordered[k] {
+				t.Fatal("unexpected arrival reordering")
+			}
+			samples = append(samples, d.Nanoseconds())
+		}
+		t.Logf("VERIFIED order=%s dir=%d ns=%v", mode, i, samples)
+	}
+	t.Logf("DEBT order=%s records=%d data=%d reserve=%d failed_tags=2 endpoint_roles=4+4 remaining_roles=0", mode, r.path.commits.Load(), 40*r.literal, r.literal)
+}
+
+func (r *sharedBudgetRun) close(t *testing.T) {
+	for i := range r.devices {
+		r.devices[i].workers.Wait()
+	}
+	if r.store != nil {
+		assertProcessOK(t, r.store.Close())
+	}
+}
+
+func (r *sharedBudgetRun) start(t *testing.T, ctx context.Context) conductor.ProfileDemand {
+	t.Helper()
 	r.config, _ = tlsFixtureWithCaps(t, func(s imapserver.Session) imapserver.Session {
 		return appendFault{s, &r.path.commits, func() bool {
 			w := r.path.armed.Swap(nil)
@@ -254,15 +292,11 @@ func exerciseSharedBudget(t *testing.T, mode string) {
 	r.limits = retention.Limits{Bytes: 41 * r.literal, Reserve: r.literal, Slots: 4, Records: 128}
 	r.store, err = retention.OpenDiskStore(r.file, processAccount, r.limits, true, time.Second)
 	assertProcessOK(t, err)
-	old := r.cycle(t, 0, mode == "early", conductor.AccountOwner{})
-	if _, err := p.Reserve(p.Revision(), 0, 0); err != conductor.ErrBusy {
-		t.Fatal("unapproved retry", err)
-	}
-	assertProcessOK(t, p.Reconcile(p.Revision(), demand, conductor.Assignments{1}))
-	r.cycle(t, 1, mode == "late", old)
-	if p.Failed(old) != conductor.ErrRevision || r.path.commits.Load() != 40 {
-		t.Fatal("stale owner or publication count")
-	}
+	return demand
+}
+
+func (r *sharedBudgetRun) checkDebt(t *testing.T) {
+	t.Helper()
 	ledger := r.store.Ledger()
 	before := ledger.Snapshot()
 	for _, slot := range r.slots {
@@ -281,21 +315,4 @@ func exerciseSharedBudget(t *testing.T, mode string) {
 		t.Fatal("exceeded absolute budget", err)
 	}
 	r.reopen(t)
-	assertProcessOK(t, p.Detach(p.Revision(), up.flight))
-	for _, life := range r.endpoints {
-		assertProcessOK(t, life.Close(ctx))
-	}
-	up.report(t, 2)
-	down.report(t, 34)
-	for i := range r.devices {
-		var samples []int64
-		for k, d := range r.devices[i].verified {
-			if d != r.devices[i].ordered[k] {
-				t.Fatal("unexpected arrival reordering")
-			}
-			samples = append(samples, d.Nanoseconds())
-		}
-		t.Logf("VERIFIED order=%s dir=%d ns=%v", mode, i, samples)
-	}
-	t.Logf("DEBT order=%s records=%d data=%d reserve=%d failed_tags=2 endpoint_roles=4+4 remaining_roles=0", mode, r.path.commits.Load(), 40*r.literal, r.literal)
 }

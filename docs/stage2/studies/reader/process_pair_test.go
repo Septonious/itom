@@ -131,6 +131,11 @@ func (f processFixture) discover(t *testing.T, m *Mailbox) {
 func localFixtureInput(t *testing.T) (processFixture, *Mailbox) {
 	var f processFixture
 	assertProcessOK(t, json.NewDecoder(io.LimitReader(os.Stdin, 8192)).Decode(&f))
+	return f, fixtureOwner(t, f.localConfig(t))
+}
+
+func (f processFixture) localConfig(t *testing.T) TLSConfig {
+	t.Helper()
 	a, err := netip.ParseAddrPort(f.Address)
 	if err != nil || a.Addr() != netip.MustParseAddr("127.0.0.1") || f.Validity == 0 {
 		t.Fatal("expected local fixture")
@@ -139,8 +144,7 @@ func localFixtureInput(t *testing.T) (processFixture, *Mailbox) {
 	assertProcessOK(t, err)
 	roots := x509.NewCertPool()
 	roots.AddCert(cert)
-	m := fixtureOwner(t, TLSConfig{Address: a.String(), ServerName: "fixture.example.test", RootCAs: roots, Timeout: 3 * time.Second, MaxMessageBytes: 4096})
-	return f, m
+	return TLSConfig{Address: a.String(), ServerName: "fixture.example.test", RootCAs: roots, Timeout: 3 * time.Second, MaxMessageBytes: 4096}
 }
 
 func runLocalChild(t *testing.T, role string) {
