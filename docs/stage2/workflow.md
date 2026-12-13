@@ -4,7 +4,7 @@ Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2
 
 ## Stream admission
 
-For credit and receiver changes, include the [independent stalled-consumer check](consumer.md#verification). Require both streams to reach EOF and return the full receive commitment. Validate the sender after reopening its ledger. Keep the one-byte boundary, incorrect progress and repeated ticket controls. Recheck [all four consumer exits](consumer.md#recovery-at-the-credit-boundary) with no hint to the replacement about the last report. Count actual command repeats separately from application delivery.
+For credit and receiver changes, include the [independent stalled-consumer check](consumer.md#verification). Require both streams to reach EOF and return the full receive commitment. Validate the sender after reopening its ledger. Keep the one-byte boundary, incorrect progress and repeated ticket controls. Recheck [all four consumer exits](consumer.md#recovery-at-the-credit-boundary) with no hint to the replacement about the last report. Count actual command repeats separately from application delivery. Reproduce [the opposite-direction cases](consumer.md#reproduction-and-controls) and validate the complete transcript. All reverse application evidence must arrive before either the forward reader replacement or command release.
 
 Run [single-stream cellular controls](streams.md#reproduction-and-limits) and the [multi-stream burst study](bursts.md#verification) in addition to fixed-grant qualification when changing admission, pacing, or physical writer ownership. Capture per-write timing, blocked intervals and lost commands. The cap applies within one authorized ordered byte stream. It does not enable any change to the deployed protocol.
 

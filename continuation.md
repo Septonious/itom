@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Reverse progress through an interruption · 13 December 2026
+
+[Current scope and measurements](docs/stage2/progress.md) · [Clean reader results](docs/stage2/consumer.md#reverse-progress-while-the-upload-reader-is-down) · [Full qualification](docs/stage2/results/df04d0464f66.md)
+
+The loopback test now holds one upload response through the upload reader's exit and requires a complete reverse transfer before restart. Keep both folders, independent logs, missing-tag debt and exact application checks. Next account for both directions under one scheduler and one profile budget, then recheck under repeated faults and turnover. A controlled pause between separate owners cannot establish this integration. Independent demand still fails. Keep automatic maintenance off. The accepted UI, deployed wire format, production integration and provider access remain outside this work.
+
 ## Consumer recovery · 13 December 2026
 
 [Reader recovery](docs/stage2/consumer.md#recovery-at-the-credit-boundary) · [Last qualified engine](docs/stage2/results/df04d0464f66.md) · [Remaining gates](docs/stage2/progress.md)

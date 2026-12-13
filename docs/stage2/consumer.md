@@ -61,3 +61,35 @@ The saved state validator rejects missing or duplicate references, a wrong folde
 ### Verification of the restart study
 
 Run the [five reader commands](#verification) at fe9925af. The first control passed vet, 20 ordinary and five race rounds across three cases. The revised five cases passed vet, 20 ordinary and five race rounds, then five more race rounds from the clean commit. The last 25 cases include 20 forced exits. The validator rejected ten altered records per initial log and twelve per revised log. All four related suites matched the previous check counts and outcomes. Clean consumer log SHA-256 is `7850b60c3a6f43d5b65e249eb5433770bec84cad497941215998a4cdaa49706a`. The engine and qualification scripts still match df04d046. No simulated latency or data-rate results were inferred from fixture execution time.
+
+## Reverse progress while the upload reader is down
+
+[Clean source 69b07fee](https://github.com/Septonious/itom/commit/69b07fee4db8feea2e5abc58fc1500ecc9df244b) · [Go fixture](studies/reader/opposite_test.go) · [Transcript check](studies/reader/opposite_results.py)
+
+**All 510 download messages reached the application during the upload interruption.** Across 30 clean race cases, 3,840 upload messages were verified after counting the saved prefix and subsequent recovery together. There was no repeat publication. The two directions used the same local account and distinct pre-existing folders. A shared server and deliberately blocked reply make the order observable without comparing clocks between processes.
+
+1. The upload owner stores durable intent. The server commits message 64 and withholds the response. The upload reader exits after verifying this body. It has synchronized a record of either 63 or 64 observations. The parent confirms the exit and checks both the server counters and the saved record.
+2. The download writer uses its own folder, credit and ledger. A separate process consumes the two streams from the preceding study. This runs once with no download exit and once for each of the four possible interruptions. The same UID can occur in both folders. The body content differs by direction. The server chooses a counter by the selected folder before counting a FETCH.
+3. A new upload reader may start only after the download stream offsets, application evidence and reopened ledger have passed. The server must still be withholding response 64, with all 17 reverse publications and at least one FETCH for each already recorded. Only then can the original upload command return. No sleep establishes this ordering.
+4. The upload finishes with the final successful tag hidden. The receiving process verifies the body, the sender exits and reconciliation repeats against disk. Each case ends with 127 records with both sources of evidence and one with receipt only. This last record prevents reuse. Every FETCH is reconciled against its expected folder and UID, including the one repeated forward read when the saved prefix ended at 63.
+
+| Clean race sample | Unique messages | Total FETCH | Additional FETCH | Reader exits |
+|---|---:|---:|---:|---:|
+| Upload | 3,840 | 3,855 | 15 | 30 |
+| Download | 510 | 594 | 84 | 24 |
+
+The 84 additional download reads are six repetitions each of two four-read exits and two three-read exits. The five credit denials per case sum to 150. The application oracle covers the two download streams, totaling 522,240 bytes. The forward oracle checks exact message bodies and saved receipts. It does not assert a durable upload application sink.
+
+### Reproduction and controls
+
+Run from the clean source with the same Go version as [qualification](results/df04d0464f66.md). Save the log outside the checkout.
+
+```sh
+log=$(mktemp)
+python3 -B docs/stage2/studies/reader/recheck.py --opposite > "$log" &&
+python3 -B docs/stage2/studies/reader/opposite_results.py "$log"
+```
+
+The development fixture and the revision adding per-UID checks before releasing the blocked response each passed vet, five ordinary rounds and three race rounds. The clean repeat passed three rounds of ten cases. The clean log SHA-256 is `ca10c7f75ff76fba3410cf4dbd9ed7216a4bc36bdc153a6d4896addf6594b298`. The transcript verifier rejected 17 altered or incomplete logs per input. Temporary Go overlays deliberately removed the last reverse read from the count, added an extra read to either folder or released the blocked response early. Each failed at the intended assertion. These negative controls are excluded from the passing case count.
+
+The [five prior commands](#verification) all passed again. Their outcome counts matched the preceding recovery checkpoint. The shared engine and qualification scripts still match df04d046. This test uses distinct owners and a trusted harness to impose the pause. Separate local ledgers cannot establish the behavior of one deployed profile scheduler or a production account-wide quota. It measures causal ordering, integrity and command counts. It provides no RTT or service-rate measurements. Next observe both directions while one scheduler accounts for both demands, including aggregate debt under repeated faults and shutdown of every worker.
