@@ -28,18 +28,33 @@ def observe(text):
     return text
 
 
-def replay(out, *, order=False):
+def observe_limits(text):
+    for anchor, addition, before in (
+        ("var grants [2][]dispatch", "var waits [2]waitTrace\n\t", True),
+        ("s.offered += e.n\n\t\t\t}",
+         "\n\t\t\twaits[d].take(t, w, b.owner, d, b.now, b.retry[d], s.attempts, blocks)", False),
+        ("w.explain(t, d, grants[d], v, b.perPath[d])",
+         "\n\t\twaits[d].finish(t, w, d, grants[d], v)", False),
+    ):
+        require(text.count(anchor) == 1, "unexpected wait observation site")
+        text = text.replace(anchor, addition + anchor if before else anchor + addition)
+    return text
+
+
+def replay(out, *, order=False, limits=False):
     engine = ROOT / "engine"
     with tempfile.TemporaryDirectory() as tmp:
         files = {}
-        for name in [*REPLAY, "attribution_test.go"]:
+        require(not (order and limits), "use separate campaigns")
+        extra = ["limits_internal_test.go", "limits_test.go"] if limits else []
+        for name in [*REPLAY, "attribution_test.go", *extra]:
             target = engine / "conductor" / name
             require(not target.exists(), f"refusing to shadow {target}")
             src = HERE / name if name in REPLAY else Path(__file__).with_name(name)
             if name == REPLAY[0]:
                 text = observe(src.read_text())
                 src = Path(tmp) / name
-                src.write_text(text)
+                src.write_text(observe_limits(text) if limits else text)
             files[str(target)] = str(src)
         if order:
             name = "order_test.go"
@@ -54,10 +69,14 @@ def replay(out, *, order=False):
         overlay = Path(tmp) / "overlay.json"
         overlay.write_text(json.dumps({"Replace": files}))
         test = ["go", "test", "-mod=readonly", "-count=1", "-timeout=10m", "-v", "-overlay=" + str(overlay)]
+        checks = ["TestAttributionBoundaries"]
+        if limits:
+            checks.append("TestAdmissionLimits")
         with (out / "edges.log").open("xb") as f:
-            subprocess.run([*test, "-run=^TestAttributionBoundaries$", "./conductor"], cwd=engine,
+            subprocess.run([*test, "-run=^(" + "|".join(checks) + ")$", "./conductor"], cwd=engine,
                            check=True, stdout=f, stderr=subprocess.STDOUT)
-        require("--- PASS: TestAttributionBoundaries " in (out / "edges.log").read_text(), "missing edges")
+        for check in checks:
+            require(f"--- PASS: {check} " in (out / "edges.log").read_text(), "missing edges")
         with (out / "attribution.log").open("xb") as f:
             return subprocess.run([*test, "-run=^TestWriterFlightReplay$", "./conductor"], cwd=engine,
                                   stdout=f, stderr=subprocess.STDOUT).returncode
