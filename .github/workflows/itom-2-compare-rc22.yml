@@ -1,0 +1,59 @@
+name: Stage II historical IMAP comparison
+on:
+  push:
+    branches: [work-2.0-stage2-development]
+    paths:
+      - .github/workflows/itom-2-compare-rc22.yml
+      - scripts/stage2/compare_rc22.py
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [rc22, rc4]
+        mode: [home, pressure]
+    env:
+      GOWORK: 'off'
+      GOMEMLIMIT: 768MiB
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: fixture
+          sparse-checkout: |
+            src
+            scripts/stage2
+            engine
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: subject
+          ref: ${{ matrix.version == 'rc22' && '090fb630109210afe59cd354824d28586420042c' || 'b0f82f3935de785d56661790671a66c5b54dc7c4' }}
+          sparse-checkout: |
+            src
+            engine
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Fetch pinned modules
+        run: |
+          (cd fixture/src/qualification && go mod download)
+          (cd subject/src/qualification && go mod download)
+      - name: Run original worker with local TLS and eight fixed accounts
+        env:
+          GOPROXY: 'off'
+        run: python3 fixture/scripts/stage2/compare_rc22.py subject ${{ matrix.mode }} comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: comparison-${{ matrix.version }}-${{ matrix.mode }}
+          path: comparison.json
+          if-no-files-found: error
+          retention-days: 30
