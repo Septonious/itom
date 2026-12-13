@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Sparse local TLS · 13 December 2026
+
+[Paired results and reproduction](docs/stage2/timed-pair.md) · [Full report](docs/stage2/results/89584662491b.md)
+
+Keep rotation for independent sparse streams. Sender wait rose under the timed option despite all 10,240 local writes arriving within 200 ms. Eight experimental contention rules failed to improve the overall result. Check reader shutdown independently of delivery. The old fixture allows one unfinished inventory per path. Preserve the historical logs. Shared checks passed locally and on GitHub, with the same independent misses. No promotion or field verdict.
+
 ## Competing users and bounded queue age · 13 December 2026
 
 [Scheduling and handoff](docs/stage2/shared-link.md) · [Combined qualification](docs/stage2/results/ac9ab1a7c9fc.md) · [Capacity check](docs/stage2/studies/shared_bounds.py)
