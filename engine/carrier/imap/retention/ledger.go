@@ -77,18 +77,58 @@ func clone(s Snapshot) Snapshot {
 	return out
 }
 
+// Strict order proves uniqueness without allocating a set. Many valid
+// snapshots interleave generations or receive evidence out of order.
+// Falling back to the ordinary sets preserves those cases and never
+// changes the stored order or the per-record validation below.
+func increasingIDs(gens []Generation) bool {
+	var prev uint64
+	for i := range gens {
+		records := gens[i].Records
+		if len(records) > GenerationMessages {
+			return false
+		}
+		for j := range records {
+			if records[j].ID <= prev {
+				return false
+			}
+			prev = records[j].ID
+		}
+	}
+	return true
+}
+
+// Skip unresolved entries without forgetting the previous UID. The
+// normal validation still rejects conflicting tag and receipt evidence.
+func increasingUIDs(records []Record) bool {
+	var prev uint32
+	for i := range records {
+		uid := max(records[i].UID, records[i].ReceiptUID)
+		if uid == 0 {
+			continue
+		}
+		if uid <= prev {
+			return false
+		}
+		prev = uid
+	}
+	return true
+}
+
 func validate(s Snapshot) error {
 	if !utf8.ValidString(s.Account) || s.Account == "" || len(s.Account) > 256 || !validLimits(s.Limits) || s.Next == 0 || len(s.Generations) > s.Limits.Slots {
 		return ErrState
 	}
-	// Size the maps from actual contents, capped even for an invalid
-	// snapshot. Declared limits can greatly exceed the current inventory.
-	hint := 0
-	for i := range s.Generations {
-		hint += min(len(s.Generations[i].Records), GenerationMessages)
-	}
 	folders := make(map[string]bool, len(s.Generations))
-	ids := make(map[uint64]bool, hint)
+	var ids map[uint64]bool
+	if !increasingIDs(s.Generations) {
+		// Do not allocate from a configured maximum or an ID span.
+		hint := 0
+		for i := range s.Generations {
+			hint += min(len(s.Generations[i].Records), GenerationMessages)
+		}
+		ids = make(map[uint64]bool, hint)
+	}
 	generations := make(map[uint64]bool, len(s.Generations))
 	var all, data uint64
 	var uids map[uint32]bool
@@ -100,15 +140,21 @@ func validate(s Snapshot) error {
 		folders[g.Slot.Folder] = true
 		generations[g.Slot.Generation] = true
 		clear(uids)
+		ordered := increasingUIDs(g.Records)
 		for _, r := range g.Records {
-			if r.ID == 0 || r.ID >= s.Next || ids[r.ID] || r.Bytes == 0 || r.Terminal != (r.UID != 0) || (r.Received != (r.ReceiptUID != 0)) || (r.Terminal && r.Received && r.UID != r.ReceiptUID) || (g.Retired && !r.Received) {
+			if r.ID == 0 || r.ID >= s.Next || r.Bytes == 0 || r.Terminal != (r.UID != 0) || (r.Received != (r.ReceiptUID != 0)) || (r.Terminal && r.Received && r.UID != r.ReceiptUID) || (g.Retired && !r.Received) {
 				return ErrState
 			}
-			ids[r.ID] = true
+			if ids != nil {
+				if ids[r.ID] {
+					return ErrState
+				}
+				ids[r.ID] = true
+			}
 			// A terminal UID and authenticated receipt, if both present,
 			// already agree. Each nonzero UID belongs to only one record
 			// in this generation, including receipt-first deliveries.
-			if uid := max(r.UID, r.ReceiptUID); uid != 0 {
+			if uid := max(r.UID, r.ReceiptUID); !ordered && uid != 0 {
 				if uids == nil {
 					uids = make(map[uint32]bool, len(g.Records))
 				}
