@@ -191,6 +191,8 @@ type IMAPLink struct {
 	retirements         chan Retirement
 	events              []MailEvent
 	eventNext           int
+	helloSession        SessionID
+	helloAccount        string
 	receivedRoutes      map[receivedRoute]string
 	routeKeys           [replaySlots]receivedRoute
 	routeNext           int
@@ -502,6 +504,28 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		l.roundRobin++
 	} else {
 		start = int(l.bulkAccount % uint64(len(l.accounts)))
+	}
+	// Only the first reader is open on a cold client. Before Attach, return
+	// ACCEPT and the first READY_ACK to the requesting mailbox if possible.
+	// Keep rotation and all eligibility checks for unavailable writers.
+	if !l.client && priority && !matched && sequence == 0 {
+		var ingress string
+		switch kind {
+		case accept:
+			if packetID == l.helloSession {
+				ingress = l.helloAccount
+			}
+		case sealed:
+			ingress = l.receivedRoutes[receivedRoute{packetID, sequence}]
+		}
+		if ingress != "" {
+			for i, a := range l.accounts {
+				if peerAllowed[i] && a.config.ID == ingress {
+					start = i
+					break
+				}
+			}
+		}
 	}
 	if !priority {
 		now := time.Now()

@@ -12,13 +12,17 @@ type MailEvent struct {
 }
 
 func (l *IMAPLink) note(operation, account string, packet []byte, generation uint32, control bool) {
-	_, id, sequence, err := parseHeader(packet)
+	kind, id, sequence, err := parseHeader(packet)
 	if err != nil {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if operation == "received" && control && packet[4] == sealed {
+	// This bounded scheduling hint never establishes a peer or a grant.
+	if !l.client && operation == "received" && control && kind == hello && sequence == 0 {
+		l.helloSession, l.helloAccount = id, account
+	}
+	if operation == "received" && control && kind == sealed {
 		key := receivedRoute{id, sequence}
 		if _, exists := l.receivedRoutes[key]; !exists {
 			if len(l.receivedRoutes) == len(l.routeKeys) {
