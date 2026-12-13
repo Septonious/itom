@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Interim architecture review · 13 December 2026
+
+[Stage II substages, evidence and next decisions](docs/stage2/interim-review.md) · [Clean repeat](docs/stage2/results/f98c3925adb5.md)
+
+Estimated scope demonstrated is **46/100**. The first six local workstreams account for 43 points. Independent endpoints, dynamic allocation, product integration and owner acceptance remain open. Keep the current engine for offline work. The next priority is to put the fixed-rate and alternating verdicts alongside the shared suite, then exercise wide-window pacing in a two-endpoint mailbox fixture before changing timing constants.
+
 ## Latest measured checkpoint
 
 [Fixed-rate study](docs/stage2/home-writes.md) · [Local qualification](docs/stage2/results/ca3312b193e8.md) · [Tested code](https://github.com/Septonious/itom/commit/ca3312b193e821e45d0dc2acdfbf41c288038455)

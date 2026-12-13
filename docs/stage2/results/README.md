@@ -4,8 +4,11 @@
 
 ## Decision register
 
+See the [interim architecture review](../interim-review.md) for the subsystem score, independent replay and recommended integration order.
+
 | Tested source | Evidence | Offline decision | Standalone promotion | Production integration | Field acceptance |
 |---|---|---|---|---|---|
+| [f98c3925](https://github.com/Septonious/itom/commit/f98c3925adb517018183ddf09365ed82ad181c51) | [Clean local repeat](f98c3925adb5.md) · [Manifest](f98c3925adb5.json) · [Review](../interim-review.md) | Same engine as ca3312b1. Shared suite **PASS** · fixed writes **FAIL** 6/84 · alternating **FAIL** 4/24 | Blocked | Unassessed | Unassessed |
 | [ca3312b1](https://github.com/Septonious/itom/commit/ca3312b193e821e45d0dc2acdfbf41c288038455) | [Local report](ca3312b193e8.md) · [Manifest](ca3312b193e8.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49044681169) · [Paired records](ca3312b193e8-writes.csv) | Shared suite **PASS** · [fixed writes](../home-writes.md) **FAIL** 6/84 | Blocked | Unassessed | Unassessed |
 | [2b62a35a](https://github.com/Septonious/itom/commit/2b62a35aa8b6060cca7685361d934c372d5aae03) | [Local report](2b62a35aa8b6.md) · [Manifest](2b62a35aa8b6.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49042958287) | **PASS** · 11/11 sensitivity and 42/42 transitions | Open | Unassessed | Unassessed |
 | [abcff57d](https://github.com/Septonious/itom/commit/abcff57dadbfb2fe64d243103fc66838621419b8) | [Local report](abcff57dadbf.md) · [Manifest](abcff57dadbf.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49037137507) | **PASS** · 11/11 sensitivity cases | Open | Unassessed | Unassessed |

@@ -59,6 +59,18 @@ denial. Keep client-specific server notices. Exclude Messenger.
 
 ## 3. Stage II architecture
 
+The [13 December interim review](stage2/interim-review.md) maps the current branch to ten substages. The CP14 column below records the original handoff. The review tracks subsequent evidence and gaps. Its completion estimate is a planning aid. The exit criteria in §4 remain unchanged.
+
+| Substages | Responsibility | Required handoff |
+|---|---|---|
+| A | Reproducible qualification | Keep shared regression, independent demand schedules and promotion verdicts separate and visible |
+| B–D | IMAP adapter, retention and session | Independently discover and verify ordered bytes, reconcile uncertain writes and recover across restart |
+| E–F | Passive observations and fixed-grant control | Demonstrate informed, reversible decisions in the same mailbox path under bidirectional pressure |
+| G–H | Account allocation and standalone pair | Verify constrained sharing, independent receiver evidence, startup and all matched campaigns. Start building the fixed-grant pair before variable allocation |
+| I–J | Approved product integration and field acceptance | Test a matched Android and server pair, obtain owner acceptance and freeze the IMAP baseline |
+
+### Standalone boundaries
+
 The standalone runner must exercise both endpoints without Android. Use the same
 engine entry points for the subsequent signed pair. Keep the following boundaries
 visible in both tests and operation.

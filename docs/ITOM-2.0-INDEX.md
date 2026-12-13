@@ -2,6 +2,7 @@
 
 The current development entry point is [continuation.md](../continuation.md). Stage II has one development branch, `work-2.0-stage2-development`.
 
+- [Stage II interim review, subsystem responsibilities and integration sequence](stage2/interim-review.md)
 - [Run and publish qualification](stage2/workflow.md)
 - [Benchmark results, regressions and open gates](stage2/results/README.md)
 - [Pinned checkpoints and archive tags](stage2/checkpoints.md)
