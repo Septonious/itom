@@ -10,11 +10,11 @@ type homeProbeState struct {
 	ceiling float64
 	healthyAt, controlSeen, stepAt time.Time
 	raises, cuts uint64
-	fastSample, headroom, loaded bool
+	fastSample, headroom bool
 }
 
 func (p *homeProbeState) reset() {
-	p.fastSample, p.headroom, p.loaded = false, false, false
+	p.fastSample, p.headroom = false, false
 	p.ceiling = 0
 	p.healthyAt, p.controlSeen, p.stepAt = time.Time{}, time.Time{}, time.Time{}
 }
@@ -74,11 +74,10 @@ func (w *deliveryWindow) observeHomeRate(sample time.Duration, now time.Time) {
 		return
 	}
 	if !w.controlAt.After(p.controlSeen) { return }
-	loaded := normal && w.loadedHomeSample(sample, now)
 	p.controlSeen = w.controlAt
 	if p.healthyAt.IsZero() || now.Sub(p.healthyAt) > 750*time.Millisecond {
 		p.healthyAt = now
-		p.fastSample, p.headroom, p.loaded = fast, room && normal, loaded
+		p.fastSample, p.headroom = fast, room && normal
 		return
 	}
 	if now.Sub(p.healthyAt) < 200*time.Millisecond || (!p.stepAt.IsZero() && now.Sub(p.stepAt) < 500*time.Millisecond) { return }
@@ -94,33 +93,11 @@ func (w *deliveryWindow) observeHomeRate(sample time.Duration, now time.Time) {
 				gain = 1.65
 			}
 		}
-		// At full demand, two corroborated intervals can use the same
-		// bounded discovery step even if a CONTROL reply straddles the
-		// rate clock. Never infer spare room from peak rate alone.
-		if p.loaded && loaded {
-			gain = max(gain, 1.65)
-		}
 		p.ceiling = min(homeMaximumProbeRate, p.ceiling*gain)
 		p.stepAt = now
 		p.raises++
 	}
 	p.healthyAt = time.Time{}
-}
-
-// A fresh control reply may precede the rate window by less than one
-// command round. The caller still requires two distinct observations.
-// Keep the full-flight ceiling and the ordinary cut path unchanged.
-func (w *deliveryWindow) loadedHomeSample(sample time.Duration, now time.Time) bool {
-	elapsed := now.Sub(w.start)
-	if w.pacer.guarded || w.bulkFlight < 2*initialDeliveryWindow ||
-		elapsed < 250*time.Millisecond || elapsed > 400*time.Millisecond ||
-		!w.bulkSampleAt.Equal(now) || w.controlAt.Before(w.start.Add(-100*time.Millisecond)) ||
-		w.controlRTT <= 0 || w.controlRTT > 120*time.Millisecond ||
-		w.saturatedBase > 225*time.Millisecond || max(sample, w.bulkRTT) > w.saturatedBase+90*time.Millisecond {
-		return false
-	}
-	floor := w.homeProbe.ceiling * .85
-	return w.rate >= floor && w.rateSampleMax >= floor && float64(w.acked) >= floor*elapsed.Seconds()
 }
 
 // Only accelerate the existing paced probe after two independently timed
