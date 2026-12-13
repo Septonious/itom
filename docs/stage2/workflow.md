@@ -8,7 +8,7 @@ Run [single-stream cellular controls](streams.md#reproduction-and-limits) and th
 
 For stream selection and competing users, run the [shared-link study and capacity check](shared-link.md#reproduction). Keep the entire mixed comparison, including the one-write control and all failing settings. Distinguish rotating and timed selection, both device orders, light and bulk cohorts and each direction. Capacity bounds describe necessary conditions only. They never waive a miss.
 
-For changes to stream selection, also run the [paired TLS comparison](timed-pair.md#reproduction). Preserve order, size, direction and missed notifications. Check worker shutdown separately from complete delivery. Report the per-stage and ordered distributions. The finite local transfer rate cannot qualify a ten-second window.
+For changes to stream selection, also run the [paired TLS comparison](timed-pair.md#reproduction). Preserve order, size, direction and missed notifications. Check worker shutdown separately from complete delivery. Report the per-stage and ordered distributions. The finite local transfer rate cannot qualify a ten-second window. Reader calls must equal delivered messages plus empty checks on each path. Only for historical log files through 89584662 use the explicit `--legacy-tail` parser option, which permits a single interrupted tail inventory per reader.
 
 ## Receiver and estimator evidence
 

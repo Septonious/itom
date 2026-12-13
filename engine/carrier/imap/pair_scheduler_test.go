@@ -321,6 +321,9 @@ func (l *pairLane) verify(t *testing.T, d estimate.Direction, model estimate.Mod
 			t.Fatal(err)
 		}
 		records := w.ledger.Snapshot().Generations[0].Records
+		if w.reads != w.empty+len(records) {
+			t.Fatal("unaccounted reader operation", d, p, w.reads, w.empty, len(records))
+		}
 		for _, r := range records {
 			if !r.Received || !r.Terminal || r.UID != r.ReceiptUID || r.UID == 0 {
 				t.Fatal("inconsistent retention evidence")
@@ -430,10 +433,15 @@ func runWriterPair(t *testing.T, policy pairPolicy) {
 					t.Fatal("unexpected socket count")
 				}
 			}
+			// Stop the wait loops separately from the leased connections.
+			// A tail inventory already in progress must finish or fail
+			// under the command and case deadlines before leases close.
+			workers, stop := context.WithCancel(ctx)
+			defer stop()
 			start := time.Now()
 			for d, l := range lanes {
 				for p, w := range l.writers {
-					w.run(ctx, &wg, events, estimate.Direction(d), p, l.corpus)
+					w.run(workers, &wg, events, estimate.Direction(d), p, l.corpus)
 				}
 			}
 			var tick time.Duration
@@ -464,8 +472,11 @@ func runWriterPair(t *testing.T, policy pairPolicy) {
 					n++
 				}
 			}
-			cancel()
+			stop()
 			wg.Wait()
+			if ctx.Err() != nil || len(events) != 0 {
+				t.Fatal("incomplete pair shutdown", ctx.Err(), len(events))
+			}
 			model, err := timing.Model(time.Since(start))
 			if err != nil {
 				t.Fatal(err)
