@@ -2,6 +2,10 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## RC2 application checks
+
+Use [445fe5cc](https://github.com/Septonious/itom/commit/445fe5ccaaf4e0d96d1425fe4ec9c214c38516fd) for the application baseline. Read the [decision and test procedure](rc2-evidence.md) and [setup guide](rc2.md). RC2 was packaged by owner request for field validation. Keep the automated qualification verdicts unchanged. Start with the failed quiet intervals and the paired ramp. Preserve all unsuccessful trials, individual sample arrays, skip counters and independent gate results. Compare two direct and two paired jobs on the same revision. Never promote on pooled numbers alone.
+
 ## RC1 application checks
 
 **RC1 is on hold.** Start with the [native comparison](native-home-progress.md) and [QUIC exit contract](quic-exit.md). Use the [native screen](../../.github/workflows/itom-2-native-home.yml) for two direct and two paired trials. Evaluate both policies separately on every trial. Keep the historical [code and architecture audit](rc1-evidence.md) as a reference. Repeat the integrated checks below. Confirm the Go-produced E2 fixture against the legacy invitation on Android, the two-user settings test and the live account floor. Run the independent schedule parser and the native home screen separately. Keep the 200 ms failure boundary and report all timeouts, losses and skipped samples alongside the minimum, median, p95 and maximum. Historical one-account controls are out of scope for live admission.

@@ -7,6 +7,10 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC2 field package · 13 December 2026
+
+**RC2 is packaged for a controlled field test. Formal qualification remains open.** The selected [source](https://github.com/Septonious/itom/commit/445fe5ccaaf4e0d96d1425fe4ec9c214c38516fd) keeps the UDP-only exit. See the [package and setup](docs/stage2/rc2.md) and [20-trial comparison](docs/stage2/rc2-evidence.md). All four selected trials exceeded 200 Mbps each way and stayed within 200 ms. Each missed a complete policy. Keep the individual account p95 and five-second startup checks. Investigate the quiet intervals following bursts and uploads. The independent replay still misses 147 of 420 cases. Stage III remains deferred.
+
 ## Stage II development · UDP-only exit
 
 **Hold RC1.** Review [the native comparison](docs/stage2/native-home-progress.md) and [the paired exit](docs/stage2/quic-exit.md) before further work. The primary-to-exit protocol now requires QUIC over UDP at both ends. Test the direct and paired paths separately. Keep the two throughput and latency policies intact. An integrated CI package is a build check only.

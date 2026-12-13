@@ -1,0 +1,74 @@
+{
+  "source": {
+    "commit": "445fe5ccaaf4e0d96d1425fe4ec9c214c38516fd",
+    "engine": "0569abfd867359de40e38df205739b0190e3f4f6",
+    "studies": "7b2937a385a15dbc8e263ea0f29fe1ef9c969f18",
+    "parser": "7617355ae1d7d214142e39bd71debd6476bcdab8"
+  },
+  "go": "go1.27.1",
+  "checks": {
+    "fixed": {
+      "command": "python3 ../docs/stage2/studies/home_writes.py",
+      "exit": 1,
+      "missed": 6,
+      "cases": 84,
+      "attempts": 3717696,
+      "late": 40369,
+      "lost": 0,
+      "up": 154.9795328,
+      "down": 154.9795328,
+      "same_as_field2": true,
+      "sha256": "8015657824e388ee1e86ad01f19d502f86244c38334623e874418824e5ba9758",
+      "identical_csv": "07e3c38c5df6-fixed.csv"
+    },
+    "additional": {
+      "command": "python3 ../docs/stage2/studies/home_writes.py --additional",
+      "exit": 0,
+      "missed": 0,
+      "cases": 24,
+      "attempts": 1100640,
+      "late": 0,
+      "lost": 0,
+      "up": 182.0327936,
+      "down": 182.0327936,
+      "same_as_field2": true,
+      "sha256": "ff72bd2df7e9e8f3e320372396218a6003c560dfd78c594444717aef08285908",
+      "identical_csv": "07e3c38c5df6-additional.csv"
+    },
+    "alternating": {
+      "command": "python3 ../docs/stage2/studies/home_writes.py --alternating",
+      "exit": 1,
+      "missed": 4,
+      "cases": 24,
+      "attempts": 1152000,
+      "late": 6150,
+      "lost": 0,
+      "up": 208.4569088,
+      "down": 208.4569088,
+      "same_as_field2": true,
+      "sha256": "44fdaef83fa820afa490dc41904aa6c3d63e4e9f13e3e8c65514c1797d2195f8",
+      "identical_csv": "07e3c38c5df6-alternating.csv"
+    },
+    "owners": {
+      "command": "GOFLAGS=-timeout=30m python3 ../docs/stage2/studies/home_writes.py --owners",
+      "exit": 1,
+      "missed": 137,
+      "cases": 288,
+      "attempts": 13335040,
+      "late": 555872,
+      "lost": 0,
+      "up": 153.2493824,
+      "down": 153.2493824,
+      "same_as_field2": true,
+      "sha256": "c21a1595c8331ece86dbd3c05cd6882fa48570f3a64dac626c439306384d0511",
+      "identical_csv": "07e3c38c5df6-owners.csv"
+    }
+  },
+  "scope": "Independent historical workload, identical engine, studies and parser across all five candidates. The initial owners run was interrupted at 420 s by the outer runner. Only the complete retry is counted.",
+  "cases": 420,
+  "attempts": 19305376,
+  "late": 602391,
+  "lost": 0,
+  "misses": 147,
+  "verdict": "FAIL"
+}
