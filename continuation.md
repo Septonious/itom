@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Restart boundaries and decision history · 13 December 2026
+
+[Results and reproduction](docs/stage2/history-restart.md) · [Combined run](docs/stage2/results/086266601ba1.md)
+
+Covered six persistence boundaries on both schemas. A device flight can retain its most recent 128 decisions on request. Rebind, detach and disable clear the ring. Mandatory counters stay active. No change to the four independent demand results or five grant comparisons. Standalone promotion remains blocked.
+
 ## Cellular pressure and recovery · 13 December 2026
 
 [Cellular grant study](docs/stage2/cell-grants.md) · [Pressure on sparse grants](docs/stage2/account-control.md#pressure-on-sparse-grants) · [Combined result](docs/stage2/results/28b15a790aa2.md)
