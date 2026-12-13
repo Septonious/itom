@@ -5,7 +5,6 @@ go 1.27.1
 require (
 	github.com/emersion/go-imap/v2 v2.0.0-beta.8
 	github.com/flynn/noise v1.1.0
-	github.com/quic-go/quic-go v0.66.0
 	go.etcd.io/bbolt v1.4.3
 	golang.org/x/sys v0.48.0
 	itom.local/engine v0.0.0

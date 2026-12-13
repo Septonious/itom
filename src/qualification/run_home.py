@@ -99,7 +99,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--screen", action="store_true", help="one short measurement; never qualifies an RC")
-    parser.add_argument("--encrypted-exit", action="store_true", help="test the same native path via the paired QUIC exit over UDP")
+    parser.add_argument("--encrypted-exit", action="store_true", help="test the same native path via the paired TLS exit over TCP")
     parser.add_argument("--account-ceiling", type=int, choices=[0,8], default=0, help="explicit authenticated eight-account fixture; preserves all gate checks")
     parser.add_argument("--expected-revision", default=REVISION, help="exact intended transport identity, not inferred from result")
     args = parser.parse_args()

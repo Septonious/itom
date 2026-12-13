@@ -227,8 +227,8 @@ func exerciseNativeVPN(t *testing.T, paired bool) {
 	}
 	if paired {
 		negotiated := exit.NegotiationCounts()
-		if negotiated["quic_streams"] < 4 || negotiated["quic_connections"] != 1 || negotiated["quic_datagrams_sent"] < 4 {
-			t.Fatal("missing QUIC streams, pooled connection or UDP datagrams", negotiated)
+		if negotiated["credit"] < 4 {
+			t.Fatal("missing encrypted TCP streams", negotiated)
 		}
 		return
 	}

@@ -35,17 +35,17 @@ func serveFixture(ctx context.Context, cfg servercfg.Config, dir, origin, echo, 
 	})
 }
 
-// Paired QUIC endpoints over UDP, same tunnel server and native
+// Paired TLS endpoints over TCP, same tunnel server and native
 // TCP frontend. Only this fixture can dial its generated loopback origins.
 func serveEncryptedFixture(ctx context.Context, cfg servercfg.Config, dir, origin, echo, packetTarget string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	ln, e := net.ListenPacket("udp", "127.0.0.1:0")
+	ln, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		return e
 	}
 	defer ln.Close()
-	rc, e := relay.SetAddresses(relay.Config{}, ln.LocalAddr().String(), ln.LocalAddr().String())
+	rc, e := relay.SetAddresses(relay.Config{}, ln.Addr().String(), ln.Addr().String())
 	if e != nil {
 		return e
 	}
@@ -57,7 +57,6 @@ func serveEncryptedFixture(ctx context.Context, cfg servercfg.Config, dir, origi
 	if e != nil {
 		return e
 	}
-	defer d.Close()
 	done := make(chan error, 1)
 	go func() {
 		done <- relay.ServeWithDial(ctx, rc, ln, func(call context.Context, network, address string) (net.Conn, error) {

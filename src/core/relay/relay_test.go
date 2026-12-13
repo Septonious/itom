@@ -16,11 +16,11 @@ import (
 // ai-generated: test an authenticated listener with deterministic cleanup.
 func testExit(t *testing.T) (*Dialer, context.CancelFunc) {
 	t.Helper()
-	ln, e := net.ListenPacket("udp", "127.0.0.1:0")
+	ln, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		t.Fatal(e)
 	}
-	c := Config{Address: ln.LocalAddr().String(), Key: strings.Repeat("12", 32), TimeoutMS: 1000}
+	c := Config{Address: ln.Addr().String(), Key: strings.Repeat("12", 32), TimeoutMS: 1000}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- ServeWithDial(ctx, c, ln, (&net.Dialer{}).DialContext) }()
@@ -107,10 +107,29 @@ func TestWrongKeyRejected(t *testing.T) {
 	}
 }
 
-func TestNoConfiguredExitAllowsDirectFallback(t *testing.T) {
+// ai-generated: unavailable exit defaults to direct fallback and honors explicit opt-out.
+func TestDirectFallbackAndDisable(t *testing.T) {
 	on := true
-	if _, err := New(Config{Address: "127.0.0.1:1", Key: strings.Repeat("ab", 32), DirectFallback: &on}); err == nil {
-		t.Fatal("direct fallback accepted")
+	d, e := New(Config{Address: "127.0.0.1:1", Key: strings.Repeat("ab", 32), TimeoutMS: 100, DirectFallback: &on})
+	if e != nil {
+		t.Fatal(e)
+	}
+	calls := 0
+	direct := func(context.Context, string) (net.Conn, error) { calls++; a, b := net.Pipe(); b.Close(); return a, nil }
+	for range 2 {
+		c, e := d.Dial(context.Background(), "example.com:443", direct)
+		if e != nil {
+			t.Fatal(e)
+		}
+		c.Close()
+	}
+	if calls != 2 || d.retry.IsZero() {
+		t.Fatal("fallback/cooldown missing")
+	}
+	off := false
+	d.cfg.DirectFallback = &off
+	if _, e = d.Dial(context.Background(), "example.com:443", direct); e == nil || calls != 2 {
+		t.Fatal("fallback opt-out ignored")
 	}
 }
 
@@ -139,9 +158,6 @@ func TestConcurrentRelay(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if d.handshakes.Load() != 1 || d.streams.Load() != 12 {
-		t.Fatal(d.NegotiationCounts())
-	}
 }
 
 // ai-generated: process shutdown closes established streams too.

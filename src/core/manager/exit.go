@@ -42,7 +42,7 @@ func (u *UI) RunExit() error {
 		return err
 	}
 	for {
-		fmt.Fprintln(u.Out, "ITOM exit manager · QUIC over UDP\n1. Set up exit\n2. Start exit\n3. Stop exit\n4. Export configuration\n5. Update exit from newest ITOM .bin in /tmp\n6. Uninstall exit from this server\n0. Quit")
+		fmt.Fprintln(u.Out, "ITOM exit manager · TLS over TCP\n1. Set up exit\n2. Start exit\n3. Stop exit\n4. Export configuration\n5. Update exit from newest ITOM .bin in /tmp\n6. Uninstall exit from this server\n0. Quit")
 		choice, err := u.ask("Selection")
 		if err != nil {
 			return err
@@ -87,11 +87,11 @@ func (u *UI) setupExit(path string) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	address, err := u.ask("External UDP host:port")
+	address, err := u.ask("External TCP host:port")
 	if err != nil {
 		return err
 	}
-	listen, err := u.ask("Listen UDP host:port")
+	listen, err := u.ask("Listen TCP host:port")
 	if err != nil {
 		return err
 	}
@@ -144,7 +144,7 @@ func readPairing(in *bufio.Reader) (relay.Config, error) {
 }
 
 // Verify an independent HTTPS response through the candidate. An authenticated
-// QUIC handshake alone cannot establish that destination routing works.
+// TLS handshake alone cannot establish that destination routing works.
 func verifyExit(ctx context.Context, d *relay.Dialer) error {
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) { return d.Connect(ctx, addr) }, DisableKeepAlives: true}
 	defer transport.CloseIdleConnections()
@@ -167,7 +167,6 @@ func (u *UI) importExit(verify func(context.Context, *relay.Dialer) error) error
 	if err != nil {
 		return err
 	}
-	defer d.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	err = verify(ctx, d)
@@ -181,7 +180,7 @@ func (u *UI) importExit(verify func(context.Context, *relay.Dialer) error) error
 	if err != nil {
 		check.Result = err.Error()
 	} else {
-		check.Result = "QUIC over UDP verified with a TCP destination"
+		check.Result = "TLS over TCP verified with a TCP destination"
 	}
 	recordErr := writePrivate(filepath.Join(u.State, "exit-check.json"), check)
 	return errors.Join(err, recordErr)
@@ -197,7 +196,7 @@ func (u *UI) routeStatus() error {
 	case err != nil:
 		return err
 	default:
-		fmt.Fprintln(u.Out, "Configured exit (QUIC over UDP):", c.Address)
+		fmt.Fprintln(u.Out, "Configured exit (TLS over TCP):", c.Address)
 	}
 	b, err := os.ReadFile(filepath.Join(u.State, "exit-check.json"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -211,7 +210,7 @@ func (u *UI) routeStatus() error {
 		return err
 	}
 	if check.Protocol != relay.Protocol {
-		fmt.Fprintln(u.Out, "Previous check used a different transport. Import the pairing again to verify QUIC over UDP.")
+		fmt.Fprintln(u.Out, "Previous check used a different transport. Import the pairing again to verify TLS over TCP.")
 		return nil
 	}
 	fmt.Fprintf(u.Out, "Last routing check: %s  %s  %s\n", check.At.Format(time.RFC3339), check.Address, check.Result)

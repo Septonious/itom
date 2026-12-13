@@ -12,12 +12,12 @@ import (
 )
 
 func TestRC5ExportedPairingUsesPinnedExitIdentity(t *testing.T) {
-	ln, err := net.ListenPacket("udp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	cfg, err := SetAddresses(Config{}, ln.LocalAddr().String(), ln.LocalAddr().String())
+	cfg, err := SetAddresses(Config{}, ln.Addr().String(), ln.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,12 +79,12 @@ func TestRC5PairedExitRejectsFallbackConfiguration(t *testing.T) {
 }
 
 func TestRC5TargetFailureDoesNotPoisonOtherDestinations(t *testing.T) {
-	ln, err := net.ListenPacket("udp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	cfg, err := SetAddresses(Config{}, ln.LocalAddr().String(), ln.LocalAddr().String())
+	cfg, err := SetAddresses(Config{}, ln.Addr().String(), ln.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}

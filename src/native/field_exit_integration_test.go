@@ -126,5 +126,5 @@ func verifyPairedFieldFlows(t *testing.T, c *Client, app *stack.Stack) {
 	if s.UDPVPN != 1 || s.UDPDirect != 0 || s.UDPFailures != 0 {
 		t.Fatal("wrong datagram route", s)
 	}
-	t.Log("verified SOCKS refusal, direct DNS from authenticated SOCKS and TUN and UDP through paired QUIC exit")
+	t.Log("verified SOCKS refusal, direct DNS from authenticated SOCKS and TUN and UDP through paired TLS exit")
 }
