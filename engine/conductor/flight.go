@@ -24,8 +24,9 @@ var (
 	ErrTicket = errors.New("unknown or settled flight ticket")
 )
 
-// Config is fixed for a scheduler epoch. Accounts are already granted paths,
-// indexed from zero. Byte limits refer to useful bytes per direction.
+// Config is fixed for a scheduler epoch. Accounts counts granted paths
+// on fixed flights and stable inventory slots on profile-bound flights.
+// Indices start at zero. Limits refer to useful bytes per direction.
 type Config struct {
 	Accounts      int
 	Unit, Ceiling uint64
@@ -323,6 +324,18 @@ func (f *Flight) Tick(epoch uint64, now time.Duration) (Plan, error) {
 			}
 		}
 		cfg := f.cfg
+		if f.binding != nil {
+			// Stable path IDs span the inventory, but per-path pressure
+			// allowances belong only to usable writers in this direction.
+			// Retain all outstanding debt, including retiring paths above.
+			active := 0
+			for _, w := range f.writers[i] {
+				if w != nil && w.ready {
+					active++
+				}
+			}
+			cfg.Accounts = max(1, active)
+		}
 		pressure := s
 		pressure.Late = l.pressureLate
 		reason := l.decide(pressure, plan.Span, cfg)
