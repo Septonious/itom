@@ -2,6 +2,14 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## RC5 selective forwarding and recovery
+
+Use the [RC5 gates, evidence and reproduction commands](rc5.md) and [manager guide](exit-routing.md).
+Keep forced-direct and forced-encrypted trials separate from selective integration. Verify same-IP domain
+selection, UDP associations, failure of a selected path, cache replacement and manual rules. Preserve
+RC4 as the QUIC control when comparing packet trains. Check every recovery sample after the last upload.
+Record the source and build identity of both hosts and the APK before making field claims.
+
 ## RC4 application and session checks
 
 Use the [RC4 reproduction steps](rc4.md#reproduction) and [full trial records](rc4.md#qualification-decision).
@@ -10,7 +18,7 @@ screen, both routes, fixed-eight grants, per-account probes and cold starts.
 Test expiration during silence, replacement, stale callbacks, stale pickers,
 temporary admin downloads and two simultaneous users. Keep the durable ledger
 through resets. Take phone and server snapshots before stopping the session.
-The [field package](rc4.md#field-package) has no RC4 handset measurements yet.
+The [RC4 field package](rc4.md#field-package) now has [matched phone and server evidence](rc5.md#phone-observations).
 
 ## RC3 application checks
 

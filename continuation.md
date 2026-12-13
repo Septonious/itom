@@ -7,6 +7,21 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC5 selective TCP exit and RC4 field replay · 13 December 2026
+
+The [RC5 engineering build](docs/stage2/rc5.md) is pinned to [0f4de5c5](https://github.com/Septonious/itom/commit/0f4de5c59bedcacafe55b4c805c21a45ff14e9bc).
+Read the [routing and migration guide](docs/stage2/exit-routing.md) before upgrading either server.
+Menu 19 now controls selective routing, all-exit and disabled modes. Both hosts require TCP.
+The default preset sends unmatched flows from the primary. A paired cold start initially uses
+the exit until GeoData validates. DNS remains a client-side direct policy.
+
+The shared offline suite passed 19/19. All four final fixed-eight home runs exceeded
+200 Mbps both ways. Zero passed either complete acceptance policy. Four of 4,039 path
+observations exceeded 200 ms during recovery. The delayed mailbox and packet-train
+cases remain open. No RC5 handset result or new independent demand result.
+Retain timing evidence around the last load bucket, recovery, cleanup and tag occupancy.
+Preserve the checks, per-account sample counts and two-account minimum.
+
 ## Stage II · RC4 home replay and trace retention · 13 December 2026
 
 Use [b0f82f39](https://github.com/Septonious/itom/commit/b0f82f3935de785d56661790671a66c5b54dc7c4) as the tested diagnostic source.
