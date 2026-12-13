@@ -28,6 +28,7 @@ type DemandControl struct {
 	last                               time.Duration
 	minimum, baseline, maximum, target int
 	bad, busy                          [2]int
+	pending                            [2]uint64
 	clean                              int
 	quiet                              time.Duration
 }
@@ -45,6 +46,7 @@ func (c DemandControl) Target() int { return c.target }
 func (c *DemandControl) reset() {
 	c.bad, c.busy = [2]int{}, [2]int{}
 	c.clean, c.quiet = 0, 0
+	c.pending = [2]uint64{}
 }
 
 type demandEvidence struct {
@@ -81,8 +83,8 @@ func accountEvidence(tick Plan, m estimate.NetworkModel, d estimate.Direction, u
 		v.Late == 0 && v.Overdue == 0 && !v.NearLimit && v.NewPressure == 0 && v.Reason != Protect &&
 		s.P95 <= v.PressureAt*9/10
 	// A busy interval that exhausted every usable writer, with a queue
-	// exceeding a quarter of delivered bytes, can support expansion.
-	busy := clean && usable > 0 && v.BlockedWriters == usable && w.Busy && v.Verified >= 2 && q.Pending > w.UsefulBytes/4
+	// exceeding 1/16 of verified bytes, can support expansion.
+	busy := clean && usable > 0 && v.BlockedWriters == usable && w.Busy && v.Verified >= 2 && q.Pending > w.UsefulBytes/16
 	return demandEvidence{bad: bad, clean: clean, busy: busy, progress: v.Verified > 0}, true
 }
 
@@ -121,6 +123,13 @@ func (c DemandControl) Next(tick Plan, m estimate.NetworkModel, usable int) (Dem
 			c.bad[d] = 0
 		}
 		if e.busy {
+			current := m.Capacity.Paths[0][d].Pending
+			// After initial expansion, let a shrinking backlog drain
+			// before spending another group of account leases.
+			if c.target > c.baseline && current < c.pending[d] {
+				c.busy[d] = 0
+			}
+			c.pending[d] = current
 			c.busy[d] = min(c.busy[d]+1, 2)
 		} else {
 			c.busy[d] = 0

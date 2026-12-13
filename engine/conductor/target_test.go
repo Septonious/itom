@@ -359,3 +359,28 @@ func TestTargetFloorAndCeiling(t *testing.T) {
 		}
 	}
 }
+
+func TestTargetDrainingQueue(t *testing.T) {
+	f := newTarget(t)
+	vote := func(bytes uint64, want int) {
+		t.Helper()
+		p, m := f.evidence(t, 120*ms, 0)
+		m.Capacity.Paths[0][0].Pending = bytes
+		n, _, err := f.control.Next(p, m, f.control.Target())
+		if err != nil || n.Target() != want {
+			t.Fatal("pending", bytes, "target", n.Target(), want, err)
+		}
+		f.control = n
+	}
+	// 64,000 verified bytes. Exactly 1/16 is insufficient.
+	vote(4000, 8)
+	vote(4000, 8)
+	vote(6000, 8)
+	vote(5000, 12)
+	// First expansion applied. A declining backlog must not trigger a
+	// further increase despite sustained busy indications.
+	vote(32000, 12)
+	vote(16000, 12)
+	vote(8000, 12)
+	vote(9000, 15)
+}
