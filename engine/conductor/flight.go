@@ -157,7 +157,7 @@ func (f *Flight) admit(epoch uint64, d estimate.Direction, path int, n uint64, a
 	}
 	// Allow at least one unit even after a cut or on a small grant.
 	// Time spent idle never accumulates additional batches.
-	if mode == paced && at < l.refill && l.sent+n > max(f.cfg.Unit, l.limit/pacingBatches) {
+	if mode == paced && at < l.refill && n > l.batchRoom(f.cfg.Unit) {
 		// With an elevated floor, spacing can bind before the byte cap.
 		// Record demand only. Recovery still needs verified progress.
 		if l.threshold > f.cfg.Target {
