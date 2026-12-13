@@ -50,13 +50,29 @@ func burstOffers(c q.Campaign) *burstQueue {
 // cross a burst boundary or consume a later application offset first.
 func (a *burstQueue) issue(t *testing.T, b *bidirectional, d estimate.Direction, command commandTimes, width int, done *[2][8]exchange) {
 	for b.now >= b.retry[d] {
+		// Keep a separate rotation as an oracle. Only the width-one
+		// control uses it to select a command.
 		slot := -1
+		var sizes [8][conductor.MaxStreamWrites]uint64
+		var offers [8]conductor.StreamHead
 		for j := range a.streams {
 			i := (a.cursor + j) % len(a.streams)
-			if a.next[i] < len(a.streams[i]) && a.streams[i][a.next[i]].ready <= b.now && b.outstanding[d][i] < 16 {
-				slot = i
-				break
+			queue := a.streams[i][a.next[i]:]
+			if len(queue) == 0 || queue[0].ready > b.now || b.outstanding[d][i] >= 16 {
+				continue
 			}
+			if slot == -1 {
+				slot = i
+			}
+			count := 0
+			for _, h := range queue {
+				if count == width || h.phase != queue[0].phase || h.ready > b.now {
+					break
+				}
+				sizes[i][count] = h.bytes
+				count++
+			}
+			offers[i] = conductor.StreamHead{Preferred: a.issued % 8, Lengths: sizes[i][:count]}
 		}
 		if slot < 0 {
 			return
@@ -64,32 +80,27 @@ func (a *burstQueue) issue(t *testing.T, b *bidirectional, d estimate.Direction,
 		i := a.next[slot]
 		heads := a.streams[slot][i:]
 		phase := heads[0].phase
-		var sizes [conductor.MaxStreamWrites]uint64
-		count := 0
-		for _, h := range heads {
-			if count == width || h.phase != phase || h.ready > b.now {
-				break
-			}
-			sizes[count] = h.bytes
-			count++
-		}
 		var g conductor.StreamGrant
 		var err error
 		if width == 1 {
-			g.Ticket, b.retry[d], err = b.owner.BeginAvailable(1, d, a.issued%8, sizes[0], b.now)
-			g.Writes, g.Bytes = 1, sizes[0]
+			g.Ticket, b.retry[d], err = b.owner.BeginAvailable(1, d, a.issued%8, heads[0].bytes, b.now)
+			g.Writes, g.Bytes = 1, heads[0].bytes
 		} else {
-			g, b.retry[d], err = b.owner.BeginStream(1, d, a.issued%8, sizes[:count], b.now)
+			var selected int
+			selected, g, b.retry[d], err = b.owner.BeginReadyStreams(1, d, offers[:], b.now)
+			if (err == nil && selected != slot) || (err != nil && selected != -1) {
+				t.Fatal("unexpected stream", selected, slot, err)
+			}
 		}
 		if err == conductor.ErrBusy {
 			return
 		}
-		if err != nil || g.Writes < 1 || g.Writes > count {
+		if err != nil || g.Writes < 1 || g.Writes > len(offers[slot].Lengths) {
 			t.Fatal("invalid admission", err)
 		}
 		var expected uint64
-		for _, x := range sizes[:g.Writes] {
-			expected += x
+		for _, x := range heads[:g.Writes] {
+			expected += x.bytes
 		}
 		if expected != g.Bytes || done[d][g.Ticket.Path()].due != 0 {
 			t.Fatal("byte or writer mismatch")

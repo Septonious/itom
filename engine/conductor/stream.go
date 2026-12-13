@@ -30,13 +30,8 @@ func (f *Flight) BeginStream(epoch uint64, d estimate.Direction, preferred int, 
 	if epoch != f.epoch {
 		return StreamGrant{}, 0, ErrEpoch
 	}
-	if d > estimate.Download || len(lengths) == 0 || len(lengths) > MaxStreamWrites {
+	if d > estimate.Download || !f.validLengths(lengths) {
 		return StreamGrant{}, 0, ErrInput
-	}
-	for _, n := range lengths {
-		if n == 0 || n > f.cfg.Unit {
-			return StreamGrant{}, 0, ErrInput
-		}
 	}
 
 	l := &f.lanes[d]
@@ -62,4 +57,16 @@ func (f *Flight) BeginStream(epoch uint64, d estimate.Direction, preferred int, 
 func (l *lane) batchRoom(unit uint64) uint64 {
 	size := max(unit, l.limit/pacingBatches)
 	return size - min(size, l.sent)
+}
+
+func (f *Flight) validLengths(lengths []uint64) bool {
+	if len(lengths) == 0 || len(lengths) > MaxStreamWrites {
+		return false
+	}
+	for _, n := range lengths {
+		if n == 0 || n > f.cfg.Unit {
+			return false
+		}
+	}
+	return true
 }
