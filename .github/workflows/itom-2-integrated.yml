@@ -6,6 +6,7 @@ on:
       - src/**
       - engine/**
       - app/client/src/shared/**
+      - app/client/src/main/res/**
       - scripts/stage2/arm-smoke.*
       - scripts/stage2/integrated-arm64.sh
       - .github/workflows/itom-2-integrated.yml

@@ -3,6 +3,7 @@ val itomSigningStore = providers.environmentVariable("ITOM_ANDROID_SIGNING_STORE
 android {
     namespace = "org.itom.client"
     sourceSets.getByName("main").kotlin.srcDir("../../../app/client/src/shared/java")
+    sourceSets.getByName("main").res.srcDir("../../../app/client/src/main/res")
     compileSdk = 37
     compileSdkMinor = 0
     defaultConfig {

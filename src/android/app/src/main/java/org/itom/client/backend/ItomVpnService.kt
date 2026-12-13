@@ -523,7 +523,7 @@ class ItomVpnService : VpnService() {
         val stop = PendingIntent.getService(this, state.generation.toInt(), Intent(this, ItomVpnService::class.java)
             .setAction("STOP").putExtra("generation", state.generation), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val summary = Presentation.notification(state)
-        return NotificationCompat.Builder(this, "itom_vpn").setSmallIcon(R.drawable.ic_itom)
+        return NotificationCompat.Builder(this, "itom_vpn").setSmallIcon(R.drawable.ic_itom_mono)
             .setContentTitle(if (state.phase == Phase.CONNECTED) "ITOM connected" else "ITOM connecting")
             .setContentText(summary).setStyle(NotificationCompat.BigTextStyle().bigText(summary))
             .setContentIntent(open).setOnlyAlertOnce(true).setOngoing(true)
