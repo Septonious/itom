@@ -35,9 +35,13 @@ type processFixture struct {
 	Address  string
 	Cert     []byte
 	Validity uint32
+	Reverse  bool `json:",omitempty"`
 }
 
 func (f processFixture) slot() retention.Slot {
+	if f.Reverse {
+		return retention.Slot{Folder: "fixture-reverse", Session: "test-session", Direction: "down", Generation: 1, Validity: f.Validity}
+	}
 	return retention.Slot{Folder: "fixture-retention", Session: "test-session", Direction: "up", Generation: 1, Validity: f.Validity}
 }
 
@@ -265,7 +269,7 @@ func localFixtureInfo(t *testing.T, cfg TLSConfig) (processFixture, *Mailbox) {
 	conn.Close()
 	peer := fixtureOwner(t, cfg)
 	slot := fixtureSlot(t, peer)
-	f := processFixture{cfg.Address, cert, slot.Validity}
+	f := processFixture{Address: cfg.Address, Cert: cert, Validity: slot.Validity}
 	return f, peer
 }
 

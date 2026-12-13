@@ -99,7 +99,7 @@ func restoreConsumer(t *testing.T, ctx context.Context, f processFixture, m *Mai
 		msg, err := m.Read(ctx, ref)
 		assertProcessOK(t, err)
 		block := consumerBatches()[0].order[i]
-		if !bytes.Equal(msg, fixtureBlock(0, block)) {
+		if !bytes.Equal(msg, f.fixtureBlock(0, block)) {
 			t.Fatal("wrong retained message")
 		}
 		at := uint64(block * feedbackUnit)
@@ -157,6 +157,10 @@ func runConsumer(t *testing.T, role string) {
 		return observedStore{s, &reads}
 	})
 	f, m := localFixtureInfo(t, cfg)
+	runConsumerWith(t, role, f, m, &reads, nil)
+}
+
+func runConsumerWith(t *testing.T, role string, f processFixture, m *Mailbox, reads *[processCount + 1]atomic.Int32, verified func()) {
 	bin, err := os.Executable()
 	assertProcessOK(t, err)
 	input, err := json.Marshal(f)
@@ -217,6 +221,11 @@ func runConsumer(t *testing.T, role string) {
 		return in.Decode(p)
 	}
 	repeats := publishToConsumer(t, ctx, f, m, readProof)
+	// Completion precedes the race runtime's exit delay. No delay or clock
+	// assumption is needed to order the masked command and reverse evidence.
+	if verified != nil {
+		verified()
+	}
 	if (repeats == 1) != reportsBeforeExit(role) {
 		t.Fatal("wrong repeated progress count", repeats)
 	}
@@ -231,7 +240,7 @@ func runConsumer(t *testing.T, role string) {
 		assertProcessOK(t, err)
 		var want []byte
 		for k := range [2]int{5, 12}[i] {
-			msg := fixtureBlock(i, k)
+			msg := f.fixtureBlock(i, k)
 			want = append(want, msg[len(msg)-feedbackUnit:]...)
 		}
 		if !bytes.Equal(got, want) {

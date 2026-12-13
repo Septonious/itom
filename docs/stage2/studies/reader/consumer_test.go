@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-
 	"testing"
 	"time"
 
@@ -41,8 +40,14 @@ func consumerBatches() []fixtureBatch {
 	}
 }
 
-func fixtureBlock(stream, index int) []byte {
-	return fixtureText(1+stream*10+index, feedbackUnit)
+func (f processFixture) fixtureBlock(stream, index int) []byte {
+	msg := fixtureText(1+stream*10+index, feedbackUnit)
+	if f.Reverse {
+		// Keep the reverse bodies distinct even when the numeric UID repeats.
+		body := msg[len(msg)-feedbackUnit:]
+		copy(body, bytes.ToUpper(body))
+	}
+	return msg
 }
 
 type consumptionProof struct {
@@ -51,7 +56,7 @@ type consumptionProof struct {
 	Used     uint64
 }
 
-func checkConsumption(t *testing.T, b *session.ReceiveBuffer, base uint64, stream, n int) {
+func (f processFixture) checkConsumption(t *testing.T, b *session.ReceiveBuffer, base uint64, stream, n int) {
 	t.Helper()
 	at := int(base + b.Status().Consumed)
 	buf := make([]byte, n)
@@ -70,7 +75,7 @@ func checkConsumption(t *testing.T, b *session.ReceiveBuffer, base uint64, strea
 	assertProcessOK(t, sink.Sync())
 	assertProcessOK(t, sink.Close())
 	for len(buf) > 0 {
-		msg := fixtureBlock(stream, at/feedbackUnit)
+		msg := f.fixtureBlock(stream, at/feedbackUnit)
 		body := msg[len(msg)-feedbackUnit+at%feedbackUnit:]
 		k := min(len(body), len(buf))
 		if !bytes.Equal(buf[:k], body[:k]) {
@@ -119,7 +124,7 @@ func observeConsumer(t *testing.T, role string) {
 		// A replacement has no knowledge of the last report's delivery.
 		report(nil)
 		if base[0] < feedbackUnit {
-			checkConsumption(t, buffers[0], base[0], 0, 1)
+			f.checkConsumption(t, buffers[0], base[0], 0, 1)
 			report(nil)
 		}
 	}
@@ -146,7 +151,7 @@ func observeConsumer(t *testing.T, role string) {
 			assertProcessOK(t, err)
 			index := g.first + delta
 			if next.Mailbox != cursor.Mailbox || next.Validity != cursor.Validity || next.UID <= cursor.UID ||
-				!bytes.Equal(msg, fixtureBlock(g.stream, index)) {
+				!bytes.Equal(msg, f.fixtureBlock(g.stream, index)) {
 				t.Fatal("unexpected mailbox evidence")
 			}
 			body := msg[len(msg)-feedbackUnit:]
@@ -175,9 +180,9 @@ func observeConsumer(t *testing.T, role string) {
 			if budget.Used() != 2*consumerWindow {
 				t.Fatal("missing stalled stream")
 			}
-			checkConsumption(t, b, base[1], 1, consumerWindow)
+			f.checkConsumption(t, b, base[1], 1, consumerWindow)
 		} else if batch != 0 {
-			checkConsumption(t, b, base[0], 0, consumerWindow)
+			f.checkConsumption(t, b, base[0], 0, consumerWindow)
 		}
 		if batch == 0 {
 			held = refs
@@ -185,7 +190,7 @@ func observeConsumer(t *testing.T, role string) {
 		report(refs)
 		if batch == 3 {
 			for i, n := range []int{feedbackUnit - 1, 1} {
-				checkConsumption(t, buffers[0], base[0], 0, n)
+				f.checkConsumption(t, buffers[0], base[0], 0, n)
 				if role != "normal" && i == consumerBoundary(role) {
 					// UID 4 holds block zero. At 1,024 it has been fully consumed.
 					saved := savedConsumer{Held: held[:len(held)-i], Cursor: cursor, Consumed: [2]uint64{buffers[0].Status().Consumed, buffers[1].Status().Consumed}}
@@ -255,7 +260,11 @@ func publishToConsumer(t *testing.T, ctx context.Context, f processFixture, m *M
 	}
 	flight, err := conductor.NewWriterFlight(1, 0, conductor.Config{Accounts: 1, Unit: unit, Ceiling: consumerWindow, Target: 200 * time.Millisecond})
 	assertProcessOK(t, err)
-	w, err := flight.BindWriter(1, estimate.Upload, 0, 0)
+	dir := estimate.Upload
+	if f.Reverse {
+		dir = estimate.Download
+	}
+	w, err := flight.BindWriter(1, dir, 0, 0)
 	assertProcessOK(t, err)
 	assertProcessOK(t, w.SetReady(true, 0))
 	clock := time.Now()
@@ -310,11 +319,11 @@ func publishToConsumer(t *testing.T, ctx context.Context, f processFixture, m *M
 		}
 		var outstanding []pending
 		for _, delta := range g.order {
-			msg := fixtureBlock(g.stream, g.first+delta)
-			k, retry, err := flight.BeginAvailable(1, estimate.Upload, 0, unit, now())
+			msg := f.fixtureBlock(g.stream, g.first+delta)
+			k, retry, err := flight.BeginAvailable(1, dir, 0, unit, now())
 			if err == conductor.ErrBusy && retry != 0 {
 				time.Sleep(time.Until(clock.Add(retry)))
-				k, _, err = flight.BeginAvailable(1, estimate.Upload, 0, unit, now())
+				k, _, err = flight.BeginAvailable(1, dir, 0, unit, now())
 			}
 			assertProcessOK(t, err)
 			id, err := ledger.Reserve(slot, uint64(len(msg)), false)
