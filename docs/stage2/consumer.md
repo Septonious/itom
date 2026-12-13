@@ -92,4 +92,64 @@ python3 -B docs/stage2/studies/reader/opposite_results.py "$log"
 
 The development fixture and the revision adding per-UID checks before releasing the blocked response each passed vet, five ordinary rounds and three race rounds. The clean repeat passed three rounds of ten cases. The clean log SHA-256 is `ca10c7f75ff76fba3410cf4dbd9ed7216a4bc36bdc153a6d4896addf6594b298`. The transcript verifier rejected 17 altered or incomplete logs per input. Temporary Go overlays deliberately removed the last reverse read from the count, added an extra read to either folder or released the blocked response early. Each failed at the intended assertion. These negative controls are excluded from the passing case count.
 
-The [five prior commands](#verification) all passed again. Their outcome counts matched the preceding recovery checkpoint. The shared engine and qualification scripts still match df04d046. This test uses distinct owners and a trusted harness to impose the pause. Separate local ledgers cannot establish the behavior of one deployed profile scheduler or a production account-wide quota. It measures causal ordering, integrity and command counts. It provides no RTT or service-rate measurements. Next observe both directions while one scheduler accounts for both demands, including aggregate debt under repeated faults and shutdown of every worker.
+The [five prior commands](#verification) all passed again. Their outcome counts matched the preceding recovery checkpoint. The shared engine and qualification scripts still match df04d046. This test uses distinct owners and a trusted harness to impose the pause. Separate local ledgers cannot establish the behavior of one deployed profile scheduler or a production account-wide quota. It measures causal ordering, integrity and command counts. It provides no RTT or service-rate measurements. The following study tests a single scheduler with a shared ledger in one process.
+
+## One decision owner and one account ledger
+
+[Clean source 3b3e7d65](https://github.com/Septonious/itom/commit/3b3e7d650c3af164c5791176c686b46e2db6b6df) · [Local TLS fixture](studies/reader/account_budget_test.go) · [Sample verifier](studies/reader/budget_results.py)
+
+**The same ledger preserved both missing confirmations while ordinary data hit its exact capacity.** After the upload owner failed, neither direction could admit new work. A download already in progress could finish. Its response was required before the account could drain, even though its receipt had already arrived. A separate profile test would miss the shared liability.
+
+### Boundaries tested
+
+* One local scheduler owns a single profile, one active account, one flight and both directional writers. Two independent endpoint lifecycles each acquire four real TLS connections. The profile counts the four roles at its endpoint. The fixture independently checks the other four. This is eight loopback connections across the two endpoints, with no provider cap inferred.
+* Each case runs two cycles in four pre-created folders. Both directions require cross-endpoint verification on the control roles before the data writers can become ready. The only account cannot voluntarily drain without a spare. All records use one disk store, one account name and increasing generations. Directional UIDs can repeat in other folders.
+* The server withholds the upload tag while the download direction sends 17 bodies. The upload reader checks its message either immediately or only after those 17 download reads. The two cycles reverse this order. Both directions have verified the final data before the server hides the upload confirmation. The download response is deliberately still pending.
+* During failure the test rejects new work, premature join and replacement. After the reverse command returns, the test reviews current and prior inventories, joins workers, closes both sets of sockets and releases the roles. It reopens and compares the entire ledger. Retry requires an explicit new decision. The earlier owner's late callbacks cannot change the new assignment.
+* Each case retains four setup publications and 36 unique data messages at 1,186 literal bytes each. Of 40 records, 38 have both tag and receipt evidence and two have receipt evidence only. None may be collected. The fixture's 48,626-byte limit leaves 1,186 bytes protected after the 47,440 bytes of ordinary charges. Each folder rejects a further one-byte data reservation, with no mutation. A copy admits one control reservation filling that space and rejects one additional byte. No control body is sent in this check. The original store is reopened again.
+
+### Clean samples
+
+These are local monotonic times in milliseconds from writer grant through verified read, including the reader scheduling delay chosen by the test. The fixture runs entirely on loopback. The upload delay in the second row explicitly includes 17 reverse operations. Within each stream verified and ordered times agreed for every sample. The independent script checks individual durations and both sets of reported percentiles before pooling. Late means over 200 ms. Ordinary and race runs stay separate.
+
+| Run and read order | Attempts | Verified | Lost | Late | Min | Median | p95 | p99 | Max |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Ordinary, upload first | 40 | 40 | 0 | 0 | 0.117 | 0.272 | 0.407 | 0.475 | 0.475 |
+| Ordinary, upload after downloads | 40 | 40 | 0 | 0 | 63.804 | 65.995 | 68.167 | 73.864 | 73.864 |
+| Ordinary, download | 1,360 | 1,360 | 0 | 0 | 0.118 | 0.359 | 0.547 | 1.035 | 15.122 |
+| Race, upload first | 10 | 10 | 0 | 0 | 1.099 | 1.509 | 2.192 | 2.192 | 2.192 |
+| Race, upload after downloads | 10 | 10 | 0 | 0 | 66.175 | 68.085 | 74.506 | 74.506 | 74.506 |
+| Race, download | 340 | 340 | 0 | 0 | 1.100 | 1.604 | 2.186 | 2.939 | 10.135 |
+
+The forced delay separates a possible source of waiting from the physical link. No claim follows about how often a real reader is scheduled this way. The result supports tracking independently when a reader can begin, when it actually starts and when it verifies the body. Waiting for a writer response before starting unrelated reads would add another unmeasured delay.
+
+### Checks and limits
+
+The first temporary overlay omitted the shared helper file and failed to compile. The runner now includes it. Vet, 20 ordinary and five race rounds passed, then passed again from clean source. The six prior reader suites also passed on the clean revision. Four isolated negative tests reduced the reserve by one byte, left roles unreleased, returned an unexpected successful tag and withheld the final reverse completion. Each failed at its intended guard. Eighteen malformed records per development and clean log were rejected.
+
+```sh
+log=$(mktemp)
+python3 -B docs/stage2/studies/reader/recheck.py --account-budget > "$log" &&
+python3 -B docs/stage2/studies/reader/budget_results.py "$log"
+```
+
+To reproduce the ordinary timing run from the checkout, create the same read-only overlay in a temporary directory.
+
+```sh
+work=$(mktemp -d)
+python3 -B - "$work" <<'PYTHON'
+from pathlib import Path
+import json, sys
+root = Path.cwd()
+source = root / "docs/stage2/studies/reader"
+dest = root / "engine/carrier/imap"
+files = ("account_budget_test.go", "process_pair_test.go")
+assert not any((dest / name).exists() for name in files)
+mapping = {str(dest / name): str(source / name) for name in files}
+(Path(sys.argv[1]) / "overlay.json").write_text(json.dumps({"Replace": mapping}))
+PYTHON
+go -C engine test -mod=readonly -overlay="$work/overlay.json" -v -count=20 -run='^TestSharedAccountDebt$' ./carrier/imap > "$work/run.log" &&
+python3 -B docs/stage2/studies/reader/budget_results.py "$work/run.log" --rounds 20
+```
+
+The ordinary log uses the same test selection without race instrumentation. Its SHA-256 is `ed15cd52e2b555b87c28bacef0c9a60790ff1c4c485686ee1ef192b4ccadf117`. The race log SHA-256 is `aee7cb3c2e6ac9d27daa32475572d49352e3e08afdcbf09534304cc1c220cbd0`. The local scheduler can directly observe both endpoint lifecycles in one process. The preceding independent-process study has separate ledgers. A durable account budget shared across truly independent owners, end-to-end authenticated feedback and device persistence timing remain unproven.

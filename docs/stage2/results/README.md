@@ -8,6 +8,7 @@
 
 | Tested source | Evidence | Offline decision | Standalone promotion | Production integration | Field acceptance |
 |---|---|---|---|---|---|
+| [3b3e7d65](https://github.com/Septonious/itom/commit/3b3e7d650c3af164c5791176c686b46e2db6b6df) | [One account ledger](../consumer.md#one-decision-owner-and-one-account-ledger) | Shared local budget **PASS** · 1,440 ordinary and 360 race deliveries, both unconfirmed records charged through restart in every case | Blocked | Unassessed | Unassessed |
 | [69b07fee](https://github.com/Septonious/itom/commit/69b07fee4db8feea2e5abc58fc1500ecc9df244b) | [Progress during a held upload](../consumer.md#reverse-progress-while-the-upload-reader-is-down) | Joint local **PASS** · 30 race cases with 510 reverse deliveries during the interruption, 3,840 forward messages verified | Blocked | Unassessed | Unassessed |
 | [fe9925af](https://github.com/Septonious/itom/commit/fe9925afaeeaa66044dd4a80abc78f0025de6923) · [8a8b6757](https://github.com/Septonious/itom/commit/8a8b67570c9d728a8962d26fae8980932019c78b) | [Credit across restart](../consumer.md#recovery-at-the-credit-boundary) | Local process **PASS** · 25 clean cases, 20 exits and zero replayed application bytes | Blocked | Unassessed | Unassessed |
 | [d06d3f00](https://github.com/Septonious/itom/commit/d06d3f00c24355602a097835b081f628ca6b99fc) | [Consumer pressure](../consumer.md) | Local process **PASS** · 17/17 verified, five unearned reservations rejected | Blocked | Unassessed | Unassessed |

@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Shared account limits · 13 December 2026
+
+[Current measurements and gaps](docs/stage2/progress.md) · [Shared ledger, both endpoint lifecycles and repeat failure](docs/stage2/consumer.md#one-decision-owner-and-one-account-ledger) · [Full engine report](docs/stage2/results/df04d0464f66.md)
+
+One local scheduler now exercises both endpoint leases and one ledger through two lost confirmations. The independent-process study separately demonstrates reverse progress during a pause. The two tests cover different boundaries. Next enforce the same aggregate limits across separate endpoint owners, keep missing confirmations charged and split reader waiting from service. Reproduce all seven reader checks, include negative controls and retain the fixed independent loads. Automatic maintenance stays disabled. Promotion, provider testing and product integration remain closed.
+
 ## Reverse progress through an interruption · 13 December 2026
 
 [Current scope and measurements](docs/stage2/progress.md) · [Clean reader results](docs/stage2/consumer.md#reverse-progress-while-the-upload-reader-is-down) · [Full qualification](docs/stage2/results/df04d0464f66.md)

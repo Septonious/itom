@@ -34,6 +34,8 @@ Run the [delayed-start comparison](ordered-evidence.md#verification) with the or
 
 ## Retention
 
+Run [both endpoint budget checks](consumer.md#checks-and-limits) when changing profile ownership, command settlement or account charges. Keep the control reserve independent from the physical flight limit. Measure both endpoint role counts. Verify stale failures, drain refusal with an outstanding command and full reconstruction after the disk store reopens.
+
 For ledger validation changes compare [full synchronous mutations and validation](retention-cost.md#reproduce) on the same storage class with the same toolchain. Record full reopen checks and active generation counts. Keep the previous version reader, corruption, ambiguous debt, restart and process-exit tests. Memory-backed performance cannot establish device durability or throughput.
 
 For the [three-way persistence comparison](snapshot-cost.md#reproduce), require the reference and ordered engine to differ only in ledger.go, and the ordered and candidate engine only in store.go. Use the pinned ee2186f7 checkout to reproduce the original trial. Keep full commit timings separate from encoding costs.
