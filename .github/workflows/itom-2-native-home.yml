@@ -82,8 +82,13 @@ jobs:
           GOPROXY: 'off'
         run: |
           cd src/mailstream
-          go test -mod=readonly -race -count=3 -shuffle=on -run 'Test.*(LiveControlPage|CommittedIdleFeedback|ControlWriterFresh|Interactive|FeedbackBursts|RC35Urgent|RC35Shared|PinnedProbe|IdleSelection|Home|Pacing|Delivery|PathEcho|Probe|QueueGuard|Guard|RC2[12]|RC19|Radio|ControlTail|MaintenanceRefuses)' .
+          go test -mod=readonly -race -count=3 -shuffle=on -run 'Test.*(LiveControlPage|PublisherKeepalive|RC5FeedbackBatch|CommittedIdleFeedback|ControlWriterFresh|Interactive|FeedbackBursts|RC35Urgent|RC35Shared|PinnedProbe|IdleSelection|Home|Pacing|Delivery|PathEcho|Probe|QueueGuard|Guard|RC2[12]|RC19|Radio|ControlTail|MaintenanceRefuses)' .
           cd ../qualification
           go test -mod=readonly ./...
           cd ../core
           go test -mod=readonly -race -count=2 -shuffle=on ./relay
+      - name: Verify idle writer timeout recovery during video
+        working-directory: src/mailstream
+        env:
+          GOPROXY: 'off'
+        run: go test -mod=readonly -count=1 -run '^TestWriterKeepaliveTimeoutDuringVideoRecovers$' .

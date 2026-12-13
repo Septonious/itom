@@ -1268,7 +1268,7 @@ func (a *mailAccountState) run() {
 				p    *mailPipe
 				last *time.Time
 			}{{writer, &lastWrite}, {controlWriter, &lastControlWrite}} {
-				if target.p == nil || inFlight == 4 || time.Since(*target.last) < 30*time.Second {
+				if target.p == nil || inFlight == 4 || !target.p.keepaliveNeeded(*target.last, time.Now()) {
 					continue
 				}
 				stopNoop := target.p.limit(5 * time.Second)
@@ -1979,6 +1979,7 @@ type mailPipe struct {
 	path                pathdiag.Connection
 	initialTCP          *pathdiag.TCP
 	lastNoop            atomic.Pointer[pathdiag.Noop]
+	interactiveAckAt    atomic.Int64 // successful tagged APPEND, this physical pipe only
 	waitingRoute        bool
 	resumeRoute         func(context.Context) error
 	pauseRead           chan struct{}

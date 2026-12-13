@@ -79,3 +79,30 @@ func TestCommittedIdleFeedbackPreservesInteractiveTag(t *testing.T) {
 		t.Fatal("incorrect reservation", a.controlQueued)
 	}
 }
+
+func TestPublisherKeepaliveUsesOnlySamePipeConfirmation(t *testing.T) {
+	now := time.Unix(1000, 0)
+	old := now.Add(-time.Minute)
+	p := &mailPipe{interactiveTags: make(chan struct{}, 2)}
+	p.interactiveTags <- struct{}{}
+	if !p.keepaliveNeeded(old, now) {
+		t.Fatal("unconfirmed command suppressed keepalive")
+	}
+	if p.keepaliveNeeded(now.Add(-time.Second), now) {
+		t.Fatal("recent writer was pinged")
+	}
+	p.interactiveAckAt.Store(now.Add(-time.Second).UnixNano())
+	if p.keepaliveNeeded(old, now) {
+		t.Fatal("redundant NOOP after successful APPEND")
+	}
+	if !(&mailPipe{}).keepaliveNeeded(old, now) {
+		t.Fatal("confirmation leaked to replacement")
+	}
+	if !p.keepaliveNeeded(old, now.Add(29*time.Second)) {
+		t.Fatal("expired confirmation suppressed keepalive")
+	}
+	p.interactiveAckAt.Store(now.Add(time.Second).UnixNano())
+	if !p.keepaliveNeeded(old, now) {
+		t.Fatal("clock reversal suppressed keepalive")
+	}
+}

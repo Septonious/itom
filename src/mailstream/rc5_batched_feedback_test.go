@@ -66,6 +66,9 @@ func TestRC5FeedbackBatchPublishesOneChargedContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.interactiveWait.Wait()
+	if p.keepaliveNeeded(time.Now().Add(-time.Minute), time.Now()) {
+		t.Fatal("tagged feedback APPEND did not refresh its physical pipe")
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.controlQueued != 0 || a.queuedBytes != 0 || a.spent != want || a.reserved != want || a.controlAppendCount.Load() != 1 {

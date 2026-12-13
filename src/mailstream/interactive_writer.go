@@ -255,6 +255,7 @@ func (a *mailAccountState) writeInteractiveBatch(works []mailWork) error {
 			}
 			return
 		}
+		p.interactiveAckAt.Store(time.Now().UnixNano())
 		a.interactiveAppendUS.Store(time.Since(started).Microseconds())
 		a.observeControlPublication(time.Since(started))
 		a.controlAppended(result, len(encoded))
@@ -288,4 +289,16 @@ func (a *mailAccountState) preferredControlWriterLocked(empty bool) bool {
 		return false
 	}
 	return rc35UrgentWriterAvailable(len(a.interactive), p.rc35WriterUsed(), cap(p.interactiveTags), empty)
+}
+
+// A tagged APPEND proves service on the same connection. The DATA actor's
+// last-write time excludes the independent publisher. Only count a real
+// completion on this pipe, never a submission or an account-wide score.
+func (p *mailPipe) keepaliveNeeded(lastWrite, now time.Time) bool {
+	const interval = 30 * time.Second
+	if now.Sub(lastWrite) < interval {
+		return false
+	}
+	ack := p.interactiveAckAt.Load()
+	return ack <= 0 || ack > now.UnixNano() || now.Sub(time.Unix(0, ack)) >= interval
 }
