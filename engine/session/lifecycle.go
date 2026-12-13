@@ -87,15 +87,8 @@ func NewLifecycle(parent context.Context, accounts []string) (*Lifecycle, error)
 func (s *Lifecycle) Acquire(epoch uint64, account string, role Role) (*Lease, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.observeParentLocked()
-	if s.state >= Closing {
-		return nil, ErrClosed
-	}
-	if epoch != s.epoch {
-		return nil, ErrStale
-	}
-	if s.state != Active {
-		return nil, ErrDraining
+	if err := s.activeLocked(epoch); err != nil {
+		return nil, err
 	}
 	k := key{account, role}
 	if role > DataWriter || !s.allowed[account] || s.roles[k] != nil {
@@ -105,6 +98,20 @@ func (s *Lifecycle) Acquire(epoch uint64, account string, role Role) (*Lease, er
 	l := &Lease{life: s, k: k, epoch: epoch, ctx: ctx, cancel: cancel}
 	s.roles[k] = l
 	return l, nil
+}
+
+func (s *Lifecycle) activeLocked(epoch uint64) error {
+	s.observeParentLocked()
+	if s.state >= Closing {
+		return ErrClosed
+	}
+	if epoch != s.epoch {
+		return ErrStale
+	}
+	if s.state != Active {
+		return ErrDraining
+	}
+	return nil
 }
 
 // Current verifies local ownership and epoch before a caller uses a lease's
