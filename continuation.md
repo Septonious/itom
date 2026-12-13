@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Exact receiver windows · 13 December 2026
+
+[Results and reproduction](docs/stage2/rolling-estimator.md) · [Clean combined run](docs/stage2/results/11f3882ce25f.md)
+
+Shared checks passed locally and on GitHub. The grant study now reuses its device snapshot. Checking every rolling start lowered 752 of 1,136 directional minima without changing the independent failures. Keep the 4 MiB ceiling and record the continuous and clocked lower bounds separately. Continue separating sender wait from service around cellular transitions.
+
 ## Account startup · 13 December 2026
 
 [Timing and ownership](docs/stage2/startup.md) · [Local report](docs/stage2/results/7a36aa89e7de.md)
