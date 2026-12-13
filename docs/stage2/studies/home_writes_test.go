@@ -24,6 +24,7 @@ type writeTrial struct {
 	grid, period, store time.Duration
 	aligned             bool
 	unit                int
+	firstHalf           time.Duration // optional first 25 releases, paired with 40 ms minus this period
 }
 
 func TestHomeWrites(t *testing.T) {
@@ -37,7 +38,7 @@ func TestHomeWrites(t *testing.T) {
 						units = append(units, block/2)
 					}
 					for _, unit := range units {
-						trial := writeTrial{grid, ms * time.Millisecond, store * time.Millisecond, aligned, unit}
+						trial := writeTrial{grid, ms * time.Millisecond, store * time.Millisecond, aligned, unit, 0}
 						t.Run(fmt.Sprintf("%s/store%d/period%d/aligned=%t/unit=%d", grid, store, ms, aligned, unit), trial.run)
 					}
 				}
@@ -48,13 +49,34 @@ func TestHomeWrites(t *testing.T) {
 
 func (w writeTrial) ready(i int) time.Duration {
 	at := time.Duration(i/paths) * w.period
+	spacing := w.period
+	if w.firstHalf != 0 {
+		// Alternate 25 groups at 19 ms and 25 at 21 ms, or the reverse.
+		n := i / paths
+		rem := n % 50
+		first, second := w.firstHalf, 2*w.period-w.firstHalf
+		at = time.Duration(n/50)*time.Second + time.Duration(min(rem, 25))*first + time.Duration(max(0, rem-25))*second
+		spacing = first
+		if rem >= 25 {
+			spacing = second
+		}
+	}
 	if !w.aligned {
-		at += time.Duration(i%paths) * w.period / paths
+		at += time.Duration(i%paths) * spacing / paths
 	}
 	return at
 }
 
-func (w writeTrial) run(t *testing.T) {
+func (w writeTrial) run(t *testing.T) { w.replay(t, nil) }
+
+// A study may withhold a writer before a grant. No change to source
+// timing, controller credit, observer traffic or outstanding tickets.
+type writerWindow interface {
+	available(d estimate.Direction, preferred int, at time.Duration) (int, bool)
+	issued(d estimate.Direction, path int, at time.Duration)
+}
+
+func (w writeTrial) replay(t *testing.T, writers writerWindow) {
 	blocks := int(load/w.period) * paths
 	grid, unit := w.grid, w.unit
 	c, err := q.HomeCampaign("plus", 1, load, w.store)
@@ -122,6 +144,13 @@ func (w writeTrial) run(t *testing.T) {
 					break
 				}
 				path := i % paths
+				if writers != nil {
+					var ok bool
+					path, ok = writers.available(d, path, b.now)
+					if !ok {
+						break
+					}
+				}
 				ticket, retry, err := b.owner.BeginPaced(1, d, path, uint64(unit), b.now)
 				b.retry[d] = retry
 				if err == conductor.ErrBusy {
@@ -129,6 +158,9 @@ func (w writeTrial) run(t *testing.T) {
 				}
 				if err != nil {
 					t.Fatal(err)
+				}
+				if writers != nil {
+					writers.issued(d, path, b.now)
 				}
 				e := exchange{ticket: ticket, started: b.now, ready: at, dir: d, path: path, n: uint64(unit), index: s.attempts}
 				b.send(t, &e)
@@ -143,6 +175,16 @@ func (w writeTrial) run(t *testing.T) {
 		t.Fatal("incomplete drain")
 	}
 	for d, v := range completed {
+		if writers != nil {
+			var units [paths]int
+			for i, series := range b.perPath[d] {
+				units[i] = len(series)
+				if b.outstanding[d][i] != 0 {
+					t.Fatal("unsettled grant")
+				}
+			}
+			t.Logf("verified units dir=%d per_path=%v", d, units)
+		}
 		w.report(t, d, b.stats[0][d], b.bySecond, v)
 	}
 }
