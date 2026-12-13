@@ -50,11 +50,21 @@ The code is valid for this invitation only. Do not redirect it to a shared log. 
 
 ## Phone
 
-Open **ITOM Field** and tap the planet or open **Settings → Diagnostics**. Enter the test account, its IMAP app password and the 32-character pairing code. Check **Create the phone ledger** for initial provisioning only. Tap **Run paired test** within two minutes of the peer becoming ready. Stay on this screen. Leaving the page, backgrounding the activity or pressing Cancel stops the trial. A new APK or activity restart cannot resume an in-flight trial.
+Open **ITOM Field** and tap the planet or open **Settings → Diagnostics**. Match the **Engine** prefix to the first 12 characters of the Linux revision before entering credentials. Enter the test account, its IMAP app password and the 32-character pairing code. Check **Create the phone ledger** for initial provisioning only. Tap **Run paired test** within two minutes of the peer becoming ready. Stay on this screen. Leaving the page, backgrounding the activity or pressing Cancel stops the trial. A new APK or activity restart cannot resume an in-flight trial.
 
 The UI does not write the credentials to profiles or include them in reports. Input runs through the Android keyboard and ordinary managed memory. Use a trusted keyboard. The report stays in memory. Use **Copy report** before closing the process. A cancelled operation can leave uncertain mail.
 
 Read `peer-first.txt` after the peer stops. Both reports should show the same build and trial ID, one up-first and one down-first, **complete**, 20 replies out of 20, and 335,000 verified payload bytes at each receiver. The phone's last control message has a tag but no return receipt. The ledger totals accumulate across trials. One side completing alone is insufficient.
+
+## Check the two reports offline
+
+Save the phone's copied report as UTF-8 text in `phone-first.txt`. From the extracted field bundle run the following optional local check with Python 3.
+
+```bash
+python3 verify_pair.py phone-first.txt peer-first.txt
+```
+
+The checker reads `SOURCE.txt` from its own directory. It verifies both roles, build and trial identity, completion, receiver counts, sequence, payload mix and percentiles. It preserves the effect of rounding at 200 ms. Matching text alone cannot authenticate a report. A mismatch or partial run is useful evidence. Keep both original reports and avoid pasting passwords or pairing codes.
 
 ## Repeat or stop
 
