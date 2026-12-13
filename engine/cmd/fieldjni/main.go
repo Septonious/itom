@@ -42,6 +42,13 @@ func input(env *C.JNIEnv, value C.jbyteArray, limit int) string {
 	return string(buf)
 }
 
+//export Java_org_itom_preview_NativeTrial_revision
+func Java_org_itom_preview_NativeTrial_revision(env *C.JNIEnv, self C.jobject) C.jstring {
+	text := C.CString(field.Revision)
+	defer C.free(unsafe.Pointer(text))
+	return C.resultText(env, text)
+}
+
 //export Java_org_itom_preview_NativeTrial_begin
 func Java_org_itom_preview_NativeTrial_begin(env *C.JNIEnv, self C.jobject) C.jlong {
 	return C.jlong(owner.Begin())

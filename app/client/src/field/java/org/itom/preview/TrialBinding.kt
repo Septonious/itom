@@ -27,6 +27,7 @@ import kotlinx.coroutines.*
 
 internal object NativeTrial {
     init { System.loadLibrary("itomfield") }
+    external fun revision(): String
     external fun begin(): Long
     external fun cancel(id: Long)
     external fun execute(
@@ -44,6 +45,7 @@ internal object TrialBinding : FieldView {
     private var active by mutableLongStateOf(0L)
     private var stopping by mutableStateOf(false)
     private var report by mutableStateOf("")
+    private var revision by mutableStateOf<String?>(null)
 
     fun stop() {
         if (active != 0L && !stopping) {
@@ -99,6 +101,17 @@ internal object TrialBinding : FieldView {
         var first by remember { mutableStateOf(false) }
         var feedback by remember(report) { mutableStateOf("") }
         val busy = active != 0L
+        LaunchedEffect(Unit) {
+            if (revision == null) {
+                revision = withContext(Dispatchers.IO) {
+                    try {
+                        NativeTrial.revision().takeIf { it.matches(Regex("[0-9a-f]{40}")) }.orEmpty()
+                    } catch (_: LinkageError) {
+                        ""
+                    }
+                }
+            }
+        }
         DisposableEffect(foreground) {
             if (!foreground) {
                 password = ""
@@ -113,6 +126,12 @@ internal object TrialBinding : FieldView {
         ) {
             Panel {
                 Text(title, style = MaterialTheme.typography.titleLarge)
+                val build = revision
+                if (build.isNullOrEmpty()) {
+                    Text(if (build == null) "Loading engine…" else "Field engine unavailable. Check your APK.")
+                } else {
+                    Text("Engine " + build.take(12), fontFamily = FontFamily.Monospace)
+                }
                 Text("One Rambler test account • 20 paired samples each way • no VPN",
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Use only your dedicated ITOM-Field-Up and ITOM-Field-Down folders. " +
@@ -138,7 +157,7 @@ internal object TrialBinding : FieldView {
                     }
                 }
             }
-            if (!busy) {
+            if (!busy && !revision.isNullOrEmpty()) {
                 Panel {
                     Text("Start the Linux peer first. Account details stay in memory and are excluded from the report.")
                     OutlinedTextField(user, { if (it.length <= 254) user = it }, Modifier.fillMaxWidth(),
@@ -171,7 +190,6 @@ internal object TrialBinding : FieldView {
         }
     }
 }
-
 
 internal fun variantInitialData(data: LocalData) = data
 

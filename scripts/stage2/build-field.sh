@@ -20,9 +20,9 @@ flags="-s -w -X itom.local/engine/field.Revision=$sha"
     go mod verify
     go test -race -count=3 ./field ./internal/fieldhost ./cmd/itom-field
     CGO_CFLAGS="-I$JAVA_HOME/include -I$JAVA_HOME/include/linux" \
-        go build -tags fieldjni -buildmode=c-shared -o "$work/libitomfield.so" ./cmd/fieldjni
+        go build -ldflags "$flags" -tags fieldjni -buildmode=c-shared -o "$work/libitomfield.so" ./cmd/fieldjni
     javac -d "$work" ../scripts/stage2/NativeTrial.java
-    java -Xcheck:jni -Djava.library.path="$work" -cp "$work" org.itom.preview.NativeTrial
+    java -Xcheck:jni -Djava.library.path="$work" -cp "$work" org.itom.preview.NativeTrial "$sha"
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$flags" -o "$work/itom-field-linux-amd64" ./cmd/itom-field
     [[ $("$work/itom-field-linux-amd64" -version) == "$sha" ]]
     native() {
@@ -32,7 +32,7 @@ flags="-s -w -X itom.local/engine/field.Revision=$sha"
         GOOS=android GOARCH="$arch" CGO_ENABLED=1 CC="$ndk/${triple}29-clang" \
             go build -trimpath -ldflags "$flags" -buildmode=c-shared -o "$work/$abi.so" ./cmd/fieldjni
         "$ndk/llvm-readelf" --dyn-syms --wide "$work/$abi.so" > "$work/symbols"
-        for method in begin cancel execute; do
+        for method in revision begin cancel execute; do
             grep -F "Java_org_itom_preview_NativeTrial_$method" "$work/symbols"
         done
         cp "$work/$abi.so" "$dest/libitomfield.so"
@@ -54,6 +54,10 @@ grep -F "name='org.itom.client.field'" "$work/package.txt" | grep -F "versionNam
 grep -F android.permission.INTERNET "$work/permissions.txt"
 ! grep -E 'BIND_VPN_SERVICE|POST_NOTIFICATIONS|READ_EXTERNAL_STORAGE|QUERY_ALL_PACKAGES' "$work/permissions.txt" || exit 1
 unzip -Z1 "$apk" > "$work/files"
+if grep '^lib/' "$work/files" | grep -Ev '^lib/(arm64-v8a|x86_64)/'; then
+    echo "An ABI with no field engine was packaged" >&2
+    exit 1
+fi
 for abi in arm64-v8a x86_64; do
     grep -Fx "lib/$abi/libitomfield.so" "$work/files"
 done
