@@ -20,7 +20,7 @@ android {
         create("field") {
             dimension = "mode"
             applicationId = "org.itom.client.field"
-            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+            ndk { abiFilters += "arm64-v8a" }
             versionCode = 20010
             versionName = "2.0.0-field1"
             proguardFiles("src/field/keep.pro")

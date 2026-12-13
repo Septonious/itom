@@ -9,7 +9,7 @@ This is the first UI9 integration of the Stage II measurement path. It times a f
 1. Use a disposable test mailbox with IMAP enabled. Create two **empty top-level folders** named exactly `ITOM-Field-Up` and `ITOM-Field-Down` in webmail. Use only these folders for this pair. No other client should add, move or remove messages there during the test.
 2. Use the same full address at both ends. Set up an app password for each endpoint if the provider supports it. Keep the password and one-time code out of screenshots, logs and support reports. Only use a trusted phone and peer.
 3. Plan for 22 test messages in each folder, about 347 kB of message literals per folder. TLS and IMAP add more traffic. Neither endpoint deletes anything. A failed trial can leave fewer messages. A published invitation counts as one.
-4. Install `itom-2.0.0-field1.apk` on an ARM64 Android 10 or later phone, or an x86-64 test device. The separate package is `org.itom.client.field`, labeled **ITOM Field**. It uses a test certificate. Compare the SHA-256 and signing information with the download. Leave the existing ITOM installation untouched. Disable other VPNs if measuring the direct path.
+4. Install `itom-2.0.0-field1-arm64-v8a.apk` on an ARMv8 Android 10 or later phone running a 64-bit OS with `arm64-v8a` support. The separate package is `org.itom.client.field`, labeled **ITOM Field**. It uses a test certificate. Compare the SHA-256 and signing information with the download. Leave the existing ITOM installation untouched. Disable other VPNs if measuring the direct path.
 
 ## Linux peer
 
@@ -83,4 +83,4 @@ The sender keeps all prior charges. Five complete runs fit the 128-record genera
 - Ready-to-receipt RTT includes admission, durable reservation, tagged APPEND, peer processing, mailbox discovery and local byte verification. The local receipt commit follows the timer. APPEND elapsed is only one part of that RTT. These are endpoint clocks, never one-way timings. The 200 ms counter is strict greater-than. A missed measurement and an unattempted sample are different. The per-round deadline is 10 seconds, with a four-minute outer cap.
 - Share only the two reports, access type, approximate signal conditions, Android version and whether other traffic was active. Start with home Wi-Fi and then cellular. Do not infer eight-account speed from serial samples.
 
-See [implementation and trial evidence](field-evidence.md) for reproduction and outstanding work.
+See [implementation and trial evidence](https://github.com/Septonious/itom/blob/work-2.0-stage2-development/docs/stage2/field-evidence.md) for reproduction and outstanding work.

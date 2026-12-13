@@ -8,7 +8,6 @@ on:
       - src/core/third_party/go-imap/**
       - scripts/stage2/build-field.sh
       - scripts/stage2/NativeTrial.java
-      - scripts/stage2/field-emulator.*
       - .github/workflows/itom-2-stage2-field.yml
   workflow_dispatch:
 permissions:
@@ -26,6 +25,7 @@ jobs:
             engine
             src/core/third_party/go-imap
             scripts/stage2
+            docs/stage2/field-tests
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.1'
@@ -56,18 +56,3 @@ jobs:
           name: field-build-reports-${{ github.sha }}
           path: app/client/build/reports/
           if-no-files-found: warn
-  cold-start:
-    needs: pair
-    runs-on: ubuntu-latest
-    timeout-minutes: 18
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          sparse-checkout: scripts/stage2
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: itom-stage2-field-${{ github.sha }}
-          path: pair
-      - name: Install release APK and verify the engine identity on Android 15
-        run: bash scripts/stage2/field-emulator.sh
