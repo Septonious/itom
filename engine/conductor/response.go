@@ -133,3 +133,24 @@ func (l *lane) pacingInterval(cfg Config) time.Duration {
 	// Retain the same 20% headroom as the service-based flight cut.
 	return max(base, span*4/5/time.Duration(batches))
 }
+
+// Shorten only the next batch interval of an already qualified burst.
+// Two whole units must fit per batch. Sub-unit work selects the normal
+// cadence until the direction drains. With a profile, every charged role
+// must belong to this device's usable grants, including during handoffs.
+func (f *Flight) refillInterval(l *lane, n uint64) time.Duration {
+	cfg := f.cfg
+	interval := l.pacingInterval(cfg)
+	if f.writers == nil || l.burst == 0 || l.partialUnit || n != cfg.Unit ||
+		l.limit < 2*pacingBatches*cfg.Unit || l.paceRTT == 0 || l.limit != cfg.Ceiling ||
+		l.threshold > cfg.Target || !cleanService(l.sample) {
+		return interval
+	}
+	if b := f.binding; b != nil {
+		v := &b.profile.view
+		if v.Sockets != RolesPerAccount*v.Usable[b.device].Count() {
+			return interval
+		}
+	}
+	return max(time.Nanosecond, interval*3/4)
+}

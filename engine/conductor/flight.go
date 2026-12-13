@@ -53,6 +53,7 @@ const (
 )
 
 type lane struct {
+	partialUnit  bool  // sub-unit command in this outstanding flight
 	earlyGrants  uint8 // consecutive grants ahead of the rotating stream
 	nextHead     uint8 // next independent application head after a grant
 	floor        responseFloor
@@ -145,7 +146,7 @@ func (f *Flight) admit(epoch uint64, d estimate.Direction, path int, n uint64, a
 	}
 	var interval time.Duration
 	if mode == paced {
-		interval = l.pacingInterval(f.cfg)
+		interval = f.refillInterval(l, n)
 		if at > math.MaxInt64-interval {
 			return Ticket{}, 0, ErrInput
 		}
@@ -186,6 +187,7 @@ func (f *Flight) admit(epoch uint64, d estimate.Direction, path int, n uint64, a
 					l.refill = at + interval
 				}
 			}
+			l.partialUnit = l.partialUnit || n < f.cfg.Unit
 			l.sent += n
 		}
 		f.seq++
@@ -253,7 +255,7 @@ func (f *Flight) Finish(t Ticket, at time.Duration, result estimate.Outcome) err
 		l.paceRTT = 0
 		l.noOverlap = 0
 		l.burst = 0
-		l.blocked, l.gapSeen = false, false
+		l.blocked, l.gapSeen, l.partialUnit = false, false, false
 	}
 	*p = pending{}
 	f.last = at
