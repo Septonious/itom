@@ -2,6 +2,12 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## Field 2 application integration
+
+For the owner-requested full application trial follow the [setup guide](field2.md) and [integration evidence](field2-evidence.md). The [integrated job](../../.github/workflows/itom-2-integrated.yml) builds `src/android` and `src/core/cmd/itom` with the shared UI9 files. Keep this job distinct from the Field 1 measurement flavor. A successful build, Android launch, shared-model run or real field trial does not substitute for any other gate.
+
+Run the full suites in `src/core` and `src/native` with `GOWORK=off` and Go 1.27.1. On Linux rerun `go test -race -count=2 -shuffle=on ./tunnel -run 'TestNativeVPN(PairedExit|ProcessUsesReplacement)'` from `src/core` after ingress, native routing or relay changes. Run the resolver race tests from `src/native` after DNS changes. Check the packaged app through the integrated launch job. Preserve the hash of each downloadable artifact and check the source marker.
+
 ## UI9 field integration
 
 Use `94b7edb21521b567ee27578bfd2293591e82299a` from `work-2.0-ui-final` for the frozen Stage I source. Its app tree is `09353e2357d705d27bae8accdb2e118dad6dd1fa`. The UI8 tree in the CP14 integration baseline is historical. Keep field code in the field flavor, preserving the clean and simulation variants. The separate [field workflow](../../.github/workflows/itom-2-stage2-field.yml) builds test artifacts without publication. See [field checks](field-evidence.md) and [operating instructions](field-guide.md). Keep the source, app tree, engine tree and CI links together. Match artifact revisions before pairing. Reserve production and field acceptance for the owner.

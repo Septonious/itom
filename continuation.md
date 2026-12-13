@@ -7,6 +7,14 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Field 2 integrated candidate · 13 December 2026
+
+[Install and configure](docs/stage2/field2.md) · [Integration record and exact artifacts](docs/stage2/field2-evidence.md) · [Build and launch](https://github.com/Septonious/itom/actions/runs/49107464321) · [Standalone check](https://github.com/Septonious/itom/actions/runs/49107464346)
+
+Use the matched Field 2 pair at `07e3c38c5df6cd0d9e57faa1ebb2383750918c61` for the application trial. The measurement-only Field 1 pair below remains a separate control. The live client shares UI9 components and runs the existing authenticated mailstream transport with Stage II account planning and verified timing. Neither field binary substitutes for independent qualification of the experimental engine. Standard app DNS races both direct resolvers. IMAP fallback requires an explicit opt-in. The DNS carrier remains disabled.
+
+The packaged Android 15 navigation and native loopback checks passed. The [independent replay](docs/stage2/field2-evidence.md#independent-demand-replay) repeated 147/420 misses. The owner requested a working field integration before the next audit. Preserve live traces privately and compare application behavior with the independent studies before drawing conclusions. Field acceptance, production promotion and the full refinement audit remain open.
+
 ## UI9 measurement checkpoint · 13 December 2026
 
 [Field 1 setup](docs/stage2/field-guide.md) · [Exact package and evidence](docs/stage2/field-evidence.md#arm64-field-pair) · [Qualification](docs/stage2/results/9eb1455abe9e.md) · [Actions package](https://github.com/Septonious/itom/actions/runs/49101996270)

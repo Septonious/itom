@@ -1,0 +1,66 @@
+{
+  "source": {
+    "commit": "07e3c38c5df6cd0d9e57faa1ebb2383750918c61",
+    "engine": "8d6585028d573b7f898789ba38ba1d205658287a",
+    "studies": "7b2937a385a15dbc8e263ea0f29fe1ef9c969f18"
+  },
+  "go": "go1.27.1",
+  "checks": {
+    "fixed": {
+      "command": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 ../docs/stage2/studies/home_writes.py",
+      "exit": 1,
+      "seconds": 21.98,
+      "sha256": "caca3cef543dc1cb2e44b1706784da256237f14735c4aef0c6fb153f1f76dd7f",
+      "missed": 6,
+      "cases": 84,
+      "attempts": 3717696,
+      "late": 40369,
+      "lost": 0,
+      "up": 154.9795328,
+      "down": 154.9795328,
+      "same_as_field1": true
+    },
+    "additional": {
+      "command": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 ../docs/stage2/studies/home_writes.py --additional",
+      "exit": 0,
+      "seconds": 5.925,
+      "sha256": "dde07ec3369fc96af1440128f6044edf5b805a1fbc8d13fe2096ebea73369543",
+      "missed": 0,
+      "cases": 24,
+      "attempts": 1100640,
+      "late": 0,
+      "lost": 0,
+      "up": 182.0327936,
+      "down": 182.0327936,
+      "same_as_field1": true
+    },
+    "alternating": {
+      "command": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 ../docs/stage2/studies/home_writes.py --alternating",
+      "exit": 1,
+      "seconds": 5.852,
+      "sha256": "753de7fe1e2140b35309459689b4587c9be3cc5c17c642b7dd0bd7f39b261256",
+      "missed": 4,
+      "cases": 24,
+      "attempts": 1152000,
+      "late": 6150,
+      "lost": 0,
+      "up": 208.4569088,
+      "down": 208.4569088,
+      "same_as_field1": true
+    },
+    "owners": {
+      "command": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3 ../docs/stage2/studies/home_writes.py --owners",
+      "exit": 1,
+      "seconds": 62.616,
+      "sha256": "905210e5a87968e3ae1984aab0e5f541fe65eedb66f905d190b8689bf633cd65",
+      "missed": 137,
+      "cases": 288,
+      "attempts": 13335040,
+      "late": 555872,
+      "lost": 0,
+      "up": 153.2493824,
+      "down": 153.2493824,
+      "same_as_field1": true
+    }
+  }
+}
