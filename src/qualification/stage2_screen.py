@@ -1,0 +1,86 @@
+"""One fixed native workload, two independent verdicts. Never authorizes release."""
+import argparse
+import collections
+import json
+import math
+from pathlib import Path
+import statistics
+import subprocess
+import tempfile
+
+from home_gate import check
+from run_home import HERE, build, output, run
+
+
+def distribution(values):
+    ok = sorted(x for x in values if x and x > 0 and math.isfinite(x))
+    stats = {}
+    if ok:
+        stats = dict(min=ok[0], median=statistics.median(ok),
+                     p95=ok[math.ceil(.95 * len(ok))-1], p99=ok[math.ceil(.99 * len(ok))-1],
+                     max=ok[-1])
+    return dict(attempts=len(values), replies=len(ok), lost=len(values)-len(ok),
+                late=sum(x > 200 for x in ok), **stats)
+
+
+def summarize(data, revision):
+    app = {"idle": distribution(data.get("IdleMS") or [])}
+    for i, phase in enumerate(data.get("light") or []):
+        app[f"{i+1}_{phase['name']}"] = distribution(phase["application_ms"])
+    for phase in data.get("Phases") or []:
+        direction = phase["name"]
+        transfer = phase[direction]
+        rates = transfer["half_second_mbps"]
+        active = rates[:2 * phase["send_seconds"]]
+        windows = [sum(active[i:i+20])/20 for i in range(10, len(active)-19)]
+        app[direction] = dict(distribution(phase["loaded_ms"]),
+                              mbps=transfer["full_phase_mbps"],
+                              verified_bytes=transfer["verified_bytes"],
+                              elapsed_s=phase["elapsed_seconds"],
+                              minimum_10s_mbps=min(windows, default=None),
+                              receiver_mbps=rates)
+    app["post_load"] = distribution(data.get("AfterMS") or [])
+    paths = collections.defaultdict(list)
+    for name in ("adaptive_samples", "account_samples"):
+        for probe in data.get(name) or []:
+            key = probe["phase"] + "/" + (probe.get("account") or "adaptive")
+            paths[key].append(None if probe.get("error") else probe["rtt_ms"])
+    failures = {p: check(data, 15, 2, revision, policy=p) for p in ("strict", "latency")}
+    return dict(application=app, paths={k: distribution(v) for k, v in paths.items()},
+                failed_checks=failures, startup_ms=data.get("startup_ms"),
+                path_counters={k: v for k, v in data.items() if k.startswith("path_probe_")},
+                provider=(data.get("Provider") or {}).get("append_by_class"),
+                tcp=(data.get("diagnostics") or {}).get("QualificationAppTCP"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--expected-revision", required=True)
+    opt = parser.parse_args()
+    opt.out.mkdir(exist_ok=False, parents=True)
+    with tempfile.TemporaryDirectory() as work:
+        provider, worker = (Path(work) / n for n in ("provider", "worker"))
+        identity = dict(source=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE,
+                                                       text=True).strip(),
+                        dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=HERE)),
+                        provider=build("provider", provider), worker=build("worker", worker))
+        dest = Path(work) / "trial"
+        issues = run(provider, worker, dest, 15, "minus", 2, False,
+                     account_ceiling=8, expected_revision=opt.expected_revision)
+        data = json.loads((dest / "result.json").read_text())
+        report = summarize(data, opt.expected_revision)
+        report.update(identity=identity, historical_screen=issues)
+        output(opt.out / "screen.json", report)
+        print(identity)
+        for phase in ("idle", "download", "upload", "post_load"):
+            print(phase, {k: v for k, v in report["application"].get(phase, {}).items()
+                          if k != "receiver_mbps"})
+        print(report["path_counters"])
+        for policy, misses in report["failed_checks"].items():
+            print(policy, len(misses), "failures", misses[:10])
+        return int(all(report["failed_checks"].values()))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

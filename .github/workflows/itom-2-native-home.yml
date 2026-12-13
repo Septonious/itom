@@ -1,0 +1,50 @@
+name: Stage II native home screening
+on:
+  push:
+    branches: [work-2.0-stage2-development]
+    paths:
+      - src/core/**
+      - src/mailstream/**
+      - src/native/**
+      - src/qualification/**
+      - engine/**
+      - .github/workflows/itom-2-native-home.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-home:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOWORK: 'off'
+      GOMEMLIMIT: 768MiB
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            src
+            engine
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Validate gate boundaries and fetch dependencies
+        working-directory: src/qualification
+        run: |
+          python3 -m unittest test_home_gate test_stage2_gate
+          go mod download
+          nproc
+      - name: Run both policies on one native TLS and TUN workload
+        env:
+          GOPROXY: 'off'
+        run: python3 src/qualification/stage2_screen.py "$RUNNER_TEMP/native-home" --expected-revision itom-2-0-rc1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-home-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-home/screen.json
+          if-no-files-found: error
+          retention-days: 30

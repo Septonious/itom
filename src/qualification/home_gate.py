@@ -1,5 +1,6 @@
 """Check real TLS/TUN application and same-account round trips from a home run."""
 import math
+from statistics import median
 from collections import Counter, defaultdict
 
 IDS = [f"a{i:02}" for i in range(1, 9)]
@@ -21,7 +22,15 @@ def ramp_summary(rates, seconds):
             "still_ramping": tail > previous * 1.10 if previous is not None else None}
 
 
-def check(result, seconds, light_cycles, expected_revision=REVISION):
+def check(result, seconds, light_cycles, expected_revision=REVISION, *, policy="historical"):
+    """Keep archived checks unchanged. Evaluate each Stage II policy on the whole trial."""
+    if policy not in ("historical", "strict", "latency"):
+        raise ValueError("unknown qualification policy")
+    latency = policy == "latency"
+
+    def sufficient(rate):
+        return rate >= 150 if latency else rate > 200
+
     problems = []
 
     def require(ok, message):
@@ -35,7 +44,11 @@ def check(result, seconds, light_cycles, expected_revision=REVISION):
         values = sorted(values)
         require(values[-1] <= 200, f"{where} max {values[-1]:.3f} ms > 200")
         p95 = values[math.ceil(.95 * len(values)) - 1]
-        if quiet:
+        if policy == "strict":
+            require(median(values) < 125, f"{where} median {median(values):.3f} ms >= 125")
+        if latency:
+            require(median(values) <= 100, f"{where} median {median(values):.3f} ms > 100")
+        if quiet or latency:
             require(p95 <= 150, f"{where} p95 {p95:.3f} ms > 150")
 
     require(result.get("success") is True and result.get("stage") == "complete",
@@ -93,17 +106,22 @@ def check(result, seconds, light_cycles, expected_revision=REVISION):
         elapsed, size = p["elapsed_seconds"], samples["verified_bytes"]
         require(math.isfinite(elapsed) and elapsed >= seconds, f"{direction} invalid phase duration")
         rate = 8 * size / (max(elapsed, .000001) * 1e6)
-        require(math.isfinite(rate) and rate > 200, f"{direction} verified goodput {rate:.2f} Mbps")
+        require(math.isfinite(rate) and sufficient(rate), f"{direction} verified goodput {rate:.2f} Mbps")
         rates = samples["half_second_mbps"]
         n = seconds * 2
-        if len(rates) < n or any(not math.isfinite(x) or x < 0 for x in rates):
+        if n < 30 or len(rates) < n or any(not math.isfinite(x) or x < 0 for x in rates):
             problems.append(f"{direction} incomplete or invalid receiver buckets")
         else:
             floor = min(sum(rates[i:i+20])/20 for i in range(10, n - 19))
-            require(floor > 200, f"{direction} weakest post-ramp 10s {floor:.2f} Mbps")
-            ramp = ramp_summary(rates, seconds)["ramp_to_200_seconds"]
+            require(sufficient(floor), f"{direction} weakest post-ramp 10s {floor:.2f} Mbps")
+            ramp = next(((i + 4) / 2 for i in range(n - 3)
+                         if sufficient(min(rates[i:i+4]))), None)
+            target = 150 if latency else 200
             require(ramp is not None and ramp <= 5,
-                    f"{direction} failed sustained 200 Mbps ramp within 5s (observed {ramp})")
+                    f"{direction} failed sustained {target} Mbps ramp within 5s (observed {ramp})")
+            if policy != "historical":
+                require(math.isclose(sum(rates) * 62500, size, abs_tol=0.5),
+                        f"{direction} receiver buckets disagree with verified bytes")
         rtts(p.get("loaded_ms"), f"{direction} app")
     light = result.get("light") or []
     expected = {}
