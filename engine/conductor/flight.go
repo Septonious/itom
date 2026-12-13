@@ -71,6 +71,7 @@ type lane struct {
 	healthy      int
 }
 type Flight struct {
+	writers              *writerTable
 	cfg                  Config
 	epoch, seq, revision uint64
 	last, tick           time.Duration
@@ -109,6 +110,9 @@ func NewResponsiveFlight(epoch uint64, at time.Duration, cfg Config) (*Flight, e
 // Retry only when a completion or a policy change can free space. All times
 // are scheduler offsets on one monotonic clock, including callback processing.
 func (f *Flight) Begin(epoch uint64, d estimate.Direction, path int, n uint64, at time.Duration) (Ticket, error) {
+	if f.writers != nil {
+		return Ticket{}, ErrWriter
+	}
 	ticket, _, err := f.admit(epoch, d, path, n, at, immediate)
 	return ticket, err
 }
@@ -118,6 +122,9 @@ func (f *Flight) Begin(epoch uint64, d estimate.Direction, path int, n uint64, a
 // The caller owns the timer. The first grant fixes the admission mode for
 // that direction until rebind, preventing unpaced calls bypassing the budget.
 func (f *Flight) BeginPaced(epoch uint64, d estimate.Direction, path int, n uint64, at time.Duration) (Ticket, time.Duration, error) {
+	if f.writers != nil {
+		return Ticket{}, 0, ErrWriter
+	}
 	return f.admit(epoch, d, path, n, at, paced)
 }
 

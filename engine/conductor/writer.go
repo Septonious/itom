@@ -1,0 +1,156 @@
+package conductor
+
+import (
+	"errors"
+	"time"
+
+	"itom.local/engine/estimate"
+)
+
+var ErrWriter = errors.New("unbound, stale or retired writer")
+
+// Writer identifies one physical owner within an already granted direction
+// and path. Only the scheduler calls these methods. A worker sends its
+// callbacks to that scheduler, never mutates the handle and never copies it.
+type Writer struct {
+	owner           *Flight
+	dir             estimate.Direction
+	path            int
+	command         uint64
+	ready, retiring bool
+}
+
+type writerTable [2][maxAccounts]*Writer
+
+// NewWriterFlight opts into exclusive command ownership on top of responsive
+// pacing. No socket or account is acquired. The session owner authorizes and
+// joins physical workers. A new flight starts with no usable writers.
+func NewWriterFlight(epoch uint64, at time.Duration, cfg Config) (*Flight, error) {
+	f, err := NewResponsiveFlight(epoch, at, cfg)
+	if err != nil {
+		return nil, err
+	}
+	f.writers = new(writerTable)
+	return f, nil
+}
+
+// BindWriter registers a cold owner after authorization. Rebind requires
+// retirement and settlement of both command and flight liabilities.
+func (f *Flight) BindWriter(epoch uint64, d estimate.Direction, path int, at time.Duration) (*Writer, error) {
+	if epoch != f.epoch {
+		return nil, ErrEpoch
+	}
+	if f.writers == nil || d > estimate.Download || path < 0 || path >= f.cfg.Accounts || at < f.last {
+		return nil, ErrInput
+	}
+	if old := f.writers[d][path]; old != nil {
+		if !old.retiring || old.command != 0 || f.lanes[d].hasWork(path) {
+			return nil, ErrBusy
+		}
+	}
+	w := &Writer{owner: f, dir: d, path: path}
+	f.writers[d][path] = w
+	f.last = at
+	return w, nil
+}
+
+func (l *lane) hasWork(path int) bool {
+	for i := range l.work[path] {
+		if l.work[path][i].id != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// SetReady enables new work only after the caller has verified the path.
+// A temporary pause never cancels admitted commands or discards receipts.
+func (w *Writer) SetReady(ready bool, at time.Duration) error {
+	if w == nil || w.owner == nil || w.retiring || w.owner.writers[w.dir][w.path] != w {
+		return ErrWriter
+	}
+	if at < w.owner.last {
+		return ErrInput
+	}
+	w.owner.last = at
+	w.ready = ready
+	return nil
+}
+
+// Retire permanently fences the handle. Call when surrendering an owner.
+// Callers must still join the worker before binding its replacement.
+func (w *Writer) Retire(at time.Duration) error {
+	if err := w.SetReady(false, at); err != nil {
+		return err
+	}
+	w.retiring = true
+	return nil
+}
+
+// Path is the physical path selected for this grant. Logical ordering stays
+// with the source stream even when the preferred writer is occupied.
+func (t Ticket) Path() int { return t.path }
+
+// BeginAvailable selects and reserves a writer and a paced ticket atomically
+// on the scheduler. A zero retry on ErrBusy requires a readiness, completion
+// or policy event. No waiting queue or timer is created here.
+func (f *Flight) BeginAvailable(epoch uint64, d estimate.Direction, preferred int, n uint64, at time.Duration) (Ticket, time.Duration, error) {
+	if epoch != f.epoch {
+		return Ticket{}, 0, ErrEpoch
+	}
+	if f.writers == nil || d > estimate.Download || preferred < 0 || preferred >= f.cfg.Accounts || n == 0 || n > f.cfg.Unit || at < f.last {
+		return Ticket{}, 0, ErrInput
+	}
+	l := &f.lanes[d]
+	for i := 0; i < f.cfg.Accounts; i++ {
+		p := (preferred + i) % f.cfg.Accounts
+		w := f.writers[d][p]
+		if w == nil || !w.ready || w.command != 0 {
+			continue
+		}
+		// Retiring writers are never ready. A completed command can
+		// still have all sixteen receipt slots in use.
+		free := false
+		for j := range l.work[p] {
+			if l.work[p][j].id == 0 {
+				free = true
+				break
+			}
+		}
+		if !free {
+			continue
+		}
+		t, retry, err := f.admit(epoch, d, p, n, at, paced)
+		if err == nil {
+			w.command = t.id
+		}
+		return t, retry, err
+	}
+	// A physical stall cannot count as a gap in application demand.
+	f.last = at
+	l.blocked = true
+	return Ticket{}, 0, ErrBusy
+}
+
+// WriterDone records the end of physical occupancy independently of Finish.
+// Even a timed-out ticket owns the writer until the command worker returns.
+// An unusable connection must be retired and replaced before accepting work.
+func (f *Flight) WriterDone(t Ticket, usable bool, at time.Duration) error {
+	if f.writers == nil || t.owner != f || t.epoch != f.epoch || t.id == 0 {
+		return ErrTicket
+	}
+	w := f.writers[t.dir][t.path]
+	if w == nil || w.command != t.id {
+		return ErrTicket
+	}
+	if at < f.last {
+		return ErrInput
+	}
+	f.last = at
+	w.command = 0
+	if !usable {
+		w.ready = false
+		w.retiring = true
+	}
+	return nil
+}
