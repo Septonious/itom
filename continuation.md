@@ -7,6 +7,19 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC5 stall reproduced, RC6 on hold
+
+Continue from [feb3ff96](https://github.com/Septonious/itom/commit/feb3ff96acf31e5558aefc396453ab889c66414e).
+Read the [mechanism and comparison](docs/stage2/rc6-investigation.md),
+[phone and server evidence](docs/stage2/rc6-fields.md) and [all trial outcomes](docs/stage2/rc6-results.md).
+RC5 on a phone missed in both selective and direct sessions. An occupied CONTROL writer
+could strand accepted receipts. Keep the bounded dispatch repair and the negative controls.
+The final eight mixed cases returned every expected UDP and opening echo.
+Nine of twelve home trials exceeded 200 Mbps in both directions. Neither complete policy
+passed any of the twelve. Long-tail service, recovery and 5 Mbps drain still need work.
+Independent standalone demand missed 147/420. Keep Stage III deferred and the original
+RC5 engineering artifacts distinct from these development builds.
+
 ## Stage II · RC5 selective TCP exit and RC4 field replay · 13 December 2026
 
 The [RC5 engineering build](docs/stage2/rc5.md) is pinned to [0f4de5c5](https://github.com/Septonious/itom/commit/0f4de5c59bedcacafe55b4c805c21a45ff14e9bc).

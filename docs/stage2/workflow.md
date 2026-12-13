@@ -2,6 +2,16 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## After the RC5 field stalls
+
+Read the [evidence and reproduction guide](rc6-investigation.md) and [per-trial misses](rc6-results.md).
+First exercise the occupied-tag receipt regression and the frozen RC5 direct and paired controls.
+Then run the mixed cases with both delay captures on both routes, including earlier visibility.
+Keep the archived harness overlays separate from clean candidate results.
+Use the extended home sweep for comparison. Retain every unrounded application, adaptive
+and pinned check, missing reply and recovery interval. Report slow-link offered time and
+drain time separately. A completed echo train alone cannot authorize an RC.
+
 ## RC5 selective forwarding and recovery
 
 Use the [RC5 gates, evidence and reproduction commands](rc5.md) and [manager guide](exit-routing.md).
