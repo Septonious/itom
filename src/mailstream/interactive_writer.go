@@ -83,15 +83,13 @@ func (a *mailAccountState) publishInteractive() {
 		default:
 		}
 		if len(p.interactiveTags) >= cap(p.interactiveTags)-1 {
-			timer := time.NewTimer(time.Millisecond)
 			select {
 			case <-a.ctx.Done():
-				timer.Stop()
 				return
+			case <-p.done:
 			case work := <-a.interactive:
-				timer.Stop()
 				publishUrgent(work)
-			case <-timer.C:
+			case <-p.controlReleased:
 			}
 			continue
 		}
@@ -180,7 +178,7 @@ func (a *mailAccountState) writeInteractiveBatch(works []mailWork) error {
 
 // Only the CONTROL owner can collect. A blocked publisher keeps the head
 // record and takes compatible successors once the slot becomes usable.
-// There is no additional delay, read goroutine or change in queue order.
+// Slow serial publishers keep the next literal open for coalescing.
 func (a *mailAccountState) publishWithSlot(works []mailWork, collect func(mailWork) []mailWork) error {
 	if len(works) == 0 || len(works) > 16 {
 		return ErrProtocol
@@ -193,6 +191,12 @@ func (a *mailAccountState) publishWithSlot(works []mailWork, collect func(mailWo
 	}
 	p.interactiveMu.Lock()
 	defer p.interactiveMu.Unlock()
+	// A second literal sent to a serial provider cannot become visible
+	// earlier than the first. Keep it collectable until the first tag
+	// arrives, bounded by one measured service turn.
+	if collect != nil && len(p.interactiveTags) > 0 && p.controlStarted.Load() > 0 {
+		p.waitControlTurn(a, dequeued)
+	}
 	select {
 	case p.interactiveTags <- struct{}{}:
 	case <-p.done:
@@ -269,13 +273,27 @@ func (a *mailAccountState) publishWithSlot(works []mailWork, collect func(mailWo
 	if err != nil {
 		return err
 	}
-	// Once the literal is written, the next small request can be submitted
-	// without waiting a provider round trip for this command's tagged result.
+	// Measure the oldest included receipt, including time held outside
+	// the channel. Queue lengths alone miss a publisher waiting for a tag.
+	for i, w := range works {
+		if w.feedback && !w.queuedAt.IsZero() {
+			wait := max(0, started.Sub(w.queuedAt).Microseconds())
+			a.feedbackWaitUS.Store(wait)
+			if old := a.feedbackPeakUS.Load(); wait > old {
+				a.feedbackPeakUS.Store(wait)
+			}
+			if i > 0 {
+				a.feedbackShared.Add(uint64(len(works) - i))
+			}
+			break
+		}
+	}
 	p.interactiveWait.Add(1)
 	inFlight = true
+	p.controlStarted.Store(started.UnixNano())
 	go func() {
 		defer p.interactiveWait.Done()
-		defer func() { <-p.interactiveTags }()
+		defer p.releaseControlTag()
 		result, err := cmd.Wait()
 		if err != nil {
 			select {
@@ -335,4 +353,34 @@ func (p *mailPipe) keepaliveNeeded(lastWrite, now time.Time) bool {
 	}
 	ack := p.interactiveAckAt.Load()
 	return ack <= 0 || ack > now.UnixNano() || now.Sub(time.Unix(0, ack)) >= interval
+}
+
+// Wake-ups are hints, not tag ownership. Only the publisher receives
+// them and always checks the real occupancy after consuming a stale hint.
+func (p *mailPipe) releaseControlTag() {
+	<-p.interactiveTags
+	select {
+	case p.controlReleased <- struct{}{}:
+	default:
+	}
+}
+
+func (p *mailPipe) waitControlTurn(a *mailAccountState, now time.Time) {
+	service := a.hedgeAfter(now)
+	if service < 60*time.Millisecond {
+		return
+	}
+	timer := time.NewTimer(service)
+	defer timer.Stop()
+	for len(p.interactiveTags) > 0 {
+		select {
+		case <-p.controlReleased:
+		case <-timer.C:
+			return
+		case <-p.done:
+			return
+		case <-a.ctx.Done():
+			return
+		}
+	}
 }

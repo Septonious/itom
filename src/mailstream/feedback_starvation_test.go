@@ -62,6 +62,9 @@ func TestFeedbackProgressWithContinuouslyOccupiedTag(t *testing.T) {
 		t.Fatalf("published=%d/18 appends=%d queued=%d outstanding_charge=%d", len(l.Events()), a.controlAppendCount.Load(), a.controlQueued, a.queuedBytes)
 	}
 	want := len(encodeMail(packMail(append([][]byte{packets[16]}, packets[:15]...)))) + len(encodeMail(packMail([][]byte{packets[17], packets[15]})))
+	if a.feedbackShared.Load() != 16 || a.feedbackPeakUS.Load() < 4000000 {
+		t.Fatal("missing feedback queue evidence")
+	}
 	if a.spent != want {
 		t.Fatalf("physical charge=%d want=%d", a.spent, want)
 	}

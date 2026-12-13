@@ -37,7 +37,9 @@ func (l *IMAPLink) rc35InteractiveOrder(start int, turn uint64, allowed [20]bool
 				cost = service + time.Duration(len(a.interactive)+p.rc35WriterUsed())*max(10*time.Millisecond, service/2)
 				// Feedback owns a reserved opportunity. Do not repeatedly choose a
 				// writer with queued feedback over another equally ready path.
-				if len(a.feedbackQueue) > 0 {
+				if a.link != nil && a.link.adaptiveAccounts.Load() && service >= 60*time.Millisecond && p.rc35WriterUsed() == 1 && len(p.interactiveTags) == 1 {
+					cost = nextControlCost(now, service, p.controlStarted.Load(), len(a.interactive))
+				} else if len(a.feedbackQueue) > 0 {
 					cost += max(5*time.Millisecond, service/4)
 				}
 			}
@@ -49,4 +51,15 @@ func (l *IMAPLink) rc35InteractiveOrder(start int, turn uint64, allowed [20]bool
 		return nil
 	}
 	return rankInteractive(routes, 10*time.Millisecond, ranked)
+}
+
+// For serialized providers, a slot near its tagged reply is worth more
+// than a fresh slot. Queued records coalesce on the next turn. Penalize
+// exhausted batches and overdue replies instead of chasing stale writers.
+func nextControlCost(now time.Time, service time.Duration, start int64, queued int) time.Duration {
+	elapsed := now.Sub(time.Unix(0, start))
+	if start <= 0 || elapsed < 0 || elapsed > service*3/2 {
+		return 3 * service
+	}
+	return service + max(service/10, service-elapsed) + time.Duration(queued/12)*service
 }

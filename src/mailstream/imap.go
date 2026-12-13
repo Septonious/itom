@@ -124,6 +124,8 @@ type mailAccountState struct {
 	dataMIMEBytes, controlMIMEBytes                            atomic.Uint64
 	appendLatency                                              atomic.Int64
 	interactiveQueueUS, interactiveTagUS, interactiveAppendUS  atomic.Int64
+	feedbackWaitUS, feedbackPeakUS                             atomic.Int64
+	feedbackShared                                             atomic.Uint64
  actorControlStarts,actorControlOverlaps atomic.Uint64
 	controlServiceMean, controlServiceJitter, controlServiceAt atomic.Int64
 	controlReconnects                                          atomic.Uint64
@@ -1851,6 +1853,12 @@ type MailAccountSnapshot struct {
 	DataMIMEBytes              uint64     `json:"data_mime_bytes"`
 	ControlMIMEBytes           uint64     `json:"control_mime_bytes"`
 	AppendCompletionMS         int64      `json:"append_completion_ms"`
+	FeedbackQueued             int        `json:"feedback_queue_depth"`
+	InteractiveQueued          int        `json:"interactive_queue_depth"`
+	ControlTags                int        `json:"control_tags_in_flight"`
+	FeedbackWaitUS             int64      `json:"feedback_wait_last_us"`
+	FeedbackPeakUS             int64      `json:"feedback_wait_peak_us"`
+	FeedbackShared             uint64     `json:"feedback_shared_records"`
 	InteractiveQueueUS         int64      `json:"interactive_queue_last_us"`
 	InteractiveTagUS           int64      `json:"interactive_tag_wait_last_us"`
 	InteractiveAppendUS        int64      `json:"interactive_append_last_us"`
@@ -1957,6 +1965,12 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 		line.DataMIMEBytes, line.ControlMIMEBytes = a.dataMIMEBytes.Load(), a.controlMIMEBytes.Load()
 		line.AppendCompletionMS = time.Duration(a.appendLatency.Load()).Milliseconds()
 		line.InteractiveQueueUS = a.interactiveQueueUS.Load()
+		line.FeedbackQueued = len(a.feedbackQueue)
+		line.InteractiveQueued = len(a.interactive)
+		if a.controlWriter != nil { line.ControlTags = len(a.controlWriter.interactiveTags) }
+		line.FeedbackWaitUS = a.feedbackWaitUS.Load()
+		line.FeedbackPeakUS = a.feedbackPeakUS.Load()
+		line.FeedbackShared = a.feedbackShared.Load()
         line.RC35ActorControlStarts=a.actorControlStarts.Load()
         line.RC35ActorControlOverlaps=a.actorControlOverlaps.Load()
 		line.InteractiveTagUS = a.interactiveTagUS.Load()
@@ -2047,6 +2061,8 @@ type mailPipe struct {
 	pauseRead           chan struct{}
 	slot                uint32
 	interactiveMu       sync.Mutex
+	controlStarted      atomic.Int64
+	controlReleased     chan struct{} // coalesced wake-up for the sole publisher
 	interactiveTags     chan struct{}
  actorControlActive atomic.Int32
 	interactiveWait     sync.WaitGroup
@@ -2116,7 +2132,7 @@ func openMailPipeAttempt(attempt, ctx context.Context, a MailAccount) (*mailPipe
 		return nil, ErrClosed
 	}
 	path.TLSUS = time.Since(tlsStarted).Microseconds()
-	p := &mailPipe{path: path, pauseRead: make(chan struct{}), conn: conn, interactiveTags: make(chan struct{}, 2), wake: make(chan struct{}, 1), done: make(chan struct{})}
+	p := &mailPipe{path: path, pauseRead: make(chan struct{}), conn: conn, interactiveTags: make(chan struct{}, 2), controlReleased: make(chan struct{}, 1), wake: make(chan struct{}, 1), done: make(chan struct{})}
 	p.commands = make(chan mailCommand, 1)
 
 	changed := func() {

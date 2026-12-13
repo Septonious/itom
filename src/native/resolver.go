@@ -69,6 +69,7 @@ type dnsResolver struct {
 	queries                                           map[dnsQueryKey]*dnsQueryPending
 	cacheHits, cacheMisses, sharedQueries             atomic.Uint64
 	primaryWins, backupWins, invalidReplies, failures atomic.Uint64
+	directTimeouts, directErrors, directRetries       atomic.Uint64
 	imap                                              atomic.Bool // scoped to one native/VPN session; never reset on line reconnect
 }
 
@@ -248,7 +249,11 @@ func (r *dnsResolver) directRace(ctx context.Context, raw []byte) ([]byte, error
 		count++
 		workers.Go(func() {
 			address := net.JoinHostPort(host, "53")
-			body, err := dnsSocketExchange(ctx, r.direct, "udp", address, raw)
+			var retry *atomic.Uint64
+			if host == r.settings.Primary {
+				retry = &r.directRetries
+			}
+			body, err := socketQuery(ctx, r.direct, "udp", address, raw, retry)
 			if err == nil && len(body) >= 12 && binary.BigEndian.Uint16(body) == binary.BigEndian.Uint16(raw) && body[2]&2 != 0 {
 				body, err = dnsSocketExchange(ctx, r.direct, "tcp", address, raw)
 			}
@@ -264,15 +269,23 @@ func (r *dnsResolver) directRace(ctx context.Context, raw []byte) ([]byte, error
 		return v.body, nil
 	}
 	var negative result
+	timedOut := false
 	for range count {
 		select {
 		case <-ctx.Done():
 			if ctx.Err() == context.DeadlineExceeded && negative.body != nil {
 				return accept(negative)
 			}
+			if ctx.Err() == context.DeadlineExceeded {
+				r.directTimeouts.Add(1)
+			}
 			return nil, ctx.Err()
 		case v := <-results:
 			if v.err != nil {
+				var timeout net.Error
+				if errors.As(v.err, &timeout) && timeout.Timeout() {
+					timedOut = true
+				}
 				continue
 			}
 			switch replyKind(raw, v.body) {
@@ -289,6 +302,11 @@ func (r *dnsResolver) directRace(ctx context.Context, raw []byte) ([]byte, error
 	}
 	if negative.body != nil {
 		return accept(negative)
+	}
+	if ctx.Err() == context.DeadlineExceeded || timedOut {
+		r.directTimeouts.Add(1)
+	} else if ctx.Err() == nil {
+		r.directErrors.Add(1)
 	}
 	return nil, errors.New("DNS_RESOLVER_FAILED")
 }
@@ -313,6 +331,10 @@ func (r *dnsResolver) imapQuery(ctx context.Context, raw []byte) ([]byte, error)
 }
 
 func dnsSocketExchange(ctx context.Context, dial dnsDial, network, address string, raw []byte) ([]byte, error) {
+	return socketQuery(ctx, dial, network, address, raw, nil)
+}
+
+func socketQuery(ctx context.Context, dial dnsDial, network, address string, raw []byte, retry *atomic.Uint64) ([]byte, error) {
 	conn, err := dial(ctx, network, address)
 	if err != nil {
 		return nil, err
@@ -328,6 +350,25 @@ func dnsSocketExchange(ctx context.Context, dial dnsDial, network, address strin
 			return nil, err
 		}
 		body := make([]byte, maxDNSBytes+1)
+		// If neither resolver has won by halfway through the direct
+		// budget, allow one repeat on the primary socket. Keep the same
+		// protected socket, query ID and absolute 250 ms deadline.
+		end, ok := ctx.Deadline()
+		half := end.Add(-directDNSTimeout / 2)
+		if retry != nil && ok && time.Now().Before(half) && conn.SetReadDeadline(half) == nil {
+			n, err := conn.Read(body)
+			var timeout net.Error
+			if n != 0 || !errors.As(err, &timeout) || !timeout.Timeout() || ctx.Err() != nil || !time.Now().Before(end) {
+				return body[:n], err
+			}
+			if err = conn.SetReadDeadline(end); err != nil {
+				return nil, err
+			}
+			if _, err = conn.Write(raw); err != nil {
+				return nil, err
+			}
+			retry.Add(1)
+		}
 		n, err := conn.Read(body)
 		return body[:n], err
 	}

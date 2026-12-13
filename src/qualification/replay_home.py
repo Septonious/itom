@@ -55,6 +55,8 @@ def client_samples(directory, phases):
                 ms=row["SampledAtMS"] - first,
                 queued=sum(x.get("queued_mime_bytes", 0) for x in lines),
                 queue_us=max((x.get("interactive_queue_last_us", 0) for x in lines), default=0),
+                feedback_peak_us=max((x.get("feedback_wait_peak_us", 0) for x in lines), default=0),
+                feedback_shared=sum(x.get("feedback_shared_records", 0) for x in lines),
                 native_download=(row.get("Native") or {}).get("Download"),
                 retransmissions=(row.get("Session") or {}).get("retransmissions")))
     return samples
