@@ -72,6 +72,8 @@ type counts struct {
 	deletedUIDs        map[string]map[imap.UID]bool
 }
 type session struct {
+	tail *fieldTail
+	serverSide bool
 	imapserver.Session
 	counts                     *counts
 	user                       string
@@ -172,12 +174,17 @@ func (s *session) Append(folder string, r imap.LiteralReader, o *imap.AppendOpti
 	started:=time.Now()
 	defer s.accountWork(false)()
 	s.count("APPEND")
-	if isControlFolder(folder) {
+	// Keep the historical stress policy unchanged for comparisons. The
+	// trace replay also recognizes current short CU/CD folder names.
+	control := s.tail.control(folder)
+	if control {
 		s.count("APPEND_CONTROL")
 	} else {
 		s.count("APPEND_DATA")
 	}
-	if s.appendService > 0 {
+	if d := s.tail.serviceForControl(started, control, s.user, s.serverSide, s.appendTagDelay); d > 0 {
+		time.Sleep(d)
+	} else if s.appendService > 0 {
 		s.appendOrdinal++
 		// Fixed metadata/service cost, distinct from low NOOP/network RTT.
 		// Independent account/command phases prevent synchronized ACK trains.
@@ -186,7 +193,7 @@ func (s *session) Append(folder string, r imap.LiteralReader, o *imap.AppendOpti
 	}
 	// Provider work is distinct from TCP RTT. Serial DATA publication can
 	// remain slow even while NOOP/control is fast, as in RC7 field uploads.
-	if !isControlFolder(folder) && s.bulkDelay > 0 {
+	if !control && s.bulkDelay > 0 {
 		time.Sleep(s.bulkDelay)
 	}
 	size := r.Size()
@@ -536,6 +543,7 @@ func run() error {
 	missingControlDelay := flag.Duration("missing-control-delay", 0, "missing control SELECT/STATUS stall; LIST and creation remain available")
 	unavailableControlAccounts := flag.Int("unavailable-control-accounts", 0, "first N accounts refuse control lookup while healthy accounts continue")
 	mutationRowCost := flag.Duration("mutation-row-cost", 0, "per UID STORE service time; independent of APPEND and NOOP")
+	tailRoute := flag.String("field-tail", "", "optional RC5 CONTROL service envelope for direct or exit download")
 	appendService := flag.Duration("append-service", 0, "all APPEND per-command provider cost before mailbox visibility, with independent bounded jitter")
 	appendTagDelay := flag.Duration("append-tag-delay",0,"additional tagged-response delay after mailbox commit; independent diagnostic stress")
 	rejectSelected := flag.Bool("reject-selected-status", false, "reject selected STATUS after EXPUNGE, while SELECT and other account operations work")
@@ -605,17 +613,26 @@ func run() error {
 		backend.AddUser(imapmemserver.NewUser(fmt.Sprintf("a%02d", n+1), "fixture-only"))
 	}
 	stats := &counts{messageSizes: map[string]map[imap.UID]int64{}, deletedUIDs: map[string]map[imap.UID]bool{}, metadata: map[string]*sync.RWMutex{}, largeData: map[string]bool{}, seeded: map[string]bool{}, live: map[string]int{}, peak: map[string]int{}, logins: map[string]int{}, commands: map[string]uint64{}, appendSizes: map[string]uint64{}}
+	var tail *fieldTail
+	if *tailRoute != "" {
+		if *tailRoute != "direct" && *tailRoute != "exit" {
+			return fmt.Errorf("unknown field tail %q", *tailRoute)
+		}
+		tail = &fieldTail{route: *tailRoute}
+	}
 	var uploadReaderPort atomic.Int32
 	caps := imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapIdle: {}, imap.CapUIDPlus: {}, imap.CapUnselect: {}}
 	if !*literalMinus {
 		caps[imap.CapLiteralPlus] = struct{}{}
 	}
 	provider := imapserver.New(&imapserver.Options{Caps: caps, Logger: log.New(io.Discard, "", 0), NewSession: func(conn *imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+		serverSide := false
 		delay := *downloadFetchDelay
 		if addr, ok := conn.NetConn().LocalAddr().(*net.TCPAddr); ok && int32(addr.Port) == uploadReaderPort.Load() {
+			serverSide = true
 			delay = *uploadFetchDelay
 		}
-		return &session{historyBytes: historyBytes, freshControlAccounts: *freshControlAccounts, missingControlDelay: *missingControlDelay, unavailableControlAccounts: *unavailableControlAccounts, oversizedExpungeDelay: *oversizedDelay, maxExpungeBytes: *maxExpungeMiB * (1 << 20), largeDataDelayOnly: *largeDataDelayOnly, mutationRowCost: *mutationRowCost, appendService: *appendService, appendTagDelay: *appendTagDelay, rejectSelectedStatus: *rejectSelected, existingCreateStall: *existingStall, selectRefusals: *selectRefusals, dataFetchDelay: delay, Session: backend.NewSession(), counts: stats, bulkDelay: *bulkDelay, prefill: *prefill, earlyExpunge: *early, metadataDelay: *metadataDelay, historyFolders: *historyFolders}, nil, nil
+		return &session{tail: tail, serverSide: serverSide, historyBytes: historyBytes, freshControlAccounts: *freshControlAccounts, missingControlDelay: *missingControlDelay, unavailableControlAccounts: *unavailableControlAccounts, oversizedExpungeDelay: *oversizedDelay, maxExpungeBytes: *maxExpungeMiB * (1 << 20), largeDataDelayOnly: *largeDataDelayOnly, mutationRowCost: *mutationRowCost, appendService: *appendService, appendTagDelay: *appendTagDelay, rejectSelectedStatus: *rejectSelected, existingCreateStall: *existingStall, selectRefusals: *selectRefusals, dataFetchDelay: delay, Session: backend.NewSession(), counts: stats, bulkDelay: *bulkDelay, prefill: *prefill, earlyExpunge: *early, metadataDelay: *metadataDelay, historyFolders: *historyFolders}, nil, nil
 	}})
 	defer provider.Close()
 	clientNet := &network{start: time.Now(), bitsPerSecond: *clientMbps * 1_000_000, step: 500 * time.Millisecond, rtts: []time.Duration{0}}
@@ -680,6 +697,9 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/phase", func(w http.ResponseWriter, r *http.Request) {
 		now := time.Now()
+		if tail != nil {
+			tail.mark(r.URL.Query().Get("name"), now)
+		}
 		clientNet.mu.Lock()
 		clientNet.start = now
 		clientNet.mu.Unlock()
@@ -691,6 +711,10 @@ func run() error {
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 		stats.Lock()
 		defer stats.Unlock()
+		if tail != nil {
+			stats.commands["TAIL_PHONE"] = tail.applied[0].Load()
+			stats.commands["TAIL_SERVER"] = tail.applied[1].Load()
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"live": stats.live, "peak": stats.peak, "commands": stats.commands, "successful_logins": stats.logins, "appended_body_bytes": stats.appendBytes, "append_visibility_us_sum":stats.appendVisibilityUS,"append_tagged_us_sum":stats.appendTaggedUS,"append_service_samples":stats.appendServiceSamples, "append_sizes": stats.appendSizes, "append_by_class":stats.appendByClass, "connection_rejections": stats.failures, "client_wire_bytes": clientNet.bytes.Load(), "server_wire_bytes": serverNet.bytes.Load(), "client_peak_queued_bytes": clientNet.peak.Load(), "server_peak_queued_bytes": serverNet.peak.Load()})
 	})
 	web := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}

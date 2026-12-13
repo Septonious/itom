@@ -28,6 +28,8 @@ jobs:
           - {trial: 11, args: '--field-mix exit'}
           - {trial: 12, args: '--field-mix direct', rc5: true}
           - {trial: 13, args: '--field-mix exit', rc5: true}
+          - {trial: 14, args: '--field-mix direct --field-tail'}
+          - {trial: 15, args: '--field-mix exit --field-tail'}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

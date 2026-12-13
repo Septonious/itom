@@ -1,0 +1,51 @@
+package main
+
+import (
+	"testing"
+	"time"
+)
+
+func TestFieldTailEndsAfterDownload(t *testing.T) {
+	t0 := time.Now()
+	for _, tc := range []struct {
+		route         string
+		phone, server int
+	}{{"direct", 815, 300}, {"exit", 201, 125}} {
+		f := &fieldTail{route: tc.route}
+		at := t0.Add(5 * time.Second)
+		peak := func(server bool) int {
+			var d time.Duration
+			for _, user := range []string{"a01", "a02", "a03", "a04", "a05", "a06", "a07", "a08"} {
+				d = max(d, f.service(at, user, server, 6*time.Millisecond))
+			}
+			return int(d.Milliseconds())
+		}
+		if peak(false) != 0 {
+			t.Fatal("delay before download")
+		}
+		f.mark("download", t0)
+		if peak(false) != tc.phone-13 || peak(true) != tc.server-8 {
+			t.Fatal(tc.route, "wrong service bin")
+		}
+		if f.service(t0.Add(16*time.Second), "a02", false, 0) != 0 {
+			t.Fatal("unbounded delay")
+		}
+		f.mark("upload", at)
+		if peak(false) != 0 || peak(true) != 0 {
+			t.Fatal("tail leaked into upload")
+		}
+	}
+}
+
+func TestFieldTailCompactNames(t *testing.T) {
+	t0 := time.Now()
+	f := &fieldTail{route: "direct"}
+	f.mark("download", t0)
+	for _, class := range []string{"CU", "CD", "DU", "DD"} {
+		name := "abcd-" + class + "-123456-A"
+		d := f.serviceForControl(t0, f.control(name), "a01", false, 6*time.Millisecond)
+		if (d > 0) != (class[0] == 'C') || (*fieldTail)(nil).control(name) {
+			t.Fatal(name, d)
+		}
+	}
+}

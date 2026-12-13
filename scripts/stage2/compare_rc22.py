@@ -29,7 +29,7 @@ def measure(base, provider, worker, mode):
     path = base / 'provider.json'
     args = [provider, '-dir', base, '-accounts', '15', '-variable=true',
             '-client-upload-mbps', '500', '-client-download-mbps', '500']
-    encrypted = mode in ('pressure', 'overlap-exit')
+    encrypted = mode in ('pressure', 'overlap-exit', 'tail-exit')
     if mode == 'home':
         args.extend(['-client-latency-profile', 'home', '-literal-minus'])
     else:
@@ -37,6 +37,8 @@ def measure(base, provider, worker, mode):
         # explicit assumption. LITERAL+ is advertised in the Rambler trace.
         args.extend(['-client-latency-profile', 'rc3-home', '-append-service', '96ms',
                      '-append-tag-delay', '6ms', '-bulk-publish-delay', '6ms'])
+    if mode.startswith('tail-'):
+        args.extend(['-field-tail', mode.split('-')[1]])
     proc = subprocess.Popen(args, stdout=subprocess.DEVNULL)
     try:
         until = time.monotonic() + 15
@@ -65,9 +67,14 @@ def measure(base, provider, worker, mode):
                 and len(raw.get('granted_accounts') or []) == 8
                 and bool(raw.get('encrypted_exit')) == encrypted)
     samples = {'idle': raw.get('IdleMS') or [], 'post_load': raw.get('AfterMS') or []}
-    if mode.startswith('overlap'):
+    if mode.startswith(('overlap', 'tail-')):
         samples['opening_echo'] = raw.get('opening_ms') or []
         complete = complete and len(samples['opening_echo']) == 32 and all(samples['opening_echo'])
+    tail = {}
+    if mode.startswith('tail-'):
+        commands = (raw.get('Provider') or {}).get('commands', {})
+        tail = {k: commands.get(k, 0) for k in ('TAIL_PHONE', 'TAIL_SERVER')}
+        complete = complete and all(tail.values())
     rates = {}
     for phase in raw.get('Phases') or []:
         label = phase['name']
@@ -76,7 +83,7 @@ def measure(base, provider, worker, mode):
         rates[label] = dict(verified=t['verified_bytes'], elapsed=phase['elapsed_seconds'],
                             mbps=8*t['verified_bytes']/phase['elapsed_seconds']/1e6,
                             buckets=t['half_second_mbps'])
-    return dict(diagnostic_only=True, mode=mode, complete=bool(complete and len(rates)==2),
+    return dict(diagnostic_only=True, mode=mode, tail_samples=tail, complete=bool(complete and len(rates)==2),
                 stage=raw.get('stage'), version=raw.get('version'), startup=raw.get('startup_ms'),
                 configured=raw.get('configured_accounts'), granted=raw.get('granted_accounts'),
                 application={k:distribution(v) for k,v in samples.items()}, samples=samples,
@@ -86,7 +93,7 @@ def measure(base, provider, worker, mode):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path)
-    parser.add_argument('mode', choices=['home', 'pressure', 'overlap-direct', 'overlap-exit'])
+    parser.add_argument('mode', choices=['home', 'pressure', 'overlap-direct', 'overlap-exit', 'tail-direct', 'tail-exit'])
     parser.add_argument('out', type=Path)
     args = parser.parse_args()
     source = args.source.resolve()
@@ -94,7 +101,7 @@ def main():
         base = Path(work)
         provider, worker = base/'provider', base/'worker'
         workload = None
-        if args.mode.startswith('overlap'):
+        if args.mode.startswith(('overlap', 'tail-')):
             from overlap import overlay
             workload = overlay(source, ROOT, base)
         meta = dict(source=revision(source), fixture=revision(ROOT),

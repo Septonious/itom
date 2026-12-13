@@ -23,7 +23,7 @@ def build(package, dest):
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
-def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False, packets=False, field_mix=False):
+def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False, packets=False, field_mix=False, field_tail=False):
     dest.mkdir()
     with tempfile.TemporaryDirectory() as name, (dest / "log.txt").open("w") as log:
         state = Path(name)
@@ -42,6 +42,10 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
             args.extend(["-append-service", "96ms" if churn else "64ms",
                          "-append-tag-delay", "6ms" if churn else "4ms",
                          "-bulk-publish-delay", "6ms"])
+        if field_tail:
+            if not field_mix or not churn or not trace_home:
+                raise ValueError("tail requires mixed pressure replay")
+            args.extend(["-field-tail", "exit" if encrypted else "direct"])
         if service:
             args.extend(["-append-service", "6ms", "-download-fetch-delay", "15ms",
                          "-upload-fetch-delay", "20ms"])

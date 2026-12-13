@@ -32,7 +32,7 @@ func openWaves(ctx context.Context, dial func(context.Context) (net.Conn, error)
 			case <-ctx.Done():
 				wg.Wait()
 				release()
-				return nil, nil, ctx.Err()
+				return nil, elapsed[:i], ctx.Err()
 			case <-time.After(500 * time.Millisecond):
 			}
 		}
@@ -55,14 +55,18 @@ func openWaves(ctx context.Context, dial func(context.Context) (net.Conn, error)
 			if err == nil && got != sent {
 				err = errors.New("background echo mismatch")
 			}
-			elapsed[i] = float64(time.Since(start).Microseconds()) / 1000
+			// Zero means the attempt failed. Never include a timeout
+			// as a successful latency observation.
+			if err == nil {
+				elapsed[i] = float64(time.Since(start)) / float64(time.Millisecond)
+			}
 			errs[i] = err
 		})
 	}
 	wg.Wait()
 	if err := errors.Join(errs[:]...); err != nil {
 		release()
-		return nil, nil, err
+		return nil, elapsed[:], err
 	}
 	return release, elapsed[:], nil
 }

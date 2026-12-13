@@ -70,7 +70,10 @@ def main():
     parser.add_argument("--pressure", action="store_true", help="RC4 slow APPEND and 32 TLS connections")
     parser.add_argument("--packets", action="store_true", help="add measured RC4 UDP cadence")
     parser.add_argument("--field-mix", choices=["direct","exit"], help="RC5 simultaneous TLS openings, short writes and six UDP streams")
+    parser.add_argument("--field-tail", action="store_true", help="time-varying endpoint service from the RC5 download")
     args = parser.parse_args()
+    if args.field_tail and not args.field_mix:
+        parser.error("--field-tail requires --field-mix")
     if args.field_mix:
         args.packets = True
     if args.packets:
@@ -84,7 +87,8 @@ def main():
                         gomaxprocs=os.getenv('GOMAXPROCS', 'auto'))
         issues = run(provider, worker, args.out, 15, 'plus' if args.pressure else 'minus', 0, False, encrypted=args.field_mix != 'direct',
                      profile='rc3-home', diagnostic=True, account_ceiling=0 if args.dynamic else 8,
-                     expected_revision=args.revision, trace_home=True, churn=args.pressure, packets=args.packets, field_mix=bool(args.field_mix))
+                     expected_revision=args.revision, trace_home=True, churn=args.pressure, packets=args.packets, field_mix=bool(args.field_mix),
+                     field_tail=args.field_tail)
     data = json.loads((args.out/'result.json').read_text())
     if (data.get('diagnostics') or {}).get('Revision') != args.revision:
         issues.append('unexpected revision')
@@ -96,7 +100,7 @@ def main():
     if args.pressure:
         times = data.get("churn_ms") or []
         report["opening_waves"] = distribution(times)
-        if len(times) != 32:
+        if len(times) != 32 or report["opening_waves"]["lost"]:
             issues.append("incomplete TLS opening waves")
     if args.packets:
         series = data.get("packet_train") or {}
@@ -113,7 +117,18 @@ def main():
         if any(not ms for values in series.values() for ms in values):
             issues.append("UDP echo deadline missed")
         report["client"] = client_samples(args.out, data.get("Phases"))
-    report.update(identity=identity, profile="rc5-mix" if args.field_mix else "rc4-pressure" if args.pressure else "rc3-home",
+        if not report["client"]:
+            issues.append("missing running client trace")
+        for stage in ("idle", "download", "upload", "post_load"):
+            app = report["application"].get(stage) or {}
+            if not app.get("replies") or app.get("lost"):
+                issues.append("missing application replies " + stage)
+    if args.field_tail:
+        commands = (data.get("Provider") or {}).get("commands", {})
+        report["tail_samples"] = {k: commands.get(k, 0) for k in ("TAIL_PHONE", "TAIL_SERVER")}
+        if not all(report["tail_samples"].values()):
+            issues.append("missing asymmetric service samples")
+    report.update(identity=identity, profile="rc5-tail" if args.field_tail else "rc5-mix" if args.field_mix else "rc4-pressure" if args.pressure else "rc3-home",
                   dynamic=args.dynamic,
                   diagnostic_only=True, issues=issues, stage=data.get('stage'),
                   server=server_samples(args.out, data.get('Phases')))

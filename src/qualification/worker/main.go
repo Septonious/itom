@@ -231,8 +231,10 @@ func run() (err error) {
 				if side == "client" && *frontend != "direct" {
 					traceDir = filepath.Join(traceDir, "transport")
 				}
+				// The live trace can exceed 2 MiB before the first
+				// rotation. Preserve complete slices up to TraceFileBytes.
 				body, e := os.ReadFile(filepath.Join(traceDir, "transport-trace.jsonl"+suffix))
-				if e == nil && len(body) <= 2<<20 {
+				if e == nil && len(body) <= 16<<20 {
 					_ = os.WriteFile(filepath.Join(filepath.Dir(*out), *label+"-"+side+"-trace.jsonl"+suffix), body, 0600)
 				}
 			}
@@ -583,7 +585,7 @@ func run() (err error) {
 	}
 	r.Stage = "idle"
 	mark := func() error {
-		response, e := (&http.Client{Timeout: 2 * time.Second}).Get(strings.TrimSuffix(p.Metrics, "/metrics") + "/phase")
+		response, e := (&http.Client{Timeout: 2 * time.Second}).Get(strings.TrimSuffix(p.Metrics, "/metrics") + "/phase?name=" + r.Stage)
 		if e != nil {
 			return e
 		}
@@ -620,9 +622,7 @@ func run() (err error) {
 		if *fieldMix {
 			overlap = func() error {
 				release, times, err := openWaves(ctx, dial)
-				if err == nil {
-					closeWaves, r.ChurnMS = release, times
-				}
+				closeWaves, r.ChurnMS = release, times
 				return err
 			}
 			defer func(){ if closeWaves != nil {closeWaves()} }()

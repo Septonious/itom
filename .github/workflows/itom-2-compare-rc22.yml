@@ -16,8 +16,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [rc22, rc5, current]
-        mode: [home, pressure, overlap-direct, overlap-exit]
+        version: [v151rc16, v170rc10, v170rc7, rc22, rc5, current]
+        mode: [home, pressure, tail-direct, tail-exit]
     env:
       GOWORK: 'off'
       GOMEMLIMIT: 768MiB
@@ -34,7 +34,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: subject
-          ref: ${{ matrix.version == 'rc22' && '090fb630109210afe59cd354824d28586420042c' || matrix.version == 'rc5' && '0f4de5c59bedcacafe55b4c805c21a45ff14e9bc' || github.sha }}
+          ref: >-
+            ${{ matrix.version == 'v151rc16' && '58da8299e08b2b8c65ea2d4a3b81ad6d98a5ad5c' ||
+                matrix.version == 'v170rc10' && 'f8321f72d7e0cd659b011f0dd662bd438bba8047' ||
+                matrix.version == 'v170rc7' && '8d2e7eb0e83b797e1a8ebeddc97067df282ae7bb' ||
+                matrix.version == 'rc22' && '090fb630109210afe59cd354824d28586420042c' ||
+                matrix.version == 'rc5' && '0f4de5c59bedcacafe55b4c805c21a45ff14e9bc' ||
+                github.sha }}
           sparse-checkout: |
             src
             engine

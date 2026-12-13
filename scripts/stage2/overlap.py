@@ -1,4 +1,4 @@
-"""Go build overlay for an identical TCP-only workload on the three workers.
+"""Go build overlay for an identical TCP-only workload on the pinned workers.
 
 RC22 predates the native UDP echo fixture. Never patch the subject transport
 or pretend that the TCP test measures application datagrams.
@@ -19,6 +19,9 @@ def overlay(subject, fixture, tmp):
     text = (work / 'main.go').read_text()
     # Existing workers use different command-line labels, stream setup and
     # native bindings. Alter only workload timing and response fragmentation.
+    # Label the start of each phase for the asymmetric service schedule.
+    if '"/phase?name="' not in text:
+        text = replace_once(text, '+ "/phase")', '+ "/phase?name=" + r.Stage)')
     condition = 'if *lightCycles > 0'
     if condition + ' || *churn {' in text:
         condition += ' || *churn'
