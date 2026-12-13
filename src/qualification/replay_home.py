@@ -12,22 +12,22 @@ from stage2_screen import distribution, summarize
 
 def server_samples(directory, phases):
     """Retain bounded numeric evidence only. Grant can change after bootstrap."""
-    if not phases:
-        return []
     out = []
-    first = phases[0]['phase_started_ms']
+    first = phases[0]['phase_started_ms'] if phases else None
     paths = sorted(directory.glob('candidate-server-trace.jsonl*'), reverse=True)
     for path in paths:
         for line in path.read_text().splitlines():
             row = json.loads(line)
             if row['Event'] != 'runtime' or not row.get('Session'):
                 continue
+            if first is None:
+                first = row['SampledAtMS']
             sample = dict(ms=row['SampledAtMS']-first)
             for section, fields in (
                 ('Mail', ('allocated_accounts', 'ready_accounts', 'grant_changing')),
                 ('Session', ('bulk_receipt_rtt_ms', 'bulk_saturated_round_rtt_ms',
                              'bulk_pacing_bytes_per_second', 'bulk_delivery_bytes_per_second',
-                             'delivery_window_bytes', 'delivery_flight_bytes', 'pending_bytes',
+                             'delivery_window_bytes', 'delivery_flight_bytes', 'pending_bytes', 'pending_packets',
                              'relative_queue_guard_activations', 'retransmissions')),
             ):
                 for key in fields:
@@ -35,9 +35,29 @@ def server_samples(directory, phases):
                     if isinstance(value, (int, float)):
                         sample[key] = value
             out.append(sample)
-    if not out:
+    if not out and phases:
         raise ValueError("missing running server trace")
     return out
+
+
+def client_samples(directory, phases):
+    first = phases[0]["phase_started_ms"] if phases else None
+    samples = []
+    for path in sorted(directory.glob("candidate-client-trace.jsonl*"), reverse=True):
+        for line in path.read_text().splitlines():
+            row = json.loads(line)
+            if row["Event"] != "client_runtime":
+                continue
+            if first is None:
+                first = row["SampledAtMS"]
+            lines = row["Mail"]["lines"]
+            samples.append(dict(
+                ms=row["SampledAtMS"] - first,
+                queued=sum(x.get("queued_mime_bytes", 0) for x in lines),
+                queue_us=max((x.get("interactive_queue_last_us", 0) for x in lines), default=0),
+                native_download=(row.get("Native") or {}).get("Download"),
+                retransmissions=(row.get("Session") or {}).get("retransmissions")))
+    return samples
 
 
 def main():
@@ -47,7 +67,10 @@ def main():
     parser.add_argument('--dynamic', action='store_true', help='allow real grant changes above eight')
     parser.add_argument("--pressure", action="store_true", help="RC4 slow APPEND and 32 TLS connections")
     parser.add_argument("--packets", action="store_true", help="add measured RC4 UDP cadence")
+    parser.add_argument("--field-mix", choices=["direct","exit"], help="RC5 simultaneous TLS openings, short writes and six UDP streams")
     args = parser.parse_args()
+    if args.field_mix:
+        args.packets = True
     if args.packets:
         args.pressure = True
     with tempfile.TemporaryDirectory() as work:
@@ -57,9 +80,9 @@ def main():
                         dirty=bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=HERE)),
                         provider=build('provider', provider), worker=build('worker', worker),
                         gomaxprocs=os.getenv('GOMAXPROCS', 'auto'))
-        issues = run(provider, worker, args.out, 15, 'plus' if args.pressure else 'minus', 0, False, encrypted=True,
+        issues = run(provider, worker, args.out, 15, 'plus' if args.pressure else 'minus', 0, False, encrypted=args.field_mix != 'direct',
                      profile='rc3-home', diagnostic=True, account_ceiling=0 if args.dynamic else 8,
-                     expected_revision=args.revision, trace_home=True, churn=args.pressure, packets=args.packets)
+                     expected_revision=args.revision, trace_home=True, churn=args.pressure, packets=args.packets, field_mix=bool(args.field_mix))
     data = json.loads((args.out/'result.json').read_text())
     if (data.get('diagnostics') or {}).get('Revision') != args.revision:
         issues.append('unexpected revision')
@@ -77,10 +100,18 @@ def main():
         series = data.get("packet_train") or {}
         report["udp_ms"] = series
         report["udp"] = {k: distribution(v) for k,v in series.items()}
-        for direction, count in (("download",600),("upload",300)):
+        expected = (1350, 720) if args.field_mix else (600, 300)
+        for direction, count in zip(("download", "upload"), expected):
             if len(series.get(direction, [])) != count:
                 issues.append("incomplete UDP train " + direction)
-    report.update(identity=identity, profile="rc4-pressure" if args.pressure else "rc3-home",
+    if args.field_mix:
+        report["field_mix"] = args.field_mix
+        if data.get("encrypted_exit") != (args.field_mix == "exit"):
+            issues.append("route mismatch")
+        if any(not ms for values in series.values() for ms in values):
+            issues.append("UDP echo deadline missed")
+        report["client"] = client_samples(args.out, data.get("Phases"))
+    report.update(identity=identity, profile="rc5-mix" if args.field_mix else "rc4-pressure" if args.pressure else "rc3-home",
                   dynamic=args.dynamic,
                   diagnostic_only=True, issues=issues, stage=data.get('stage'),
                   server=server_samples(args.out, data.get('Phases')))

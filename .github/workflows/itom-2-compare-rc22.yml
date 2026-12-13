@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [rc22, rc4]
+        version: [rc22, rc5, current]
         mode: [home, pressure]
     env:
       GOWORK: 'off'
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: subject
-          ref: ${{ matrix.version == 'rc22' && '090fb630109210afe59cd354824d28586420042c' || 'b0f82f3935de785d56661790671a66c5b54dc7c4' }}
+          ref: ${{ matrix.version == 'rc22' && '090fb630109210afe59cd354824d28586420042c' || matrix.version == 'rc5' && '0f4de5c59bedcacafe55b4c805c21a45ff14e9bc' || github.sha }}
           sparse-checkout: |
             src
             engine

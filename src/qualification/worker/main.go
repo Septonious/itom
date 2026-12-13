@@ -171,6 +171,7 @@ func run() (err error) {
 	probeTimeout := flag.Duration("probe-timeout", 3*time.Second, "application echo deadline; 30s only in abrupt rate-collapse recovery model")
 	duration := flag.Duration("duration", 12*time.Second, "application send duration per phase")
 	recoveredVector := flag.String("recovered-client-bytes", "", "generated fixture only: exact per-account conservative crash debts")
+	fieldMix := flag.Bool("field-mix", false, "overlap TLS opens, fragmented ramp and six independent UDP flows")
 	packets := flag.Bool("packet-train", false, "add timed 40/20 pps native UDP echo trains")
 	churn := flag.Bool("churn", false, "four waves of eight additional TLS sessions around download")
 	downloadFirst := flag.Bool("download-first", false, "match download/upload speedtest ordering")
@@ -195,7 +196,8 @@ func run() (err error) {
  dnsMode := flag.String("fixture-dns-mode", "off", "local generated DNS only: off, healthy, slow, outage, parallel")
  dnsRTT := flag.Duration("fixture-dns-rtt", 6*time.Millisecond, "independent local DNS propagation RTT")
 	flag.Parse()
-	if *packets && (!*churn || !*encryptedExit || *frontend != "native-tun" || *duration != 15*time.Second) {
+	if *fieldMix && !*packets { return errors.New("field mix requires packet train") }
+	if *packets && (!*churn || (!*encryptedExit && !*fieldMix) || *frontend != "native-tun" || *duration != 15*time.Second) {
 		return errors.New("packet train requires the 15 second native paired churn fixture")
 	}
 	if *churn && (*duplex || !*downloadFirst || *cycles != 1) {
@@ -307,6 +309,18 @@ func run() (err error) {
 		buffer := make([]byte, 64<<10)
 		offset := uint64(0)
 		stop := down.stop(*duration)
+		if *fieldMix {
+			// Stress the small-record backlog only during ramp. Preserve
+			// the same byte sequence and unpaced steady-state sender.
+			for range 32 {
+				fill(buffer[:1400], offset)
+				n, e := w.Write(buffer[:1400])
+				if e != nil { return }
+				offset += uint64(n)
+				w.(http.Flusher).Flush()
+				time.Sleep(time.Millisecond)
+			}
+		}
 		for time.Now().Before(stop) {
 			fill(buffer, offset)
 			n, e := w.Write(buffer)
@@ -589,6 +603,7 @@ func run() (err error) {
 		time.Sleep(250 * time.Millisecond)
 	}
 	var closeWaves func()
+	var overlap func() error
 	if *lightCycles > 0 || *churn {
 		dial := func(ctx context.Context) (net.Conn, error) {
 			raw, e := open(ctx, uint16(echo.Addr().(*net.TCPAddr).Port))
@@ -602,7 +617,16 @@ func run() (err error) {
 			}
 			return t, nil
 		}
-		if *churn {
+		if *fieldMix {
+			overlap = func() error {
+				release, times, err := openWaves(ctx, dial)
+				if err == nil {
+					closeWaves, r.ChurnMS = release, times
+				}
+				return err
+			}
+			defer func(){ if closeWaves != nil {closeWaves()} }()
+		} else if *churn {
 			r.Stage = "opening_waves"
 			probePhase(r.Stage)
 			closeWaves, r.ChurnMS, err = openWaves(ctx, dial)
@@ -634,7 +658,7 @@ func run() (err error) {
 			return e
 		}
 		if *packets {
-			finish, e := startTrain(ctx, client.(*nativePerformanceClient), packetPort, download)
+			finish, e := startTrain(ctx, client.(*nativePerformanceClient), packetPort, download, *fieldMix)
 			if e != nil {
 				return e
 			}
@@ -643,6 +667,11 @@ func run() (err error) {
 				r.PacketTrain[name] = samples
 				phaseErr = errors.Join(phaseErr, e)
 			}()
+		}
+		if download && overlap != nil {
+			opened := make(chan error, 1)
+			go func() { opened <- overlap() }()
+			defer func(){ phaseErr = errors.Join(phaseErr, <-opened) }()
 		}
 		loadedStart := len(r.LoadedMS)
 		begin := time.Now()

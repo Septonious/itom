@@ -35,3 +35,46 @@ func foldFeedback(urgent, pending []mailWork) ([]mailWork, []mailWork) {
 	}
 	return urgent, pending
 }
+
+// readyFeedback is owned exclusively by publishInteractive. Keep a single
+// FIFO prefix across preemption. A different writer or session is a barrier,
+// even when more records are immediately available beyond that barrier.
+func readyFeedback(pending []mailWork, carry *mailWork, queue <-chan mailWork) ([]mailWork, *mailWork) {
+	if len(pending) == 0 {
+		if carry != nil {
+			pending, carry = append(pending, *carry), nil
+		} else {
+			select {
+			case w := <-queue:
+				pending = append(pending, w)
+			default:
+				return pending, nil
+			}
+		}
+	}
+	if carry != nil || len(pending) >= 16 || len(queue) == 0 {
+		return pending, carry
+	}
+	_, id, _, err := parseHeader(pending[0].body)
+	if err != nil {
+		return pending, nil
+	}
+	size := 6
+	for _, w := range pending {
+		size += 4 + len(w.body)
+	}
+	for len(pending) < 16 {
+		select {
+		case w := <-queue:
+			_, next, _, err := parseHeader(w.body)
+			size += 4 + len(w.body)
+			if err != nil || w.target != pending[0].target || id != next || size > maxMailPlain {
+				return pending, &w
+			}
+			pending = append(pending, w)
+		default:
+			return pending, nil
+		}
+	}
+	return pending, nil
+}

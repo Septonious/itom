@@ -20,18 +20,19 @@ func (a *mailAccountState) publishInteractive() {
 		}
 	}
 	collectUrgent := func(work mailWork) []mailWork {
-		batch, next := collectReadyInteractive(work, a.interactive)
+		// Admission may have seen a busy tag. Re-evaluate the *actual*
+		// backlog after winning the slot. Continuous urgent traffic must
+		// not require an idle writer before DATA receipts can advance.
+		share := work.joinFeedback || a.link.adaptiveAccounts.Load() &&
+			(len(pending) > 0 || carry != nil || len(a.feedbackQueue) > 0)
+		limit := 16
+		if share {
+			limit-- // leave room for at least one compatible receipt
+		}
+		batch, next := collectReadyLimit(work, a.interactive, limit)
 		urgentCarry = next
-		if work.joinFeedback {
-			// Only the owner can remove feedback. Never wait for new work or
-			// overtake a previous incompatible record held in carry.
-			if len(pending) == 0 && carry == nil {
-				select {
-				case w := <-a.feedbackQueue:
-					pending = append(pending, w)
-				default:
-				}
-			}
+		if share {
+			pending, carry = readyFeedback(pending, carry, a.feedbackQueue)
 			batch, pending = foldFeedback(batch, pending)
 		}
 		return batch
@@ -96,6 +97,10 @@ func (a *mailAccountState) publishInteractive() {
 		}
 		// Coalesce a short bounded feedback interval on the independent
 		// owner, never on the DATA actor; urgent work preempts this wait.
+		// An expired timer and a buffered channel are both ready. Drain
+		// accepted records first so a zero wait does not randomly turn
+		// a full queue into a sequence of one-record publications.
+		pending, carry = readyFeedback(pending, carry, a.feedbackQueue)
 		timer := time.NewTimer(a.feedbackWait(pending[0], time.Now()))
 		bytes := 6
 		for _, w := range pending {
@@ -139,13 +144,17 @@ func (a *mailAccountState) publishInteractive() {
 // on the interactive path. The first incompatible work is held by the sole
 // publisher so later records cannot overtake it across a writer/session change.
 func collectReadyInteractive(first mailWork, queue <-chan mailWork) ([]mailWork, *mailWork) {
+	return collectReadyLimit(first, queue, 16)
+}
+
+func collectReadyLimit(first mailWork, queue <-chan mailWork, limit int) ([]mailWork, *mailWork) {
 	batch := []mailWork{first}
 	_, id, _, err := parseHeader(first.body)
 	if err != nil {
 		return batch, nil
 	}
 	bytes := 6 + 4 + len(first.body)
-	for len(batch) < 16 {
+	for len(batch) < limit {
 		select {
 		case next := <-queue:
 			_, nextID, _, parseErr := parseHeader(next.body)
