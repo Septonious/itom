@@ -61,19 +61,19 @@ def compare(reference, raw, status):
     return data, intervals, misses
 
 
-def run(out):
+def run(out, suite=SUITE, extra=(), log="maintenance.log"):
     engine = ROOT / "engine"
     files = {}
-    for name in [*REPLAY, "maintenance_study_test.go"]:
+    for name in [*REPLAY, "maintenance_study_test.go", *extra]:
         dest = engine / "conductor" / name
         require(not dest.exists(), "test file collision")
         files[str(dest)] = str(HERE / name)
     with tempfile.TemporaryDirectory() as tmp:
         overlay = Path(tmp) / "trial.json"
         overlay.write_text(json.dumps({"Replace": files}))
-        with (out / "maintenance.log").open("xb") as f:
+        with (out / log).open("xb") as f:
             return subprocess.run(["go", "test", "-mod=readonly", "-count=1", "-timeout=10m", "-json",
-                                   "-overlay=" + str(overlay), "-run=^" + SUITE + "$", "./conductor"],
+                                   "-overlay=" + str(overlay), "-run=^" + suite + "$", "./conductor"],
                                   cwd=engine, stdout=f).returncode
 
 

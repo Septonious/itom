@@ -23,6 +23,9 @@ type drainTrial struct {
 	path                    int
 	started, setup, restore time.Duration
 	waits                   []time.Duration
+	// A denied turn is counted separately from both requests and completed work.
+	allow    func(time.Duration) bool
+	deferred int
 }
 
 func (r *drainTrial) reserve(f *conductor.Flight, p int, at time.Duration) error {
@@ -138,10 +141,17 @@ func (r *drainTrial) step(t *testing.T, f *conductor.Flight, now time.Duration) 
 			}
 		}
 	}
-	if i < 0 || r.count[i] != round || p.BeginMaintenance(p.Revision(), r.handles[i]) != nil {
-		t.Fatal("missing drain", i)
+	if i < 0 || r.count[i] != round {
+		t.Fatal("wrong path", i)
 	}
 	r.count[i]++
+	if r.allow != nil && !r.allow(now) {
+		r.deferred++
+		return
+	}
+	if p.BeginMaintenance(p.Revision(), r.handles[i]) != nil {
+		t.Fatal("missing drain", i)
+	}
 	r.started, r.path = now, i
 	v := p.Snapshot()
 	if v.Sockets != 32 || v.Usable[0].Count() != 7 || v.Draining[0] != 1<<i || v.Failed[0] != 0 {
@@ -164,7 +174,7 @@ func (r *drainTrial) finish(t *testing.T) {
 			t.Fatal("incomplete join", i)
 		}
 	}
-	if p.Snapshot().Sockets != 0 || len(r.waits) != repeats*paths || p.Detach(p.Revision(), r.flight) != nil {
+	if p.Snapshot().Sockets != 0 || len(r.waits)+r.deferred != repeats*paths || p.Detach(p.Revision(), r.flight) != nil {
 		t.Fatal("teardown")
 	}
 	t.Logf("DRAINS count=%d waits=%v", len(r.waits), r.waits)
