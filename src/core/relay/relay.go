@@ -30,6 +30,13 @@ import (
 	"time"
 )
 
+// The credit framing and identity are identical in both modes. Keep the
+// original ALPN for bidirectional compatibility with ITOM 1.7.0. Only
+// upgraded peers advertise support for datagram targets.
+const datagramProtocol = Protocol + "+udp"
+
+var ErrUDPUnsupported = errors.New("paired exit does not advertise UDP support")
+
 // Config contains no externally managed certificate paths.
 type Config struct {
 	Version        int    `json:"version,omitempty"`
@@ -152,10 +159,10 @@ func policy(c Config, server bool) (*tls.Config, error) {
 	if e != nil {
 		return nil, e
 	}
-	p := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: private}}, NextProtos: []string{Protocol}, SessionTicketsDisabled: true}
+	p := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: private}}, NextProtos: []string{datagramProtocol, Protocol}, SessionTicketsDisabled: true}
 	p.InsecureSkipVerify = true //nolint:gosec // mandatory VerifyConnection pins the PSK-derived identity, no public CA or hostname.
 	p.VerifyConnection = func(cs tls.ConnectionState) error {
-		if cs.NegotiatedProtocol != Protocol || len(cs.PeerCertificates) != 1 {
+		if (cs.NegotiatedProtocol != Protocol && cs.NegotiatedProtocol != datagramProtocol) || len(cs.PeerCertificates) != 1 {
 			return errors.New("relay authentication failed")
 		}
 		pub, ok := cs.PeerCertificates[0].PublicKey.(ed25519.PublicKey)
@@ -181,6 +188,7 @@ type Dialer struct {
 	dialFailures                                           int
 	fallbackAttempts, fallbackEstablished, exitUnavailable atomic.Uint64
 	creditConnections                                      atomic.Uint64
+	udpAdvertised                                          atomic.Bool
 	Log                                                    func(string)
 }
 
@@ -306,7 +314,11 @@ func (d *Dialer) retryDelay(err error) time.Duration {
 	return base
 }
 
-// ai-generated: authenticate one TLS connection and wait for a bounded destination acknowledgement.
+// AdvertisesUDP reports the last authenticated connection's capability.
+// Routing checks the individual connection, even across a live exit update.
+func (d *Dialer) AdvertisesUDP() bool { return d.udpAdvertised.Load() }
+
+// Connect authenticates one TLS connection and awaits a bounded target response.
 func (d *Dialer) Connect(ctx context.Context, target string) (net.Conn, error) {
 	if e := validTarget(target); e != nil {
 		return nil, e
@@ -317,7 +329,7 @@ func (d *Dialer) Connect(ctx context.Context, target string) (net.Conn, error) {
 	if e != nil {
 		return nil, fmt.Errorf("%w: %w", mailstream.ErrExitRelayDial, e)
 	}
-	// Credit framing is mandatory on every bearer; reject legacy peers.
+	// Both supported ALPN values require credit framing.
 	conn := tls.Client(raw, d.tls)
 	stop := context.AfterFunc(setup, func() { _ = raw.Close() })
 	defer stop()
@@ -331,6 +343,13 @@ func (d *Dialer) Connect(ctx context.Context, target string) (net.Conn, error) {
 	_ = conn.SetDeadline(deadline)
 	if e = conn.HandshakeContext(setup); e != nil {
 		return nil, fmt.Errorf("%w: %w", mailstream.ErrExitRelayTLS, e)
+	}
+	udp := conn.ConnectionState().NegotiatedProtocol == datagramProtocol
+	d.udpAdvertised.Store(udp)
+	if !udp && datagram.IsTarget(target) {
+		// Treat this as a target restriction. A healthy TCP exit must
+		// remain available, and no marker is sent to its DNS resolver.
+		return nil, fmt.Errorf("%w: %w: %w", ErrTarget, mailstream.ErrExitPolicy, ErrUDPUnsupported)
 	}
 	frame := make([]byte, 3+len(target))
 	frame[0] = exitConnect
@@ -538,7 +557,7 @@ func serveConn(ctx context.Context, c *tls.Conn, dial targetDial, m *Metrics) {
 		return
 	}
 	_ = c.SetDeadline(time.Time{})
-	var link net.Conn = newCreditConn(c)
+	link := newCreditConn(c)
 	defer link.Close()
 	done := make(chan struct{})
 	go func() {
@@ -551,9 +570,12 @@ func serveConn(ctx context.Context, c *tls.Conn, dial targetDial, m *Metrics) {
 		close(done)
 	}()
 	_, _ = io.Copy(link, download)
-	_ = link.(interface{ CloseWrite() error }).CloseWrite()
+	finErr := link.CloseWrite()
 	_ = link.SetReadDeadline(time.Now().Add(30 * time.Second))
 	<-done
+	if finErr == nil && c.ConnectionState().NegotiatedProtocol == Protocol {
+		link.drainLegacyWindows()
+	}
 }
 
 // Negotiated connection counts are diagnostic only, not a scheduling signal.

@@ -81,6 +81,11 @@ func TestVerifiedExitImportAndReload(t *testing.T) {
 	if _, err := os.Stat(path + ".required"); err != nil {
 		t.Fatal("import did not persist route requirement", err)
 	}
+	var status bytes.Buffer
+	ui.Out = &status
+	if err := ui.routeStatus(); err != nil || !strings.Contains(status.String(), "exit advertises UDP") {
+		t.Fatal("missing paired capability", err, status.String())
+	}
 	original, _ := os.ReadFile(path)
 	wrong := pairing
 	wrong.Key = strings.Repeat("a", 64)

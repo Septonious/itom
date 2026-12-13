@@ -30,6 +30,15 @@ func Host(ip netip.Addr) (string, error) {
 	return ip.String() + suffix, nil
 }
 
+func hasMarker(host string) bool { return strings.HasSuffix(strings.ToLower(host), suffix) }
+
+// IsTarget identifies an internal UDP request before handing it to a relay.
+// Older TCP-only exits would try to resolve this reserved name.
+func IsTarget(target string) bool {
+	host, _, err := net.SplitHostPort(target)
+	return err == nil && hasMarker(host)
+}
+
 // Open is called only at the final egress. Never resolve a marker in DNS.
 // The setup context ends immediately after dial. Closing the returned pipe
 // owns the association for the rest of the application stream's lifetime.
@@ -38,7 +47,7 @@ func Open(ctx context.Context, target string, dial func(context.Context, string,
 	if err != nil {
 		return nil, mailstream.ErrProtocol
 	}
-	if !strings.HasSuffix(strings.ToLower(host), suffix) {
+	if !hasMarker(host) {
 		return dial(ctx, "tcp", target)
 	}
 	ip, err := netip.ParseAddr(strings.TrimSuffix(host, suffix))

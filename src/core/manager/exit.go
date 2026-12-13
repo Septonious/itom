@@ -161,6 +161,10 @@ func (u *UI) importExit(verify func(context.Context, *relay.Dialer) error) error
 	check := exitCheck{At: time.Now().UTC(), Address: cfg.Address, Result: "verified"}
 	if err != nil {
 		check.Result = err.Error()
+	} else if d.AdvertisesUDP() {
+		check.Result = "TCP verified, exit advertises UDP"
+	} else {
+		check.Result = "TCP verified, TCP-only exit. Upgrade the exit for UDP."
 	}
 	recordErr := writePrivate(filepath.Join(u.State, "exit-check.json"), check)
 	return errors.Join(err, recordErr)

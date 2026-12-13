@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -314,7 +315,34 @@ func (c *creditConn) publishCredit() {
 			err = io.ErrShortWrite
 		}
 		if err != nil {
+			// A 1.7 exit may close just after sending its final DATA and
+			// FIN. A failed final WINDOW must not discard those
+			// unread TLS records. Bound the drain and still require FIN.
+			c.mu.Lock()
+			drain := c.localFIN && c.terminal == nil && (errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET))
+			c.mu.Unlock()
+			if drain && c.Conn.SetReadDeadline(time.Now().Add(time.Second)) == nil {
+				return
+			}
 			c.fail(err)
+			return
+		}
+	}
+}
+
+// A 1.7 primary closes its reader on any failed WINDOW write. After both
+// FINs, allow it to consume outstanding DATA and close the socket first.
+// Returning credit after a FIN is legal. No further payload is accepted.
+func (c *creditConn) drainLegacyWindows() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for c.terminal == nil && c.peerFIN && c.localFIN {
+		ch := c.changed
+		c.mu.Unlock()
+		err := creditWait(ch, deadline)
+		c.mu.Lock()
+		if err != nil {
 			return
 		}
 	}
