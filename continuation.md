@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Planned pauses and recovery · 13 December 2026
+
+[Matched interruption studies](docs/stage2/rotation.md) · [Independent process recovery](docs/stage2/process-pair.md) · [Current engine](docs/stage2/results/94c59c0a5d1c.md)
+
+Prefer one-at-a-time testing for deferrable pauses with room for recovery. The one-second trial missed 20/112 primary and 16/72 shifted cases. Keep all original correlated failures. Do not infer that a real network-wide outage can be staggered. The fixture holds readiness only. Before changing defaults, exercise actual drain, authenticated re-verification, and recovery under shared capacity. Independent local processes retained all 128 reservations across writer exit, including when unrelated same-size mail occupied the final position. Keep the signed and field gates closed.
+
 ## Loopback feedback · 13 December 2026
 
 [Measured account transitions](docs/stage2/feedback.md) · [Combined qualification](docs/stage2/results/94c59c0a5d1c.md)

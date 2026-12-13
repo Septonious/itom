@@ -12,6 +12,8 @@ For changes to stream selection, also run the [paired TLS comparison](timed-pair
 
 For full-command cadence changes, run the [writer lower bound and extra 96 schedules](refill.md#reproduction). Preserve all demand failures. The fixed revision overlay in the supplemental comparison requires its pinned engine. Re-pin explicitly and revalidate the changed file inventory before a new comparison.
 
+For planned pauses, compare [equal downtime with the unchanged correlated controls](rotation.md#reproduction). The paired fixture removes access to new grants only. Retain the primary and shifted times, all directional distributions and the maximum rolling-window shortfall.
+
 ## Account turnover
 
 For matching changes, retain the [first-grant and turnover comparisons](waiting.md#verification-and-limits) in addition to fixed and adaptive schedules. Preserve exact demand streams, requested versus verified capacity, cold starts, joins, coverage losses and long waits. Clear waiting order on generation change. A planning decision has no implied elapsed time.
@@ -23,6 +25,8 @@ Run the [delayed-start comparison](ordered-evidence.md#verification) with the or
 For ledger validation changes compare [full synchronous mutations and validation](retention-cost.md#reproduce) on the same storage class with the same toolchain. Record full reopen checks and active generation counts. Keep the previous version reader, corruption, ambiguous debt, restart and process-exit tests. Memory-backed performance cannot establish device durability or throughput.
 
 For the [three-way persistence comparison](snapshot-cost.md#reproduce), require the reference and ordered engine to differ only in ledger.go, and the ordered and candidate engine only in store.go. Use the pinned ee2186f7 checkout to reproduce the original trial. Keep full commit timings separate from encoding costs.
+
+For mailbox reconciliation across writer exit, include the [independent process cases](process-pair.md#verification-and-boundaries). The same-size unrelated body must leave the final reservation unresolved. No receipt-only record may authorize collection.
 
 ## Receiver and estimator evidence
 
