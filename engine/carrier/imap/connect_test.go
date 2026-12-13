@@ -30,7 +30,7 @@ func tlsFixtureWith(t *testing.T, wrap func(imapserver.Session) imapserver.Sessi
 	return tlsFixtureWithCaps(t, wrap, protocol.CapSet{protocol.CapIMAP4rev1: {}, protocol.CapUIDPlus: {}})
 }
 
-func tlsFixtureWithCaps(t *testing.T, wrap func(imapserver.Session) imapserver.Session, caps protocol.CapSet) (TLSConfig, *atomic.Int32) {
+func tlsFixtureWithCaps(t *testing.T, wrap func(imapserver.Session) imapserver.Session, caps protocol.CapSet, folders ...string) (TLSConfig, *atomic.Int32) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -54,6 +54,11 @@ func tlsFixtureWithCaps(t *testing.T, wrap func(imapserver.Session) imapserver.S
 	}
 	if err := user.Create("fixture-retention", nil); err != nil {
 		t.Fatal(err)
+	}
+	for _, folder := range folders {
+		if err := user.Create(folder, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
 	mem.AddUser(user)
 	var sessions atomic.Int32
