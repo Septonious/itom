@@ -21,6 +21,7 @@ type ProfileView struct {
 // Mailbox identities behind slot indices are fixed for its lifetime.
 type Profile struct {
 	queue       *firstGrants
+	maintenance uint64 // unique owner ID during a voluntary drain
 	flights     [ProfileDevices]*Flight
 	budget      ProfileBudget
 	view        ProfileView
@@ -201,12 +202,19 @@ func (p *Profile) Verified(h AccountOwner) error {
 	return nil
 }
 
-// Failed retires a starting or usable owner. No implicit retry or release.
+// Failed retires a starting or usable owner. A fault during a planned
+// drain also excludes that account. No implicit retry or release.
 func (p *Profile) Failed(h AccountOwner) error {
-	if p.Retiring(h) {
+	if !p.valid(h) {
 		return ErrRevision
 	}
 	v, bit := &p.view, Accounts(1)<<h.account
+	if v.Draining[h.device]&bit != 0 {
+		if !p.planned(h) {
+			return ErrRevision
+		}
+		p.maintenance = 0
+	}
 	v.Starting[h.device] &^= bit
 	v.Usable[h.device] &^= bit
 	p.retire(h.device, bit)
@@ -224,8 +232,11 @@ func (p *Profile) Joined(h AccountOwner) error {
 		return ErrRevision
 	}
 	v, bit := &p.view, Accounts(1)<<h.account
-	if f := p.flights[h.device]; f != nil && !f.settled(h.account) {
+	if !p.DrainReady(h) {
 		return ErrBusy
+	}
+	if p.maintenance == h.id {
+		p.maintenance = 0
 	}
 	p.owners[h.device][h.account] = 0
 	v.Draining[h.device] &^= bit

@@ -91,9 +91,15 @@ def execute(out, revision):
     files = {str(target): str(Path(__file__).resolve().with_name(name))}
     with tempfile.TemporaryDirectory() as tmp:
         for path in source("diff", "--name-only", revision, "HEAD", "--", "engine").splitlines():
+            # Pre-maintenance revisions have neither the planned-drain
+            # methods nor their tests. Remove both in the temporary overlay.
+            if path in {"engine/conductor/maintenance.go", "engine/conductor/maintenance_test.go"}:
+                require(not source("ls-tree", revision, "--", path), "recheck maintenance source")
+                files[str(ROOT / path)] = ""
+                continue
             if path.endswith("_test.go"):
                 continue
-            require(path in {"engine/conductor/feedback.go", "engine/conductor/accounts.go",
+            require(path in {"engine/conductor/writer.go", "engine/conductor/feedback.go", "engine/conductor/accounts.go",
                              "engine/conductor/queue.go", "engine/conductor/profile.go"}, "recheck production changes")
             old = Path(tmp) / Path(path).name
             old.write_bytes(subprocess.check_output(["git", "show", revision + ":" + path], cwd=ROOT))

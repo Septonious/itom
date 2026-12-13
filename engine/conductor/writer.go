@@ -177,9 +177,15 @@ func (f *Flight) WriterDone(t Ticket, usable bool, at time.Duration) error {
 	f.last = at
 	w.command = 0
 	if !usable {
-		if b := f.binding; b != nil && !w.retiring {
+		if b := f.binding; b != nil {
 			p := b.profile
-			return p.Failed(AccountOwner{p, b.device, t.path, p.owners[b.device][t.path]})
+			h := AccountOwner{p, b.device, t.path, p.owners[b.device][t.path]}
+			// A command can fail after a planned drain has closed
+			// admission. Fence that account until an explicit retry,
+			// without carrying a previous generation's failure forward.
+			if !w.retiring || p.planned(h) {
+				return p.Failed(h)
+			}
 		}
 		w.ready = false
 		w.retiring = true
