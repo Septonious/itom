@@ -29,11 +29,12 @@ android {
             // release variant may be published as the standard ITOM app.
             applicationIdSuffix = ".rc1"
 
-            // R8 9.1.31 fails while compiling this field variant. Use D8 for
-            // the isolated RC1 package. Release optimization stays enabled.
+            // Field-testing APK is not debuggable: R8 cannot optimize debuggable builds.
             isDebuggable = false
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // Shrink *the distributed testing APK* as well, not just the release.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             resValue("string", "app_name", "ITOM RC1")
             if (itomSigningStore != null) signingConfig = signingConfigs.getByName("itomField")
         }

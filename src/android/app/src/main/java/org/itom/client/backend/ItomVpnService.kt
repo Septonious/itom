@@ -145,7 +145,7 @@ class ItomVpnService : VpnService() {
         fun networkEvent(kind: String, network: Network?) {
             traceClient.get()?.recordNetworkEvent("NETWORK_ANDROID_$kind", network?.networkHandle ?: 0L)
         }
-        try {
+        suspend fun serve() {
             currentCoroutineContext().ensureActive()
             if (backend.snapshot.value.generation != g) return
             val manager = getSystemService(ConnectivityManager::class.java)
@@ -295,15 +295,15 @@ class ItomVpnService : VpnService() {
                 override fun route(host: String): String = "BLOCK"
             }
             val directory = File(noBackupFilesDir, "transport/$profileId").apply { mkdirs() }
-            val initialNetwork = synchronized(networkSelectionLock) {
+            fun beginLogin(): Network? = synchronized(networkSelectionLock) {
                 selectedNetwork().also { loginNetwork = it }
             }
-            demand(initialNetwork != null, "NO_NETWORK")
+            val initialNetwork = beginLogin() ?: throw DomainError("NO_NETWORK")
             native = Mobile.new_(runtimeJson, directory.absolutePath, host)
             val core = requireNotNull(native)
             traceClient.set(core)
             backend.adminClient = core
-            networkEvent("initial_${kindOf(initialNetwork?.let { capabilities[it] })?.name?.lowercase() ?: "none"}", initialNetwork)
+            networkEvent("initial_${kindOf(capabilities[initialNetwork])?.name?.lowercase() ?: "none"}", initialNetwork)
             currentCoroutineContext().ensureActive()
             suspend fun establishTun(apps: AppPolicy, replace: Boolean) {
                 val catalog = (application as ItomApplication).graph.catalog.load()
@@ -324,11 +324,12 @@ class ItomVpnService : VpnService() {
             var appliedApps = config.settings.appRouting
             establishTun(appliedApps, false)
             // Reconcile changes during login, including loss and return of the same handle.
-            synchronized(networkSelectionLock) {
+            fun finishLogin() = synchronized(networkSelectionLock) {
                 loginNetwork = null
-                attachedNetworkHandle.set(requireNotNull(initialNetwork).networkHandle)
+                attachedNetworkHandle.set(initialNetwork.networkHandle)
                 selectedNetwork()
             }
+            finishLogin()
             val started = SystemClock.elapsedRealtime()
             var previous = started
             var previousDown = 0L; var previousUp = 0L
@@ -337,14 +338,7 @@ class ItomVpnService : VpnService() {
             var lastTransportHealthCheck = started
             var previousAcked = 0L
             var previousPayloadBytes = 0L
-            while (currentCoroutineContext().isActive && backend.snapshot.value.generation == g) {
-                val now = SystemClock.elapsedRealtime()
-                val latestApps = backend.vault.state.value.settings.appRouting
-                if (latestApps != appliedApps) {
-                    establishTun(latestApps, true)
-                    appliedApps = latestApps
-                    networkEvent("app_routing_tun_replaced", selectedUnderlying.get())
-                }
+            fun sampleTransport(now: Long) {
                 // The physical network, not the VPN network, decides whether
                 // the controller should refresh its observations.
                 val physical = selectedUnderlying.get()
@@ -465,6 +459,16 @@ class ItomVpnService : VpnService() {
                 if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     getSystemService(NotificationManager::class.java).notify(72, notification())
                 }
+            }
+            while (currentCoroutineContext().isActive && backend.snapshot.value.generation == g) {
+                val now = SystemClock.elapsedRealtime()
+                val latestApps = backend.vault.state.value.settings.appRouting
+                if (latestApps != appliedApps) {
+                    establishTun(latestApps, true)
+                    appliedApps = latestApps
+                    networkEvent("app_routing_tun_replaced", selectedUnderlying.get())
+                }
+                sampleTransport(now)
                 // Fast scalar reads only; full JSON, throughput history and
                 // Android notification binder work remain on the 1s cadence.
                 repeat(4) {
@@ -473,7 +477,8 @@ class ItomVpnService : VpnService() {
                         backend.machine.liveRtt(g, if (selectedUnderlying.get() == null) null else core.liveRTT().toInt().takeIf { it > 0 })
                 }
             }
-        } catch (e: CancellationException) { throw e }
+        }
+        try { serve()         } catch (e: CancellationException) { throw e }
         catch (e: DomainError) { failure = e.code }
         catch (e: Exception) { failure = nativeFailureCode(e.message) }
         finally {
