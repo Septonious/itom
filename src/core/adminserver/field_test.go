@@ -80,6 +80,10 @@ func TestFieldAdminPermissionAndTrace(t *testing.T) {
 		}
 		return response
 	}
+	quick := call(adminapi.Request{Operation: "profile_quick", UID: regular.ID})
+	if !strings.HasPrefix(quick.Text, "itom://import#e3.") || quick.UnlockKey != "" {
+		t.Fatal("one-tap export must use the dedicated bearer format")
+	}
 	invite := call(adminapi.Request{Operation: "profile", UID: regular.ID})
 	if !strings.HasPrefix(invite.Text, "itom://import#e2.") || len(invite.UnlockKey) != 43 || strings.Contains(invite.Text, invite.UnlockKey) {
 		t.Fatal("admin export must split ciphertext and key")

@@ -45,7 +45,7 @@ func ClientMessage(state, uid, text string, change bool, out io.Writer) error {
 			source = "individual"
 		}
 		n := c.NoticeForClient(uid)
-		fmt.Fprintf(out, "Message for %s | UID %s (%s, revision %d):\n%s\n", user.Name, uid, source, n.Revision, n.Text)
+		fmt.Fprintf(out, "Message for UID %s (%s, revision %d):\n%s\n", uid, source, n.Revision, n.Text)
 		if change {
 			fmt.Fprintln(out, "Saved. Active sessions update automatically; no restart is required.")
 		}

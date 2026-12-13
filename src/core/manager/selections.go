@@ -15,7 +15,7 @@ func (u *UI) selectUser(c servercfg.Config, enabledOnly bool) (servercfg.User, e
 			continue
 		}
 		users = append(users, user)
-		fmt.Fprintf(u.Out, "%d. %s | UID %s | enabled=%t\n", len(users), user.Name, user.ID, user.Enabled)
+		fmt.Fprintf(u.Out, "%d. UID %s | enabled=%t\n", len(users), user.ID, user.Enabled)
 	}
 	if len(users) == 0 {
 		return servercfg.User{}, errors.New("no available clients")

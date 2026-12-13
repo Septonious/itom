@@ -268,6 +268,12 @@ func (s *Server) Execute(ctx context.Context, user servercfg.User, q adminapi.Re
 			return fail("ADMIN_TRACE_UNAVAILABLE")
 		}
 		return ok(text)
+	case "profile_quick":
+		link, err := c.AndroidQuickLink(q.UID)
+		if err != nil {
+			return fail("ADMIN_PROFILE_UNAVAILABLE")
+		}
+		return ok(link)
 	case "profile":
 		link, key, e := c.AndroidEncryptedLink(q.UID)
 		if e != nil {

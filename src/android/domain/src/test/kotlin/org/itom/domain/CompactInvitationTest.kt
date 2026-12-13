@@ -34,6 +34,16 @@ class CompactInvitationTest {
         assertTrue(Codec.requiresInvitationKey(field("encrypted")))
         assertFalse(Codec.requiresInvitationKey(field("compact")))
     }
+    @Test fun quickFormatAcceptsGoExportWithoutPromptAndRejectsDamage() {
+        val link = requireNotNull(javaClass.getResourceAsStream("/rc3-e3.txt")).bufferedReader().use { it.readText().trim() }
+        assertTrue(Codec.isQuickInvitation(link))
+        assertFalse(Codec.requiresInvitationKey(link))
+        assertEquals(normalized(Codec.invitation(field("legacy"), 1)), normalized(Codec.invitation(link, 1)))
+        val damaged = link.replaceRange(50, 51, if (link[50] == 'A') "B" else "A")
+        assertEquals("INVITATION_KEY_INVALID", assertFailsWith<DomainError> { Codec.invitation(damaged, 1) }.code)
+        assertEquals("INVITATION_KEY_REQUIRED", assertFailsWith<DomainError> { Codec.invitation(link.replace("#e3.", "#e2."), 1) }.code)
+    }
+
     @Test fun goE2MatchesLegacyInvitationAndAuthenticatesItsVersion() {
         val raw = requireNotNull(javaClass.getResourceAsStream("/rc1-e2.json")).bufferedReader().use { it.readText() }
         val fields = Codec.json.parseToJsonElement(raw).jsonObject

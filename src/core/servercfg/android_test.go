@@ -221,3 +221,48 @@ func TestProfileFloorAndResolverSlots(t *testing.T) {
 		}
 	}
 }
+
+func TestQuickInvitationVersionAndFreshNonce(t *testing.T) {
+	c := testRC17Config()
+	uid := c.Users[0].ID
+	l1, err := c.AndroidQuickLink(uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l2, err := c.AndroidQuickLink(uid)
+	if err != nil || l1 == l2 || !strings.HasPrefix(l1, androidLinkPrefix+"e3.") {
+		t.Fatal("missing or repeated bearer invitation")
+	}
+	key, err := base64.RawURLEncoding.DecodeString(androidQuickFormatKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(l1, androidLinkPrefix+"e3."))
+	if err != nil || len(value) <= 28 {
+		t.Fatal("bad envelope")
+	}
+	nonce, body := value[:12], value[12:]
+	if _, err = g.Open(nil, nonce, body, []byte(androidEncryptedAAD)); err == nil {
+		t.Fatal("links must not cross versions")
+	}
+	plain, err := g.Open(nil, nonce, body, []byte(androidQuickAAD))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields []any
+	if json.Unmarshal(testRC17Inflate(t, plain), &fields) != nil || len(fields) != 10 || fields[1] != uid {
+		t.Fatal("missing profile fields")
+	}
+	c.Users[0].Enabled = false
+	if _, err = c.AndroidQuickLink(uid); err == nil {
+		t.Fatal("disabled registration exported")
+	}
+}

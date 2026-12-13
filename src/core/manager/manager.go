@@ -171,7 +171,7 @@ func (u *UI) status() error {
 		fmt.Fprintf(u.Out, "Pending app-admin change %s (%s); connection rollback protection is active.\n", g.ID, g.State)
 	}
 	for _, x := range c.Users {
-		fmt.Fprintf(u.Out, "UID %s | %s | enabled=%t\n", x.ID, x.Name, x.Enabled)
+		fmt.Fprintf(u.Out, "UID %s | enabled=%t\n", x.ID, x.Enabled)
 	}
 	if runtime.GOOS == "linux" {
 		return u.system("status")
@@ -326,7 +326,7 @@ func (u *UI) users() error {
 		return e
 	}
 	for _, x := range c.Users {
-		fmt.Fprintf(u.Out, "%s | %s | enabled=%t\n", x.ID, x.Name, x.Enabled)
+		fmt.Fprintf(u.Out, "%s | enabled=%t\n", x.ID, x.Enabled)
 	}
 	choice, e := u.ask("1 add, 2 rename, 3 enable/disable, 4 remove client from server, 0 back")
 	if e != nil || choice == "0" {
@@ -406,6 +406,21 @@ func (u *UI) export() error {
 	}
 	if user.ID == "" {
 		return nil
+	}
+	fmt.Fprintln(u.Out, "Anyone with a one-tap link can read the profile and mailbox credentials. Transfer privately.")
+	mode, e := u.ask("1 one-tap link [default], 2 separate unlock key, 0 cancel")
+	if e != nil || mode == "0" {
+		return e
+	}
+	if mode == "" || mode == "1" {
+		link, err := c.AndroidQuickLink(user.ID)
+		if err == nil {
+			fmt.Fprintln(u.Out, link)
+		}
+		return err
+	}
+	if mode != "2" {
+		return errors.New("unknown invitation mode")
 	}
 	link, key, e := c.AndroidEncryptedLink(user.ID)
 	if e != nil {

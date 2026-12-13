@@ -93,10 +93,11 @@ private enum class AdminSection(val label: String, val description: String, val 
     }
     val saveInvitation = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         val text = invitation
+        val quick = Codec.isQuickInvitation(text)
         if (uri != null && text.isNotEmpty()) scope.launch {
             try {
                 withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: throw DomainError("EXPORT_FAILED") }
-                onMessage("Encrypted link saved. Send its unlock key separately.")
+                onMessage(if (quick) "Private one-tap link saved." else "Encrypted link saved. Send its unlock key separately.")
             } catch (e: CancellationException) { throw e } catch (_: Exception) { onMessage("Could not save the invitation.") }
         }
     }
@@ -165,7 +166,19 @@ private enum class AdminSection(val label: String, val description: String, val 
                             TextButton(onClick = { change(if (user.enabled) "Disable client" else "Enable client", "client_enabled") { put("uid", user.id); put("enabled", !user.enabled) } }, enabled = canChange) { UiLabel(if (user.enabled) "Disable" else "Enable") }
                             TextButton(onClick = { change("Remove client ${user.id}", "client_remove") { put("uid", user.id) } }, enabled = canChange) { UiLabel("Remove", color = if (canChange) Red else Muted) }
                         }
-                        OutlinedButton(onClick = { call(request("profile") { put("uid", user.id) }) { reply -> demand(Codec.requiresInvitationKey(reply.text) && reply.unlock_key.isNotBlank(), "ADMIN_PROFILE_UNAVAILABLE"); form = AdminForm("Encrypted invitation", emptyList(), submit = {}); invitation = reply.text; unlockKey = reply.unlock_key } }, enabled = !busy && user.enabled) { UiLabel("Export Android invitation") }
+                        SmallNote("Anyone with a one-tap link can read all mailbox credentials. Share it privately.")
+                        fun exportProfile(quick: Boolean) {
+                            call(request(if (quick) "profile_quick" else "profile") { put("uid", user.id) }) { reply ->
+                                val valid = if (quick) Codec.isQuickInvitation(reply.text) && reply.unlock_key.isEmpty()
+                                    else Codec.requiresInvitationKey(reply.text) && reply.unlock_key.isNotBlank()
+                                demand(valid, "ADMIN_PROFILE_UNAVAILABLE")
+                                form = AdminForm(if (quick) "Private one-tap link" else "Encrypted invitation", emptyList(), submit = {})
+                                invitation = reply.text
+                                unlockKey = reply.unlock_key
+                            }
+                        }
+                        OutlinedButton(onClick = { exportProfile(true) }, enabled = !busy && user.enabled) { UiLabel("Export one-tap link") }
+                        TextButton(onClick = { exportProfile(false) }, enabled = !busy && user.enabled) { UiLabel("Export with separate key") }
                     } }
                     item { GradientButton("Add client", { textForm("Add client", "Client name", secret = true) { value -> change("Add client", "client_add") { put("name", value) } } }, Modifier.fillMaxWidth(), enabled = canChange && status.users.size < 2, glyph = Glyph.PLUS) }
                 }
@@ -259,7 +272,15 @@ private enum class AdminSection(val label: String, val description: String, val 
         }
     }
     form?.let { dialog ->
-        if (dialog.fields.isEmpty()) AlertDialog(onDismissRequest = { form = null; invitation = ""; unlockKey = "" }, title = { UiLabel(dialog.title) }, text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) { SmallNote("Send this unlock key separately. Only the encrypted link is saved."); SelectionContainer { Text(unlockKey, fontFamily = FontFamily.Monospace) }; SmallNote("Encrypted link"); SelectionContainer { Text(invitation, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) } } }, confirmButton = { TextButton(onClick = { saveInvitation.launch("ITOM-invitation.txt") }) { UiLabel("Save link") } }, dismissButton = { TextButton(onClick = { form = null; invitation = ""; unlockKey = "" }) { UiLabel("Done") } })
+        if (dialog.fields.isEmpty()) AlertDialog(onDismissRequest = { form = null; invitation = ""; unlockKey = "" }, title = { UiLabel(dialog.title) }, text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+                if (unlockKey.isEmpty()) {
+                    SmallNote("Anyone with this link can use the profile and read its credentials.")
+                } else {
+                    SmallNote("Send this unlock key separately. Only the encrypted link is saved.")
+                    SelectionContainer { Text(unlockKey, fontFamily = FontFamily.Monospace) }
+                    SmallNote("Encrypted link")
+                }
+                SelectionContainer { Text(invitation, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) } } }, confirmButton = { TextButton(onClick = { saveInvitation.launch("ITOM-invitation.txt") }) { UiLabel("Save link") } }, dismissButton = { TextButton(onClick = { form = null; invitation = ""; unlockKey = "" }) { UiLabel("Done") } })
         else AdminFormDialog(dialog, dismiss = { form = null }, submit = { values -> form = null; dialog.submit(values) })
     }
     confirmation?.let { change -> AlertDialog(onDismissRequest = { confirmation = null }, title = { UiLabel(change.title) }, text = { Text(change.detail) }, confirmButton = { TextButton(onClick = { confirmation = null; call(change.request) }, enabled = canChange) { UiLabel("Apply with rollback") } }, dismissButton = { TextButton(onClick = { confirmation = null }) { UiLabel("Cancel") } }) }

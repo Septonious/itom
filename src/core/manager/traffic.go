@@ -85,7 +85,7 @@ func ShowTraffic(ctx context.Context, state, uid string, watch bool, out io.Writ
 			name := user.ID
 			for _, u := range cfg.Users {
 				if u.ID == user.ID {
-					name = u.Name + " (" + u.ID + ")"
+					name = "UID " + u.ID
 				}
 			}
 			up, down := "—", "—"

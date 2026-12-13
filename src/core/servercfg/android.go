@@ -145,35 +145,58 @@ func deflate(raw []byte) ([]byte, error) {
 // AndroidEncryptedLink compresses before encryption and returns a random key
 // separately. Sharing the key together with the link defeats confidentiality.
 func (c Config) AndroidEncryptedLink(uid string) (link, unlockKey string, err error) {
-	raw, err := c.compactFields(uid)
-	if err != nil {
-		return "", "", err
-	}
-	defer clear(raw)
-	body, err := deflate(raw)
-	if err != nil {
-		return "", "", err
-	}
-	defer clear(body)
 	key := make([]byte, 32)
 	defer clear(key)
 	if _, err = rand.Read(key); err != nil {
 		return "", "", err
 	}
-	block, err := aes.NewCipher(key)
+	link, err = c.androidSealedLink(uid, key, "e2.", androidEncryptedAAD)
 	if err != nil {
 		return "", "", err
+	}
+	return link, base64.RawURLEncoding.EncodeToString(key), nil
+}
+
+// E3 is a bearer invitation. This public format constant is shared with the
+// Android decoder across releases. It must never protect E2 or server state.
+// Anyone with an E3 link can recover all credentials inside it.
+const androidQuickFormatKey = "Aopn9brc2H2xJwH6N0QYL7AfoYu-c5M7HLKdBY4SMXU"
+const androidQuickAAD = "itom-invitation-e3"
+
+func (c Config) AndroidQuickLink(uid string) (string, error) {
+	key, err := base64.RawURLEncoding.DecodeString(androidQuickFormatKey)
+	if err != nil || len(key) != 32 {
+		return "", ErrConfig
+	}
+	defer clear(key)
+	return c.androidSealedLink(uid, key, "e3.", androidQuickAAD)
+}
+
+func (c Config) androidSealedLink(uid string, key []byte, version, aad string) (string, error) {
+	raw, err := c.compactFields(uid)
+	if err != nil {
+		return "", err
+	}
+	defer clear(raw)
+	body, err := deflate(raw)
+	if err != nil {
+		return "", err
+	}
+	defer clear(body)
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	nonce := make([]byte, gcm.NonceSize())
 	if _, err = rand.Read(nonce); err != nil {
-		return "", "", err
+		return "", err
 	}
-	sealed := gcm.Seal(nonce, nonce, body, []byte(androidEncryptedAAD))
-	return androidLinkPrefix + "e2." + base64.RawURLEncoding.EncodeToString(sealed), base64.RawURLEncoding.EncodeToString(key), nil
+	sealed := gcm.Seal(nonce, nonce, body, []byte(aad))
+	return androidLinkPrefix + version + base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
 // ExportAndroid remains available for tools; the interactive manager uses a link.
