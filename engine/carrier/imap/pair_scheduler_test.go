@@ -41,12 +41,20 @@ type pairStream struct {
 	total    uint64
 }
 
+type pairPolicy uint8
+
+const (
+	pairFIFO pairPolicy = iota
+	pairRotate
+	pairTimed
+)
+
 type pairLane struct {
 	messages        [pairCount]pairMessage
 	writers         []*pairWorker
 	corpus          map[[32]byte]int
 	streams         []*pairStream
-	rotate          bool
+	policy          pairPolicy
 	budget          *session.ReceiveBudget
 	issued, ordered int
 	total           uint64
@@ -157,6 +165,28 @@ func (l *pairLane) accept(t *testing.T, e pairEvent, start time.Time) {
 	}
 }
 
+// Keep one fixture message per command so the comparison changes only
+// the selection policy. Charge each head from its original release.
+func (l *pairLane) admit(f *conductor.Flight, d estimate.Direction, heads []conductor.WriteHead, now time.Duration) (int, conductor.Ticket, time.Duration, error) {
+	if l.policy != pairTimed {
+		return f.BeginReady(1, d, heads, now)
+	}
+	var offered [2]conductor.StreamHead
+	var since [2]time.Duration
+	for i, h := range heads {
+		if h.Bytes == 0 {
+			continue
+		}
+		offered[i] = conductor.StreamHead{Preferred: h.Preferred, Lengths: []uint64{h.Bytes}}
+		since[i] = l.messages[l.streams[i].unissued[0]].release
+	}
+	i, g, retry, err := f.BeginTimedStreams(1, d, offered[:len(heads)], since[:len(heads)], now)
+	if err == nil && (g.Writes != 1 || g.Bytes != heads[i].Bytes) {
+		return -1, conductor.Ticket{}, 0, conductor.ErrInput
+	}
+	return i, g.Ticket, retry, err
+}
+
 func (l *pairLane) dispatch(t *testing.T, f *conductor.Flight, d estimate.Direction, start time.Time, until time.Duration) time.Duration {
 	t.Helper()
 	for l.issued < pairCount {
@@ -171,7 +201,7 @@ func (l *pairLane) dispatch(t *testing.T, f *conductor.Flight, d estimate.Direct
 				continue
 			}
 			i := stream.unissued[0]
-			if !l.rotate && i != l.issued {
+			if l.policy == pairFIFO && i != l.issued {
 				continue
 			}
 			m := &l.messages[i]
@@ -185,7 +215,7 @@ func (l *pairLane) dispatch(t *testing.T, f *conductor.Flight, d estimate.Direct
 
 			heads[slot] = conductor.WriteHead{Preferred: (i / 2) % len(l.writers), Bytes: uint64(m.size)}
 		}
-		selectIndex, k, retry, err := f.BeginReady(1, d, heads[:len(l.streams)], now)
+		selectIndex, k, retry, err := l.admit(f, d, heads[:len(l.streams)], now)
 		l.retry = retry
 		if err == conductor.ErrBusy {
 			if retry > now {
@@ -338,13 +368,17 @@ func (l *pairLane) verify(t *testing.T, d estimate.Direction, model estimate.Mod
 // uses distinct ordered byte streams specified by the workload, never a
 // bypass for data from the same stream. Both share the original byte cap.
 // Real-time timings are descriptive and include local scheduler contention.
-func TestIndependentWriterPair(t *testing.T) { runWriterPair(t, false) }
+func TestIndependentWriterPair(t *testing.T) { runWriterPair(t, pairFIFO) }
 
 // TestRotatingWriterPair changes only the admission order across independent
 // streams. Preserve the release times, preferred paths and byte windows.
-func TestRotatingWriterPair(t *testing.T) { runWriterPair(t, true) }
+func TestRotatingWriterPair(t *testing.T) { runWriterPair(t, pairRotate) }
 
-func runWriterPair(t *testing.T, rotate bool) {
+// TestTimedWriterPair isolates the age option from grouping. A slower
+// single light write is a real cost even if every message is on time.
+func TestTimedWriterPair(t *testing.T) { runWriterPair(t, pairTimed) }
+
+func runWriterPair(t *testing.T, policy pairPolicy) {
 	if testing.Short() {
 		t.Skip("full local TLS pair")
 	}
@@ -355,7 +389,7 @@ func runWriterPair(t *testing.T, rotate bool) {
 		{1, false, false}, {4, true, false},
 		{8, false, false}, {8, false, true}, {8, true, false}, {8, true, true},
 	} {
-		if rotate && !c.split {
+		if policy != pairFIFO && !c.split {
 			continue
 		}
 		accounts := c.accounts
@@ -380,7 +414,7 @@ func runWriterPair(t *testing.T, rotate bool) {
 			events := make(chan pairEvent, 4*accounts)
 			for d := estimate.Upload; d <= estimate.Download; d++ {
 				l := newPairLane(t, d, accounts, c.split)
-				l.rotate = rotate
+				l.policy = policy
 				lanes[d] = l
 				gates[d] = make(chan struct{})
 				for p := range accounts {

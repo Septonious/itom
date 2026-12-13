@@ -1,4 +1,4 @@
-"""Summarize complete verbose TestIndependentWriterPair logs in milliseconds.
+"""Summarize complete verbose local TLS writer pair logs in milliseconds.
 
 Only plain, unsampled 'go test -count=N -v' logs are supported. The displayed
 rates describe the finite localhost fixture, including its initial ramp.
@@ -12,7 +12,7 @@ import sys
 CASES = {(1, False, False), (4, True, False)} | {
     (8, silent, split) for silent in (False, True) for split in (False, True)
 }
-TEST = "Test(Independent|Rotating)WriterPair"
+TEST = "Test(Independent|Rotating|Timed)WriterPair"
 START = re.compile(r"=== RUN\s+" + TEST + r"/accounts(\d+)/silent=(true|false)/split=(true|false)")
 
 
@@ -21,13 +21,29 @@ def require(condition, detail):
         raise ValueError(detail)
 
 
-def parse(lines, repeats, rotating=False):
-    suite = "Rotating" if rotating else "Independent"
-    cases = {c for c in CASES if c[2]} if rotating else CASES
+def parse(lines, repeats, rotating=False, timed=False):
+    require(not (rotating and timed), "choose one admission policy")
+    suite = "Timed" if timed else "Rotating" if rotating else "Independent"
+    cases = {c for c in CASES if c[2]} if rotating or timed else CASES
     case, runs = None, 0
+    started, passed, parents = set(), set(), set()
+    last_complete = 0
     messages, observations, readers = {}, {}, {}
     for line in lines:
         require("FAIL" not in line and "SKIP" not in line, line)
+        if line == "PASS":
+            last_complete = runs
+        if line.startswith(f"--- PASS: Test{suite}WriterPair ("):
+            require(1 <= runs <= repeats and runs not in parents, line)
+            parents.add(runs)
+            case = None
+        success = re.match(r"\s*--- PASS: (Test\w+WriterPair/\S+) ", line)
+        if success:
+            done = START.fullmatch("=== RUN   " + success[1])
+            if done and done[1] == suite:
+                key = runs, int(done[2]), done[3] == "true", done[4] == "true"
+                require(key in started and key not in passed, line)
+                passed.add(key)
         if line.startswith("=== RUN   Test") and "/" not in line:
             case = None
         if line.strip() == f"=== RUN   Test{suite}WriterPair":
@@ -40,7 +56,8 @@ def parse(lines, repeats, rotating=False):
                 case = None
                 continue
             case = (int(a), silent == "true", split == "true")
-            require(case in cases, line)
+            require(case in cases and (runs, *case) not in started, line)
+            started.add((runs, *case))
         marker = re.search(r": (PAIR|DELIVERY|READER) (.+)$", line)
         if not marker or case is None:
             continue
@@ -60,6 +77,8 @@ def parse(lines, repeats, rotating=False):
             require(index not in bucket, line)
             bucket[index] = values
 
+    require(last_complete == runs and len(parents) == repeats and started == passed,
+            "missing completion or case pass")
     expected = {(n, *c, d) for n in range(1, repeats + 1) for c in cases for d in (0, 1)}
     require(runs == repeats and expected == messages.keys() == observations.keys() == readers.keys(),
             "missing or extra run, case or direction")
@@ -111,10 +130,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
     parser.add_argument("--repeats", type=int, required=True)
-    parser.add_argument("--rotating", action="store_true", help="Extract the rotating admission cases")
+    policy = parser.add_mutually_exclusive_group()
+    policy.add_argument("--timed", action="store_true", help="Extract the age-based admission cases")
+    policy.add_argument("--rotating", action="store_true", help="Extract the rotating admission cases")
     args = parser.parse_args()
     require(args.repeats > 0, "positive repeat count required")
-    rows = list(parse(args.log.read_text().splitlines(), args.repeats, args.rotating))
+    rows = list(parse(args.log.read_text().splitlines(), args.repeats, args.rotating, args.timed))
     writer = csv.DictWriter(sys.stdout, fieldnames=rows[0], lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
