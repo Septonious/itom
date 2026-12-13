@@ -81,10 +81,17 @@ func validate(s Snapshot) error {
 	if !utf8.ValidString(s.Account) || s.Account == "" || len(s.Account) > 256 || !validLimits(s.Limits) || s.Next == 0 || len(s.Generations) > s.Limits.Slots {
 		return ErrState
 	}
-	folders := map[string]bool{}
-	ids := map[uint64]bool{}
-	generations := map[uint64]bool{}
+	// Size the maps from actual contents, capped even for an invalid
+	// snapshot. Declared limits can greatly exceed the current inventory.
+	hint := 0
+	for i := range s.Generations {
+		hint += min(len(s.Generations[i].Records), GenerationMessages)
+	}
+	folders := make(map[string]bool, len(s.Generations))
+	ids := make(map[uint64]bool, hint)
+	generations := make(map[uint64]bool, len(s.Generations))
 	var all, data uint64
+	var uids map[uint32]bool
 	n := 0
 	for _, g := range s.Generations {
 		if !validSlot(g.Slot) || g.Slot.Generation > s.LastGeneration || generations[g.Slot.Generation] || folders[g.Slot.Folder] || len(g.Records) > GenerationMessages || (g.Retired && len(g.Records) != GenerationMessages) {
@@ -92,23 +99,23 @@ func validate(s Snapshot) error {
 		}
 		folders[g.Slot.Folder] = true
 		generations[g.Slot.Generation] = true
-		uids := map[uint32]uint64{}
+		clear(uids)
 		for _, r := range g.Records {
 			if r.ID == 0 || r.ID >= s.Next || ids[r.ID] || r.Bytes == 0 || r.Terminal != (r.UID != 0) || (r.Received != (r.ReceiptUID != 0)) || (r.Terminal && r.Received && r.UID != r.ReceiptUID) || (g.Retired && !r.Received) {
 				return ErrState
 			}
 			ids[r.ID] = true
-			if r.Received {
-				if other := uids[r.ReceiptUID]; other != 0 && other != r.ID {
+			// A terminal UID and authenticated receipt, if both present,
+			// already agree. Each nonzero UID belongs to only one record
+			// in this generation, including receipt-first deliveries.
+			if uid := max(r.UID, r.ReceiptUID); uid != 0 {
+				if uids == nil {
+					uids = make(map[uint32]bool, len(g.Records))
+				}
+				if uids[uid] {
 					return ErrState
 				}
-				uids[r.ReceiptUID] = r.ID
-			}
-			if r.UID != 0 {
-				if other := uids[r.UID]; other != 0 && other != r.ID {
-					return ErrState
-				}
-				uids[r.UID] = r.ID
+				uids[uid] = true
 			}
 			if r.Bytes > s.Limits.Bytes-all {
 				return ErrCapacity
