@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Independent application credit · 13 December 2026
+
+[Consumer pressure](docs/stage2/consumer.md) · [Timing](docs/stage2/timing.md) · [Qualification](docs/stage2/results/df04d0464f66.md) · [Open gates](docs/stage2/progress.md)
+
+The standalone writer, application windows, disk ledger and independent reader now have a local two-stream pressure test. Keep the five denied grants and exact storage comparison. One direction can still regress during an interruption of the other. Combine independent receiver stalls and restart with dual-direction observations before enabling any automatic maintenance. The shared suite passes but fixed, alternating and exclusive-writer demand still fail. No production or field promotion.
+
 ## Equal-work timing and concurrent reader restart · 13 December 2026
 
 [Results and commands](docs/stage2/timing.md) · [Last qualified engine](docs/stage2/results/df04d0464f66.md) · [Current coverage](docs/stage2/progress.md)

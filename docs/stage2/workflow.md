@@ -4,6 +4,8 @@ Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2
 
 ## Stream admission
 
+For credit and receiver changes, include the [independent stalled-consumer check](consumer.md#verification). Require both streams to reach EOF and return the full receive commitment. Validate the sender after reopening its ledger. Keep the one-byte boundary, incorrect progress and repeated ticket controls.
+
 Run [single-stream cellular controls](streams.md#reproduction-and-limits) and the [multi-stream burst study](bursts.md#verification) in addition to fixed-grant qualification when changing admission, pacing, or physical writer ownership. Capture per-write timing, blocked intervals and lost commands. The cap applies within one authorized ordered byte stream. It does not enable any change to the deployed protocol.
 
 For stream selection and competing users, run the [shared-link study and capacity check](shared-link.md#reproduction). Keep the entire mixed comparison, including the one-write control and all failing settings. Distinguish rotating and timed selection, both device orders, light and bulk cohorts and each direction. Capacity bounds describe necessary conditions only. They never waive a miss.

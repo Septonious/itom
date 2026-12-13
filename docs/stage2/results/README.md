@@ -8,6 +8,7 @@
 
 | Tested source | Evidence | Offline decision | Standalone promotion | Production integration | Field acceptance |
 |---|---|---|---|---|---|
+| [d06d3f00](https://github.com/Septonious/itom/commit/d06d3f00c24355602a097835b081f628ca6b99fc) | [Consumer pressure](../consumer.md) | Local process **PASS** · 17/17 verified, five unearned reservations rejected | Blocked | Unassessed | Unassessed |
 | [bd7b5f32](https://github.com/Septonious/itom/commit/bd7b5f324691bb2be133a86245b075ae36fb1320) · [95373fc3](https://github.com/Septonious/itom/commit/95373fc3216c309900788a77c848d09a1b9154b6) | [Restart scheduling](../timing.md) · [Required](bd7b5f324691-reschedule.csv) · [Optional](95373fc3216c-headroom.csv) | Supplemental **FAIL** · 97 to 76 misses out of 104, all 2,496 restarts per rule completed | Blocked | Unassessed | Unassessed |
 | [1ae4304c](https://github.com/Septonious/itom/commit/1ae4304c2329efa670d43f8b51f22389f4c8a62e) | [Independent reader exit](../timing.md#independent-reader-exit-during-a-live-write) | Local process **PASS** · all four overlapping exit cases with per-UID counts | Blocked | Unassessed | Unassessed |
 | [7027f220](https://github.com/Septonious/itom/commit/7027f2202bfb757b101f30bd01ac5ab3aac084d8) · [52017ddf](https://github.com/Septonious/itom/commit/52017ddf1823151317fb1b4f420c3a453eb773a6) | [Planned maintenance](../maintenance.md) · [Delivery](52017ddf1823-delivery.csv) · [Drain times](52017ddf1823-drains.csv) | Local TLS **PASS** · equal-demand **FAIL** · 9/40 missed in each restart arm | Blocked | Unassessed | Unassessed |
