@@ -161,10 +161,58 @@ def collect(lines, status, validation):
     return rows, series, bands
 
 
+def streams(lines, status, validation):
+    """Check whole original writes separately from physical commands."""
+    require(status == 0, "stream study did not complete")
+    if validation:
+        test = "TestCellStreamValidation"
+        rates, commands, widths, seeds = (100000, 330000, 850000), (85, 115, 185), (1, 8), 16
+    else:
+        test = "TestCellStream"
+        rates, commands, widths, seeds = (500000,), (60, 100, 120, 160, 200), (1, 2, 4, 8, 16), 8
+    groups = {f"{test}/bps{r}/cmd{c}/start{n}/width{w}": (r, c, n, w)
+              for r in rates for c in commands for n in (4, 8) for w in widths}
+    started, passed, rows = {}, {}, {}
+    group = None
+    for line in lines:
+        if line.startswith("=== RUN") and "/" in line:
+            group = groups[line.split()[-1]]
+            record(started, group, True)
+        end = re.match(r"\s*--- PASS: (\S+/\S+) ", line)
+        if end:
+            record(passed, groups[end[1]], True)
+        if " STREAM " not in line:
+            continue
+        r = fields(line.split(" STREAM ", 1)[1])
+        rate, command, accounts, width = group
+        phase, direction = r["phase"], int(r["dir"])
+        require(phase in ("light", "bulk") and direction in (0, 1), "wrong stream or direction")
+        v = samples(r)
+        n, num, over = v["attempts"], int(r["commands"]), int(r["over200"])
+        size, tail = int(r["received"]), int(r["tail"])
+        require(v["late"] <= over <= v["replies"] and 0 < num <= n <= num*width, "invalid counts")
+        if phase == "light":
+            offered = rate*5//8
+            require(n == seeds*((offered+1023)//1024) and tail == 0 and 0 <= size <= seeds*offered,
+                    "changed application demand")
+        else:
+            require(0 < tail <= size <= n*16384 and n == num and size % 16384 == tail % 16384 == 0,
+                    "invalid bulk counters")
+        row = dict(bps=rate, command_ms=command, grants=accounts, width=width, seeds=seeds, phase=phase,
+                   direction=("up", "down")[direction], **v, over200=over, commands=num,
+                   in_window_bytes=size, final_5s_bytes=tail)
+        record(rows, (group, direction, phase), row)
+    require(started.keys() == passed.keys() == set(groups.values()) and len(rows) == 4*len(groups),
+            "incomplete stream matrix")
+    return list(rows.values())
+
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--validation", action="store_true")
+    p.add_argument("--streams", action="store_true", help="compare consecutive ready writes on one stream")
     args = p.parse_args()
     dest = args.out.resolve()
     require(not dest.is_relative_to(ROOT), "store results outside the checkout")
@@ -175,12 +223,14 @@ def main():
 
     head = revision()
     mapping = {}
-    for file in ("home_writes_test.go", "allocation_test.go", "cell_grants_test.go", "cell_bands_test.go"):
+    for file in ("home_writes_test.go", "allocation_test.go", "cell_grants_test.go", "cell_bands_test.go", "cell_stream_test.go"):
         target = ROOT / "engine/conductor" / file
         require(not target.exists(), f"refusing to shadow {target}")
         mapping[str(target)] = str(HERE / file)
     dest.mkdir(parents=True, exist_ok=False)
-    test = "TestCellGrantsValidation" if args.validation else "TestCellGrants"
+    test = "TestCellStream" if args.streams else "TestCellGrants"
+    if args.validation:
+        test += "Validation"
     log = dest / "cell.log"
     with tempfile.TemporaryDirectory() as work, log.open("wb") as out:
         overlay = Path(work) / "test.json"
@@ -192,13 +242,21 @@ def main():
     lines = raw.decode().splitlines()
     require(sum(line.startswith("--- PASS: TestCellBandBoundaries ") for line in lines) == 1,
             "cohort boundary test did not pass")
-    rows, series, bands = collect(lines, run.returncode, args.validation)
-    for name, table in (("cell", rows), ("pooled", series), ("bands", bands)):
+    if args.streams:
+        rows = streams(lines, run.returncode, args.validation)
+        tables = (("streams", rows),)
+    else:
+        rows, series, bands = collect(lines, run.returncode, args.validation)
+        tables = (("cell", rows), ("pooled", series), ("bands", bands))
+    for name, table in tables:
         with (dest / (name+".csv")).open("w", newline="") as out:
             columns = dict.fromkeys(k for row in table for k in row)
             writer = csv.DictWriter(out, fieldnames=columns, lineterminator="\n")
             writer.writeheader()
             writer.writerows(table)
+    if args.streams:
+        print(f"source={head} raw_sha256={hashlib.sha256(raw).hexdigest()} stream_rows={len(rows)} measurement_only")
+        return 0
     misses = sum(row["miss"] for row in rows)
     print(f"source={head} raw_sha256={hashlib.sha256(raw).hexdigest()} directional_misses={misses}/{len(rows)}")
     return int(bool(misses))

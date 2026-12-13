@@ -15,6 +15,7 @@ import (
 type cellGrantTrial struct {
 	initial, minimum int
 	command, setup   time.Duration
+	light            *lightStream
 }
 
 const cellUnit = 16 << 10
@@ -29,10 +30,14 @@ type cellGrantStats struct {
 // Match the scheduler's single terminal event. A lost packet can only be
 // observed after the local deadline. Late arrivals after expiry still reach
 // the sink and must not alter the estimator a second time.
-func cellAdvance(t *testing.T, b *bidirectional, d *allocatedDevice, bands *cellBands) {
+func (a cellGrantTrial) advance(t *testing.T, b *bidirectional, d *allocatedDevice, bands *cellBands) {
 	for _, e := range b.events {
-		if e.phase == 2 && !e.observer && b.now >= e.due && (e.dropped || e.hop == 4) {
-			bands.record(t, e, b.now)
+		if !e.observer && b.now >= e.due && (e.dropped || e.hop == 4) {
+			if e.phase == 2 {
+				bands.record(t, e, b.now)
+			} else if e.phase == 1 && a.light != nil {
+				a.light.finish(t, e, b.now)
+			}
 		}
 		if e.observer || e.expired {
 			continue
@@ -57,7 +62,7 @@ func cellAdvance(t *testing.T, b *bidirectional, d *allocatedDevice, bands *cell
 // The fixed-rate light phase keeps its real ready times, including a final
 // short write. Finish issuing any delayed light units ahead of the bulk
 // phase. The saturated source releases its next head on admission.
-func cellSend(t *testing.T, b *bidirectional, d *allocatedDevice, dir estimate.Direction, phase int, command time.Duration) uint64 {
+func (a cellGrantTrial) send(t *testing.T, b *bidirectional, d *allocatedDevice, dir estimate.Direction, phase int) uint64 {
 	const scale = 8000 // bits per byte * ticks per second
 	light := b.campaign.Workloads[1]
 	if b.now < light.At {
@@ -93,7 +98,14 @@ func cellSend(t *testing.T, b *bidirectional, d *allocatedDevice, dir estimate.D
 		if b.now < b.retry[dir] || b.outstanding[dir][source] >= 16 {
 			return pending
 		}
-		k, retry, err := d.flight.BeginAvailable(1, dir, s.attempts%profileSize, n, b.now)
+		var k conductor.Ticket
+		var retry time.Duration
+		var err error
+		if i == 1 && a.light != nil {
+			k, n, retry, err = a.light.begin(t, d.flight, dir, s, light, n, pending, b.now)
+		} else {
+			k, retry, err = d.flight.BeginAvailable(1, dir, s.attempts%profileSize, n, b.now)
+		}
 		b.retry[dir] = retry
 		if err == conductor.ErrBusy {
 			return pending
@@ -105,7 +117,7 @@ func cellSend(t *testing.T, b *bidirectional, d *allocatedDevice, dir estimate.D
 		if o.done[dir] != 0 || d.profile.Retiring(o.token) || ready > b.now {
 			t.Fatal("invalid owner or schedule")
 		}
-		o.commands[dir], o.done[dir] = k, b.now+command
+		o.commands[dir], o.done[dir] = k, b.now+a.command
 		d.issued[dir][k.Path()]++
 		d.totals[dir].WireBytes += n
 		s.next[source] = b.now
@@ -142,7 +154,7 @@ func (a cellGrantTrial) run(t *testing.T, c q.Campaign, bands *cellBands) (*bidi
 			if b.phase+1 < len(c.Scenario.Phases) && b.now >= c.Scenario.Phases[b.phase+1].At {
 				b.phase++
 			}
-			cellAdvance(t, b, d, bands)
+			a.advance(t, b, d, bands)
 			if b.now > 0 && b.now%conductor.MinTick == 0 {
 				prev := d.target
 				d.decide(t, b.now, pending, allocationTrial{adapt: a.minimum != 0, setup: a.setup})
@@ -172,7 +184,7 @@ func (a cellGrantTrial) run(t *testing.T, c q.Campaign, bands *cellBands) (*bidi
 			}
 			for dir := estimate.Upload; dir <= estimate.Download; dir++ {
 				b.offer(t, i, dir, w, q.Offer{})
-				pending[dir] = cellSend(t, b, d, dir, i, a.command)
+				pending[dir] = a.send(t, b, d, dir, i)
 				if pending[dir] == 0 {
 					d.busy[dir] = false
 				}
@@ -183,8 +195,10 @@ func (a cellGrantTrial) run(t *testing.T, c q.Campaign, bands *cellBands) (*bidi
 	if len(b.events) > 0 || g.ticks != 160 {
 		t.Fatal("incomplete campaign")
 	}
+	light := c.Workloads[1]
+	total := uint64(light.Until-light.At) * light.Up.OfferedBPS / uint64(8*time.Second)
 	for dir := range 2 {
-		if b.stats[1][dir].offered != 312500 {
+		if b.stats[1][dir].offered != total || (a.light == nil && total != 312500) {
 			t.Fatal("light phase incomplete")
 		}
 		var delivered, submitted uint64
