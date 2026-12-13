@@ -10,6 +10,8 @@ For stream selection and competing users, run the [shared-link study and capacit
 
 For changes to stream selection, also run the [paired TLS comparison](timed-pair.md#reproduction). Preserve order, size, direction and missed notifications. Check worker shutdown separately from complete delivery. Report the per-stage and ordered distributions. The finite local transfer rate cannot qualify a ten-second window. Reader calls must equal delivered messages plus empty checks on each path. Only for historical log files through 89584662 use the explicit `--legacy-tail` parser option, which permits a single interrupted tail inventory per reader.
 
+For full-command cadence changes, run the [writer lower bound and extra 96 schedules](refill.md#reproduction). Preserve all demand failures. The fixed revision overlay in the supplemental comparison requires its pinned engine. Re-pin explicitly and revalidate the changed file inventory before a new comparison.
+
 ## Account turnover
 
 For matching changes, retain the [first-grant and turnover comparisons](waiting.md#verification-and-limits) in addition to fixed and adaptive schedules. Preserve exact demand streams, requested versus verified capacity, cold starts, joins, coverage losses and long waits. Clear waiting order on generation change. A planning decision has no implied elapsed time.

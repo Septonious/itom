@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Exclusive writer pacing · 13 December 2026
+
+[Stage II progress](docs/stage2/progress.md) · [Writer evidence](docs/stage2/refill.md) · [Combined qualification](docs/stage2/results/489a1e7579d3.md)
+
+Retain the guarded cadence in 489a1e75. The 200 ms gate remains open. With these commands, releases and clocks, the optimistic bound already requires misses in 136 of the remaining 137 schedules. Preserve shared outage controls. Next link passive timing and grants under live local TLS, then compare staggered versus shared interruption when independent service is available. Keep mixed traffic, cellular recovery and all rolling receiver windows in scope.
+
 ## Full snapshot writes · 13 December 2026
 
 [Three-way cost comparison](docs/stage2/snapshot-cost.md) · [Clean qualification](docs/stage2/results/ee2186f79c54.md)

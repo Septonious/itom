@@ -4,10 +4,11 @@
 
 ## Decision register
 
-See the [interim architecture review](../interim-review.md) for the subsystem score, independent replay and recommended integration order.
+[Current Stage II scope and next steps](../progress.md) · [Earlier interim review](../interim-review.md)
 
 | Tested source | Evidence | Offline decision | Standalone promotion | Production integration | Field acceptance |
 |---|---|---|---|---|---|
+| [489a1e75](https://github.com/Septonious/itom/commit/489a1e7579d344c9ef9cfa4244e6844739c6e68a) · 6f23d809 · 69ecf714 | [Pacing and lower bounds](../refill.md) · [Report](489a1e7579d3.md) · [Manifest](489a1e7579d3.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49071445787) | Shared **PASS** · independent **FAIL** · writer cases missed 141 → 137 of 288, supplemental 52 → 52 of 96 | Blocked | Unassessed | Unassessed |
 | [ee2186f7](https://github.com/Septonious/itom/commit/ee2186f79c54c19e93063132fc45e7328d2fce12) | [Snapshot comparison](../snapshot-cost.md) · [Report](ee2186f79c54.md) · [Manifest](ee2186f79c54.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49070355171) | Shared **PASS** · independent **FAIL** · large commit median 3.85 → 4.94 → 3.11 ms, average service still marginal | Blocked | Unassessed | Unassessed |
 | [c4f147f0](https://github.com/Septonious/itom/commit/c4f147f08a92f816010d93a314ff702ccb65e6ab) and 5a0bbf9c | [Delayed grants and cost](../ordered-evidence.md) · [Report](c4f147f08a92.md) · [Manifest](c4f147f08a92.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49069520247) | Shared **PASS** · independent **FAIL** · ordered validation faster, large synchronous median regressed in all six pairs | Blocked | Unassessed | Unassessed |
 | [76bb5e04](https://github.com/Septonious/itom/commit/76bb5e0401e400202f1d36064e60b976a851c1c3) | [First assignments](../waiting.md) · [Report](76bb5e0401e4.md) · [Manifest](76bb5e0401e4.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49068741822) | Shared **PASS** · independent **FAIL** · optional planner reduced starts and long waits, mixed device coverage | Blocked | Unassessed | Unassessed |
