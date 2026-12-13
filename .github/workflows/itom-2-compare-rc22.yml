@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/itom-2-compare-rc22.yml
       - scripts/stage2/compare_rc22.py
+      - scripts/stage2/overlap.py
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         version: [rc22, rc5, current]
-        mode: [home, pressure]
+        mode: [home, pressure, overlap-direct, overlap-exit]
     env:
       GOWORK: 'off'
       GOMEMLIMIT: 768MiB
@@ -46,7 +47,7 @@ jobs:
         run: |
           (cd fixture/src/qualification && go mod download)
           (cd subject/src/qualification && go mod download)
-      - name: Run original worker with local TLS and eight fixed accounts
+      - name: Run native worker with local TLS and eight requested accounts
         env:
           GOPROXY: 'off'
         run: python3 fixture/scripts/stage2/compare_rc22.py subject ${{ matrix.mode }} comparison.json

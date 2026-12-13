@@ -1,4 +1,4 @@
-"""Diagnostic comparison only. Run unmodified workers against one local Go provider."""
+"""Diagnostic comparison only. One Go provider. Optional TCP-only workload overlay for concurrent opens."""
 import argparse
 import hashlib
 import json
@@ -14,8 +14,9 @@ sys.path.insert(0, str(ROOT / 'src/qualification'))
 from stage2_screen import distribution
 
 
-def build(root, name, dst):
-    subprocess.run(['go', 'build', '-mod=readonly', '-trimpath', '-o', dst, './' + name],
+def build(root, name, dst, workload=None):
+    extra = ['-overlay', workload] if workload else []
+    subprocess.run(['go', 'build', '-mod=readonly', '-trimpath', *extra, '-o', dst, './' + name],
                    cwd=root / 'src/qualification', check=True)
     return hashlib.sha256(dst.read_bytes()).hexdigest()
 
@@ -28,6 +29,7 @@ def measure(base, provider, worker, mode):
     path = base / 'provider.json'
     args = [provider, '-dir', base, '-accounts', '15', '-variable=true',
             '-client-upload-mbps', '500', '-client-download-mbps', '500']
+    encrypted = mode in ('pressure', 'overlap-exit')
     if mode == 'home':
         args.extend(['-client-latency-profile', 'home', '-literal-minus'])
     else:
@@ -48,7 +50,7 @@ def measure(base, provider, worker, mode):
                '-active-grant', '8', '-account-probes', '-light-cycles', '0',
                '-duration', '15s', '-streams', '8', '-download-first',
                '-idle-probes', '24', '-post-probes', '24']
-        if mode != 'home':
+        if encrypted:
             cmd.append('-encrypted-exit')
         result = subprocess.run(cmd, env=env, timeout=165, stdout=subprocess.DEVNULL)
     finally:
@@ -61,8 +63,11 @@ def measure(base, provider, worker, mode):
     raw = json.loads((base/'result.json').read_text())
     complete = (result.returncode == 0 and raw.get('success') and raw.get('stage') == 'complete'
                 and len(raw.get('granted_accounts') or []) == 8
-                and bool(raw.get('encrypted_exit')) == (mode != 'home'))
+                and bool(raw.get('encrypted_exit')) == encrypted)
     samples = {'idle': raw.get('IdleMS') or [], 'post_load': raw.get('AfterMS') or []}
+    if mode.startswith('overlap'):
+        samples['opening_echo'] = raw.get('opening_ms') or []
+        complete = complete and len(samples['opening_echo']) == 32 and all(samples['opening_echo'])
     rates = {}
     for phase in raw.get('Phases') or []:
         label = phase['name']
@@ -81,15 +86,19 @@ def measure(base, provider, worker, mode):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('source', type=Path)
-    parser.add_argument('mode', choices=['home', 'pressure'])
+    parser.add_argument('mode', choices=['home', 'pressure', 'overlap-direct', 'overlap-exit'])
     parser.add_argument('out', type=Path)
     args = parser.parse_args()
     source = args.source.resolve()
     with tempfile.TemporaryDirectory() as work:
         base = Path(work)
         provider, worker = base/'provider', base/'worker'
+        workload = None
+        if args.mode.startswith('overlap'):
+            from overlap import overlay
+            workload = overlay(source, ROOT, base)
         meta = dict(source=revision(source), fixture=revision(ROOT),
-                    provider=build(ROOT,'provider',provider), worker=build(source,'worker',worker))
+                    provider=build(ROOT,'provider',provider), worker=build(source,'worker',worker,workload))
         data = measure(base, provider, worker, args.mode)
         data['identity'] = meta
         args.out.write_text(json.dumps(data, indent=2, allow_nan=False)+'\n')
