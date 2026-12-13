@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
+
 	"testing"
 	"time"
 
@@ -112,15 +112,16 @@ func observeConsumer(t *testing.T, role string) {
 		}
 		assertProcessOK(t, out.Encode(p))
 	}
-	restarted := strings.HasPrefix(role, "restart-")
+	restarted := role == "resume"
 	if restarted {
 		saved := restoreConsumer(t, ctx, f, m, buffers[0])
 		base, cursor = saved.Consumed, saved.Cursor
-		if role == "restart-before" {
+		// A replacement has no knowledge of the last report's delivery.
+		report(nil)
+		if base[0] < feedbackUnit {
+			checkConsumption(t, buffers[0], base[0], 0, 1)
 			report(nil)
 		}
-		checkConsumption(t, buffers[0], base[0], 0, 1)
-		report(nil)
 	}
 	for batch, g := range consumerBatches() {
 		if restarted && batch < 4 {
@@ -183,21 +184,22 @@ func observeConsumer(t *testing.T, role string) {
 		}
 		report(refs)
 		if batch == 3 {
-			checkConsumption(t, buffers[0], base[0], 0, feedbackUnit-1)
-			if role != "normal" {
-				saved := savedConsumer{Held: held, Cursor: cursor, Consumed: [2]uint64{buffers[0].Status().Consumed, buffers[1].Status().Consumed}}
-				if !saved.valid(f) {
-					t.Fatal("invalid saved state")
+			for i, n := range []int{feedbackUnit - 1, 1} {
+				checkConsumption(t, buffers[0], base[0], 0, n)
+				if role != "normal" && i == consumerBoundary(role) {
+					// UID 4 holds block zero. At 1,024 it has been fully consumed.
+					saved := savedConsumer{Held: held[:len(held)-i], Cursor: cursor, Consumed: [2]uint64{buffers[0].Status().Consumed, buffers[1].Status().Consumed}}
+					if !saved.valid(f) {
+						t.Fatal("invalid saved state")
+					}
+					saveConsumer(t, saved)
+					if reportsBeforeExit(role) {
+						report(nil)
+					}
+					os.Exit(consumerExit)
 				}
-				saveConsumer(t, saved)
-				if role == "after" {
-					report(nil)
-				}
-				os.Exit(consumerExit)
+				report(nil)
 			}
-			report(nil)
-			checkConsumption(t, buffers[0], base[0], 0, 1)
-			report(nil)
 		}
 	}
 	if _, _, err := m.ReadNext(ctx, cursor); !errors.Is(err, ErrNoMessage) {
@@ -218,19 +220,19 @@ func observeConsumer(t *testing.T, role string) {
 func TestConsumerPressure(t *testing.T) {
 	if len(os.Args) == 4 && os.Args[2] == "--" {
 		switch role := os.Args[3]; role {
-		case "normal", "before", "after", "restart-before", "restart-after":
+		case "normal", "before", "after", "before-grant", "after-grant", "resume":
 			observeConsumer(t, role)
 		default:
 			t.Fatal("unexpected test mode")
 		}
 		return
 	}
-	for _, role := range []string{"normal", "before", "after"} {
+	for _, role := range []string{"normal", "before", "after", "before-grant", "after-grant"} {
 		t.Run(role, func(t *testing.T) { runConsumer(t, role) })
 	}
 }
 
-func publishToConsumer(t *testing.T, ctx context.Context, f processFixture, m *Mailbox, readProof func(*consumptionProof) error) {
+func publishToConsumer(t *testing.T, ctx context.Context, f processFixture, m *Mailbox, readRaw func(*consumptionProof) error) int {
 	t.Helper()
 	const unit = feedbackUnit
 	slot := f.slot()
@@ -266,6 +268,32 @@ func publishToConsumer(t *testing.T, ctx context.Context, f processFixture, m *M
 			t.Fatal("unearned send credit")
 		}
 		denied++
+	}
+	// A progress report can be repeated on either side of the next
+	// reservation. Reapply it to the real credit ledger and require a no-op.
+	repeats := 0
+	readProof := func(p *consumptionProof) error {
+		for {
+			*p = consumptionProof{}
+			if err := readRaw(p); err != nil {
+				return err
+			}
+			prior := credits[0].Status()
+			if len(p.Refs) != 0 || p.Consumed[0] != prior.Consumed {
+				return nil
+			}
+			if repeats != 0 || (prior.Consumed != unit-1 && prior.Consumed != unit) || p.Used != consumerWindow-prior.Consumed || p.Consumed[1] != 3*consumerWindow {
+				t.Fatal("invalid repeated progress", p)
+			}
+			for i, c := range credits {
+				before := c.Status()
+				assertProcessOK(t, c.Consumed(p.Consumed[i]))
+				if c.Status() != before {
+					t.Fatal("duplicate report changed send credit")
+				}
+			}
+			repeats++
+		}
 	}
 	var published [2]uint64
 	var literals uint64
@@ -383,4 +411,5 @@ func publishToConsumer(t *testing.T, ctx context.Context, f processFixture, m *M
 		t.Fatal("incomplete accounting", audit, denied)
 	}
 	t.Logf("CONSUMER verified=%d useful=%d literal=%d denials=%d", audit.Visible, published[0]+published[1], literals, denied)
+	return repeats
 }

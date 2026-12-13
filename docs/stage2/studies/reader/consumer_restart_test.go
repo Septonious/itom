@@ -34,8 +34,20 @@ type savedConsumer struct {
 	Consumed [2]uint64
 }
 
+func consumerBoundary(role string) int {
+	if role == "after-grant" || role == "before-grant" {
+		return 1
+	}
+	return 0
+}
+
+func reportsBeforeExit(role string) bool {
+	return role == "after" || role == "after-grant"
+}
+
 func (s savedConsumer) valid(f processFixture) bool {
-	if s.Consumed != [2]uint64{feedbackUnit - 1, 3 * consumerWindow} || len(s.Held) != 4 {
+	first := s.Consumed[0]
+	if (first != feedbackUnit-1 && first != feedbackUnit) || s.Consumed[1] != 3*consumerWindow || len(s.Held) != 4-int(first/feedbackUnit) {
 		return false
 	}
 	// Only this dense, isolated fixture has predetermined UIDs.
@@ -97,7 +109,7 @@ func restoreConsumer(t *testing.T, ctx context.Context, f processFixture, m *Mai
 			t.Fatal("failed to restore pending bytes", added, err)
 		}
 	}
-	if state := b.Status(); state.Consumed != 0 || state.Queued != consumerWindow-feedbackUnit+1 || state.Contiguous != state.Queued {
+	if state := b.Status(); state.Consumed != 0 || state.Queued != consumerWindow-s.Consumed[0] || state.Contiguous != state.Queued {
 		t.Fatal("wrong recovered window", state)
 	}
 	return s
@@ -114,6 +126,12 @@ func TestConsumerPrefix(t *testing.T) {
 	if !s.valid(f) {
 		t.Fatal("rejected complete progress")
 	}
+	granted := s
+	granted.Consumed[0]++
+	granted.Held = granted.Held[:3]
+	if !granted.valid(f) {
+		t.Fatal("rejected complete credit boundary")
+	}
 	for _, change := range []func(*savedConsumer){
 		func(v *savedConsumer) { v.Held = v.Held[:3] },
 		func(v *savedConsumer) { v.Cursor.UID-- },
@@ -121,6 +139,7 @@ func TestConsumerPrefix(t *testing.T) {
 		func(v *savedConsumer) { v.Held[2] = v.Held[1] },
 		func(v *savedConsumer) { v.Held[1].Mailbox = "fixture-second" },
 		func(v *savedConsumer) { v.Consumed[0]++ },
+		func(v *savedConsumer) { v.Consumed[0]-- },
 		func(v *savedConsumer) { v.Consumed[1]-- },
 	} {
 		v := s
@@ -179,8 +198,8 @@ func runConsumer(t *testing.T, role string) {
 		if err := cmd.Wait(); !errors.As(err, &exit) || exit.ExitCode() != consumerExit {
 			t.Fatal("unexpected reader exit", err)
 		}
-		want := 4
-		if role == "after" {
+		want := 4 + consumerBoundary(role)
+		if reportsBeforeExit(role) {
 			want++
 		}
 		if reports != want {
@@ -189,15 +208,18 @@ func runConsumer(t *testing.T, role string) {
 		for i, file := range outputs {
 			st, e := os.Stat(filepath.Join(dir, file))
 			assertProcessOK(t, e)
-			if st.Size() != [2]int64{feedbackUnit - 1, 3 * consumerWindow}[i] {
+			if st.Size() != [2]int64{int64(feedbackUnit - 1 + consumerBoundary(role)), 3 * consumerWindow}[i] {
 				t.Fatal("incorrect progress at exit")
 			}
 		}
 		restarted = true
-		start("restart-" + role)
+		start("resume")
 		return in.Decode(p)
 	}
-	publishToConsumer(t, ctx, f, m, readProof)
+	repeats := publishToConsumer(t, ctx, f, m, readProof)
+	if (repeats == 1) != reportsBeforeExit(role) {
+		t.Fatal("wrong repeated progress count", repeats)
+	}
 	tail, err := io.ReadAll(io.MultiReader(in.Buffered(), pipe))
 	assertProcessOK(t, err)
 	assertProcessOK(t, cmd.Wait())
@@ -222,7 +244,7 @@ func runConsumer(t *testing.T, role string) {
 		if i <= 17 {
 			want++
 		}
-		if restarted && i <= 4 {
+		if restarted && i <= 4-consumerBoundary(role) {
 			want++
 		}
 		if reads[i].Load() != want {
@@ -230,5 +252,5 @@ func runConsumer(t *testing.T, role string) {
 		}
 		fetches += int(want)
 	}
-	t.Logf("PRESSURE role=%s fetches=%d held=5120 flowing=12288", role, fetches)
+	t.Logf("PRESSURE role=%s fetches=%d repeated=%d held=5120 flowing=12288", role, fetches, repeats)
 }
