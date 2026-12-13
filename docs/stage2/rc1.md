@@ -1,8 +1,8 @@
 # ITOM 2.0 RC1
 
-**Use the matching Android ARM64 app and Linux amd64 executable from the same package.** This is a Stage II field candidate. Use dedicated servers and authorized test mailboxes. Keep existing installations and earlier measurement runs separate. Transfer invitations and pairing JSON only to the intended device or administrator. Keep mailbox credentials, unlock keys and private state out of bug reports.
+**RC1 is on hold.** These notes cover configuration for a future approved test. The older package at `80f2ce22` used TCP for the exit link and cannot interoperate with the new paired exit. Check the [current development evidence](native-home-progress.md). Use the matching Android ARM64 app and Linux amd64 executable from the same package. Use dedicated servers and authorized test mailboxes. Keep existing installations and earlier measurement runs separate. Transfer invitations and pairing JSON only to the intended device or administrator. Keep mailbox credentials, unlock keys and private state out of bug reports.
 
-**Package status.** For controlled measurements only. The integrated simulation missed speed and latency gates. Keep your previous installation available for rollback. See [measurements and limitations](rc1-evidence.md).
+The earlier integrated simulation missed speed and latency gates. Keep your previous installation available for rollback. See [measurements and limitations](rc1-evidence.md).
 
 ## Check the package
 
@@ -48,21 +48,23 @@ The integrated server retains its two-registration limit. Start with one enabled
 
 ## Optional encrypted exit
 
-Use a **different** Ubuntu amd64 host. On that host verify the package, then run only the exit installer.
+Read the [UDP exit configuration and migration notes](quic-exit.md). Both peers must support QUIC. Use a **different** Ubuntu amd64 host. On that host verify the package, then run only the exit installer.
 
 ```sh
 sudo ./itom-2.0-rc1-linux-amd64.bin install-exit
 sudo /usr/local/bin/itom-exit
 ```
 
-1. **Set up exit** asks for its external address and then the listen address. Use the actual host and TCP port, for example `exit.example.org:8443` and `0.0.0.0:8443`. Restrict inbound access to the primary server. State lives under `/var/lib/itom-exit`.
+1. **Set up exit** asks for its external address and then the listen address. Use the actual host and UDP port, for example `exit.example.org:8443` and `0.0.0.0:8443`. Restrict inbound access to the primary server. State lives under `/var/lib/itom-exit`.
 2. **Start exit** starts `itom-exit.service`. For automatic start after reboot use `sudo systemctl enable itom-exit.service`.
 3. **Stop exit** stops the unit. Stop and start after changing its configuration.
 4. **Export configuration** produces sensitive pairing JSON. Copy only this export over a private channel. Keep the exit's private seed on the exit.
+5. **Update exit** replaces the standalone exit binary from the trusted upload.
+6. **Uninstall exit** requires confirmation. `REMOVE` retains pairing. `PURGE` deletes the private exit identity.
 
 On the primary choose **19 → 1**, paste the complete JSON and press Enter. The manager checks a real HTTPS HEAD request to `https://example.com/` through the candidate exit. Verify the saved route and last check under **19 → 2**. A failed check leaves the previous route in place. A fresh primary without a saved pairing can use its own egress. Wait for successful pairing before connecting if the second host is mandatory.
 
-Start or restart the primary and reconnect the app before checking the egress IP. The paired connection uses authenticated TLS 1.3. If an established pairing becomes unavailable, new tunneled connections fail closed. Existing streams do not migrate. Only traffic selected for VPN goes to this exit. Review the direct exceptions below.
+Start or restart the primary and reconnect the app before checking the egress IP. The paired connection uses authenticated QUIC over UDP with TLS 1.3. If an established pairing becomes unavailable, new tunneled connections fail closed. Existing streams do not migrate. Only traffic selected for VPN goes to this exit. Review the direct exceptions below.
 
 ## Android
 

@@ -7,11 +7,15 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
-## RC1 field package · 13 December 2026
+## Stage II development · UDP-only exit
+
+**Hold RC1.** Review [the native comparison](docs/stage2/native-home-progress.md) and [the paired exit](docs/stage2/quic-exit.md) before further work. The primary-to-exit protocol now requires QUIC over UDP at both ends. Test the direct and paired paths separately. Keep the two throughput and latency policies intact. An integrated CI package is a build check only.
+
+## Historical RC1 field package · 13 December 2026
 
 [Setup and configuration](docs/stage2/rc1.md) · [Audit and limits](docs/stage2/rc1-evidence.md) · [Source](https://github.com/Septonious/itom/commit/80f2ce2279acbdc68e635add85edb61fd20145db) · [Integrated workflow](https://github.com/Septonious/itom/actions/runs/49112939182) · [Shared qualification](https://github.com/Septonious/itom/actions/runs/49112939189)
 
-Use this exact RC1 pair for owner measurements. The signed Android arm64-v8a APK and the Linux amd64 executable share revision `80f2ce2279acbdc68e635add85edb61fd20145db`. Server and Android require at least two distinct enabled accounts. Manager and admin issue E2 links with a separate unlock key. At each authenticated startup clients receive the reserved server resolver pair and their own notice. Direct DNS is unchanged.
+This pair was withdrawn from field consideration after the performance review. The signed Android arm64-v8a APK and the Linux amd64 executable share revision `80f2ce2279acbdc68e635add85edb61fd20145db`. Server and Android require at least two distinct enabled accounts. Manager and admin issue E2 links with a separate unlock key. At each authenticated startup clients receive the reserved server resolver pair and their own notice. Direct DNS is unchanged.
 
 Shared offline checks passed. Independent acceptance remains blocked on 147 of 420 cases. The native eight-account screen also missed the original speed and RTT gates. Measure delivery, writer queue age, grant repair and application RTT on a physical phone before considering promotion. Retain the verified Stage I baseline, provider and physical retention limits and all historical evidence.
 

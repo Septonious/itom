@@ -4,7 +4,7 @@ Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2
 
 ## RC1 application checks
 
-Start with the [RC1 field instructions](rc1.md) and [code and architecture audit](rc1-evidence.md). Repeat the integrated checks below. Confirm the Go-produced E2 fixture against the legacy invitation on Android, the two-user settings test and the live account floor. Run the independent schedule parser and the native home screen separately. Keep the 200 ms failure boundary and report all timeouts, losses and skipped samples alongside the minimum, median, p95 and maximum. Historical one-account controls are out of scope for live admission.
+**RC1 is on hold.** Start with the [native comparison](native-home-progress.md) and [QUIC exit contract](quic-exit.md). Use the [native screen](../../.github/workflows/itom-2-native-home.yml) for two direct and two paired trials. Evaluate both policies separately on every trial. Keep the historical [code and architecture audit](rc1-evidence.md) as a reference. Repeat the integrated checks below. Confirm the Go-produced E2 fixture against the legacy invitation on Android, the two-user settings test and the live account floor. Run the independent schedule parser and the native home screen separately. Keep the 200 ms failure boundary and report all timeouts, losses and skipped samples alongside the minimum, median, p95 and maximum. Historical one-account controls are out of scope for live admission.
 
 ## Field 2 application integration
 
