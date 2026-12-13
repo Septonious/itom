@@ -29,8 +29,11 @@ type cellGrantStats struct {
 // Match the scheduler's single terminal event. A lost packet can only be
 // observed after the local deadline. Late arrivals after expiry still reach
 // the sink and must not alter the estimator a second time.
-func cellAdvance(t *testing.T, b *bidirectional, d *allocatedDevice) {
+func cellAdvance(t *testing.T, b *bidirectional, d *allocatedDevice, bands *cellBands) {
 	for _, e := range b.events {
+		if e.phase == 2 && !e.observer && b.now >= e.due && (e.dropped || e.hop == 4) {
+			bands.record(t, e, b.now)
+		}
 		if e.observer || e.expired {
 			continue
 		}
@@ -115,7 +118,7 @@ func cellSend(t *testing.T, b *bidirectional, d *allocatedDevice, dir estimate.D
 	}
 }
 
-func (a cellGrantTrial) run(t *testing.T, c q.Campaign) (*bidirectional, cellGrantStats) {
+func (a cellGrantTrial) run(t *testing.T, c q.Campaign, bands *cellBands) (*bidirectional, cellGrantStats) {
 	d := setupDevice(t, a.initial, max(a.minimum, 1), cellUnit, 256<<10)
 	d.reconcile(t, 0, 0)
 	var g cellGrantStats
@@ -139,7 +142,7 @@ func (a cellGrantTrial) run(t *testing.T, c q.Campaign) (*bidirectional, cellGra
 			if b.phase+1 < len(c.Scenario.Phases) && b.now >= c.Scenario.Phases[b.phase+1].At {
 				b.phase++
 			}
-			cellAdvance(t, b, d)
+			cellAdvance(t, b, d, bands)
 			if b.now > 0 && b.now%conductor.MinTick == 0 {
 				prev := d.target
 				d.decide(t, b.now, pending, allocationTrial{adapt: a.minimum != 0, setup: a.setup})
@@ -225,12 +228,13 @@ func runCellGrants(t *testing.T, commands []int, setup int, first, last int64) {
 			trial := cellGrantTrial{initial: limits[0], minimum: limits[1], command: time.Duration(ms) * time.Millisecond, setup: time.Duration(setup) * time.Millisecond}
 			t.Run(fmt.Sprintf("command%d/start%d/min%d", ms, trial.initial, trial.minimum), func(t *testing.T) {
 				var pooled cellSeries
+				var bands cellBands
 				for seed := first; seed <= last; seed++ {
 					c, err := q.VariableCellularCampaign("plus", seed)
 					if err != nil {
 						t.Fatal(err)
 					}
-					b, g := trial.run(t, c)
+					b, g := trial.run(t, c, &bands)
 					actual := b.cellular(t, policy("grants"))
 					pooled.record(t, b)
 					t.Logf("OWN seed=%d %+v", seed, g)
@@ -258,6 +262,7 @@ func runCellGrants(t *testing.T, commands []int, setup int, first, last int64) {
 					}
 				}
 				pooled.report(t)
+				bands.report(t, &pooled)
 			})
 		}
 	}
