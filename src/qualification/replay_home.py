@@ -71,8 +71,12 @@ def main():
     parser.add_argument("--packets", action="store_true", help="add measured RC4 UDP cadence")
     parser.add_argument("--field-mix", choices=["direct","exit"], help="RC5 simultaneous TLS openings, short writes and six UDP streams")
     parser.add_argument("--field-tail", action="store_true", help="time-varying endpoint service from the RC5 download")
+    parser.add_argument("--tail-source", choices=["direct", "exit"],
+                        help="select the RC5 timing capture independently of the test route")
     parser.add_argument("--early-visible", action="store_true", help="control visibility sensitivity with constant tag budget")
     args = parser.parse_args()
+    if args.tail_source and not args.field_tail:
+        parser.error("--tail-source requires --field-tail")
     if args.early_visible and not args.field_tail:
         parser.error("--early-visible requires --field-tail")
     if args.field_tail and not args.field_mix:
@@ -91,7 +95,7 @@ def main():
         issues = run(provider, worker, args.out, 15, 'plus' if args.pressure else 'minus', 0, False, encrypted=args.field_mix != 'direct',
                      profile='rc3-home', diagnostic=True, account_ceiling=0 if args.dynamic else 8,
                      expected_revision=args.revision, trace_home=True, churn=args.pressure, packets=args.packets, field_mix=bool(args.field_mix),
-                     field_tail=args.field_tail, early_visible=args.early_visible)
+                     field_tail=args.field_tail, early_visible=args.early_visible, tail_source=args.tail_source)
     data = json.loads((args.out/'result.json').read_text())
     if (data.get('diagnostics') or {}).get('Revision') != args.revision:
         issues.append('unexpected revision')
@@ -127,6 +131,7 @@ def main():
             if not app.get("replies") or app.get("lost"):
                 issues.append("missing application replies " + stage)
     if args.field_tail:
+        report["tail_source"] = args.tail_source or args.field_mix
         commands = (data.get("Provider") or {}).get("commands", {})
         report["tail_samples"] = {k: commands.get(k, 0) for k in ("TAIL_PHONE", "TAIL_SERVER")}
         if not all(report["tail_samples"].values()):

@@ -65,3 +65,20 @@ class StageTwo(unittest.TestCase):
         self.assertEqual(out["application_samples_ms"].keys(), out["application"].keys())
         self.assertNotIn("private error text", str(out))
         self.assertTrue(all(out["failed_checks"].values()))
+
+    def test_long_screen_requires_all_receiver_buckets(self):
+        from stage2_screen import summarize
+        from home_gate import REVISION
+        r = case(220)
+        for probe in r["adaptive_samples"] + r["account_samples"]:
+            probe.update(since_ms=1000, elapsed_us=100000)
+        for phase in r["Phases"]:
+            phase.update(send_seconds=60, elapsed_seconds=60)
+            phase[phase["name"]].update(full_phase_mbps=220, half_second_mbps=[220]*120,
+                                       verified_bytes=220*60*125000)
+        r["light"] *= 2
+        report = summarize(r, REVISION, 60)
+        self.assertEqual(report["failed_checks"], {"strict": [], "latency": []})
+        r["Phases"][0]["download"]["half_second_mbps"].pop()
+        for errors in summarize(r, REVISION, 60)["failed_checks"].values():
+            self.assertIn("download incomplete or invalid receiver buckets", errors)

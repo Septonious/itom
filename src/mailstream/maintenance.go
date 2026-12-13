@@ -722,15 +722,6 @@ func (a *mailAccountState) controlPageLimitLocked(idle, recovering bool) uint64 
 	if idle || recovering || a.urgentMaintenanceLocked() {
 		return limit
 	}
-	// On a live adaptive grant, an otherwise optional retirement can
-	// reply with dozens of unsolicited EXPUNGEs on the reader. Limit
-	// that fan-out while both ledgers have substantial room. Accelerate
-	// at a quarter of the count budget, well before mandatory pressure.
-	if a.link != nil && a.link.adaptiveAccounts.Load() &&
-		a.controlMessageReservationsLocked() < controlMessageLimit/4 &&
-		len(a.maintenance.reads) < controlMessageLimit/4 {
-		return min(limit, controlBatch/2)
-	}
 	return min(limit, 2*controlBatch)
 }
 

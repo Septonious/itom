@@ -32,6 +32,9 @@ jobs:
           - {trial: 15, args: '--field-mix exit --field-tail'}
           - {trial: 16, args: '--field-mix direct --field-tail --early-visible'}
           - {trial: 17, args: '--field-mix exit --field-tail --early-visible'}
+          # Cross the route with the opposite trace to separate routing from service.
+          - {trial: 18, args: '--field-mix direct --field-tail --tail-source exit'}
+          - {trial: 19, args: '--field-mix exit --field-tail --tail-source direct'}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

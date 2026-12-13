@@ -33,7 +33,7 @@ def path_failure(probe, key):
                 elapsed_us=probe.get("elapsed_us"), scope=probe["scope"], error=code)
 
 
-def summarize(data, revision):
+def summarize(data, revision, seconds=15):
     series = {"idle": data.get("IdleMS") or []}
     app = {"idle": distribution(series["idle"])}
     for i, phase in enumerate(data.get("light") or []):
@@ -66,7 +66,7 @@ def summarize(data, revision):
                 path_failures.append(path_failure(probe, key))
             paths[key].append(value)
             timeline.append([probe["since_ms"], key, value])
-    failures = {p: check(data, 15, 2, revision, policy=p) for p in ("strict", "latency")}
+    failures = {p: check(data, seconds, 2, revision, policy=p) for p in ("strict", "latency")}
     diag = data.get("diagnostics") or {}
     session = diag.get("Session") or {}
     return dict(application=app, application_samples_ms=series, granted=data.get("granted_accounts"),
@@ -86,6 +86,9 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--expected-revision", required=True)
     parser.add_argument("--encrypted-exit", action="store_true")
+    parser.add_argument("--seconds", type=int, choices=[15, 60], default=15)
+    parser.add_argument("--mode", choices=["plus", "minus"], default="minus")
+    parser.add_argument("--holdout", action="store_true", help="apply the separate provider delay profile")
     opt = parser.parse_args()
     opt.out.mkdir(exist_ok=False, parents=True)
     with tempfile.TemporaryDirectory() as work:
@@ -95,11 +98,13 @@ def main():
                         dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=HERE)),
                         provider=build("provider", provider), worker=build("worker", worker))
         dest = Path(work) / "trial"
-        issues = run(provider, worker, dest, 15, "minus", 2, False, encrypted=opt.encrypted_exit,
+        issues = run(provider, worker, dest, opt.seconds, opt.mode, 2, opt.holdout,
+                     encrypted=opt.encrypted_exit,
                      account_ceiling=8, expected_revision=opt.expected_revision)
         data = json.loads((dest / "result.json").read_text())
-        report = summarize(data, opt.expected_revision)
-        report.update(identity=identity, historical_screen=issues,
+        report = summarize(data, opt.expected_revision, opt.seconds)
+        report.update(identity=identity, historical_screen=issues, seconds=opt.seconds,
+                      mode=opt.mode, holdout=opt.holdout,
                       encrypted_exit=data.get("encrypted_exit"), requested_exit=opt.encrypted_exit)
         # A nonzero worker exit is independent of historical speed policy.
         for misses in report["failed_checks"].values():

@@ -17,11 +17,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {trial: 1, exit_args: ''}
-          - {trial: 2, exit_args: ''}
-          - {trial: 3, exit_args: '--encrypted-exit'}
-          - {trial: 4, exit_args: '--encrypted-exit'}
+        # Keep the regular four trials. On a selection pass, also test
+        # both routes at 60s, LITERAL+ and the delayed-provider holdout.
+        trial: ${{ fromJSON(contains(github.event.head_commit.message, '[extended-home]') && '[1,2,3,4,5,6,7,8,9,10,11,12]' || '[1,2,3,4]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -48,7 +46,19 @@ jobs:
       - name: Run both policies on one native TLS and TUN workload
         env:
           GOPROXY: 'off'
-        run: python3 src/qualification/stage2_screen.py "$RUNNER_TEMP/native-home" --expected-revision itom-2-0-rc5 ${{ matrix.exit_args }}
+          TRIAL: ${{ matrix.trial }}
+        run: |
+          options=()
+          case "$TRIAL" in
+            3|4|6|8|10|12) options+=(--encrypted-exit) ;;
+          esac
+          case "$TRIAL" in
+            5|6) options+=(--mode plus) ;;
+            7|8) options+=(--seconds 60) ;;
+            9|10) options+=(--seconds 60 --mode plus) ;;
+            11|12) options+=(--holdout) ;;
+          esac
+          python3 src/qualification/stage2_screen.py "$RUNNER_TEMP/native-home" --expected-revision itom-2-0-rc5 "${options[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
