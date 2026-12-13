@@ -38,23 +38,31 @@ type diskEnvelope struct {
 // of diskEnvelope, but serializes State only once. The bytes are also the
 // checksum input. Keep field order and spelling stable for existing v2 files.
 func encodeCanonicalState(s Snapshot) ([]byte, error) {
-	state, err := json.Marshal(s)
-	if err != nil {
-		return nil, err
-	}
-	sum := sha256.Sum256(state)
 	const prefix = `{"Version":2,"StateSHA256":"`
 	const middle = `","State":`
-	size := len(prefix) + hex.EncodedLen(len(sum)) + len(middle) + len(state) + 1
-	if size > snapshotLimit {
+	const stateAt = len(prefix) + 2*sha256.Size + len(middle)
+	// Reserve the checksum in the output. Encoder writes the same state
+	// bytes as Marshal followed by one newline, which becomes the final
+	// brace of the envelope after hashing the state alone.
+	var out bytes.Buffer
+	out.Grow(stateAt)
+	out.WriteString(prefix)
+	out.Write(make([]byte, 2*sha256.Size))
+	out.WriteString(middle)
+	if err := json.NewEncoder(&out).Encode(s); err != nil {
+		return nil, err
+	}
+	raw := out.Bytes()
+	if len(raw) > snapshotLimit {
 		return nil, ErrCapacity
 	}
-	raw := make([]byte, 0, size)
-	raw = append(raw, prefix...)
-	raw = hex.AppendEncode(raw, sum[:])
-	raw = append(raw, middle...)
-	raw = append(raw, state...)
-	raw = append(raw, '}')
+	last := len(raw) - 1
+	if last <= stateAt || raw[last] != '\n' {
+		return nil, ErrState
+	}
+	sum := sha256.Sum256(raw[stateAt:last])
+	hex.Encode(raw[len(prefix):len(prefix)+2*sha256.Size], sum[:])
+	raw[last] = '}'
 	return raw, nil
 }
 
