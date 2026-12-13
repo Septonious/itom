@@ -481,6 +481,11 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	start := int(l.roundRobin % uint64(len(l.accounts)))
 	ordinary := matched && priority && !feedback && !recovery && !negotiation
 	var turn uint64
+	// A committed adaptive session already owns the bounded feedback
+	// queue. Keep using its reserved-slot discipline when bulk goes quiet
+	// instead of competing with storage commands on the DATA actor.
+	steadyFeedback := feedback && matched && l.adaptiveAccounts.Load() && !l.grantChanging &&
+		l.grantSession == packetID && l.peerSession == packetID
 	freshFeedback := false
 	if ordinary {
 		turn = l.interactiveTurn
@@ -490,7 +495,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 			l.feedbackAccount = l.roundRobin % uint64(len(l.accounts))
 			l.roundRobin++
 			l.feedbackAt, l.feedbackPackets = time.Now(), 0
-			freshFeedback = matched && time.Since(time.Unix(0, l.recentFeedbackBulk())) < 300*time.Millisecond
+			freshFeedback = steadyFeedback || matched && time.Since(time.Unix(0, l.recentFeedbackBulk())) < 300*time.Millisecond
 		}
 		start = int(l.feedbackAccount)
 	} else if priority {
@@ -580,10 +585,10 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if !priority {
 			budget -= reservationQuantum
 		} // preserve control and retirement capacity
-		// Only established duplex feedback uses the independent bounded queue.
-		// Quiet/bootstrapping traffic keeps its original publication path.
-		lastBulk := l.recentFeedbackBulk()
-		separateFeedback := feedback && a.feedbackQueue != nil && lastBulk != 0 && time.Since(time.Unix(0, lastBulk)) < 300*time.Millisecond
+		// Preserve the existing recent-bulk rule for bootstrap, changing
+		// grants and non-adaptive peers. Never borrow the urgent queue.
+		separateFeedback := feedback && a.feedbackQueue != nil && (steadyFeedback ||
+			time.Since(time.Unix(0, l.recentFeedbackBulk())) < 300*time.Millisecond)
 		// A storage proof uses the same authenticated CONTROL folder and
 		// reservation accounting. Do not make it wait for DATA APPEND tags
 		// when its independent publisher is already available.

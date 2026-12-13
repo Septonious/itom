@@ -51,3 +51,31 @@ func TestControlWriterFreshBurstAndFallback(t *testing.T) {
 		send(4) // An advisory hint cannot cause loss.
 	}
 }
+
+func TestCommittedIdleFeedbackPreservesInteractiveTag(t *testing.T) {
+	id := SessionID{1}
+	l := &IMAPLink{ctx: t.Context(), attached: id, peerSession: id, grantSession: id, grant: map[string]bool{"a": true}, peers: map[string]bool{"a": true}}
+	l.adaptiveAccounts.Store(true)
+	a := &mailAccountState{link: l, id: id, ready: true, config: MailAccount{ID: "a"}, controlWriter: &mailPipe{interactiveTags: make(chan struct{}, 2)}, fast: make(chan mailWork, 4), interactive: make(chan mailWork, 2), feedbackQueue: make(chan mailWork, 1)}
+	l.accounts = []*mailAccountState{a}
+	// The same committed session retains the independent feedback publisher
+	// after returning to idle. The feedback queue cannot consume urgent slots.
+	l.lastBulk.Store(time.Now().Add(-4 * time.Second).UnixNano())
+	send := func(seq uint64) error { return l.SendFeedback(t.Context(), header(sealed, id, seq)) }
+	if err := send(1); err != nil || len(a.feedbackQueue) != 1 || len(a.fast) != 0 {
+		t.Fatal("idle feedback shared DATA writer", err)
+	}
+	if err := send(2); err != ErrCapacity {
+		t.Fatal("full feedback queue did not backpressure", err)
+	}
+	if err := l.Send(t.Context(), header(sealed, id, 3), true); err != nil || len(a.interactive) != 1 {
+		t.Fatal("urgent slot consumed", err)
+	}
+	l.grantChanging = true
+	if err := send(4); err != nil || len(a.fast) != 1 {
+		t.Fatal("transient grant changed admission", err)
+	}
+	if a.controlQueued != 3 {
+		t.Fatal("incorrect reservation", a.controlQueued)
+	}
+}
