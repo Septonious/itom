@@ -1,0 +1,209 @@
+package conductor_test
+
+import (
+	"fmt"
+	"sort"
+	"testing"
+	"time"
+
+	"itom.local/engine/conductor"
+	"itom.local/engine/estimate"
+	q "itom.local/engine/qualification"
+)
+
+// Keep each application's release time independent of admission. Even if
+// byte credit runs out, the source continues producing whole 64 KiB writes.
+const (
+	block = 64 << 10
+	load  = 60 * time.Second
+	drain = 5 * time.Second
+	paths = 8
+)
+
+type writeTrial struct {
+	grid, period, store time.Duration
+	aligned             bool
+	unit                int
+}
+
+func TestHomeWrites(t *testing.T) {
+	for _, grid := range []time.Duration{time.Millisecond, 250 * time.Microsecond} {
+		for _, store := range []time.Duration{40, 42, 45} {
+			for _, ms := range []time.Duration{27, 25, 22, 21, 20, 19} {
+				for _, aligned := range []bool{false, true} {
+					units := []int{block}
+					// Compare fragmentation at identical source times and byte counts.
+					if ms == 20 {
+						units = append(units, block/2)
+					}
+					for _, unit := range units {
+						trial := writeTrial{grid, ms * time.Millisecond, store * time.Millisecond, aligned, unit}
+						t.Run(fmt.Sprintf("%s/store%d/period%d/aligned=%t/unit=%d", grid, store, ms, aligned, unit), trial.run)
+					}
+				}
+			}
+		}
+	}
+}
+
+func (w writeTrial) ready(i int) time.Duration {
+	at := time.Duration(i/paths) * w.period
+	if !w.aligned {
+		at += time.Duration(i%paths) * w.period / paths
+	}
+	return at
+}
+
+func (w writeTrial) run(t *testing.T) {
+	blocks := int(load/w.period) * paths
+	grid, unit := w.grid, w.unit
+	c, err := q.HomeCampaign("plus", 1, load, w.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reuse only the access schedules. This independent fixed-offer replay
+	// has one duplex interval plus a drain.
+	c.Workloads = []q.Workload{{Until: load, Kind: "bulk"}}
+	b := bidirectional{
+		campaign: c, quantum: grid, paced: true,
+		stats:    make([][2]segmentStats, 1),
+		bySecond: make([][2]uint64, (load+drain)/time.Second),
+	}
+	for i, phases := range [][]q.LinkPhase{c.Scenario.Phases, c.PeerPhases} {
+		s := c.Scenario
+		s.Phases = phases
+		b.links[i], err = q.NewVirtualLink(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := conductor.Config{Accounts: paths, Unit: uint64(unit), Ceiling: 4 << 20, Target: homeTarget}
+	b.owner, err = conductor.NewResponsiveFlight(1, 0, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := block / unit
+	// Receipts can arrive out of order. Close a source block only after
+	// all fragments have been verified and earlier blocks on its path closed.
+	var completed [2][]time.Duration
+	for d := range completed {
+		completed[d] = make([]time.Duration, blocks*parts)
+	}
+	for b.now = 0; b.now < load+drain; b.now += grid {
+		if b.phase+1 < len(c.Scenario.Phases) && b.now >= c.Scenario.Phases[b.phase+1].At {
+			b.phase++
+		}
+		for _, e := range b.events {
+			if e.due > b.now || e.hop != 4 || e.observer || e.dropped {
+				continue
+			}
+			slot := &completed[e.dir][e.index]
+			if *slot != 0 || e.expired {
+				t.Fatal("duplicate or expired completion")
+			}
+			*slot = b.now
+		}
+		b.advance(t)
+		if b.now > 0 && b.now%conductor.MinTick == 0 {
+			if _, err = b.owner.Tick(1, b.now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for d := estimate.Upload; d <= estimate.Download; d++ {
+			s := &b.stats[0][d]
+			if b.now < load {
+				// Empty offer runs only the shared, independent observer.
+				b.offer(t, 0, d, c.Workloads[0], q.Offer{})
+			}
+			for b.now >= b.retry[d] && s.attempts < blocks*parts {
+				i := s.attempts / parts
+				at := w.ready(i)
+				if at > b.now {
+					break
+				}
+				path := i % paths
+				ticket, retry, err := b.owner.BeginPaced(1, d, path, uint64(unit), b.now)
+				b.retry[d] = retry
+				if err == conductor.ErrBusy {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				e := exchange{ticket: ticket, started: b.now, ready: at, dir: d, path: path, n: uint64(unit), index: s.attempts}
+				b.send(t, &e)
+				b.events = append(b.events, e)
+				b.outstanding[d][path]++
+				s.attempts++
+				s.offered += e.n
+			}
+		}
+	}
+	if len(b.events) != 0 {
+		t.Fatal("incomplete drain")
+	}
+	for d, v := range completed {
+		w.report(t, d, b.stats[0][d], b.bySecond, v)
+	}
+}
+
+func (w writeTrial) report(t *testing.T, d int, s segmentStats, bySecond [][2]uint64, v []time.Duration) {
+	parts := block / w.unit
+	blocks := len(v) / parts
+	if s.received != uint64(blocks*block) || s.confirmed != s.received || s.offered != s.received ||
+		len(s.samples) != int(load/conductor.MinTick) || s.attempts != len(v) || len(s.data) != len(v) || len(s.queued) != len(v) {
+		t.Fatal("missing traffic", d)
+	}
+	writes := make([]time.Duration, 0, blocks)
+	var last [paths]time.Duration
+	for i := 0; i < blocks; i++ {
+		for _, end := range v[i*parts : (i+1)*parts] {
+			if end == 0 {
+				t.Fatal("missing receipt")
+			}
+			last[i%paths] = max(last[i%paths], end)
+		}
+		writes = append(writes, last[i%paths]-w.ready(i))
+	}
+	worst := uint64(block * blocks)
+	for i := 5; i+10 <= int(load/time.Second); i++ {
+		var n uint64
+		for _, sec := range bySecond[i : i+10] {
+			n += sec[d]
+		}
+		worst = min(worst, n)
+	}
+	dist, err := q.RTT(writes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := q.RTT(s.samples)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := q.RTT(s.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waits := make([]time.Duration, len(s.data))
+	for i, r := range s.data {
+		waits[i] = s.queued[i] - r
+		if waits[i] < 0 {
+			t.Fatal("receipt precedes release")
+		}
+	}
+	sort.Slice(waits, func(i, j int) bool { return waits[i] < waits[j] })
+	late := 0
+	for _, r := range writes {
+		if r > homeTarget {
+			late++
+		}
+	}
+	// Wait can be zero. RTT intentionally rejects zeros.
+	rank := func(percent int) time.Duration { return waits[(len(waits)*percent+99)/100-1] }
+	t.Logf("dir=%d wire=%d worst10=%.3f attempts=%d lost=0 late=%d writes=%+v observer=%+v service=%+v wait=%v/%v/%v/%v/%v",
+		d, w.unit, float64(worst)*8e-7, blocks, late, dist, obs, svc, waits[0], rank(50), rank(95), rank(99), rank(100))
+	if late != 0 || obs.Max > homeTarget || svc.Max > homeTarget || worst*8 < 150_000_000*10 {
+		t.Errorf("direction %d missed home target", d)
+	}
+}

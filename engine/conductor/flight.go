@@ -56,6 +56,9 @@ type lane struct {
 	threshold    time.Duration
 	pressureLate uint64
 	mode         admissionMode
+	blocked      bool          // a request waited on pacing, credit or a path slot
+	gapSeen      bool          // one short unblocked gap in this tick
+	burst        time.Duration // remaining time at minimum spacing
 	refill       time.Duration
 	paceRTT      time.Duration // latest verified service in this nonempty flight
 	noOverlap    time.Duration // remaining conservative pacing time
@@ -139,6 +142,7 @@ func (f *Flight) admit(epoch uint64, d estimate.Direction, path int, n uint64, a
 	f.last = at
 	if l.used >= l.limit || n > l.limit-l.used {
 		l.sample.Limited = true
+		l.blocked = true
 		return Ticket{}, 0, ErrBusy
 	}
 	// Allow at least one unit even after a cut or on a small grant.
@@ -149,6 +153,7 @@ func (f *Flight) admit(epoch uint64, d estimate.Direction, path int, n uint64, a
 		if l.threshold > f.cfg.Target {
 			l.sample.Limited = true
 		}
+		l.blocked = true
 		return Ticket{}, l.refill, ErrBusy
 	}
 	for i := range l.work[path] {
@@ -159,6 +164,8 @@ func (f *Flight) admit(epoch uint64, d estimate.Direction, path int, n uint64, a
 		l.mode = mode
 		if mode == paced {
 			if at >= l.refill {
+				l.observeGap(f.cfg, at-l.refill, interval)
+				l.blocked = false
 				l.sent = 0
 				// Keep the cadence through small scheduler delays. Reset after
 				// a larger slip so a stalled owner cannot bank a burst.
@@ -175,6 +182,7 @@ func (f *Flight) admit(epoch uint64, d estimate.Direction, path int, n uint64, a
 		l.used += n
 		return Ticket{f, epoch, f.seq, d, path, i}, 0, nil
 	}
+	l.blocked = true
 	// A busy account alone is not evidence that the aggregate limit binds.
 	return Ticket{}, 0, ErrBusy
 }
@@ -233,6 +241,8 @@ func (f *Flight) Finish(t Ticket, at time.Duration, result estimate.Outcome) err
 	if l.used == 0 {
 		l.paceRTT = 0
 		l.noOverlap = 0
+		l.burst = 0
+		l.blocked, l.gapSeen = false, false
 	}
 	*p = pending{}
 	f.last = at
@@ -314,6 +324,7 @@ func (f *Flight) Tick(epoch uint64, now time.Duration) (Plan, error) {
 		l.pressureLate = 0
 		l.sample = Sample{}
 		l.agePace(plan.Span)
+		l.ageBurst(s, plan.Span)
 	}
 	f.last = now
 	f.tick = now

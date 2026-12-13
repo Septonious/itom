@@ -244,3 +244,110 @@ func TestWideFlightOverlapNeedsConsecutiveEvidence(t *testing.T) {
 		t.Fatal("constrained window changed")
 	}
 }
+
+func TestPacingIntermittentDemand(t *testing.T) {
+	cfg := Config{Accounts: 8, Unit: 64 << 10, Ceiling: 4 << 20, Target: 200 * ms}
+	f, err := NewResponsiveFlight(1, 0, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pending []Ticket
+	grant := func(path int, at time.Duration) {
+		t.Helper()
+		ticket, _, err := f.BeginPaced(1, up, path, cfg.Unit, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending = append(pending, ticket)
+	}
+	for i := range 34 {
+		grant(i%cfg.Accounts, time.Duration(i/2)*5*ms)
+	}
+	for i, ticket := range pending[:32] {
+		finish(t, f, ticket, 150*ms+time.Duration(i/2)*5*ms, estimate.Measured)
+	}
+	l := &f.lanes[up]
+	grant(0, 226*ms) // A long scheduling stall.
+	grant(1, 226*ms)
+	if _, retry, err := f.BeginPaced(1, up, 2, cfg.Unit, 227*ms); err != ErrBusy || retry == 0 {
+		t.Fatal(retry, err)
+	}
+	grant(2, 234*ms) // Late retry after a refused grant.
+	if l.gapSeen || l.burst != 0 {
+		t.Fatal("mistook a late retry for intermittent demand")
+	}
+	grant(3, 242*ms)
+	if !l.gapSeen || l.burst != 0 {
+		t.Fatal("one gap must not accelerate pacing")
+	}
+	grant(4, 249*ms)
+	if l.burst == 0 || l.pacingInterval(cfg) != minimumInterval(cfg.Target) || f.lanes[down].burst != 0 {
+		t.Fatal("missing or cross-direction burst")
+	}
+	// Revocation takes effect on the next batch without waiting for Tick.
+	finish(t, f, pending[32], 250*ms, estimate.Ambiguous)
+	if l.pacingInterval(cfg) == minimumInterval(cfg.Target) {
+		t.Fatal("ambiguous receipt retained burst")
+	}
+	for _, ticket := range pending[33:] {
+		finish(t, f, ticket, 251*ms, estimate.Measured)
+	}
+	if l.used != 0 || l.burst != 0 || l.gapSeen || l.blocked {
+		t.Fatal("stale burst after drain")
+	}
+}
+
+func TestPacingBurstGuards(t *testing.T) {
+	cfg := Config{Accounts: 8, Unit: 64 << 10, Ceiling: 4 << 20, Target: 200 * ms}
+	clean := Sample{Verified: 32, VerifiedBytes: cfg.Ceiling / 2}
+	fresh := lane{limit: cfg.Ceiling, paceRTT: 150 * ms, sample: clean}
+	for _, change := range []func(*lane){
+		func(l *lane) { l.sample.VerifiedBytes-- },
+		func(l *lane) { l.limit -= cfg.Unit },
+		func(l *lane) { l.threshold = cfg.Target + 1 },
+		func(l *lane) { l.sample.NearLimit = true },
+		func(l *lane) { l.sample.Timeouts++ },
+		func(l *lane) { l.sample.Ambiguous++ },
+		func(l *lane) { l.blocked = true },
+	} {
+		l := fresh
+		change(&l)
+		for range 2 {
+			l.observeGap(cfg, 2*ms, 5*ms)
+		}
+		if l.burst != 0 {
+			t.Fatal("unqualified burst", l.sample)
+		}
+	}
+	l := fresh
+	l.observeGap(cfg, 2*ms, 5*ms)
+	l.ageBurst(clean, MinTick)
+	l.observeGap(cfg, 2*ms, 5*ms)
+	if l.burst != 0 {
+		t.Fatal("gaps crossed a tick")
+	}
+	l.observeGap(cfg, 2*ms, 5*ms)
+	if l.burst != 2*time.Second {
+		t.Fatal("burst did not arm")
+	}
+	for _, s := range []Sample{{}, {Overdue: 1, Verified: 1}, {NearLimit: true, Verified: 1}, {Timeouts: 1, Verified: 1}, {Ambiguous: 1, Verified: 1}, {Late: 1, Verified: 1}} {
+		tmp := l
+		tmp.ageBurst(s, MinTick)
+		if tmp.burst != 0 {
+			t.Fatal("retained stale evidence", s)
+		}
+	}
+	stale := l
+	stale.ageBurst(clean, MaxTick+1)
+	if stale.burst != 0 {
+		t.Fatal("missed tick")
+	}
+	l.ageBurst(clean, MaxTick)
+	if l.burst != time.Second {
+		t.Fatal("wrong burst age")
+	}
+	l.ageBurst(clean, MaxTick)
+	if l.burst != 0 {
+		t.Fatal("burst did not expire")
+	}
+}

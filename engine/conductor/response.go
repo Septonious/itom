@@ -69,6 +69,33 @@ func (l *lane) agePace(span time.Duration) {
 	l.noOverlap = max(0, l.noOverlap-span)
 }
 
+// A late timer following ErrBusy is not a gap in demand. Require two
+// short gaps beyond ordinary wakeup jitter and half a window of verified
+// progress in this tick. Never carry unused bytes or time into a batch.
+func (l *lane) observeGap(cfg Config, slip, interval time.Duration) {
+	if l.blocked || l.paceRTT == 0 || slip <= interval/4 || slip >= cfg.Target/10 ||
+		l.limit != cfg.Ceiling || l.limit < pacingBatches*cfg.Unit || l.threshold > cfg.Target {
+		return
+	}
+	if l.gapSeen && l.sample.VerifiedBytes >= l.limit/2 && cleanService(l.sample) {
+		l.burst = 2 * time.Second
+	}
+	l.gapSeen = true
+}
+
+func cleanService(s Sample) bool {
+	return !s.NearLimit && s.Timeouts == 0 && s.Ambiguous == 0 && s.Overdue == 0 && s.Late == 0
+}
+
+func (l *lane) ageBurst(s Sample, span time.Duration) {
+	l.gapSeen = false
+	if span > MaxTick || !cleanService(s) || s.Verified == 0 {
+		l.burst = 0
+		return
+	}
+	l.burst = max(0, l.burst-span)
+}
+
 // Spread the initial flight over 80% of target. For faster verified service
 // overlap 5% of the turnaround, or 8% once credit has bound this tick.
 // The byte cap still takes precedence over every pacing decision.
@@ -76,6 +103,11 @@ func (l *lane) pacingInterval(cfg Config) time.Duration {
 	base := minimumInterval(cfg.Target)
 	if l.threshold <= cfg.Target {
 		if l.limit < pacingBatches*cfg.Unit {
+			return base
+		}
+		// For intermittent demand, use the existing fastest cadence.
+		// Keep the conservative overlap history for the return to saturation.
+		if l.burst > 0 && l.limit == cfg.Ceiling && cleanService(l.sample) {
 			return base
 		}
 		span := cfg.Target * 4 / 5
