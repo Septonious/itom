@@ -639,6 +639,11 @@ func run() error {
 		// Conservative effective IMAP latency model. Separate from ICMP
 		// to the provider host; TCP/TLS/IMAP work can exceed the wire RTT.
 		clientNet.rtts = []time.Duration{15*time.Millisecond, 20*time.Millisecond, 30*time.Millisecond, 18*time.Millisecond, 27*time.Millisecond, 22*time.Millisecond}
+	} else if *clientLatencyProfile == "rc3-home" {
+		// Isolate the measured fast command path from mailbox service.
+		// Leave the historical qualification inputs unchanged.
+		clientNet.rtts = homeCommandRTTs(false)
+		serverNet.rtts = homeCommandRTTs(true)
 	} else if *clientLatencyProfile == "home-icmp" {
 		// User's observed 3ms ICMP ping to imap.rambler.ru is a network
 		// floor calibration, NOT an observed IMAP command round trip.

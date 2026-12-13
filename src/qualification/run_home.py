@@ -23,7 +23,7 @@ def build(package, dest):
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
-def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION):
+def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False):
     dest.mkdir()
     with tempfile.TemporaryDirectory() as name, (dest / "log.txt").open("w") as log:
         state = Path(name)
@@ -32,6 +32,13 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                 "-client-upload-mbps", str(upload_mbps), "-client-download-mbps", str(download_mbps), "-variable=true"]
         if mode == "minus":
             args.append("-literal-minus")
+        if trace_home:
+            if not diagnostic or service or profile != 'rc3-home' or not encrypted:
+                raise ValueError("the RC3 trace is a separate encrypted diagnostic")
+            # Fast command ACKs do not imply fast APPEND visibility. The split
+            # between visibility and the tag is a sensitivity assumption.
+            args.extend(["-append-service", "64ms", "-append-tag-delay", "4ms",
+                         "-bulk-publish-delay", "6ms"])
         if service:
             args.extend(["-append-service", "6ms", "-download-fetch-delay", "15ms",
                          "-upload-fetch-delay", "20ms"])
