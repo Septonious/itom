@@ -38,6 +38,7 @@ type Stream struct {
 	readDeadline, writeDeadline                      time.Time
 	bulkWriteCompleted, writeBurstAt                 time.Time // owned by writeMu
 	writeBurstBytes                                  int       // owned by writeMu
+	writeEpoch                                       pacedWrites // owned by writeMu
 	receiveLimit, peerWindow                         int
 	closeOnce                                        sync.Once
 }
@@ -330,7 +331,7 @@ func (s *Stream) Write(p []byte) (int, error) {
 		// still dispatches immediately; this test never waits or buffers.
 		now := time.Now()
 		sinceLastWrite := now.Sub(s.writeBurstAt)
-		if sinceLastWrite > streamBurstQuiet {
+		if s.writeEpoch.restart(now, sinceLastWrite, s.writeBurstBytes) {
 			s.writeBurstBytes = 0
 		}
 		// TLS dynamic record sizing starts with several small records. They

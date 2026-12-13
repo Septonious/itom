@@ -22,6 +22,18 @@ func (a *mailAccountState) publishInteractive() {
 	publishUrgent := func(work mailWork) {
 		batch, next := collectReadyInteractive(work, a.interactive)
 		urgentCarry = next
+		if work.joinFeedback {
+			// Only the owner can remove feedback. Never wait for new work or
+			// overtake a previous incompatible record held in carry.
+			if len(pending) == 0 && carry == nil {
+				select {
+				case w := <-a.feedbackQueue:
+					pending = append(pending, w)
+				default:
+				}
+			}
+			batch, pending = foldFeedback(batch, pending)
+		}
 		publish(batch)
 	}
 	for {
@@ -112,7 +124,7 @@ func (a *mailAccountState) publishInteractive() {
 		timer.Stop()
 		// Urgent publication may have used the last spare tag. Preserve
 		// the immutable accepted batch until one independent slot is free.
-		if urgentCarry != nil || len(a.interactive) != 0 || len(p.interactiveTags) >= cap(p.interactiveTags)-1 {
+		if len(pending) == 0 || urgentCarry != nil || len(a.interactive) != 0 || len(p.interactiveTags) >= cap(p.interactiveTags)-1 {
 			continue
 		}
 		publish(pending)

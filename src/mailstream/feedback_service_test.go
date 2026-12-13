@@ -61,3 +61,51 @@ func TestFeedbackServiceOneDeadline(t *testing.T) {
 		}
 	}
 }
+
+func TestRecurringPacketsDoNotConsumeTwoSlowWriters(t *testing.T) {
+	now := time.Unix(20, 0)
+	l := &IMAPLink{}
+	a := &mailAccountState{link: l}
+	l.adaptiveAccounts.Store(true)
+	a.controlServiceAt.Store(now.UnixNano())
+	for ms, want := range map[int]int{12: 20, 59: 20, 60: 60, 110: 110, 200: 125} {
+		a.controlServiceMean.Store(int64(time.Millisecond) * int64(ms))
+		if a.hedgeAfter(now) != time.Duration(want)*time.Millisecond {
+			t.Fatal(ms)
+		}
+	}
+	if a.hedgeAfter(now.Add(4*time.Second)) != 20*time.Millisecond {
+		t.Fatal("stale")
+	}
+	l.adaptiveAccounts.Store(false)
+	if a.hedgeAfter(now) != 20*time.Millisecond {
+		t.Fatal("legacy")
+	}
+}
+
+func TestFeedbackPrimaryJoinsOnlyImmediatelyAvailableBurst(t *testing.T) {
+	id := SessionID{2}
+	for _, occupied := range []bool{false, true} {
+		l := &IMAPLink{ctx: t.Context(), attached: id, peerSession: id, grantSession: id, peers: map[string]bool{}, grant: map[string]bool{}}
+		l.adaptiveAccounts.Store(true)
+		for _, key := range []string{"free", "pending"} {
+			l.grant[key], l.peers[key] = true, true
+			p := &mailPipe{interactiveTags: make(chan struct{}, 2)}
+			l.accounts = append(l.accounts, &mailAccountState{link: l, ready: true, id: id, config: MailAccount{ID: key}, controlWriter: p, feedbackQueue: make(chan mailWork, 16), interactive: make(chan mailWork, 2)})
+		}
+		a := l.accounts[1]
+		l.feedbackAccount, l.feedbackPackets, l.feedbackUntil = 1, 1, time.Now().Add(time.Second)
+		a.controlQueued = 1
+		if occupied {
+			a.controlWriter.interactiveTags <- struct{}{}
+		}
+		chosen, err := l.send(t.Context(), header(sealed, id, 2), true, nil)
+		if err != nil || (chosen == a) == occupied {
+			t.Fatal(occupied, err)
+		}
+		w := <-chosen.interactive
+		if w.joinFeedback == occupied || l.feedbackUntil.IsZero() == occupied {
+			t.Fatal("turn reset mismatch")
+		}
+	}
+}

@@ -39,3 +39,27 @@ func (a *mailAccountState) feedbackNextLocked() bool {
 	return a.controlQueued == 0 && !a.reclaiming.Load() && p.actorControlActive.Load() == 0 &&
 		len(a.feedbackQueue) == 0 && len(a.interactive) == 0 && len(p.interactiveTags) < cap(p.interactiveTags)
 }
+
+// A small record every 25 or 50 ms used to look like a succession of
+// isolated events. At 100 ms per publication, two copies of a 40 Hz train
+// can occupy all eight writers by themselves. Suppress only the optional
+// copy for traffic inside a recently measured service round.
+func (a *mailAccountState) hedgeAfter(now time.Time) time.Duration {
+	const normal = 20 * time.Millisecond
+	if a.link == nil || !a.link.adaptiveAccounts.Load() {
+		return normal
+	}
+	at, mean := a.controlServiceAt.Load(), time.Duration(a.controlServiceMean.Load())
+	if at <= 0 || mean < 60*time.Millisecond || !rc35Fresh(time.Unix(0, at), now, 3*time.Second) {
+		return normal
+	}
+	return min(125*time.Millisecond, mean)
+}
+
+// A primary may preempt a feedback wait on an otherwise empty writer.
+// Never prefer it to a free writer when it is already processing a command.
+func (a *mailAccountState) readyToJoinLocked() bool {
+	p := a.controlWriter
+	return a.controlQueued > 0 && len(a.interactive) == 0 && len(a.fast) == 0 && p.actorControlActive.Load() == 0 &&
+		len(p.interactiveTags) == 0 && !a.reclaiming.Load()
+}

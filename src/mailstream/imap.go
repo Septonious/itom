@@ -51,6 +51,7 @@ const maxMailPlain = 256 << 10
 
 type mailWork struct {
 	feedbackUntil time.Time
+	joinFeedback bool
 	queuedAt time.Time
 	target   *mailPipe
 	body     []byte
@@ -360,12 +361,12 @@ func (l *IMAPLink) SendInteractive(ctx context.Context, body []byte) error {
 	if err != nil {
 		return err
 	}
-	now := time.Now().UnixNano()
-	last := l.lastInteractive.Swap(now)
+	now := time.Now()
+	last := l.lastInteractive.Swap(now.UnixNano())
 	// Preserve hedging for an isolated request. A simultaneous TLS/OPEN
 	// burst already uses the whole pool; duplicating every tiny packet
 	// doubles provider command pressure during MULTI startup.
-	if len(l.accounts) > 1 && (last == 0 || now-last >= int64(20*time.Millisecond)) {
+	if len(l.accounts) > 1 && (last == 0 || now.UnixNano()-last >= int64(first.hedgeAfter(now))) {
 		_, _ = l.send(ctx, body, true, first)
 	}
 	return nil
@@ -492,7 +493,14 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		l.grantSession == packetID && l.peerSession == packetID
 	freshFeedback := false
 	var feedbackUntil time.Time
+	join := -1
 	if ordinary {
+		if exclude == nil && !l.grantChanging && l.grantSession == packetID &&
+			l.peerSession == packetID && l.feedbackPackets > 0 && time.Now().Before(l.feedbackUntil) &&
+			len(body) <= 4096+13+headerSize+16 {
+			join = int(l.feedbackAccount)
+			feedbackUntil = l.feedbackUntil
+		}
 		turn = l.interactiveTurn
 		l.interactiveTurn++
 	} else if feedback {
@@ -589,9 +597,15 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	if emptyFirst {
 		scans += count
 	}
-	for n := 0; n < scans; n++ {
+	firstScan := 0
+	if join >= 0 && join < count {
+		firstScan = -1
+	}
+	for n := firstScan; n < scans; n++ {
 		index := (start + n) % count
-		if order != nil {
+		if n < 0 {
+			index = join
+		} else if order != nil {
 			index = order[n%count]
 		}
 		idlePass := n < scans-count
@@ -643,7 +657,8 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if negotiation {
 			available = available && independent
 		}
-		if !available || idlePass && (!independent || !a.preferredControlWriterLocked(emptyPass)) ||
+		if !available || n < 0 && (!independent || !a.readyToJoinLocked()) ||
+			n >= 0 && idlePass && (!independent || !a.preferredControlWriterLocked(emptyPass)) ||
 			nextFeedback && idlePass && !emptyPass && !a.feedbackNextLocked() {
 			a.mu.Unlock()
 			continue
@@ -651,6 +666,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		q := a.bulk
 		if priority {
 			work.target = nil
+			work.joinFeedback = n < 0
 			q = a.fast
 			if independent {
 				work.target = a.controlWriter
@@ -670,6 +686,13 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 			}
 			a.mu.Unlock()
 			a.sentPacket(body)
+			if work.joinFeedback {
+				l.mu.Lock()
+				if l.feedbackAccount == uint64(index) && l.feedbackUntil == feedbackUntil {
+					l.feedbackAt, l.feedbackUntil = time.Time{}, time.Time{}
+				}
+				l.mu.Unlock()
+			}
 			if feedback {
 				l.mu.Lock()
 				l.feedbackAccount = uint64(index)
