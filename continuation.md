@@ -7,6 +7,10 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC3 field investigation · 13 December 2026
+
+[RC3 and verification](docs/stage2/rc3.md) record the RC2 5G failure, startup repair, UI9 resources, one-tap invitation risk, 16 development screens and mobile comparisons. Use [1c7a2dd6](https://github.com/Septonious/itom/commit/1c7a2dd6e63edb55661674ee8c00aba6e6065194) for the diagnostic package. The read grouping experiment at 7e88c03b passed one strict home check but underperformed both controls on mobile and was reverted. The selected transport has no full home pass. **Cellular throughput and tail latency remain open.** Keep RC2 for rollback. Never treat a shared check or a single passing trial as field acceptance.
+
 ## Stage II · RC2 field package · 13 December 2026
 
 **RC2 is packaged for a controlled field test. Formal qualification remains open.** The selected [source](https://github.com/Septonious/itom/commit/445fe5ccaaf4e0d96d1425fe4ec9c214c38516fd) keeps the UDP-only exit. See the [package and setup](docs/stage2/rc2.md) and [20-trial comparison](docs/stage2/rc2-evidence.md). All four selected trials exceeded 200 Mbps each way and stayed within 200 ms. Each missed a complete policy. Keep the individual account p95 and five-second startup checks. Investigate the quiet intervals following bursts and uploads. The independent replay still misses 147 of 420 cases. Stage III remains deferred.

@@ -2,6 +2,10 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## RC3 application checks
+
+Follow the [RC3 reproduction and installation record](rc3.md). Verify pre-attach routing and QUIC stream integrity before packaging. Preserve UI9 resources and the versioned E3 format across RCs. Handle one-tap links as private credentials. Repeat the direct and paired screens, then compare the mobile model with RC2 and selected source 1c7a2dd6. Check skipped probes, server queue depth, retransmission classes and the full tail distributions. Do not reinstate the 7e88c03b reader experiment without stronger mobile evidence. Do not select on a single phase or lower the policy thresholds.
+
 ## RC2 application checks
 
 Use [445fe5cc](https://github.com/Septonious/itom/commit/445fe5ccaaf4e0d96d1425fe4ec9c214c38516fd) for the application baseline. Read the [decision and test procedure](rc2-evidence.md) and [setup guide](rc2.md). RC2 was packaged by owner request for field validation. Keep the automated qualification verdicts unchanged. Start with the failed quiet intervals and the paired ramp. Preserve all unsuccessful trials, individual sample arrays, skip counters and independent gate results. Compare two direct and two paired jobs on the same revision. Never promote on pooled numbers alone.
