@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Writer and reader integration · 13 December 2026
+
+[Tests and limitations](docs/stage2/writer-integration.md) · [Exact results](docs/stage2/results/e57a263067cb.md)
+
+The local duplex fixture uses independently verified reads, physical writer ownership and bounded per-stream admission. Shared checks pass. Fixed offers miss 6/84 cases, additional grid 0/24, alternating schedules 4/24 and simultaneous or isolated writer stress 141/288. Keep rotation opt-in. The next local target is evidence across interruption and reopening. Run `python3 scripts/stage2/qualify.py --with-demand` on clean checkpoints. Preserve the nonzero exit while the independent deadlines are exceeded. No production or field acceptance.
+
 ## Independent discovery and writer tests · 13 December 2026
 
 [Results, limitations and commands](docs/stage2/imap-discovery.md) · [Shared qualification](docs/stage2/results/13a02ad9259d.md)
@@ -25,7 +31,7 @@ Estimated scope demonstrated is **46/100**. The first six local workstreams acco
 
 The shared offline suite passed. **Hold promotion.** The additional fixed-rate test failed 6/84 cases, down from 9/84. The worst write took 244 ms. Cellular records and all 42 previous transition cases matched the previous engine. The strict home median goal remains open. Production and field results are unassessed.
 
-## Next checkpoint
+## Previous next steps at 13a02ad9
 
 1. Confirm a clean checkout and match the engine, fork and fixture IDs to the [manifest](docs/stage2/results/13a02ad9259d.json). Compare with `2b62a35a`. Run `python3 docs/stage2/studies/home_writes.py` in addition to the shared suite. The study exits nonzero while any case misses the target.
 2. Prioritize latency and stability. Retain throughput unless a large latency improvement justifies a reduction toward 150 Mbps each way. Aim for roughly 100 ms median and p95 ≤150 ms. Preserve useful-byte accounting, the 4 MiB ceiling and fixed application release times. Investigate service delay and sender wait separately at 19–20 ms write periods, including recovery when fixed demand becomes saturated. Keep the responsive controller opt-in. Repeat the [cellular evaluation](docs/stage2/cellular-requalification.md) after controller changes.

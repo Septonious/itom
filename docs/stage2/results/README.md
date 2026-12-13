@@ -8,6 +8,7 @@ See the [interim architecture review](../interim-review.md) for the subsystem sc
 
 | Tested source | Evidence | Offline decision | Standalone promotion | Production integration | Field acceptance |
 |---|---|---|---|---|---|
+| [e57a2630](https://github.com/Septonious/itom/commit/e57a263067cb5024b98e5cab21736b2d425103c5) | [Writer, reader and scheduling study](../writer-integration.md) · [Combined report](e57a263067cb.md) · [Manifest](e57a263067cb.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49052621634) | Shared suite **PASS** · independent demand **FAIL** · 6/84 fixed, 0/24 additional, 4/24 alternating and 141/288 exclusive writer misses | Blocked | Unassessed | Unassessed |
 | [13a02ad9](https://github.com/Septonious/itom/commit/13a02ad9259d3a48c93666eba83d23e046212b23) and [83349acc](https://github.com/Septonious/itom/commit/83349acc59135946a6c71bb7dca2f42f6ccca1d8) | [IMAP discovery and writer tests](../imap-discovery.md) · [Local report](13a02ad9259d.md) · [Manifest](13a02ad9259d.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49048407968) | Shared suite **PASS** · fixed writes **FAIL** 6/84 · writer stress **FAIL** 333/528 · test changes only | Blocked | Unassessed | Unassessed |
 | [f98c3925](https://github.com/Septonious/itom/commit/f98c3925adb517018183ddf09365ed82ad181c51) | [Clean local repeat](f98c3925adb5.md) · [Manifest](f98c3925adb5.json) · [Review](../interim-review.md) | Same engine as ca3312b1. Shared suite **PASS** · fixed writes **FAIL** 6/84 · alternating **FAIL** 4/24 | Blocked | Unassessed | Unassessed |
 | [ca3312b1](https://github.com/Septonious/itom/commit/ca3312b193e821e45d0dc2acdfbf41c288038455) | [Local report](ca3312b193e8.md) · [Manifest](ca3312b193e8.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49044681169) · [Paired records](ca3312b193e8-writes.csv) | Shared suite **PASS** · [fixed writes](../home-writes.md) **FAIL** 6/84 | Blocked | Unassessed | Unassessed |
@@ -19,6 +20,10 @@ See the [interim architecture review](../interim-review.md) for the subsystem sc
 | `8733238f` and `e87a5e7c` | [CP14 and independent recheck](../independent-requalification.md) | Original suites passed with additional audit gaps | Historical | Unassessed | Unassessed |
 
 ## Latest decision
+
+Keep [independent readers and exclusive writer ownership](../writer-integration.md) for controlled standalone work. Opt-in rotation reduces waiting behind unrelated bulk writes. The bulk median increased, especially under CPU contention. The earlier independent demand failures remain. Use the combined runner before proposing promotion.
+
+## Previous decision at `ca3312b1`
 
 Retain [intermittent demand pacing](../home-writes.md) for standalone work. The original 19 checks passed. Matched fixed-rate writes showed 27.4% fewer late completions. Six cases still crossed 200 ms, with 40,369 late writes and no losses. The separate alternating schedule failed four more cases. All existing cellular observations matched. Keep the 200 ms limit and strict criteria.
 

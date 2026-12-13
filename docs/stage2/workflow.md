@@ -24,6 +24,14 @@ From the repository root, the full command is
 python3 scripts/stage2/qualify.py
 ```
 
+For a checkpoint comparison, run the shared suite plus all four independent application schedules.
+
+```sh
+python3 scripts/stage2/qualify.py --with-demand
+```
+
+Keep `docs/stage2/studies` in the checkout for this mode. It is separate from the default Actions run. Read both summary fields. The combined command exits nonzero when either set fails, is incomplete or lacks a clean source revision. The four CSVs and logs retain fixed application releases, the additional grid, alternating demand and exclusive writer stress. A missing case, missing direction, contradictory verdict or missing owner evidence prevents a successful result. Neither verdict authorizes integration. See the [paired reader and writer study](writer-integration.md).
+
 Set `GOPROXY=off` to forbid dependency downloads with a populated module cache. The fixtures use simulation, local disk and loopback. They require no mailbox accounts. The [runner](../../scripts/stage2/qualify.py) pins the toolchain, clears inherited Go flags and disables Go workspaces. It requires a Git checkout. Keep the checkout unchanged throughout a run.
 
 - Use `--quick` during edits for runner tests, module verification, vet and one short Go suite. Success means **SMOKE ONLY**.
