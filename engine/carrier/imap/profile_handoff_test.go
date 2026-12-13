@@ -71,10 +71,26 @@ func (g *grantFixture) close() {
 // folders are pre-created by the fixture before either user connects.
 func startGrant(t *testing.T, p *conductor.Profile, f *conductor.Flight, s *session.Lifecycle, cfg TLSConfig, device, path int, clock time.Time) *grantFixture {
 	t.Helper()
+	g := reserveGrant(t, p, f, s, device, path)
+	if err := g.openFixture(cfg); err != nil {
+		t.Fatal(err)
+	}
+	g.verifyGrant(t, p, s, device, clock)
+	return g
+}
+
+func reserveGrant(t *testing.T, p *conductor.Profile, f *conductor.Flight, s *session.Lifecycle, device, path int) *grantFixture {
+	t.Helper()
 	owner, err := p.Reserve(p.Revision(), device, path)
 	if err != nil {
 		t.Fatal("reserve", err)
 	}
+	return leaseGrant(t, owner, f, s, path)
+}
+
+func leaseGrant(t *testing.T, owner conductor.AccountOwner, f *conductor.Flight, s *session.Lifecycle, path int) *grantFixture {
+	t.Helper()
+	var err error
 	g := &grantFixture{owner: owner, flight: f, path: path}
 	account := fmt.Sprint(path)
 	g.lease, err = s.AcquireAccount(1, account)
@@ -82,13 +98,26 @@ func startGrant(t *testing.T, p *conductor.Profile, f *conductor.Flight, s *sess
 		t.Fatal(err)
 	}
 	t.Cleanup(g.close)
+	return g
+}
+
+// The owning scheduler observes g only after the worker reports completion.
+func (g *grantFixture) openFixture(cfg TLSConfig) error {
 	ctx := g.lease.Context()
 	for i := range g.conn {
-		g.conn[i], err = ConnectTLS(ctx, cfg, "test-user", "test-password")
+		m, err := ConnectTLS(ctx, cfg, "test-user", "test-password")
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
+		g.conn[i] = m
 	}
+	return nil
+}
+
+func (g *grantFixture) verifyGrant(t *testing.T, p *conductor.Profile, s *session.Lifecycle, device int, clock time.Time) {
+	t.Helper()
+	f, owner, path := g.flight, g.owner, g.path
+	ctx, account := g.lease.Context(), fmt.Sprint(path)
 	folder := []string{"fixture-retention", "fixture-second"}[device]
 	inv, err := g.conn[session.ControlReader].Inspect(ctx, folder)
 	if err != nil || inv.Messages != 0 {
@@ -120,7 +149,6 @@ func startGrant(t *testing.T, p *conductor.Profile, f *conductor.Flight, s *sess
 	if tag != g.cursor || !s.CurrentAccount(g.lease) || p.Verified(owner) != nil || g.writer.SetReady(true, time.Since(clock)) != nil {
 		t.Fatal("unverified startup")
 	}
-	return g
 }
 
 func (g *grantFixture) verify(t *testing.T, role session.Role, id uint64, expected []byte) {
