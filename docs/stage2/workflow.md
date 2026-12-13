@@ -2,6 +2,10 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## Stream admission
+
+Run [single-stream cellular controls](streams.md#reproduction-and-limits) and the [multi-stream burst study](bursts.md#verification) in addition to fixed-grant qualification when changing admission, pacing, or physical writer ownership. Capture per-write timing, blocked intervals and lost commands. The cap applies within one authorized ordered byte stream. It does not enable any change to the deployed protocol.
+
 ## Receiver and estimator evidence
 
 Use [all complete rolling windows](rolling-estimator.md) on new home and demand runs. Preserve aligned bytes and earliest minimum offsets alongside exact receiver counts. Historical aligned-only logs require their original parser. For estimator changes compare cold and dense models, fresh and reused storage, both cellular groups and all three allocation groups.

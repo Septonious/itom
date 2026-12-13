@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Contiguous writes and physical writer availability · 13 December 2026
+
+[Stream admission](docs/stage2/streams.md) · [Burst results](docs/stage2/bursts.md) · [Full local qualification](docs/stage2/results/6b0a390d8bfd.md)
+
+Grouping already-ready writes eliminated 9,918 late writes on the two-cycle eight-writer 40 ms fixture. The slower profiles and independent fixed-demand tests still miss. This is optional standalone code. Keep the original controls, ready-time accounting, physical reservations, full loss and bulk results. Before any promotion verify isolation, rebind and fair service with competing authorized devices and a mix of small and bulk streams. UI integration and Stage III remain closed.
+
 ## Exact receiver windows · 13 December 2026
 
 [Results and reproduction](docs/stage2/rolling-estimator.md) · [Clean combined run](docs/stage2/results/11f3882ce25f.md)
