@@ -102,10 +102,15 @@ func (f *Flight) BeginAvailable(epoch uint64, d estimate.Direction, preferred in
 		return Ticket{}, 0, ErrInput
 	}
 	l := &f.lanes[d]
+	occupied := 0
 	for i := 0; i < f.cfg.Accounts; i++ {
 		p := (preferred + i) % f.cfg.Accounts
 		w := f.writers[d][p]
-		if w == nil || !w.ready || w.command != 0 {
+		if w == nil || !w.ready {
+			continue
+		}
+		if w.command != 0 {
+			occupied++
 			continue
 		}
 		// Retiring writers are never ready. A completed command can
@@ -129,6 +134,16 @@ func (f *Flight) BeginAvailable(epoch uint64, d estimate.Direction, preferred in
 	// A physical stall cannot count as a gap in application demand.
 	f.last = at
 	l.blocked = true
+	// Repeatedly spacing work behind busy writers can stack two
+	// independent waits. Use the existing minimum interval briefly, only
+	// with multiple live commands and recent clean, high-volume progress.
+	// Preserve all byte, slot and pacing checks, including pressure vetoes.
+	cfg := f.cfg
+	if occupied >= 2 && l.threshold <= cfg.Target && l.paceRTT > 0 &&
+		l.limit == cfg.Ceiling && l.limit >= pacingBatches*cfg.Unit &&
+		l.sample.VerifiedBytes >= l.limit/2 && cleanService(l.sample) {
+		l.burst = max(l.burst, 2*MinTick)
+	}
 	return Ticket{}, 0, ErrBusy
 }
 

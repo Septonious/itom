@@ -198,3 +198,54 @@ func TestWriterHotPathAllocation(t *testing.T) {
 		t.Fatalf("allocations per cycle %v", n)
 	}
 }
+
+func TestWriterPacingGuard(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		modify func(*lane, *Writer)
+		want   time.Duration
+	}{
+		{"clean", func(*lane, *Writer) {}, 2 * MinTick},
+		{"longer existing gap preference", func(l *lane, _ *Writer) { l.burst = time.Second }, time.Second},
+		{"maintenance", func(_ *lane, w *Writer) { w.ready = false }, 0},
+		{"sparse", func(l *lane, _ *Writer) { l.sample.VerifiedBytes-- }, 0},
+		{"cold", func(l *lane, _ *Writer) { l.paceRTT = 0 }, 0},
+		{"cut", func(l *lane, _ *Writer) { l.limit-- }, 0},
+		{"raised floor", func(l *lane, _ *Writer) { l.threshold++ }, 0},
+		{"near target", func(l *lane, _ *Writer) { l.sample.NearLimit = true }, 0},
+		{"late", func(l *lane, _ *Writer) { l.sample.Late++ }, 0},
+		{"timeout", func(l *lane, _ *Writer) { l.sample.Timeouts++ }, 0},
+		{"ambiguous", func(l *lane, _ *Writer) { l.sample.Ambiguous++ }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := writerFlight(t, 2)
+			activeWriter(t, f, up, 0)
+			second := activeWriter(t, f, up, 1)
+			writerGrant(t, f, up, 0, 0)
+			writerGrant(t, f, up, 1, 0)
+			l := &f.lanes[up]
+			l.sample = Sample{VerifiedBytes: l.limit / 2, Verified: 16}
+			l.paceRTT = 150 * ms
+			tc.modify(l, second)
+			before := *l
+			if _, retry, err := f.BeginAvailable(1, up, 0, 64, ms); err != ErrBusy || retry != 0 {
+				t.Fatal("granted busy owner")
+			}
+			before.blocked = true
+			before.burst = tc.want
+			if *l != before || f.lanes[down].burst != 0 {
+				t.Fatalf("unexpected pacing preference %v", l.burst)
+			}
+			if tc.name == "clean" {
+				l.ageBurst(l.sample, MinTick)
+				if l.burst != MinTick {
+					t.Fatal(l.burst)
+				}
+				l.ageBurst(l.sample, MinTick)
+				if l.burst != 0 {
+					t.Fatal("stale preference")
+				}
+			}
+		})
+	}
+}
