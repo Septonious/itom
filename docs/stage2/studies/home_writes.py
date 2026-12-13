@@ -6,7 +6,9 @@ import subprocess
 import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--writers", action="store_true", help="Run the independent writer availability study")
+group = parser.add_mutually_exclusive_group()
+group.add_argument("--owners", action="store_true", help="Run paced flight with exclusive writer callbacks")
+group.add_argument("--writers", action="store_true", help="Run the independent writer availability study")
 args = parser.parse_args()
 studies = Path(__file__).resolve().parent
 engine = studies.parents[2] / "engine"
@@ -15,6 +17,10 @@ test = "TestHomeWrites"
 if args.writers:
     sources.append("writer_occupancy_test.go")
     test = "TestWriterOccupancy"
+
+if args.owners:
+    sources.append("writer_flight_test.go")
+    test = "TestWriterFlightReplay"
 
 mapping = {}
 for name in sources:

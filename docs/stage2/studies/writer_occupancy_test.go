@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"itom.local/engine/conductor"
 	"itom.local/engine/estimate"
 )
 
@@ -40,8 +41,22 @@ func (a *availability) available(d estimate.Direction, preferred int, at time.Du
 	return 0, false
 }
 
-func (a *availability) issued(d estimate.Direction, path int, at time.Duration) {
-	a.next[d][path] = at + a.spacing
+func (a *availability) start(cfg conductor.Config) (*conductor.Flight, error) {
+	return conductor.NewResponsiveFlight(1, 0, cfg)
+}
+
+func (a *availability) step(*testing.T, *conductor.Flight, time.Duration) {}
+
+func (a *availability) begin(f *conductor.Flight, d estimate.Direction, preferred int, n uint64, at time.Duration) (conductor.Ticket, time.Duration, error) {
+	path, ok := a.available(d, preferred, at)
+	if !ok {
+		return conductor.Ticket{}, 0, conductor.ErrBusy
+	}
+	ticket, retry, err := f.BeginPaced(1, d, path, n, at)
+	if err == nil {
+		a.next[d][path] = at + a.spacing
+	}
+	return ticket, retry, err
 }
 
 func TestWriterOccupancy(t *testing.T) {

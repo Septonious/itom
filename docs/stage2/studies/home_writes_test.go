@@ -72,8 +72,9 @@ func (w writeTrial) run(t *testing.T) { w.replay(t, nil) }
 // A study may withhold a writer before a grant. No change to source
 // timing, controller credit, observer traffic or outstanding tickets.
 type writerWindow interface {
-	available(d estimate.Direction, preferred int, at time.Duration) (int, bool)
-	issued(d estimate.Direction, path int, at time.Duration)
+	start(conductor.Config) (*conductor.Flight, error)
+	step(*testing.T, *conductor.Flight, time.Duration)
+	begin(*conductor.Flight, estimate.Direction, int, uint64, time.Duration) (conductor.Ticket, time.Duration, error)
 }
 
 func (w writeTrial) replay(t *testing.T, writers writerWindow) {
@@ -100,7 +101,11 @@ func (w writeTrial) replay(t *testing.T, writers writerWindow) {
 		}
 	}
 	cfg := conductor.Config{Accounts: paths, Unit: uint64(unit), Ceiling: 4 << 20, Target: homeTarget}
-	b.owner, err = conductor.NewResponsiveFlight(1, 0, cfg)
+	if writers != nil {
+		b.owner, err = writers.start(cfg)
+	} else {
+		b.owner, err = conductor.NewResponsiveFlight(1, 0, cfg)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +131,9 @@ func (w writeTrial) replay(t *testing.T, writers writerWindow) {
 			*slot = b.now
 		}
 		b.advance(t)
+		if writers != nil {
+			writers.step(t, b.owner, b.now)
+		}
 		if b.now > 0 && b.now%conductor.MinTick == 0 {
 			if _, err = b.owner.Tick(1, b.now); err != nil {
 				t.Fatal(err)
@@ -144,14 +152,13 @@ func (w writeTrial) replay(t *testing.T, writers writerWindow) {
 					break
 				}
 				path := i % paths
+				var ticket conductor.Ticket
+				var retry time.Duration
 				if writers != nil {
-					var ok bool
-					path, ok = writers.available(d, path, b.now)
-					if !ok {
-						break
-					}
+					ticket, retry, err = writers.begin(b.owner, d, path, uint64(unit), b.now)
+				} else {
+					ticket, retry, err = b.owner.BeginPaced(1, d, path, uint64(unit), b.now)
 				}
-				ticket, retry, err := b.owner.BeginPaced(1, d, path, uint64(unit), b.now)
 				b.retry[d] = retry
 				if err == conductor.ErrBusy {
 					break
@@ -159,9 +166,7 @@ func (w writeTrial) replay(t *testing.T, writers writerWindow) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if writers != nil {
-					writers.issued(d, path, b.now)
-				}
+				path = ticket.Path()
 				e := exchange{ticket: ticket, started: b.now, ready: at, dir: d, path: path, n: uint64(unit), index: s.attempts}
 				b.send(t, &e)
 				b.events = append(b.events, e)
