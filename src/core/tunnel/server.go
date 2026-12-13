@@ -50,7 +50,7 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 	if err = c.Validate(); err != nil {
 		return err
 	}
-	if len(c.Accounts) < 2 && !(len(c.Accounts) == 0 && c.DNS != nil) {
+	if len(c.Accounts) > maxPlanAccounts || (len(c.Accounts) < 2 && !(len(c.Accounts) == 0 && c.DNS != nil)) {
 		return servercfg.ErrConfig
 	}
 	ctx, cancel := context.WithCancel(ctx)

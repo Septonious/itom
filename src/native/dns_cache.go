@@ -178,6 +178,7 @@ func (c *dnsReplyCache) put(key dnsQueryKey, raw []byte, now time.Time) {
 // owner releases its sockets; other live callers retry together rather than
 // inheriting that caller's cancellation. No extra background worker is created.
 func (r *dnsResolver) resolve(ctx context.Context, raw []byte) ([]byte, error) {
+	deadline := time.Now().Add(5 * time.Second)
 	q, key, cacheable := cacheQuestion(raw)
 	if !cacheable {
 		return r.exchange(ctx, raw)
@@ -192,17 +193,26 @@ func (r *dnsResolver) resolve(ctx context.Context, raw []byte) ([]byte, error) {
 			r.mu.Unlock()
 			return reply, nil
 		}
+		// Share one deadline across all retries, without allocating a timer on cache hits.
+		if until, ok := ctx.Deadline(); !ok || until.After(deadline) {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, deadline)
+			defer cancel()
+		}
+		bearer := r.bearer
 		if pending := r.queries[key]; pending != nil {
 			r.sharedQueries.Add(1)
 			r.mu.Unlock()
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
+			case <-bearer.Done():
+				continue
 			case <-pending.done:
 				if err := ctx.Err(); err != nil {
 					return nil, err
 				}
-				if pending.canceled {
+				if pending.canceled || bearer.Err() != nil {
 					continue
 				}
 				if pending.err != nil {
@@ -227,8 +237,16 @@ func (r *dnsResolver) resolve(ctx context.Context, raw []byte) ([]byte, error) {
 		r.queries[key] = pending
 		r.cacheMisses.Add(1)
 		r.mu.Unlock()
-		reply, err := r.exchange(ctx, raw)
+		reply, err := r.exchangeOn(ctx, raw, bearer)
 		r.mu.Lock()
+		// An owner from a lost bearer must never overwrite or delete the
+		// newer owner's entry, including when both questions are identical.
+		if bearer.Err() != nil {
+			pending.canceled = true
+			close(pending.done)
+			r.mu.Unlock()
+			continue
+		}
 		pending.reply, pending.err, pending.canceled = reply, err, ctx.Err() != nil
 		pending.stored = time.Now()
 		if err == nil && !pending.canceled {
@@ -240,7 +258,7 @@ func (r *dnsResolver) resolve(ctx context.Context, raw []byte) ([]byte, error) {
 		delete(r.queries, key)
 		close(pending.done)
 		r.mu.Unlock()
-		if pending.canceled {
+		if pending.canceled || bearer.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return reply, err

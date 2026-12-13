@@ -58,6 +58,8 @@ type dnsCacheEntry struct {
 	until time.Time
 }
 type dnsResolver struct {
+	bearer                                            context.Context
+	endBearer                                         context.CancelFunc
 	settings                                          dnsSettings
 	direct                                            dnsDial // must protect and bind every UDP/TCP socket before connect
 	tunnel                                            dnsDial // used ONLY when explicitly configured
@@ -77,7 +79,27 @@ func newDNSResolver(s dnsSettings, direct, tunnel dnsDial) (*dnsResolver, error)
 	if direct == nil || s.ITOMFallback && tunnel == nil {
 		return nil, errors.New("DNS_DIALER")
 	}
-	return &dnsResolver{settings: s, direct: direct, tunnel: tunnel, cache: make(map[string]dnsCacheEntry)}, nil
+	bearer, cancel := context.WithCancel(context.Background())
+	return &dnsResolver{bearer: bearer, endBearer: cancel, settings: s, direct: direct, tunnel: tunnel, cache: make(map[string]dnsCacheEntry)}, nil
+}
+
+// Invalidate both TTL caches and detach all pending owners before the new
+// network can use this resolver. Keep lifetime counters and the optional
+// session-scoped fallback latch. Fake-IP identity is owned separately.
+func (r *dnsResolver) changeNetwork() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.endBearer()
+	r.bearer, r.endBearer = context.WithCancel(context.Background())
+	r.cache = make(map[string]dnsCacheEntry)
+	r.answers = dnsReplyCache{}
+	r.queries = nil
+}
+
+func (r *dnsResolver) currentBearer() context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.bearer
 }
 
 func dnsQuestion(host string) ([]byte, error) {
@@ -156,12 +178,21 @@ func usableDNSReply(query, reply []byte) bool {
 }
 
 func (r *dnsResolver) exchange(ctx context.Context, raw []byte) ([]byte, error) {
+	return r.exchangeOn(ctx, raw, r.currentBearer())
+}
+
+func (r *dnsResolver) exchangeOn(ctx context.Context, raw []byte, bearer context.Context) ([]byte, error) {
+	if bearer.Err() != nil {
+		return nil, context.Canceled
+	}
 	var query dnsmessage.Message
 	if len(raw) > maxDNSBytes || query.Unpack(raw) != nil || query.Response || query.OpCode != 0 || len(query.Questions) != 1 {
 		return nil, errors.New("DNS_QUERY")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	stop := context.AfterFunc(bearer, cancel)
+	defer stop()
 	packet := append([]byte(nil), raw...)
 	if _, err := rand.Read(packet[:2]); err != nil {
 		return nil, err
@@ -173,9 +204,18 @@ func (r *dnsResolver) exchange(ctx context.Context, raw []byte) ([]byte, error) 
 	} else {
 		reply, err = r.directRace(ctx, packet)
 		if err != nil && r.settings.ITOMFallback && ctx.Err() == nil {
+			r.mu.Lock()
+			if bearer.Err() != nil || ctx.Err() != nil {
+				r.mu.Unlock()
+				return nil, context.Canceled
+			}
 			r.imap.Store(true)
+			r.mu.Unlock()
 			reply, err = r.imapQuery(ctx, packet)
 		}
+	}
+	if bearer.Err() != nil {
+		return nil, context.Canceled
 	}
 	if err != nil || !validDNSReply(packet, reply) {
 		if ctx.Err() == nil {
@@ -185,7 +225,7 @@ func (r *dnsResolver) exchange(ctx context.Context, raw []byte) ([]byte, error) 
 	}
 	copy(reply[:2], raw[:2])
 	if !query.CheckingDisabled {
-		r.remember(reply)
+		r.rememberOn(reply, bearer)
 	}
 	return reply, nil
 }
@@ -338,6 +378,10 @@ func dnsAddresses(raw []byte) ([]netip.Addr, time.Duration) {
 	return nil, 0
 }
 func (r *dnsResolver) remember(raw []byte) {
+	r.rememberOn(raw, r.currentBearer())
+}
+
+func (r *dnsResolver) rememberOn(raw []byte, bearer context.Context) {
 	ips, ttl := dnsAddresses(raw)
 	if len(ips) == 0 || ttl == 0 {
 		return
@@ -352,6 +396,9 @@ func (r *dnsResolver) remember(raw []byte) {
 	name := strings.ToLower(strings.TrimSuffix(m.Questions[0].Name.String(), "."))
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if bearer.Err() != nil {
+		return
+	}
 	if len(r.cache) >= dnsCacheSize {
 		if _, exists := r.cache[name]; !exists {
 			// Evict one expiring record, never the whole working set.

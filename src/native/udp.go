@@ -53,7 +53,7 @@ func (c *Client) forwardDatagrams(conn net.Conn, target wire.Connect) {
 	}
 	var peer io.ReadWriteCloser
 	if route == "VPN" {
-		pool := c.currentPool()
+		pool := c.admissionPool()
 		if pool == nil {
 			c.traffic.udpFailures.Add(1)
 			return

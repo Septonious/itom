@@ -207,10 +207,10 @@ func run(args []string) error {
 		if e != nil {
 			return e
 		}
-		// Field 2 has one IMAP data plane. Never start a second carrier from
+		// RC1 has one IMAP data plane. Never start a second carrier from
 		// an old profile or allow a DNS-only profile to appear ready.
 		if len(cfg.Accounts) < 2 {
-			return errors.New("Field 2 requires IMAP accounts")
+			return errors.New("RC1 requires IMAP accounts")
 		}
 		cfg.DNS = nil
 		if e = manager.VerifyCapacityState(*state); e != nil {

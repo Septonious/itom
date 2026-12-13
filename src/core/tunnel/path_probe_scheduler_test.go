@@ -29,7 +29,7 @@ func TestRC33AccountWindow(t *testing.T) {
  h.record(mailstream.PathProbeResult{Token:4,Completed:now.Add(-time.Second),RTT:200*time.Millisecond})
  h.record(mailstream.PathProbeResult{Token:3,Completed:now,RTT:100*time.Millisecond})
  r:=h.snapshot(now)
- if r.MinMS!=50 || r.LatestMS!=200 || r.MaxMS!=200 || r.Samples!=3 {t.Fatal(r)}
+ if r.MinMS!=50 || r.LatestMS!=200 || r.MedianMS!=100 || r.P95MS!=200 || r.P99MS!=200 || r.MaxMS!=200 || r.Samples!=3 {t.Fatal(r)}
  h.record(mailstream.PathProbeResult{Token:5,Completed:now,Err:context.DeadlineExceeded})
  r=h.snapshot(now)
  if r.LatestMS!=0 || r.Failures!=1 || r.MinMS!=50 {t.Fatal(r)}

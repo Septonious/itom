@@ -5,16 +5,18 @@ package conductor
 import (
 	"errors"
 	"math"
+	"math/bits"
 	"time"
 
 	"itom.local/engine/estimate"
 )
 
 const (
-	maxAccounts = 20
-	slots       = 16 // independent per account and direction
-	MinTick     = 250 * time.Millisecond
-	MaxTick     = time.Second
+	maxAccounts        = 20
+	slots              = 16 // one bit per pending ticket, per account and direction
+	fullSlots   uint16 = (1 << slots) - 1
+	MinTick            = 250 * time.Millisecond
+	MaxTick            = time.Second
 )
 
 var (
@@ -67,6 +69,7 @@ type lane struct {
 	paceRTT      time.Duration // latest verified service in this nonempty flight
 	noOverlap    time.Duration // remaining conservative pacing time
 	sent         uint64
+	occupied     [maxAccounts]uint16
 	work         [maxAccounts][slots]pending
 	used, limit  uint64
 	sample       Sample
@@ -168,11 +171,10 @@ func (f *Flight) admit(epoch uint64, d estimate.Direction, path int, n uint64, a
 		l.blocked = true
 		return Ticket{}, l.refill, ErrBusy
 	}
-	for i := range l.work[path] {
+	// Preserve the lowest free index used by the original linear search.
+	if free := fullSlots &^ l.occupied[path]; free != 0 {
+		i := bits.TrailingZeros16(free)
 		p := &l.work[path][i]
-		if p.id != 0 {
-			continue
-		}
 		l.mode = mode
 		if mode == paced {
 			if at >= l.refill {
@@ -192,6 +194,7 @@ func (f *Flight) admit(epoch uint64, d estimate.Direction, path int, n uint64, a
 		}
 		f.seq++
 		*p = pending{id: f.seq, bytes: n, start: at}
+		l.occupied[path] |= 1 << i
 		l.used += n
 		return Ticket{f, epoch, f.seq, d, path, i}, 0, nil
 	}
@@ -257,6 +260,7 @@ func (f *Flight) Finish(t Ticket, at time.Duration, result estimate.Outcome) err
 		l.burst = 0
 		l.blocked, l.gapSeen, l.partialUnit = false, false, false
 	}
+	l.occupied[t.path] &^= 1 << t.index
 	*p = pending{}
 	f.last = at
 	return nil
@@ -316,9 +320,9 @@ func (f *Flight) Tick(epoch uint64, now time.Duration) (Plan, error) {
 		s := l.sample
 		threshold := max(l.threshold, f.cfg.Target)
 		for path := 0; path < f.cfg.Accounts; path++ {
-			for j := range l.work[path] {
-				p := &l.work[path][j]
-				if p.id != 0 && now-p.start > threshold {
+			for mask := l.occupied[path]; mask != 0; mask &= mask - 1 {
+				p := &l.work[path][bits.TrailingZeros16(mask)]
+				if now-p.start > threshold {
 					s.Overdue++
 					if !p.signalled {
 						s.NewPressure++

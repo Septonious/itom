@@ -25,7 +25,7 @@ type accountRTTHistory struct {
  failures uint64
 }
 type AccountPathRTT struct {
- MinMS, LatestMS, MaxMS int64
+ MinMS, MedianMS, P95MS, P99MS, LatestMS, MaxMS int64
  Samples int
  Failures uint64
  LatestAtMS int64
@@ -43,10 +43,20 @@ func (h *accountRTTHistory) record(r mailstream.PathProbeResult) {
 }
 func (h *accountRTTHistory) snapshot(now time.Time) AccountPathRTT {
  r:=AccountPathRTT{Failures:h.failures}
+ var samples [len(h.values)]int64
  for _,v:=range h.values {
   if v.ms<=0 || now.Sub(v.at)<0 || now.Sub(v.at)>accountWindow {continue}
-  if r.Samples==0 || v.ms<r.MinMS {r.MinMS=v.ms}
-  r.MaxMS=max(r.MaxMS,v.ms);r.Samples++
+  samples[r.Samples]=v.ms
+  r.Samples++
+ }
+ // Nearest rank over the same bounded success window. A timeout is
+ // recorded as a failure and can never supply an artificial zero RTT.
+ if n:=r.Samples; n>0 {
+  slices.Sort(samples[:n])
+  r.MinMS,r.MaxMS=samples[0],samples[n-1]
+  r.MedianMS=samples[(n-1)/2]
+  r.P95MS=samples[(95*n-1)/100]
+  r.P99MS=samples[(99*n-1)/100]
  }
  if !h.latestAt.IsZero() && now.Sub(h.latestAt)>=0 && now.Sub(h.latestAt)<=accountWindow {
   r.LatestMS=h.latestMS;r.LatestAtMS=h.latestAt.UnixMilli()

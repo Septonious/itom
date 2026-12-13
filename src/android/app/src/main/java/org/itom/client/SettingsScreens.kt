@@ -71,7 +71,7 @@ import org.itom.domain.*
             UiLabel("Android kill switch", style = MaterialTheme.typography.titleMedium)
             SmallNote(if (session.phase == Phase.CONNECTED) session.metrics.protectionLabel()
                 else "Connect to check the current system setting.")
-            SmallNote("In Android VPN settings, open ITOM Field 2 and enable Always-on VPN and Block connections without VPN. Android may block excluded apps. Direct rules are intentional exceptions while connected.")
+            SmallNote("In Android VPN settings, open ITOM RC1 and enable Always-on VPN and Block connections without VPN. Android may block excluded apps. Direct rules are intentional exceptions while connected.")
             GradientButton("Open VPN settings", {
                 unavailable = runCatching { context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }.isFailure
             })

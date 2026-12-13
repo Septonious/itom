@@ -18,7 +18,7 @@ import (
 // not Android's network resolver, a routing-rule verdict, or a direct socket.
 // It follows the configured server-side exit and cannot fall back to direct.
 func (c *Client) ExitIdentity() (string, error) {
-	pool := c.currentPool()
+	pool := c.admissionPool()
 	if pool == nil || c.rebinding.Load() {
 		return "", errors.New("EXIT_NOT_CONNECTED")
 	}

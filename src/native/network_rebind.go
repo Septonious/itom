@@ -33,6 +33,18 @@ func (c *Client) currentPool() transportPool {
 	defer c.poolMu.RUnlock()
 	return c.pool
 }
+
+// Only new admissions use this gate. Diagnostics and shutdown still need
+// access to the retiring pool while Android callbacks coalesce.
+func (c *Client) admissionPool() transportPool {
+	c.poolMu.RLock()
+	defer c.poolMu.RUnlock()
+	if c.rebinding.Load() {
+		return nil
+	}
+	return c.pool
+}
+
 func (c *Client) swapPool(next transportPool) transportPool {
 	c.poolMu.Lock()
 	defer c.poolMu.Unlock()
@@ -54,6 +66,9 @@ func (c *Client) RebindNetwork() {
 		return
 	}
 	c.rebinding.Store(true)
+	if c.resolver != nil {
+		c.resolver.changeNetwork()
+	}
 	c.rebindFailure.Store(nil)
 	c.rebindEpoch++
 	if c.rebindCancel != nil {

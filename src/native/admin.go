@@ -61,7 +61,7 @@ func (c *Client) adminRequest(q adminapi.Request) (adminapi.Response, error) {
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, 20*time.Second)
 	defer cancel()
-	pool := c.currentPool()
+	pool := c.admissionPool()
 	if pool == nil { return r, errors.New("ADMIN_CONNECTION_FAILED") }
 	stream, _, e := pool.Open(ctx, wire.Connect{Host: adminapi.Host, Port: adminapi.Port})
 	if e != nil {

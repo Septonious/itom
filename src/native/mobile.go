@@ -102,7 +102,7 @@ func New(raw, dir string, host Host) (*Client, error) {
 	if cfg.Profile.Kind == "itom-android" {
 		cfg.Profile.Kind = "itom-imap-probe"
 	}
-	cfg.Profile.DNS = nil // Field 2 uses IMAP only. Application DNS is independent.
+	cfg.Profile.DNS = nil // RC1 uses IMAP only. Application DNS is independent.
 	if len(cfg.DNS) == 0 {
 		return nil, errors.New("UNDERLYING_DNS_MISSING")
 	}
@@ -173,7 +173,7 @@ func New(raw, dir string, host Host) (*Client, error) {
 	}
 	var resolverErr error
 	c.resolver, resolverErr = newDNSResolver(settings, c.dialer.Socket.DialContext, func(ctx context.Context, network, address string) (net.Conn, error) {
-		pool := c.currentPool()
+		pool := c.admissionPool()
 		if network != "tcp" || pool == nil {
 			return nil, errors.New("DNS_TUNNEL_UNAVAILABLE")
 		}
@@ -450,7 +450,7 @@ func (c *Client) openRoute(ctx context.Context, target wire.Connect) (socks.Stre
 	switch route {
 	case "VPN":
 		c.traffic.openVPN.Add(1)
-		pool := c.currentPool()
+		pool := c.admissionPool()
 		if pool == nil { return nil, netip.AddrPort{}, errors.New("NETWORK_TRANSPORT_UNAVAILABLE") }
 		return pool.Open(ctx, target)
 	case "DIRECT":

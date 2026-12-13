@@ -133,6 +133,9 @@ func TestRealNativeClientProcessHelper(t *testing.T) {
 	if stats["Upload"].(float64) < 2*(4096+128<<10) || stats["Download"].(float64) < 2*(4096+128<<10) {
 		t.Fatal("native application counters", stats)
 	}
+	if stats["GrantNegotiated"] != true || stats["UsableAccounts"].(float64)<2 || stats["ActiveLines"].(float64)<8 || stats["NetworkRebinding"]!=false || stats["MinimumAccountsDegraded"]!=false {
+		t.Fatal("live completion did not meet Android readiness",stats["GrantNegotiated"],stats["UsableAccounts"],stats["ActiveLines"],stats["NetworkRebinding"],stats["MinimumAccountsDegraded"])
+	}
 	progress, ok := stats["Application"].(map[string]any)
 	if !ok || progress["AckedPackets"].(float64) == 0 || progress["PayloadBytes"].(float64) < 2*(4096+128<<10) || stats["ControlOutstanding"] == nil {
 		t.Fatal("snapshot missing application delivery", progress)

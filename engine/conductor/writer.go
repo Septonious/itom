@@ -62,12 +62,7 @@ func (f *Flight) bindWriter(epoch uint64, d estimate.Direction, path int, at tim
 }
 
 func (l *lane) hasWork(path int) bool {
-	for i := range l.work[path] {
-		if l.work[path][i].id != 0 {
-			return true
-		}
-	}
-	return false
+	return l.occupied[path] != 0
 }
 
 // SetReady enables new work only after the caller has verified the path.
@@ -125,14 +120,7 @@ func (f *Flight) BeginAvailable(epoch uint64, d estimate.Direction, preferred in
 		}
 		// Retiring writers are never ready. A completed command can
 		// still have all sixteen receipt slots in use.
-		free := false
-		for j := range l.work[p] {
-			if l.work[p][j].id == 0 {
-				free = true
-				break
-			}
-		}
-		if !free {
+		if l.occupied[p] == fullSlots {
 			continue
 		}
 		t, retry, err := f.admit(epoch, d, p, n, at, paced)
