@@ -26,6 +26,7 @@ type drainTrial struct {
 	// A denied turn is counted separately from both requests and completed work.
 	allow    func(time.Duration) bool
 	deferred int
+	turn     func(int) int
 }
 
 func (r *drainTrial) reserve(f *conductor.Flight, p int, at time.Duration) error {
@@ -124,7 +125,13 @@ func (r *drainTrial) step(t *testing.T, f *conductor.Flight, now time.Duration) 
 	}
 	const cycle = 20 * time.Second
 	second := int(now%cycle/time.Second) - 10
-	if now%time.Second != 0 || second < 0 || second >= paths || now >= load {
+	if now%time.Second != 0 || second < 0 || now >= load {
+		return
+	}
+	if r.turn != nil {
+		second = r.turn(second)
+	}
+	if second < 0 || second >= paths {
 		return
 	}
 	if r.path >= 0 {
