@@ -26,6 +26,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -46,6 +47,15 @@ import (
 // IMAP sockets, protected dial path and application copies are production code.
 func TestNativeVPNProcessUsesReplacement(t *testing.T) {
 	exerciseNativeVPN(t, false)
+}
+
+// crypto/x509 caches the system roots on first use, including SSL_CERT_FILE.
+// Both loopback IMAP fixtures and repeat runs need the same temporary root.
+// Certificates, trust and private material never leave this test process family.
+var providerFixture struct {
+	once sync.Once
+	cert tls.Certificate
+	pem  []byte
 }
 
 func exerciseNativeVPN(t *testing.T, paired bool) {
@@ -75,7 +85,10 @@ func exerciseNativeVPN(t *testing.T, paired bool) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("native compile: %v\n%s", err, output)
 	}
-	mailCert, mailPEM := fixtureCertificate(t, []string{"localhost"}, []net.IP{net.ParseIP("127.0.0.1")})
+	providerFixture.once.Do(func() {
+		providerFixture.cert, providerFixture.pem = fixtureCertificate(t, []string{"localhost"}, []net.IP{net.ParseIP("127.0.0.1")})
+	})
+	mailCert, mailPEM := providerFixture.cert, providerFixture.pem
 	trust := filepath.Join(root, "imap.pem")
 	if err := os.WriteFile(trust, mailPEM, 0600); err != nil {
 		t.Fatal(err)

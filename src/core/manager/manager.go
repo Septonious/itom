@@ -336,7 +336,7 @@ func (u *UI) users() error {
 		return e
 	}
 	if choice == "1" {
-		name, e := u.ask("Client name")
+		name, e := u.ask("Client name (exactly admin grants this registration server management access)")
 		if e != nil {
 			return e
 		}
@@ -370,7 +370,7 @@ func (u *UI) users() error {
 	}
 	name := ""
 	if choice == "2" {
-		name, e = u.ask("New name")
+		name, e = u.ask("New name (exactly admin grants this registration server management access)")
 		if e != nil {
 			return e
 		}

@@ -27,7 +27,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import org.itom.domain.*
-import java.util.Base64
 import java.util.UUID
 
 private data class AdminField(val key: String, val label: String, val initial: String = "", val secret: Boolean = false, val multiline: Boolean = false, val required: Boolean = true, val choices: List<Pair<String, String>> = emptyList())
@@ -57,10 +56,10 @@ private enum class AdminSection(val label: String, val description: String, val 
     var output by remember { mutableStateOf("") }
     var invitation by remember { mutableStateOf("") }
     var checkID by remember { mutableStateOf("") }
-    var exportID by remember { mutableStateOf("") }
-    var exportTotal by remember { mutableLongStateOf(0) }
-    var exportGeneration by remember { mutableLongStateOf(0) }
-    var exportProgress by remember { mutableFloatStateOf(0f) }
+    val traces = (context.applicationContext as ItomApplication).graph.traces
+    val currentExport by traces.status.collectAsStateWithLifecycle()
+    val transfer = currentExport?.takeIf { it.generation == session.generation }
+    var exportGeneration by rememberSaveable { mutableLongStateOf(-1L) }
     val pending = view.pending
     val trial = pending?.active == true
     val canChange = view.authorized && status?.watchdog_available == true && session.phase == Phase.CONNECTED && !trial && !busy
@@ -88,31 +87,8 @@ private enum class AdminSection(val label: String, val description: String, val 
         form = AdminForm(title, listOf(AdminField("value", label, initial, secret))) { submit(it.getValue("value")) }
     }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        if (uri != null && exportID.isNotEmpty()) {
-            val id = exportID; val total = exportTotal; val generation = exportGeneration
-            busy = true
-            scope.launch {
-                try {
-                    withContext(Dispatchers.IO) {
-                        require(total in 1..(64L shl 20))
-                        context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                            var offset = 0L
-                            while (offset < total) {
-                                ensureActive()
-                                if (backend.snapshot.value.generation != generation) throw DomainError("ADMIN_CONNECTION_FAILED")
-                                val chunk = rpc(request("diagnostics_chunk") { put("id", id); put("offset", offset) })
-                                val bytes = Base64.getDecoder().decode(chunk.data)
-                                require(chunk.total == total && bytes.isNotEmpty() && bytes.size <= 128 * 1024 && offset + bytes.size <= total)
-                                out.write(bytes); offset += bytes.size
-                                withContext(Dispatchers.Main) { exportProgress = offset.toFloat() / total }
-                            }
-                        } ?: throw DomainError("EXPORT_FAILED")
-                    }
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { onMessage("Export incomplete. Retry when connected; the partial file may need to be removed.") }
-                finally { busy = false; exportID = ""; exportProgress = 0f }
-            }
-        }
+        if (uri != null && exportGeneration == session.generation) traces.start(uri, exportGeneration)
+        exportGeneration = -1L
     }
     val saveInvitation = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         val text = invitation
@@ -243,15 +219,16 @@ private enum class AdminSection(val label: String, val description: String, val 
                 AdminSection.DIAGNOSTICS -> {
                     item { AdminHeading("Full server trace", "Export the complete available trace with a state snapshot. No separate log viewer is needed.") }
                     item { GradientButton("Export full server trace", {
-                        call(request("diagnostics_export")) { result -> exportID = result.id; exportTotal = result.total; exportGeneration = session.generation; export.launch("ITOM_server_full_trace.zip") }
-                    }, Modifier.fillMaxWidth(), enabled = !busy, glyph = Glyph.DOWN) }
-                    if (busy && exportID.isNotEmpty()) item {
+                        exportGeneration = session.generation
+                        export.launch("ITOM_server_full_trace.zip")
+                    }, Modifier.fillMaxWidth(), enabled = !busy && currentExport?.running != true, glyph = Glyph.DOWN) }
+                    if (transfer != null) item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                SmallNote("Saving server diagnostics")
-                                SmallNote("${(exportProgress.coerceIn(0f, 1f) * 100).toInt()}%", color = Blue)
+                            SmallNote(transfer.message)
+                            if (transfer.running) {
+                                LinearProgressIndicator(progress = { transfer.progress }, modifier = Modifier.fillMaxWidth())
+                                SmallNote("You can leave this screen. Keep the VPN connected.")
                             }
-                            LinearProgressIndicator(progress = { exportProgress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
@@ -277,7 +254,7 @@ private enum class AdminSection(val label: String, val description: String, val 
                     item { SmallNote("Permanent mailbox purges, uninstall and journal migrations stay in the CLI. Initial setup and supplying a newer server binary also require local server access.") }
                 }
             }
-            if (busy && exportID.isEmpty()) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         }
     }
     form?.let { dialog ->

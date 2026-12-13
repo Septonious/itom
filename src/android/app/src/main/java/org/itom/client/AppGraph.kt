@@ -57,6 +57,7 @@ class AppGraph(val context: Context) {
     val vault = VaultStore(context)
     val catalog = PackageCatalog(context)
     val backend: SessionBackend = createBackend(context, vault)
+    val traces = ServerTraceExport(scope, backend, context.contentResolver)
     init { scope.launch { vault.load() } }
 }
 class ItomApplication : Application() {
