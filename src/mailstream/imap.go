@@ -50,6 +50,7 @@ const maximumRetentionBudget = prototypePhysicalBudget + maintenanceReserve
 const maxMailPlain = 256 << 10
 
 type mailWork struct {
+	burstUntil   time.Time
 	feedbackUntil time.Time
 	joinFeedback bool
 	queuedAt time.Time
@@ -179,6 +180,7 @@ type IMAPLink struct {
 	remoteHealthVersion uint64
 	roundRobin          uint64
 	interactiveTurn     uint64
+	burst               controlTurn
 	bulkAccount         uint64
 	bulkBytes           int
 	bulkPackets         int
@@ -496,12 +498,17 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	freshFeedback := false
 	var feedbackUntil time.Time
 	join := -1
+	var burst controlTurn
 	if ordinary {
 		if exclude == nil && !l.grantChanging && l.grantSession == packetID &&
-			l.peerSession == packetID && l.feedbackPackets > 0 && time.Now().Before(l.feedbackUntil) &&
-			len(body) <= 4096+13+headerSize+16 {
-			join = int(l.feedbackAccount)
-			feedbackUntil = l.feedbackUntil
+			l.peerSession == packetID && len(body) <= 4096+13+headerSize+16 {
+			now := time.Now()
+			if l.burst.session == packetID && now.Before(l.burst.until) {
+				burst, join = l.burst, l.burst.index
+			} else if l.feedbackPackets > 0 && now.Before(l.feedbackUntil) {
+				join = int(l.feedbackAccount)
+				feedbackUntil = l.feedbackUntil
+			}
 		}
 		turn = l.interactiveTurn
 		l.interactiveTurn++
@@ -659,7 +666,8 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if negotiation {
 			available = available && independent
 		}
-		if !available || n < 0 && (!independent || !a.readyToJoinLocked()) ||
+		sharing := n < 0 && !burst.until.IsZero()
+		if !available || n < 0 && (!independent || !a.canJoinControlLocked(burst, sharing)) ||
 			n >= 0 && idlePass && (!independent || !a.preferredControlWriterLocked(emptyPass)) ||
 			nextFeedback && idlePass && !emptyPass && !a.feedbackNextLocked() {
 			a.mu.Unlock()
@@ -668,11 +676,15 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		q := a.bulk
 		if priority {
 			work.target = nil
-			work.joinFeedback = n < 0
+			work.joinFeedback = n < 0 && !sharing
+			work.burstUntil = time.Time{}
 			q = a.fast
 			if independent {
 				work.target = a.controlWriter
 				work.queuedAt = time.Now()
+				if ordinary && exclude == nil && n >= 0 && emptyPass {
+					work.burstUntil = a.burstCutoff(work.queuedAt)
+				}
 				q = a.interactive
 				if separateFeedback {
 					work.feedbackUntil = feedbackUntil
@@ -688,6 +700,13 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 			}
 			a.mu.Unlock()
 			a.sentPacket(body)
+			if !work.burstUntil.IsZero() {
+				l.mu.Lock()
+				if work.burstUntil.After(l.burst.until) {
+					l.burst = controlTurn{index: index, until: work.burstUntil, session: packetID}
+				}
+				l.mu.Unlock()
+			}
 			if work.joinFeedback {
 				l.mu.Lock()
 				if l.feedbackAccount == uint64(index) && l.feedbackUntil == feedbackUntil {

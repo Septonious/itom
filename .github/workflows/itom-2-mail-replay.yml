@@ -95,3 +95,41 @@ jobs:
           path: ${{ runner.temp }}/replay/replay.json
           if-no-files-found: error
           retention-days: 30
+
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [home, pressure, tail-direct, tail-exit]
+    env:
+      GOWORK: 'off'
+      GOMEMLIMIT: 768MiB
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            src
+            scripts/stage2
+            engine
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Fetch pinned modules
+        run: |
+          (cd src/qualification && go mod download)
+      - name: Run native worker with local TLS and eight requested accounts
+        env:
+          GOPROXY: 'off'
+        run: python3 scripts/stage2/compare_rc22.py . ${{ matrix.mode }} comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: comparison-current-${{ matrix.mode }}
+          path: comparison.json
+          if-no-files-found: error
+          retention-days: 30

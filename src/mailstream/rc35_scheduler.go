@@ -11,13 +11,16 @@ func (l *IMAPLink) rc35InteractiveOrder(start int, turn uint64, allowed [20]bool
 	if bulk := l.recentFeedbackBulk(); bulk == 0 || time.Since(time.Unix(0, bulk)) >= time.Second {
 		return l.idleInteractiveOrder(start, turn, allowed, excluded, ranked)
 	}
-	if turn%5 == 0 {
+	// Even an exploration turn must avoid a stalled serialized writer.
+	// Preserve round-robin exploration for fast service and unmeasured links.
+	explore := turn%5 == 0
+	if explore && !l.adaptiveAccounts.Load() {
 		return nil
 	}
 	now := time.Now()
 	var storage [20]interactiveRoute
 	routes := storage[:0]
-	measured := 0
+	measured, slow := 0, 0
 	for n := range l.accounts {
 		i := (start + n) % len(l.accounts)
 		a := l.accounts[i]
@@ -32,6 +35,9 @@ func (l *IMAPLink) rc35InteractiveOrder(start int, turn uint64, allowed [20]bool
 				if mean > 0 && at > 0 && !now.Before(time.Unix(0, at)) && now.Sub(time.Unix(0, at)) <= 15*time.Second {
 					service = time.Duration(mean + a.controlServiceJitter.Load())
 					measured++
+					if time.Duration(mean) >= 60*time.Millisecond {
+						slow++
+					}
 				}
 				service = max(service, 5*time.Millisecond)
 				cost = service + time.Duration(len(a.interactive)+p.rc35WriterUsed())*max(10*time.Millisecond, service/2)
@@ -47,7 +53,7 @@ func (l *IMAPLink) rc35InteractiveOrder(start int, turn uint64, allowed [20]bool
 		}
 		routes = append(routes, interactiveRoute{i, cost})
 	}
-	if measured < 2 {
+	if measured < 2 || explore && slow*2 < measured {
 		return nil
 	}
 	return rankInteractive(routes, 10*time.Millisecond, ranked)

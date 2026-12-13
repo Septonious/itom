@@ -660,6 +660,7 @@ func (s *Session) dispatchLoop() {
 }
 
 func (s *Session) receiveLoop() {
+	var acknowledged smallReceipts
 	var dnsBatch []dnsFeedbackRecord
 	for {
 		var plain,wire []byte
@@ -813,6 +814,9 @@ func (s *Session) receiveLoop() {
 				}
 				s.seen[seq%replaySlots], s.seenValid[seq%replaySlots] = seq, true
 				s.highest = max(s.highest, seq)
+			}
+			if f.kind == frameData && len(f.data) <= 4096 && !fromDNS && !acknowledged.needed(seq, duplicate, time.Now()) {
+				continue
 			}
 			bulkReceipt := f.kind == frameData && len(f.data) > 4096
 			if bulkReceipt && !fromDNS {

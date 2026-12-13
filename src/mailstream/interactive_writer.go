@@ -38,6 +38,7 @@ func (a *mailAccountState) publishInteractive() {
 		return batch
 	}
 	publishUrgent := func(work mailWork) {
+		a.waitBurst(work)
 		publish([]mailWork{work}, collectUrgent)
 	}
 	for {
@@ -138,8 +139,8 @@ func (a *mailAccountState) publishInteractive() {
 	}
 }
 
-// Coalesce only already queued compatible urgent records; never start a timer
-// on the interactive path. The first incompatible work is held by the sole
+// Coalesce only already queued compatible urgent records; the slow-link deadline
+// belongs to the publisher, never this collector. The first incompatible work is held by the sole
 // publisher so later records cannot overtake it across a writer/session change.
 func collectReadyInteractive(first mailWork, queue <-chan mailWork) ([]mailWork, *mailWork) {
 	return collectReadyLimit(first, queue, 16)
@@ -193,7 +194,7 @@ func (a *mailAccountState) publishWithSlot(works []mailWork, collect func(mailWo
 	defer p.interactiveMu.Unlock()
 	// A second literal sent to a serial provider cannot become visible
 	// earlier than the first. Keep it collectable until the first tag
-	// arrives, bounded by one measured service turn.
+	// arrives, bounded by eight normal service turns and at most one second.
 	if collect != nil && len(p.interactiveTags) > 0 && p.controlStarted.Load() > 0 {
 		p.waitControlTurn(a, dequeued)
 	}
@@ -340,6 +341,17 @@ func (a *mailAccountState) preferredControlWriterLocked(empty bool) bool {
 	if empty && (a.controlQueued > 0 || p.actorControlActive.Load() != 0 || len(a.feedbackQueue) != 0 || a.reclaiming.Load()) {
 		return false
 	}
+	if !empty && len(p.interactiveTags) > 0 && a.link != nil && a.link.adaptiveAccounts.Load() {
+		now := time.Now()
+		if a.canJoinTurnLocked(p, now) {
+			return true
+		}
+		if service := time.Duration(a.controlServiceMean.Load()); service >= 60*time.Millisecond {
+			if at := p.controlStarted.Load(); at > 0 && now.Sub(time.Unix(0, at)) > service*3/2 {
+				return false
+			}
+		}
+	}
 	return rc35UrgentWriterAvailable(len(a.interactive), p.rc35WriterUsed(), cap(p.interactiveTags), empty)
 }
 
@@ -370,7 +382,11 @@ func (p *mailPipe) waitControlTurn(a *mailAccountState, now time.Time) {
 	if service < 60*time.Millisecond {
 		return
 	}
-	timer := time.NewTimer(service)
+	// One slow tag can outlive several normal service turns. Sending
+	// a second command during that stall makes its contents immutable
+	// and doubles the queue delay for all subsequent work. Keep one
+	// collectable turn while the provider catches up, with a hard bound.
+	timer := time.NewTimer(8 * service)
 	defer timer.Stop()
 	for len(p.interactiveTags) > 0 {
 		select {
@@ -383,4 +399,16 @@ func (p *mailPipe) waitControlTurn(a *mailAccountState, now time.Time) {
 			return
 		}
 	}
+}
+
+// A busy writer with an almost-ready batch can be earlier than an
+// unqueued writer with a freshly submitted or overdue literal.
+func (a *mailAccountState) canJoinTurnLocked(p *mailPipe, now time.Time) bool {
+	if a.link == nil || !a.link.adaptiveAccounts.Load() || len(p.interactiveTags) != 1 || p.actorControlActive.Load() != 0 || len(a.interactive) >= 12 || a.reclaiming.Load() {
+		return false
+	}
+	service := time.Duration(a.controlServiceMean.Load())
+	at := a.controlServiceAt.Load()
+	start := p.controlStarted.Load()
+	return service >= 60*time.Millisecond && at > 0 && start > 0 && rc35Fresh(time.Unix(0, at), now, 3*time.Second) && rc35Fresh(time.Unix(0, start), now, service*3/2)
 }
