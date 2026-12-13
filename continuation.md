@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Profile ownership and passive demand · 13 December 2026
+
+[Grants and live handoff](docs/stage2/profiles.md) · [Independent setup and demand comparison](docs/stage2/account-control.md) · [Latest combined report](docs/stage2/results/2b68cb1ddea5.md)
+
+The standalone, optional profile now handles verified writer handoff and bounded expansion. On variable grants the selected change reduced late writes from 106,087 to 49,805 across 5,113,984 attempts. All 24 reserved adaptive cases still missed the maximum. Keep fixed limits and original independent failures visible. Next test pressure and recovery under partial grants. No production integration.
+
 ## Reopening and capacity · 13 December 2026
 
 [Local recovery and clock study](docs/stage2/recovery-capacity.md) · [Combined qualification](docs/stage2/results/49e2fbd33800.md)
