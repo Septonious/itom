@@ -57,7 +57,7 @@ type demandEvidence struct {
 // clock as Tick. Never sum saturated paths or use a previous busy window
 // as a current observation. Old timing tails can veto growth but never
 // cause a cut. Only distinct terminal events can support two bad ticks.
-func accountEvidence(tick Plan, m estimate.NetworkModel, d estimate.Direction, usable int) (demandEvidence, bool) {
+func accountEvidence(tick Plan, m estimate.NetworkModel, d estimate.Direction, usable int, restoring bool) (demandEvidence, bool) {
 	v := tick.Directions[d]
 	q := m.Capacity.Paths[0][d]
 	w := q.Observed
@@ -79,12 +79,22 @@ func accountEvidence(tick Plan, m estimate.NetworkModel, d estimate.Direction, u
 	s := m.Timing.Paths[0].Measurements[d][estimate.VerifiedDelivery][estimate.Loaded]
 	recent := s.State == estimate.Fresh && s.Count > 0 && s.Age >= 0 && s.Age < tick.Span &&
 		s.Min > 0 && s.Min <= s.Median && s.Median <= s.P95 && s.P95 <= s.P99 && s.P99 <= s.Max
-	clean := recent && v.Verified > 0 && !failed && s.Ambiguous == 0 && s.Timeouts == 0 &&
-		v.Late == 0 && v.Overdue == 0 && !v.NearLimit && v.NewPressure == 0 && v.Reason != Protect &&
+	// Writer saturation requires both a denied admission and pending
+	// work exceeding 1/16 of the verified bytes in the same interval.
+	saturated := usable > 0 && v.BlockedWriters == usable && w.Busy && v.Verified >= 2 && q.Pending > w.UsefulBytes/16
+	if restoring {
+		// A few completions across a wide grant are too little evidence
+		// for accelerated recovery. Require one per writer on average.
+		saturated = saturated && v.Verified >= uint64(usable)
+	}
+	// Below baseline a few target misses can coexist with clear writer
+	// pressure after the link recovers. Require on-time progress too.
+	// Never extend this exception to growth above the baseline.
+	timely := v.Late == 0 || (restoring && saturated && v.Late < v.Verified && v.PressureLate == 0)
+	clean := recent && timely && v.Verified > 0 && !failed && s.Ambiguous == 0 && s.Timeouts == 0 &&
+		v.Overdue == 0 && !v.NearLimit && v.NewPressure == 0 && v.Reason != Protect &&
 		s.P95 <= v.PressureAt*9/10
-	// A busy interval that exhausted every usable writer, with a queue
-	// exceeding 1/16 of verified bytes, can support expansion.
-	busy := clean && usable > 0 && v.BlockedWriters == usable && w.Busy && v.Verified >= 2 && q.Pending > w.UsefulBytes/16
+	busy := clean && saturated
 	return demandEvidence{bad: bad, clean: clean, busy: busy, progress: v.Verified > 0}, true
 }
 
@@ -109,7 +119,7 @@ func (c DemandControl) Next(tick Plan, m estimate.NetworkModel, usable int) (Dem
 	}
 	clean, progress, quiet := true, false, true
 	for d := estimate.Upload; d <= estimate.Download; d++ {
-		e, ok := accountEvidence(tick, m, d, usable)
+		e, ok := accountEvidence(tick, m, d, usable, c.target < c.baseline)
 		if !ok {
 			c.reset()
 			return c, TargetInsufficient, nil
@@ -164,14 +174,29 @@ func (c DemandControl) Next(tick Plan, m estimate.NetworkModel, usable int) (Dem
 		c.busy = [2]int{}
 		return c, TargetHold, nil
 	}
-	c.clean = min(c.clean+1, 4)
+	// Keep ordinary recovery strict. Mixed deadline results can only
+	// qualify through two consecutive saturated ticks on the same side.
+	if tick.Directions[0].Late == 0 && tick.Directions[1].Late == 0 {
+		c.clean = min(c.clean+1, 4)
+	} else {
+		c.clean = 0
+	}
+	saturated := max(c.busy[0], c.busy[1]) >= 2
 	if c.target < c.baseline {
-		if c.clean >= 4 {
-			c.target++
-			c.reset()
-			return c, TargetRestore, nil
+		if !saturated && c.clean < 4 {
+			return c, TargetHold, nil
 		}
-	} else if c.target < c.maximum && max(c.busy[0], c.busy[1]) >= 2 {
+		step := 1
+		if saturated {
+			// No more than double, and at most three additional grants
+			// per settled plan. Pending verification blocks another step.
+			step = min(c.target, 3)
+		}
+		c.target = min(c.baseline, c.target+step)
+		c.reset()
+		return c, TargetRestore, nil
+	}
+	if c.target < c.maximum && saturated {
 		c.target = min(c.maximum, c.target+max(1, c.target/2))
 		c.reset()
 		return c, TargetExpand, nil
