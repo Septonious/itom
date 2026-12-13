@@ -1,0 +1,24 @@
+{
+  "base": "748c3a9acad1fc5dc32f53342cc278450280d00d",
+  "candidate": "629dfc9660eec220df3d65e48e9aeec7db366b1e",
+  "harness": "629dfc9660eec220df3d65e48e9aeec7db366b1e",
+  "processors": 1,
+  "logs": {
+    "base-comparison.log": "3d5a570bcc29e19f304044aefc6b62cea1ee55fdb92f3899e992e14fe8115b44",
+    "candidate-comparison.log": "94f4cba175ea57499e7482081697816a6c5cf434fa0a99180fd426c73ecf3cb2",
+    "1-base.log": "2c4c3902ab9c5ef640dfab3ebcc6981ec798eb5ceadedd0104ccf91a07fbd18b",
+    "1-candidate.log": "00cf30705b4ad17fb02619e2f6481c055a3b597c75a8744e8abcbb079038d760",
+    "2-candidate.log": "6c0d4f6a2c6a57aa4ca2572efbd0529391b466b50f22807790b58efbc58e1a68",
+    "2-base.log": "396d66132a4630e572c0097e17ba8c6e1a21b38ee1240b07a83d70f506439535",
+    "3-base.log": "ccbdf1681d5b9b5ea0f1b81036db222425616d0b66daf68d4b757f059044e692",
+    "3-candidate.log": "d02baf14a95a70e31fbe3131e00376f517bb0608f352e18569ca2d0a70add4a8",
+    "4-candidate.log": "17c9ede918eb79d1f97b7b809673f17355f3d132b505fe32d66f87909454f895",
+    "4-base.log": "53d61af3315aa5d0c0c1e79bd316c6cecacdf5b420b2e687605fa5e1c96986ea",
+    "5-base.log": "68d9f288c93aae3e1145c2d5b1fe5129d6a8404fdc850f82d084f1ebb329c508",
+    "5-candidate.log": "e5db698d00d8541af87f24b6065b5707e81eaacb11d98829578d05cc416b9147",
+    "6-candidate.log": "c15ca891e32e2c74527fe4ed7411c643da5f4db7b78957aebe04e5bf811b5252",
+    "6-base.log": "6c5ff8f833de91dc5a702a52d5ab03b9f1873b9c9f030f293fbb3473be9dcc9e"
+  },
+  "go": "go version go1.27.1 linux/amd64",
+  "comparison": "steps=4096 writes=916 ambiguous=46 rejected=1952 unchanged=1228 digest=53d4d6c9d58cceba2856aa107a3fa353d2f186bf2a746f523db929efc663d0c0"
+}

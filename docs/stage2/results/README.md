@@ -8,6 +8,7 @@
 
 | Tested source | Evidence | Offline decision | Standalone promotion | Production integration | Field acceptance |
 |---|---|---|---|---|---|
+| [629dfc96](https://github.com/Septonious/itom/commit/629dfc9660eec220df3d65e48e9aeec7db366b1e) | [Ledger replay and reader timing](../ledger-replay.md) · [Report](629dfc9660ee.md) · [Manifest](629dfc9660ee.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49095115692) | Shared **PASS** · 394 tests and eight fuzz seed suites · independent **FAIL** 147/420 | Blocked | Unassessed | Unassessed |
 | [eef086ba](https://github.com/Septonious/itom/commit/eef086bae1516376e6a250ad6d9736479b93901e) · 50a55294 · d4be37ab | [Account budget and independent owners](../account-budget.md) · [Report](eef086bae151.md) · [Manifest](eef086bae151.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49093717796) | Shared **PASS** · 147/420 demand misses · 1,440 ordinary and 216 race deliveries per reader revision | Blocked | Unassessed | Unassessed |
 | [3b3e7d65](https://github.com/Septonious/itom/commit/3b3e7d650c3af164c5791176c686b46e2db6b6df) | [One account ledger](../consumer.md#one-decision-owner-and-one-account-ledger) | Shared local budget **PASS** · 1,440 ordinary and 360 race deliveries, both unconfirmed records charged through restart in every case | Blocked | Unassessed | Unassessed |
 | [69b07fee](https://github.com/Septonious/itom/commit/69b07fee4db8feea2e5abc58fc1500ecc9df244b) | [Progress during a held upload](../consumer.md#reverse-progress-while-the-upload-reader-is-down) | Joint local **PASS** · 30 race cases with 510 reverse deliveries during the interruption, 3,840 forward messages verified | Blocked | Unassessed | Unassessed |
@@ -56,6 +57,10 @@
 | `8733238f` and `e87a5e7c` | [CP14 and independent recheck](../independent-requalification.md) | Original suites passed with additional audit gaps | Historical | Unassessed | Unassessed |
 
 ## Latest decision
+
+Retain [the reservation and evidence checks](../ledger-replay.md) in standalone Stage II. The paired ledgers agreed on 4,096 updates. Independent demand, burst and allocation failures remain. Preserve the existing gates and test loss of the decision owner next.
+
+## Earlier writer integration decision
 
 Keep [independent readers and exclusive writer ownership](../writer-integration.md) for controlled standalone work. Opt-in rotation reduces waiting behind unrelated bulk writes. The bulk median increased, especially under CPU contention. The earlier independent demand failures remain. Use the combined runner before proposing promotion.
 

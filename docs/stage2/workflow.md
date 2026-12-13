@@ -36,6 +36,10 @@ Run the [delayed-start comparison](ordered-evidence.md#verification) with the or
 
 Run [both endpoint budget checks](consumer.md#checks-and-limits) when changing profile ownership, command settlement or account charges. Keep the control reserve independent from the physical flight limit. Measure both endpoint role counts. Verify stale failures, drain refusal with an outstanding command and full reconstruction after the disk store reopens.
 
+For [separate endpoint processes and a common ledger](account-budget.md#reproduction), run the race and ordinary timing variants of `recheck.py --process-budget`. Validate both transcripts with `process_budget_results.py`. Use the default three rounds for race and `--rounds 20` with ordinary timing. Require both sets of endpoint records, one aggregate ledger, exact role teardown and a retained charge for unconfirmed commands. Report the wait, command occupancy, reader service and durable receipt separately.
+
+For the [paired replay comparison](ledger-replay.md#reproduce), run `admission.py --replay` on af63b7f0 or an identical engine. The original reservation-only comparison requires d4be37ab. Preserve matched source checks, fresh output paths, both execution orders, the comparison digest and separate timing with and without competing work.
+
 For ledger validation changes compare [full synchronous mutations and validation](retention-cost.md#reproduce) on the same storage class with the same toolchain. Record full reopen checks and active generation counts. Keep the previous version reader, corruption, ambiguous debt, restart and process-exit tests. Memory-backed performance cannot establish device durability or throughput.
 
 For the [three-way persistence comparison](snapshot-cost.md#reproduce), require the reference and ordered engine to differ only in ledger.go, and the ordered and candidate engine only in store.go. Use the pinned ee2186f7 checkout to reproduce the original trial. Keep full commit timings separate from encoding costs.

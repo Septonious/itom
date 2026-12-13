@@ -7,6 +7,14 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Matched ledger recovery · 13 December 2026
+
+[Replayed evidence and open gates](docs/stage2/ledger-replay.md) · [Two independent endpoints](docs/stage2/account-budget.md) · [Clean qualification](docs/stage2/results/629dfc9660ee.md)
+
+Continue on this Stage II branch. The engine tested at 629dfc96 rejects requests over budget and handles exact receipt and tag repeats before copying the snapshot. One decision owner coordinates two child processes in a local fixture. Loss of a command response stays distinct from a verified delivery. A gate failure remains visible in 147 of 420 independent cases. Automatic maintenance stays off.
+
+Next interrupt the decision owner after reservation, publication and receipt, then reconcile from durable state with no hint about the interruption. Keep the original data and control limits. After that, measure a late or missed reader wakeup at 2 and 5 Mbps. Preserve the independent load schedules, 200 ms threshold, ordered delivery and cellular comparisons. No application, field or Stage III promotion.
+
 ## Shared account limits · 13 December 2026
 
 [Current measurements and gaps](docs/stage2/progress.md) · [Shared ledger, both endpoint lifecycles and repeat failure](docs/stage2/consumer.md#one-decision-owner-and-one-account-ledger) · [Full engine report](docs/stage2/results/df04d0464f66.md)
