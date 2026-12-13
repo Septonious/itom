@@ -2,13 +2,11 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
-	"itom.local/core/relay"
 	"net"
 	"strconv"
 
+	"itom.local/core/relay"
 	"itom.local/core/servercfg"
 	"itom.local/core/tunnel"
 	"itom.local/core/wire"
@@ -37,25 +35,29 @@ func serveFixture(ctx context.Context, cfg servercfg.Config, dir, origin, echo s
 	})
 }
 
-// Two independently authenticated TLS endpoints, same tunnel server and native
+// Paired QUIC endpoints over UDP, same tunnel server and native
 // TCP frontend. Only this fixture can dial its generated loopback origins.
 func serveEncryptedFixture(ctx context.Context, cfg servercfg.Config, dir, origin, echo string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	ln, e := net.Listen("tcp", "127.0.0.1:0")
+	ln, e := net.ListenPacket("udp", "127.0.0.1:0")
 	if e != nil {
 		return e
 	}
 	defer ln.Close()
-	var key [32]byte
-	if _, e = rand.Read(key[:]); e != nil {
-		return e
-	}
-	rc := relay.Config{Address: ln.Addr().String(), Key: hex.EncodeToString(key[:])}
-	d, e := relay.New(rc)
+	rc, e := relay.SetAddresses(relay.Config{}, ln.LocalAddr().String(), ln.LocalAddr().String())
 	if e != nil {
 		return e
 	}
+	export, e := relay.Export(rc)
+	if e != nil {
+		return e
+	}
+	d, e := relay.New(export)
+	if e != nil {
+		return e
+	}
+	defer d.Close()
 	done := make(chan error, 1)
 	go func() {
 		done <- relay.ServeWithDial(ctx, rc, ln, func(call context.Context, network, address string) (net.Conn, error) {

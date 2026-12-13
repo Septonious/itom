@@ -66,6 +66,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("--expected-revision", required=True)
+    parser.add_argument("--encrypted-exit", action="store_true")
     opt = parser.parse_args()
     opt.out.mkdir(exist_ok=False, parents=True)
     with tempfile.TemporaryDirectory() as work:
@@ -75,18 +76,21 @@ def main():
                         dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=HERE)),
                         provider=build("provider", provider), worker=build("worker", worker))
         dest = Path(work) / "trial"
-        issues = run(provider, worker, dest, 15, "minus", 2, False,
+        issues = run(provider, worker, dest, 15, "minus", 2, False, encrypted=opt.encrypted_exit,
                      account_ceiling=8, expected_revision=opt.expected_revision)
         data = json.loads((dest / "result.json").read_text())
         report = summarize(data, opt.expected_revision)
-        report.update(identity=identity, historical_screen=issues)
+        report.update(identity=identity, historical_screen=issues,
+                      encrypted_exit=data.get("encrypted_exit"), requested_exit=opt.encrypted_exit)
         # A nonzero worker exit is independent of historical speed policy.
         for misses in report["failed_checks"].values():
             misses.extend(issue for issue in issues if issue.startswith("worker exit "))
+            if data.get("encrypted_exit") is not opt.encrypted_exit:
+                misses.append("missing or mismatched exit fixture evidence")
             if identity["dirty"]:
                 misses.append("uncommitted source changes")
         output(opt.out / "screen.json", report)
-        print(identity)
+        print(identity, "encrypted_exit", data.get("encrypted_exit"))
         for phase in ("idle", "download", "upload", "post_load"):
             print(phase, {k: v for k, v in report["application"].get(phase, {}).items()
                           if k != "receiver_mbps"})

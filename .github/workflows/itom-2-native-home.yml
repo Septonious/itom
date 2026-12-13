@@ -17,7 +17,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        trial: [1, 2]
+        include:
+          - {trial: 1, exit_args: ''}
+          - {trial: 2, exit_args: ''}
+          - {trial: 3, exit_args: '--encrypted-exit'}
+          - {trial: 4, exit_args: '--encrypted-exit'}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -44,7 +48,7 @@ jobs:
       - name: Run both policies on one native TLS and TUN workload
         env:
           GOPROXY: 'off'
-        run: python3 src/qualification/stage2_screen.py "$RUNNER_TEMP/native-home" --expected-revision itom-2-0-rc1
+        run: python3 src/qualification/stage2_screen.py "$RUNNER_TEMP/native-home" --expected-revision itom-2-0-rc1 ${{ matrix.exit_args }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

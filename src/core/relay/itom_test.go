@@ -11,11 +11,11 @@ import (
 )
 
 func TestRC5RelayDefaultFailClosed(t *testing.T) {
-	ln, e := net.Listen("tcp", "127.0.0.1:0")
+	ln, e := net.ListenPacket("udp", "127.0.0.1:0")
 	if e != nil {
 		t.Fatal(e)
 	}
-	addr := ln.Addr().String()
+	addr := ln.LocalAddr().String()
 	ln.Close()
 	d, e := New(Config{Address: addr, Key: strings.Repeat("ab", 32), TimeoutMS: 100})
 	if e != nil {
@@ -33,13 +33,13 @@ func TestRC5RelayDefaultFailClosed(t *testing.T) {
 	}
 }
 func TestRC5RelayPublicPolicy(t *testing.T) {
-	ln, e := net.Listen("tcp", "127.0.0.1:0")
+	ln, e := net.ListenPacket("udp", "127.0.0.1:0")
 	if e != nil {
 		t.Fatal(e)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	cfg := Config{Address: ln.Addr().String(), Key: strings.Repeat("12", 32), TimeoutMS: 1000}
+	cfg := Config{Address: ln.LocalAddr().String(), Key: strings.Repeat("12", 32), TimeoutMS: 1000}
 	go func() { done <- Serve(ctx, cfg, ln) }()
 	defer func() {
 		cancel()
@@ -66,13 +66,13 @@ func TestRC5RelayPublicPolicy(t *testing.T) {
 }
 
 func TestRC5MeasuredRelayPayload(t *testing.T) {
-	ln, e := net.Listen("tcp", "127.0.0.1:0")
+	ln, e := net.ListenPacket("udp", "127.0.0.1:0")
 	if e != nil {
 		t.Fatal(e)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	cfg := Config{Address: ln.Addr().String(), Key: strings.Repeat("12", 32), TimeoutMS: 1000}
+	cfg := Config{Address: ln.LocalAddr().String(), Key: strings.Repeat("12", 32), TimeoutMS: 1000}
 	m := &Metrics{}
 	go func() { done <- serve(ctx, cfg, ln, (&net.Dialer{}).DialContext, m) }()
 	defer func() {

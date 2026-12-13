@@ -99,11 +99,11 @@ func run(args []string) error {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, terminationSignal())
 		defer stop()
-		ln, e := net.Listen("tcp", c.Listen)
+		ln, e := net.ListenPacket("udp", c.Listen)
 		if e != nil {
 			return e
 		}
-		log.Print("event=encrypted_exit_listening protocol=" + relay.Protocol + " address=" + ln.Addr().String())
+		log.Print("event=encrypted_exit_listening transport=udp protocol=" + relay.Protocol + " address=" + ln.LocalAddr().String())
 		metrics := &relay.Metrics{}
 		done := make(chan struct{})
 		go func() {
@@ -139,12 +139,13 @@ func run(args []string) error {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, terminationSignal())
 		defer stop()
+		defer d.Close()
 		conn, e := d.Connect(ctx, *target)
 		if e != nil {
 			return e
 		}
 		defer conn.Close()
-		fmt.Println("Authenticated encrypted exit TCP connection succeeded (no direct fallback). Protocol: " + relay.Protocol)
+		fmt.Println("Authenticated TCP destination reached over QUIC/UDP. Protocol: " + relay.Protocol)
 		return nil
 	case "admin-guard":
 		return adminserver.RunGuard(*state, *transaction)
@@ -239,6 +240,7 @@ func run(args []string) error {
 		if e != nil {
 			return e
 		}
+		defer upstream.Close()
 		e = tunnel.ServeManagedWithRoute(ctx, cfg, filepath.Join(*state, "tunnel-server"), logger, admin.Dial, upstream)
 		if ctx.Err() != nil {
 			e = withoutCancellation(e)

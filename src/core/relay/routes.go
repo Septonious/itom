@@ -119,3 +119,15 @@ func (r *Routes) RouteMode() string {
 	}
 	return d.RouteMode()
 }
+
+// Close is called when the primary service has drained its route users.
+// Old configurations expire at the QUIC idle timeout after their last stream.
+func (r *Routes) Close() error {
+	r.mu.Lock()
+	d := r.active
+	r.mu.Unlock()
+	if d != nil {
+		return d.Close()
+	}
+	return nil
+}

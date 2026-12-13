@@ -32,12 +32,12 @@ func TestRC5RoutesReloadAndFailClosed(t *testing.T) {
 	if _, err := routes.Dial(ctx, "example.com:443", direct); err == nil || directCalls != 1 {
 		t.Fatal("absent route did not use configured direct mode")
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	cfg, err := SetAddresses(Config{}, ln.Addr().String(), ln.Addr().String())
+	cfg, err := SetAddresses(Config{}, ln.LocalAddr().String(), ln.LocalAddr().String())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -42,7 +42,7 @@ func (u *UI) RunExit() error {
 		return err
 	}
 	for {
-		fmt.Fprintln(u.Out, "ITOM exit manager\n1. Set up exit\n2. Start exit\n3. Stop exit\n4. Export configuration\n5. Update exit from newest ITOM .bin in /tmp\n6. Uninstall exit from this server\n0. Quit")
+		fmt.Fprintln(u.Out, "ITOM exit manager · QUIC over UDP\n1. Set up exit\n2. Start exit\n3. Stop exit\n4. Export configuration\n5. Update exit from newest ITOM .bin in /tmp\n6. Uninstall exit from this server\n0. Quit")
 		choice, err := u.ask("Selection")
 		if err != nil {
 			return err
@@ -87,11 +87,11 @@ func (u *UI) setupExit(path string) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	address, err := u.ask("External host:port")
+	address, err := u.ask("External UDP host:port")
 	if err != nil {
 		return err
 	}
-	listen, err := u.ask("Listen host:port")
+	listen, err := u.ask("Listen UDP host:port")
 	if err != nil {
 		return err
 	}
@@ -166,6 +166,7 @@ func (u *UI) importExit(verify func(context.Context, *relay.Dialer) error) error
 	if err != nil {
 		return err
 	}
+	defer d.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	err = verify(ctx, d)
@@ -178,10 +179,8 @@ func (u *UI) importExit(verify func(context.Context, *relay.Dialer) error) error
 	check := exitCheck{At: time.Now().UTC(), Address: cfg.Address, Result: "verified"}
 	if err != nil {
 		check.Result = err.Error()
-	} else if d.AdvertisesUDP() {
-		check.Result = "TCP verified, exit advertises UDP"
 	} else {
-		check.Result = "TCP verified, TCP-only exit. Upgrade the exit for UDP."
+		check.Result = "QUIC over UDP verified with a TCP destination"
 	}
 	recordErr := writePrivate(filepath.Join(u.State, "exit-check.json"), check)
 	return errors.Join(err, recordErr)

@@ -11,14 +11,14 @@ import (
 )
 
 func validateIdentity(c Config) error {
+	if c.DirectFallback != nil && *c.DirectFallback {
+		return errors.New("a configured exit cannot enable direct fallback")
+	}
 	if c.Version == 0 && c.ExitSeed == "" && c.ExitPublic == "" {
 		return nil
 	}
 	if c.Version != 2 {
 		return errors.New("unknown exit pairing version")
-	}
-	if c.DirectFallback != nil && *c.DirectFallback {
-		return errors.New("paired exit cannot enable direct fallback")
 	}
 	pub, err := keyBytes(c.ExitPublic)
 	if err != nil {

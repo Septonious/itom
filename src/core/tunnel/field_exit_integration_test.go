@@ -21,11 +21,11 @@ func TestNativeVPNPairedExit(t *testing.T) { exerciseNativeVPN(t, true) }
 
 func fieldExit(t *testing.T, root, https string) ExitRoute {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := relay.SetAddresses(relay.Config{}, listener.Addr().String(), listener.Addr().String())
+	cfg, err := relay.SetAddresses(relay.Config{}, listener.LocalAddr().String(), listener.LocalAddr().String())
 	if err != nil {
 		t.Fatal(err)
 	}

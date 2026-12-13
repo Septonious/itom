@@ -11,11 +11,11 @@ import (
 )
 
 func TestPairedExitClassifiesDialAndCooldownAndRecovers(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := ln.Addr().String()
+	addr := ln.LocalAddr().String()
 	ln.Close()
 	cfg, err := SetAddresses(Config{}, addr, addr)
 	if err != nil {
@@ -49,7 +49,7 @@ func TestPairedExitClassifiesDialAndCooldownAndRecovers(t *testing.T) {
 	if d.NegotiationCounts()["exit_unavailable_transitions"] != 1 || d.NegotiationCounts()["direct_fallback_attempts"] != 0 {
 		t.Fatal("incorrect accounting")
 	}
-	ln, err = net.Listen("tcp", addr)
+	ln, err = net.ListenPacket("udp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,51 +88,22 @@ func TestPairedExitRecoveryBackoffBounded(t *testing.T) {
 }
 
 func TestPairedExitPreservesTLSFailure(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	addr := ln.Addr().String()
-	cfg, err := SetAddresses(Config{}, addr, addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.TimeoutMS = 500
-	d, err := New(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		c, e := ln.Accept()
-		if e == nil {
-			c.Close()
-		}
-	}()
-	c, err := d.Dial(context.Background(), "example.com:443", func(context.Context, string) (net.Conn, error) {
-		t.Error("unexpected direct")
-		return nil, errors.New("direct")
-	})
-	<-done
-	if c != nil || !errors.Is(err, mailstream.ErrExitRelayTLS) {
-		t.Fatalf("TLS failure became %v %v", c, err)
-	}
-	if d.dialFailures != 0 {
-		t.Fatal("TLS failure entered dial backoff")
+	d, _ := testExit(t)
+	d.tls.NextProtos = []string{"itom-exit/1"}
+	if c, err := d.Dial(t.Context(), testTarget(t), nil); c != nil || !errors.Is(err, mailstream.ErrExitRelayTLS) || d.dialFailures != 0 {
+		t.Fatal(c, err)
 	}
 }
 
 // A recovery generation admits only one physical attempt, even under a
 // concurrent OPEN burst. The other streams fail closed with the cooldown code.
 func TestPairedExitSingleRecoveryProbe(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	addr := ln.Addr().String()
+	addr := ln.LocalAddr().String()
 	cfg, err := SetAddresses(Config{}, addr, addr)
 	if err != nil {
 		t.Fatal(err)
@@ -157,24 +128,22 @@ func TestPairedExitSingleRecoveryProbe(t *testing.T) {
 		}
 		result <- e
 	}()
-	if err := ln.(*net.TCPListener).SetDeadline(time.Now().Add(time.Second)); err != nil {
+	if err := ln.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	c, err := ln.Accept()
-	if err != nil {
+	if _, _, err := ln.ReadFrom(make([]byte, 1500)); err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
 	for range 10 {
 		other, e := d.Dial(ctx, "example.com:443", direct)
 		if other != nil || !errors.Is(e, mailstream.ErrExitRelayCooldown) {
 			t.Fatalf("unexpected parallel probe: %v %v", other, e)
 		}
 	}
-	c.Close()
+	ln.Close()
 	select {
 	case e := <-result:
-		if !errors.Is(e, mailstream.ErrExitRelayTLS) {
+		if !errors.Is(e, mailstream.ErrExitRelayDial) {
 			t.Fatal(e)
 		}
 	case <-ctx.Done():

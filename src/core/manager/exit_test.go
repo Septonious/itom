@@ -18,12 +18,12 @@ import (
 )
 
 func TestVerifiedExitImportAndReload(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	c, err := relay.SetAddresses(relay.Config{}, ln.Addr().String(), ln.Addr().String())
+	c, err := relay.SetAddresses(relay.Config{}, ln.LocalAddr().String(), ln.LocalAddr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestVerifiedExitImportAndReload(t *testing.T) {
 	}
 	var status bytes.Buffer
 	ui.Out = &status
-	if err := ui.routeStatus(); err != nil || !strings.Contains(status.String(), "exit advertises UDP") {
+	if err := ui.routeStatus(); err != nil || !strings.Contains(status.String(), "QUIC over UDP verified") {
 		t.Fatal("missing paired capability", err, status.String())
 	}
 	original, _ := os.ReadFile(path)

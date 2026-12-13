@@ -1,8 +1,7 @@
-// Package relay implements a PSK-authenticated TLS TCP exit without certificate files.
+// Package relay carries TCP streams and UDP associations over one authenticated QUIC peer.
 package relay
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/hmac"
@@ -12,13 +11,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"itom.local/core/datagram"
 	"itom.local/mailstream"
 	"math/big"
 	mrand "math/rand/v2"
@@ -30,12 +26,8 @@ import (
 	"time"
 )
 
-// The credit framing and identity are identical in both modes. Keep the
-// original ALPN for bidirectional compatibility with ITOM 1.7.0. Only
-// upgraded peers advertise support for datagram targets.
-const datagramProtocol = Protocol + "+udp"
-
-var ErrUDPUnsupported = errors.New("paired exit does not advertise UDP support")
+// A distinct ALPN prevents negotiation with earlier TCP relays.
+const Protocol = "itom-exit-quic/1"
 
 // Config contains no externally managed certificate paths.
 type Config struct {
@@ -159,10 +151,10 @@ func policy(c Config, server bool) (*tls.Config, error) {
 	if e != nil {
 		return nil, e
 	}
-	p := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: private}}, NextProtos: []string{datagramProtocol, Protocol}, SessionTicketsDisabled: true}
+	p := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: private}}, NextProtos: []string{Protocol}, SessionTicketsDisabled: true}
 	p.InsecureSkipVerify = true //nolint:gosec // mandatory VerifyConnection pins the PSK-derived identity, no public CA or hostname.
 	p.VerifyConnection = func(cs tls.ConnectionState) error {
-		if (cs.NegotiatedProtocol != Protocol && cs.NegotiatedProtocol != datagramProtocol) || len(cs.PeerCertificates) != 1 {
+		if cs.NegotiatedProtocol != Protocol || len(cs.PeerCertificates) != 1 {
 			return errors.New("relay authentication failed")
 		}
 		pub, ok := cs.PeerCertificates[0].PublicKey.(ed25519.PublicKey)
@@ -177,19 +169,19 @@ func policy(c Config, server bool) (*tls.Config, error) {
 	return p, nil
 }
 
-// Dialer shares only TLS settings and cooldown state, never destination TCP streams.
+// Dialer shares the authenticated UDP connection, never a destination stream.
 type Dialer struct {
-	cfg                                                    Config
-	tls                                                    *tls.Config
-	mu                                                     sync.Mutex
-	retry                                                  time.Time
-	probing                                                bool
-	generation                                             uint64
-	dialFailures                                           int
-	fallbackAttempts, fallbackEstablished, exitUnavailable atomic.Uint64
-	creditConnections                                      atomic.Uint64
-	udpAdvertised                                          atomic.Bool
-	Log                                                    func(string)
+	cfg                 Config
+	tls                 *tls.Config
+	mu                  sync.Mutex
+	retry               time.Time
+	probing             bool
+	generation          uint64
+	dialFailures        int
+	exitUnavailable     atomic.Uint64
+	streams, handshakes atomic.Uint64
+	pool                peerPool
+	Log                 func(string)
 }
 
 // ai-generated: prepare a reusable authenticated dialer.
@@ -210,11 +202,9 @@ func New(c Config) (*Dialer, error) {
 	return &Dialer{cfg: c, tls: p}, nil
 }
 
-// Dial uses ingress-side direct egress only for explicitly opted-in unpaired exits when
-// the encrypted exit is unavailable. Only setup failures qualify: a confirmed destination
-// denial is not an exit outage, and no application bytes have been sent yet.
-// A single recovery attempt after cooldown prevents a reconnect storm.
-func (d *Dialer) Dial(ctx context.Context, target string, direct func(context.Context, string) (net.Conn, error)) (net.Conn, error) {
+// Dial never falls back to ingress egress. A target denial leaves the
+// connection usable. Only one caller can probe a recovering exit.
+func (d *Dialer) Dial(ctx context.Context, target string, _ func(context.Context, string) (net.Conn, error)) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -260,38 +250,12 @@ func (d *Dialer) Dial(ctx context.Context, target string, direct func(context.Co
 		if failed {
 			d.exitUnavailable.Add(1)
 			if d.Log != nil {
-				route := "blocked"
-				if d.allowDirectFallback() {
-					route = "direct"
-				}
-				d.Log("event=exit_unavailable route=" + route + " protocol=" + Protocol)
+				d.Log("event=exit_unavailable route=blocked protocol=" + Protocol)
 			}
 		}
-		if err == nil {
-			return conn, nil
-		}
-		if available || canceled || !d.allowDirectFallback() {
-			return nil, err
-		}
+		return conn, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !d.allowDirectFallback() {
-		return nil, mailstream.ErrExitRelayCooldown
-	}
-	d.fallbackAttempts.Add(1)
-	conn, err := direct(ctx, target)
-	if err == nil && conn != nil {
-		d.fallbackEstablished.Add(1)
-	}
-	return conn, err
-}
-
-// A configured paired exit is always required. Legacy unpaired configurations
-// retain the historical explicit opt-in only; absent/false never bypasses TLS.
-func (d *Dialer) allowDirectFallback() bool {
-	return d.cfg.Version == 0 && d.cfg.DirectFallback != nil && *d.cfg.DirectFallback
+	return nil, mailstream.ErrExitRelayCooldown
 }
 
 // retryDelay is called only under mu for a new outage generation. A paired
@@ -314,78 +278,6 @@ func (d *Dialer) retryDelay(err error) time.Duration {
 	return base
 }
 
-// AdvertisesUDP reports the last authenticated connection's capability.
-// Routing checks the individual connection, even across a live exit update.
-func (d *Dialer) AdvertisesUDP() bool { return d.udpAdvertised.Load() }
-
-// Connect authenticates one TLS connection and awaits a bounded target response.
-func (d *Dialer) Connect(ctx context.Context, target string) (net.Conn, error) {
-	if e := validTarget(target); e != nil {
-		return nil, e
-	}
-	setup, cancel := context.WithTimeout(ctx, time.Duration(d.cfg.TimeoutMS)*time.Millisecond)
-	defer cancel()
-	raw, e := (&net.Dialer{KeepAlive: 30 * time.Second}).DialContext(setup, "tcp", d.cfg.Address)
-	if e != nil {
-		return nil, fmt.Errorf("%w: %w", mailstream.ErrExitRelayDial, e)
-	}
-	// Both supported ALPN values require credit framing.
-	conn := tls.Client(raw, d.tls)
-	stop := context.AfterFunc(setup, func() { _ = raw.Close() })
-	defer stop()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = conn.Close()
-		}
-	}()
-	deadline, _ := setup.Deadline()
-	_ = conn.SetDeadline(deadline)
-	if e = conn.HandshakeContext(setup); e != nil {
-		return nil, fmt.Errorf("%w: %w", mailstream.ErrExitRelayTLS, e)
-	}
-	udp := conn.ConnectionState().NegotiatedProtocol == datagramProtocol
-	d.udpAdvertised.Store(udp)
-	if !udp && datagram.IsTarget(target) {
-		// Treat this as a target restriction. A healthy TCP exit must
-		// remain available, and no marker is sent to its DNS resolver.
-		return nil, fmt.Errorf("%w: %w: %w", ErrTarget, mailstream.ErrExitPolicy, ErrUDPUnsupported)
-	}
-	frame := make([]byte, 3+len(target))
-	frame[0] = exitConnect
-	binary.BigEndian.PutUint16(frame[1:], uint16(len(target)))
-	copy(frame[3:], target)
-	if _, e = io.Copy(conn, bytes.NewReader(frame)); e != nil {
-		return nil, fmt.Errorf("%w: %w", mailstream.ErrExitRelaySetup, e)
-	}
-	var ack [1]byte
-	if _, e = io.ReadFull(conn, ack[:]); e != nil {
-		return nil, fmt.Errorf("%w: %w", mailstream.ErrExitRelaySetup, e)
-	}
-	if ack[0] != 0 {
-		reason := mailstream.ErrExitConnect
-		// Fixed authenticated target result; unknown codes remain generic.
-		switch mailstream.OpenFailureReason(ack[0] ^ 0x80) {
-		case mailstream.OpenFailurePolicy:
-			reason = mailstream.ErrExitPolicy
-		case mailstream.OpenFailureDNS:
-			reason = mailstream.ErrExitDNS
-		case mailstream.OpenFailureTimeout:
-			reason = context.DeadlineExceeded
-		case mailstream.OpenFailureCanceled:
-			reason = context.Canceled
-		}
-		return nil, fmt.Errorf("%w: %w", ErrTarget, reason)
-	}
-	if !stop() || setup.Err() != nil {
-		return nil, fmt.Errorf("%w: %w", mailstream.ErrExitRelaySetup, setup.Err())
-	}
-	_ = conn.SetDeadline(time.Time{})
-	ok = true
-	d.creditConnections.Add(1)
-	return newCreditConn(conn), nil
-}
-
 // ai-generated: reject invalid ports and oversized destination frames.
 func validTarget(s string) error {
 	h, p, e := net.SplitHostPort(s)
@@ -397,11 +289,6 @@ func validTarget(s string) error {
 		return errors.New("invalid relay endpoint")
 	}
 	return nil
-}
-
-// ai-generated: limit simultaneous handshakes and close all streams on process cancellation.
-func Serve(parent context.Context, c Config, ln net.Listener) error {
-	return ServeMeasured(parent, c, ln, nil)
 }
 
 // Metrics count bytes at the foreign destination socket, excluding TLS framing.
@@ -418,7 +305,7 @@ type Snapshot struct {
 func (m *Metrics) Snapshot() Snapshot {
 	return Snapshot{m.upload.Load(), m.download.Load(), m.active.Load()}
 }
-func ServeMeasured(parent context.Context, c Config, ln net.Listener, m *Metrics) error {
+func ServeMeasured(parent context.Context, c Config, ln net.PacketConn, m *Metrics) error {
 	return serve(parent, c, ln, mailstream.PublicDial, m)
 }
 
@@ -445,148 +332,8 @@ func (r measuredReader) Read(p []byte) (int, error) {
 	return n, e
 }
 
-// ServeWithDial allows a controlled in-process fixture to restrict destinations
-// to its generated local origins. The production exit command always calls
-// Serve, which enforces PublicDial and cannot configure a private target bypass.
-func ServeWithDial(parent context.Context, c Config, ln net.Listener, dial targetDial) error {
-	return serve(parent, c, ln, dial, nil)
-}
-func serve(parent context.Context, c Config, ln net.Listener, dial targetDial, m *Metrics) error {
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
-	defer ln.Close()
-	p, e := policy(c, true)
-	if e != nil {
-		return e
-	}
-	go func() { <-ctx.Done(); _ = ln.Close() }()
-	limit := c.MaxConnections
-	if limit == 0 {
-		limit = 2048
-	}
-	slots := make(chan struct{}, limit)
-	var wg sync.WaitGroup
-	defer func() { cancel(); wg.Wait() }()
-	for {
-		raw, e := ln.Accept()
-		if e != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return e
-		}
-		select {
-		case slots <- struct{}{}:
-		default:
-			_ = raw.Close()
-			continue
-		}
-		wg.Add(1)
-		go func() { defer wg.Done(); defer func() { <-slots }(); serveConn(ctx, tls.Server(raw, p), dial, m) }()
-	}
-}
-
-// ai-generated: authenticate before target selection, preserving half-closes and bounded shutdown.
-func serveConn(ctx context.Context, c *tls.Conn, dial targetDial, m *Metrics) {
-	defer c.Close()
-	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
-	defer stop()
-	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-	if c.HandshakeContext(ctx) != nil {
-		return
-	}
-	var op [1]byte
-	if _, e := io.ReadFull(c, op[:]); e != nil || op[0] != exitConnect {
-		return
-	}
-	var h [2]byte
-	if _, e := io.ReadFull(c, h[:]); e != nil {
-		return
-	}
-	n := int(binary.BigEndian.Uint16(h[:]))
-	if n < 1 || n > 1024 {
-		return
-	}
-	b := make([]byte, n)
-	if _, e := io.ReadFull(c, b); e != nil {
-		return
-	}
-	if validTarget(string(b)) != nil {
-		return
-	}
-	setup, cancel := context.WithTimeout(ctx, 5*time.Second)
-	var out net.Conn
-	var e error
-	if string(b)==RTTTarget {
-		// TLS peer is already authenticated. Terminate here, not at an
-		// external server; use the same credit framing as application DATA.
-		out=OpenRTTEcho(ctx,RTTExit)
-	} else {
-		out, e = datagram.Open(setup, string(b), dial)
-	}
-	setupErr := setup.Err()
-	cancel()
-	if e == nil && (out == nil || setupErr != nil) {
-		e = mailstream.ErrExitConnect
-	}
-	if e != nil {
-		if out != nil {
-			_ = out.Close()
-		}
-		_, _ = c.Write([]byte{0x80 | byte(mailstream.ClassifyOpenFailure(e, false, setupErr))})
-		return
-	}
-	defer out.Close()
-	// All credit-negotiated streams need bounded origin-side
-	// read-ahead. Cap the socket before acknowledging the destination so
-	// a fast origin cannot accumulate a multi-megabyte receive queue.
-	if tcp, ok := out.(*net.TCPConn); ok {
-		_ = tcp.SetReadBuffer(128 << 10)
-	}
-	var upload io.Writer = out
-	var download io.Reader = out
-	if m != nil {
-		m.active.Add(1)
-		defer m.active.Add(-1)
-		upload = measuredWriter{out, &m.upload}
-		download = measuredReader{out, &m.download}
-	}
-	stopOut := context.AfterFunc(ctx, func() { _ = out.Close() })
-	defer stopOut()
-	if _, e = c.Write([]byte{0}); e != nil {
-		return
-	}
-	_ = c.SetDeadline(time.Time{})
-	link := newCreditConn(c)
-	defer link.Close()
-	done := make(chan struct{})
-	go func() {
-		_, e := io.Copy(upload, link)
-		if e != nil || string(b)==RTTTarget {
-			_ = out.Close()
-		} else if half, ok := out.(interface{ CloseWrite() error }); ok {
-			_ = half.CloseWrite()
-		}
-		close(done)
-	}()
-	_, _ = io.Copy(link, download)
-	finErr := link.CloseWrite()
-	_ = link.SetReadDeadline(time.Now().Add(30 * time.Second))
-	<-done
-	if finErr == nil && c.ConnectionState().NegotiatedProtocol == Protocol {
-		link.drainLegacyWindows()
-	}
-}
-
-// Negotiated connection counts are diagnostic only, not a scheduling signal.
 func (d *Dialer) NegotiationCounts() map[string]uint64 {
-	return map[string]uint64{"credit": d.creditConnections.Load(), "legacy": 0, "direct_fallback_attempts": d.fallbackAttempts.Load(), "direct_fallback_established": d.fallbackEstablished.Load(), "exit_unavailable_transitions": d.exitUnavailable.Load()}
+	return map[string]uint64{"quic_streams": d.streams.Load(), "quic_connections": d.handshakes.Load(), "exit_unavailable_transitions": d.exitUnavailable.Load()}
 }
 
-// RouteMode reports policy rather than live reachability.
-func (d *Dialer) RouteMode() string {
-	if d.allowDirectFallback() {
-		return "encrypted_optional"
-	}
-	return "encrypted_required"
-}
+func (d *Dialer) RouteMode() string { return "encrypted_required" }
