@@ -503,7 +503,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	} else if priority {
 		l.roundRobin++
 	} else {
-		start = int(l.bulkAccount % uint64(len(l.accounts)))
+		start = l.startBulkTurn(time.Now())
 	}
 	// Only the first reader is open on a cold client. Before Attach, return
 	// ACCEPT and the first READY_ACK to the requesting mailbox if possible.
@@ -525,14 +525,6 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 					break
 				}
 			}
-		}
-	}
-	if !priority {
-		now := time.Now()
-		last := l.lastBulk.Swap(now.UnixNano())
-		if last == 0 || now.Sub(time.Unix(0, last)) > time.Second {
-			l.bulkStartupBytes = initialDeliveryWindow
-			l.bulkBytes, l.bulkPackets = 0, 0
 		}
 	}
 	l.mu.Unlock()
@@ -1560,7 +1552,7 @@ func (a *mailAccountState) run() {
 			// interactive control bypasses this timer.
 			delay := 2 * time.Millisecond
 			if inFlight > 0 && time.Since(lastBulkWrite) < 250*time.Millisecond {
-				delay = min(8*time.Millisecond, max(time.Millisecond, time.Duration(a.appendLatency.Load())/16))
+				delay = min(maxBulkCoalesce, max(time.Millisecond, time.Duration(a.appendLatency.Load())/16))
 			}
 			coalesce = time.NewTimer(delay)
 			coalesced = coalesce.C

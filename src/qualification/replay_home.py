@@ -10,6 +10,33 @@ from run_home import HERE, build, output, run
 from stage2_screen import summarize
 
 
+def server_samples(directory, phases):
+    """Retain bounded numeric evidence only. Grant can change after bootstrap."""
+    if not phases:
+        return []
+    out = []
+    first = phases[0]['phase_started_ms']
+    with (directory/'candidate-server-trace.jsonl').open() as stream:
+        for line in stream:
+            row = json.loads(line)
+            if row['Event'] != 'runtime' or not row.get('Session'):
+                continue
+            sample = dict(ms=row['SampledAtMS']-first)
+            for section, fields in (
+                ('Mail', ('allocated_accounts', 'ready_accounts', 'grant_changing')),
+                ('Session', ('bulk_receipt_rtt_ms', 'bulk_saturated_round_rtt_ms',
+                             'bulk_pacing_bytes_per_second', 'bulk_delivery_bytes_per_second',
+                             'delivery_window_bytes', 'delivery_flight_bytes', 'pending_bytes',
+                             'relative_queue_guard_activations', 'retransmissions')),
+            ):
+                for key in fields:
+                    value = row[section].get(key)
+                    if isinstance(value, (int, float)):
+                        sample[key] = value
+            out.append(sample)
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path)
@@ -35,7 +62,8 @@ def main():
     # This transfer-only diagnostic has no light cycles and cannot qualify.
     report.pop('failed_checks')
     report.update(identity=identity, profile='rc3-home', dynamic=args.dynamic,
-                  diagnostic_only=True, issues=issues, stage=data.get('stage'))
+                  diagnostic_only=True, issues=issues, stage=data.get('stage'),
+                  server=server_samples(args.out, data.get('Phases')))
     output(args.out/'replay.json', report)
     print(identity, issues)
     for name, row in {**report['application'], **report['paths']}.items():

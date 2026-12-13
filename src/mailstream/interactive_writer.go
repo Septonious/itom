@@ -81,7 +81,7 @@ func (a *mailAccountState) publishInteractive() {
 		}
 		// Coalesce a short bounded feedback interval on the independent
 		// owner, never on the DATA actor; urgent work preempts this wait.
-		timer := time.NewTimer(2 * time.Millisecond)
+		timer := time.NewTimer(a.feedbackWait(pending[0], time.Now()))
 		bytes := 6
 		for _, w := range pending {
 			bytes += 4 + len(w.body)
