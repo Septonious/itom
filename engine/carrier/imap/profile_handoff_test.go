@@ -44,15 +44,16 @@ func (s handoffStore) Append(name string, r protocol.LiteralReader, opts *protoc
 }
 
 type grantFixture struct {
-	lease  *session.AccountLease
-	owner  conductor.AccountOwner
-	flight *conductor.Flight
-	conn   [conductor.RolesPerAccount]*Mailbox
-	writer *conductor.Writer
-	cursor Reference
-	ledger *retention.Ledger
-	slot   retention.Slot
-	path   int
+	lease     *session.AccountLease
+	owner     conductor.AccountOwner
+	flight    *conductor.Flight
+	conn      [conductor.RolesPerAccount]*Mailbox
+	writer    *conductor.Writer
+	cursor    Reference
+	ledger    *retention.Ledger
+	slot      retention.Slot
+	path      int
+	direction estimate.Direction
 }
 
 func (g *grantFixture) close() {
@@ -122,7 +123,7 @@ func (g *grantFixture) verifyGrant(t *testing.T, p *conductor.Profile, s *sessio
 	if err != nil || inv.Messages != 0 {
 		t.Fatal("initial inventory", err)
 	}
-	g.slot = retention.Slot{Folder: inv.Mailbox, Validity: inv.Validity, Session: fmt.Sprintf("device-%d", device), Direction: "up", Generation: 1}
+	g.slot = retention.Slot{Folder: inv.Mailbox, Validity: inv.Validity, Session: fmt.Sprintf("device-%d", device), Direction: [2]string{"up", "down"}[g.direction], Generation: 1}
 	g.ledger, err = retention.New(account, retention.Limits{Bytes: 1 << 20, Records: 128, Slots: 1}, func(retention.Snapshot) error { return nil })
 	if err == nil {
 		err = g.ledger.Open(g.slot)
@@ -131,7 +132,7 @@ func (g *grantFixture) verifyGrant(t *testing.T, p *conductor.Profile, s *sessio
 		t.Fatal("open", err)
 	}
 	g.cursor = Reference{Mailbox: inv.Mailbox, Validity: inv.Validity}
-	g.writer, err = f.BindAccountWriter(owner, estimate.Upload, time.Since(clock))
+	g.writer, err = f.BindAccountWriter(owner, g.direction, time.Since(clock))
 	if err != nil {
 		t.Fatal(err)
 	}

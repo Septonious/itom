@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	protocol "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapserver"
 	"itom.local/engine/conductor"
 	"itom.local/engine/estimate"
@@ -18,16 +19,16 @@ import (
 // mailbox has accepted the literal. All profile and timing updates run
 // on the calling scheduler. No field rate is inferred from these holds.
 type feedbackWrite struct {
-	grant       *grantFixture
-	seq, record uint64
-	ticket      conductor.Ticket
-	start, sent time.Duration
-	message     []byte
-	visible     chan struct{}
-	respond     chan bool
-	done        chan struct{}
-	tag         Reference
-	err         error
+	grant                 *grantFixture
+	seq, record           uint64
+	ticket                conductor.Ticket
+	start, sent, received time.Duration
+	message               []byte
+	visible               chan struct{}
+	respond               chan bool
+	done                  chan struct{}
+	tag                   Reference
+	err                   error
 }
 
 type feedbackPath struct {
@@ -37,7 +38,7 @@ type feedbackPath struct {
 }
 
 func (p *feedbackPath) fixture(t *testing.T, ctx context.Context) TLSConfig {
-	cfg, _ := tlsFixtureWith(t, func(s imapserver.Session) imapserver.Session {
+	cfg, _ := tlsFixtureWithCaps(t, func(s imapserver.Session) imapserver.Session {
 		return appendFault{s, &p.commits, func() bool {
 			w := p.armed.Swap(nil)
 			if w == nil {
@@ -51,7 +52,7 @@ func (p *feedbackPath) fixture(t *testing.T, ctx context.Context) TLSConfig {
 				return true
 			}
 		}}
-	})
+	}, protocol.CapSet{protocol.CapIMAP4rev1: {}, protocol.CapUIDPlus: {}}, "fixture-second")
 	cfg.Timeout = 5 * time.Second
 	return cfg
 }
@@ -83,7 +84,7 @@ func (r *feedbackRun) begin(t *testing.T, p *feedbackPath) *feedbackWrite {
 		visible: make(chan struct{}), respond: make(chan bool, 1), done: make(chan struct{})}
 	for {
 		w.start = time.Since(r.clock)
-		ticket, retry, err := r.flight.BeginAvailable(1, estimate.Upload, g.path, feedbackUnit, w.start)
+		ticket, retry, err := r.flight.BeginAvailable(1, g.direction, g.path, feedbackUnit, w.start)
 		if err == conductor.ErrBusy && retry > w.start {
 			time.Sleep(time.Until(r.clock.Add(retry)))
 			continue
@@ -117,7 +118,7 @@ func (r *feedbackRun) begin(t *testing.T, p *feedbackPath) *feedbackWrite {
 
 func (r *feedbackRun) observe(t *testing.T, w *feedbackWrite, kind estimate.Kind, at, started time.Duration, result estimate.Outcome) {
 	t.Helper()
-	o := estimate.Observation{Generation: 1, Direction: estimate.Upload, Sequence: w.seq, At: at,
+	o := estimate.Observation{Generation: 1, Direction: w.grant.direction, Sequence: w.seq, At: at,
 		Phase: estimate.Loaded, Kind: kind, LiteralBytes: uint64(len(w.message)), Outcome: result}
 	if result == estimate.Measured {
 		o.Duration = at - started
@@ -135,6 +136,7 @@ func (r *feedbackRun) read(t *testing.T, w *feedbackWrite) {
 	before := time.Since(r.clock)
 	w.grant.verify(t, session.DataReader, w.record, fixtureText(int(w.seq), feedbackUnit))
 	at := time.Since(r.clock)
+	w.received = at
 	if err := r.flight.Finish(w.ticket, at, estimate.Measured); err != nil {
 		t.Fatal(err)
 	}
