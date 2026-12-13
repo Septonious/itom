@@ -20,6 +20,8 @@ For duplex or clock changes, run the [two-device TLS, grid accounting and intern
 
 ## Account turnover
 
+For any restart timing rule, run both [optional and required equal-demand comparisons](timing.md#reproduction). Always charge unfinished actions. Include an unconditional shift with identical completion counts and the late-onset control. Report the effects on the opposite direction.
+
 When changing planned retirement, run the [same-generation TLS checks and fixed-load drain trials](maintenance.md#reproduction). Keep the steady control, count both command and receipt debt, charge setup and preserve all interrupted schedules. Record how many required actions are deferred. A slower maintenance schedule alone cannot demonstrate better recovery.
 
 For demand or allocation changes, run [joint TLS recovery, the additional turnover holdout and the vacancy matrix](joint-recovery.md#verification). Preserve explicit replan and reversed-order controls, uncertainty, time to first service and time to restore every affected device. Keep zero-service cases visible.
@@ -34,7 +36,7 @@ For ledger validation changes compare [full synchronous mutations and validation
 
 For the [three-way persistence comparison](snapshot-cost.md#reproduce), require the reference and ordered engine to differ only in ledger.go, and the ordered and candidate engine only in store.go. Use the pinned ee2186f7 checkout to reproduce the original trial. Keep full commit timings separate from encoding costs.
 
-For mailbox reconciliation across writer exit, include the [independent process cases](process-pair.md#verification-and-boundaries). The same-size unrelated body must leave the final reservation unresolved. No receipt-only record may authorize collection.
+For mailbox reconciliation across writer exit, include the [independent process cases](process-pair.md#verification-and-boundaries). The same-size unrelated body must leave the final reservation unresolved. No receipt-only record may authorize collection. Run the [overlapping reader and writer process cases](timing.md#independent-reader-exit-during-a-live-write) and verify the FETCH count at the saved reader boundary.
 
 ## Receiver and estimator evidence
 

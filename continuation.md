@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Equal-work timing and concurrent reader restart · 13 December 2026
+
+[Results and commands](docs/stage2/timing.md) · [Last qualified engine](docs/stage2/results/df04d0464f66.md) · [Current coverage](docs/stage2/progress.md)
+
+The reader can exit during a held command and recover a local test prefix. Overlapping test processes counted every FETCH. The scheduling trial completed all 2,496 restarts per arm and cut late writes from 876,149 to 664,800, but 76/104 cases still missed. Passive timing and an unconditional two-second shift recovered the same 21 cases versus immediate start. Keep these as supplemental experiments. The engine has no automatic maintenance trigger. Shared qualification passed and the independent gate stays closed. Next isolate opposite-direction effects during shared service degradation. Exercise bounded receiver stalls across independent processes with persistent evidence and actual command ownership. Keep the fixed schedules, required work totals, no-shift and blind-shift controls, and both cellular models.
+
 ## Planned account retirement · 13 December 2026
 
 [Maintenance comparison and local TLS](docs/stage2/maintenance.md) · [Engine qualification](docs/stage2/results/df04d0464f66.md)
