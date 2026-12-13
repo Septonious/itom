@@ -36,4 +36,28 @@ python3 -B docs/stage2/studies/reader/recheck.py --maintenance
 python3 -B docs/stage2/studies/reader/recheck.py
 ```
 
-The raw consumer log SHA-256 is `6d629eee122ae2f7d53d000debeefc9fb8259417da3fc766a803da03696015b0`. The test is supplemental. It measures accounting, independent discovery and progress through one controlled application stall. It reports no network RTT, goodput or hardware endurance. The two streams share one local direction. The separate [overlapping process study](timing.md#independent-reader-exit-during-a-live-write) interrupts the reader at an active command. A combined stalled-consumer and restart campaign, authenticated peer progress, a reusable full-duplex pair and field acceptance remain open.
+The raw consumer log SHA-256 is `6d629eee122ae2f7d53d000debeefc9fb8259417da3fc766a803da03696015b0`. The test is supplemental. It measures accounting, independent discovery and progress through one controlled application stall. It reports no network RTT, goodput or hardware endurance. The two streams share one local direction. The separate [overlapping process study](timing.md#independent-reader-exit-during-a-live-write) interrupts the reader at an active command. The follow-up below combines the stall and exit on one direction.
+
+## Recovery at the credit boundary
+
+[Initial study 8a8b6757](https://github.com/Septonious/itom/commit/8a8b67570c9d728a8962d26fae8980932019c78b) · [Clean source fe9925af](https://github.com/Septonious/itom/commit/fe9925afaeeaa66044dd4a80abc78f0025de6923) · [Reader restart fixture](studies/reader/consumer_restart_test.go)
+
+**The same replacement reader handled all four exit points.** The original control told the replacement whether the parent saw the previous progress update. This could conceal duplicate credit. The revised study launches every replacement with the same arguments. It restores what the application actually consumed and reports that position again. When the parent already has that position, applying it to both send windows must leave their complete states unchanged, even when the sender has since published the next block.
+
+The second stream finishes three windows before the interruption. The first stream consumes 1,023 or 1,024 bytes from its first window. The child synchronizes the test application outputs and an independent checkpoint of mailbox generation, cursor, retained references and both absolute offsets. It exits with code 75 immediately before or after writing its progress to the local pipe. The parent verifies the exit, number of reports and both file lengths before relaunching. The new owner checks the saved state and starts a fresh receive buffer relative to the committed application offset.
+
+| Exit relative to progress report | First stream consumed | Pending bytes recovered | Total FETCH commands | Repeated progress applied | Final useful bytes |
+|---|---:|---:|---:|---:|---:|
+| Uninterrupted | — | — | 17 | 0 | 17,408 |
+| Before | 1,023 | 3,073 | 21 | 0 | 17,408 |
+| After | 1,023 | 3,073 | 21 | 1 | 17,408 |
+| Before | 1,024 | 3,072 | 20 | 0 | 17,408 |
+| After | 1,024 | 3,072 | 20 | 1 | 17,408 |
+
+One unread byte requires one additional whole-message fetch. At the grant boundary the fourth UID is fully consumed and stays out of the recovery set. The fixture counts every FETCH independently at the server. All 12 messages for the unaffected stream were fetched once. The application outputs matched byte for byte with no gaps, replays or cross-stream data. Each run required exactly five denied requests, the original 20,162 literal bytes in storage and zero receiver commitments at the end. The restarted owner does not send another receipt for recovered messages.
+
+The saved state validator rejects missing or duplicate references, a wrong folder, changed epoch, regressed cursor, wrong offsets and a retained block that was fully consumed. These assertions depend on the isolated dense UID sequence and fixed body order. The synchronized files and stdout are private test evidence. This does not cover power loss during a write, general sparse mapping, authenticated production progress or a new transport format.
+
+### Verification of the restart study
+
+Run the [five reader commands](#verification) at fe9925af. The first control passed vet, 20 ordinary and five race rounds across three cases. The revised five cases passed vet, 20 ordinary and five race rounds, then five more race rounds from the clean commit. The last 25 cases include 20 forced exits. The validator rejected ten altered records per initial log and twelve per revised log. All four related suites matched the previous check counts and outcomes. Clean consumer log SHA-256 is `7850b60c3a6f43d5b65e249eb5433770bec84cad497941215998a4cdaa49706a`. The engine and qualification scripts still match df04d046. No simulated latency or data-rate results were inferred from fixture execution time.

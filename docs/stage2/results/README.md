@@ -8,6 +8,7 @@
 
 | Tested source | Evidence | Offline decision | Standalone promotion | Production integration | Field acceptance |
 |---|---|---|---|---|---|
+| [fe9925af](https://github.com/Septonious/itom/commit/fe9925afaeeaa66044dd4a80abc78f0025de6923) · [8a8b6757](https://github.com/Septonious/itom/commit/8a8b67570c9d728a8962d26fae8980932019c78b) | [Credit across restart](../consumer.md#recovery-at-the-credit-boundary) | Local process **PASS** · 25 clean cases, 20 exits and zero replayed application bytes | Blocked | Unassessed | Unassessed |
 | [d06d3f00](https://github.com/Septonious/itom/commit/d06d3f00c24355602a097835b081f628ca6b99fc) | [Consumer pressure](../consumer.md) | Local process **PASS** · 17/17 verified, five unearned reservations rejected | Blocked | Unassessed | Unassessed |
 | [bd7b5f32](https://github.com/Septonious/itom/commit/bd7b5f324691bb2be133a86245b075ae36fb1320) · [95373fc3](https://github.com/Septonious/itom/commit/95373fc3216c309900788a77c848d09a1b9154b6) | [Restart scheduling](../timing.md) · [Required](bd7b5f324691-reschedule.csv) · [Optional](95373fc3216c-headroom.csv) | Supplemental **FAIL** · 97 to 76 misses out of 104, all 2,496 restarts per rule completed | Blocked | Unassessed | Unassessed |
 | [1ae4304c](https://github.com/Septonious/itom/commit/1ae4304c2329efa670d43f8b51f22389f4c8a62e) | [Independent reader exit](../timing.md#independent-reader-exit-during-a-live-write) | Local process **PASS** · all four overlapping exit cases with per-UID counts | Blocked | Unassessed | Unassessed |

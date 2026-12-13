@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Consumer recovery · 13 December 2026
+
+[Reader recovery](docs/stage2/consumer.md#recovery-at-the-credit-boundary) · [Last qualified engine](docs/stage2/results/df04d0464f66.md) · [Remaining gates](docs/stage2/progress.md)
+
+The same reader recovered across four exit points with no duplicated application bytes. Leave the original credit, retention and latency checks intact. The next independent pair should demonstrate reverse progress during a real held command or receiver exit. Independent demand still fails. Keep automatic maintenance off and production and field work separate.
+
 ## Independent application credit · 13 December 2026
 
 [Consumer pressure](docs/stage2/consumer.md) · [Timing](docs/stage2/timing.md) · [Qualification](docs/stage2/results/df04d0464f66.md) · [Open gates](docs/stage2/progress.md)
