@@ -26,7 +26,7 @@ private fun previewConfig(): PublicConfig {
         history = if (phase == Phase.CONNECTED) (1..24).map { Sample((8_000_000 + (it % 7) * 600_000).toLong(), (1_800_000 + (it % 5) * 200_000).toLong()) } else emptyList())
     ItomTheme {
         ItomBackdrop(homePhase = session.phase) {
-            Scaffold(containerColor = Color.Transparent, contentColor = Ink, topBar = { ItomTopBar(Page.HOME, {}, session) },
+            Scaffold(containerColor = Color.Transparent, contentColor = Ink, topBar = { ItomTopBar(Page.HOME, {}) },
                 bottomBar = { ItomBottomBar(Page.HOME, session.phase) {} }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                     HomeScreen(config, session, { 137f }, {}, {}, {})

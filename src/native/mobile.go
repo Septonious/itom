@@ -44,6 +44,8 @@ type config struct {
 	Socks       socks.Endpoint
 	Diagnostics bool
 	SampleAccountRTT bool
+	AllowUDP bool
+	TunnelDNS bool
 	DNSResolver *dnsSettings
 	RoutingPolicy json.RawMessage
 	RoutingDataDir string
@@ -188,6 +190,7 @@ func New(raw, dir string, host Host) (*Client, error) {
 		}
 		return conn, nil
 	})
+	if resolverErr == nil && cfg.TunnelDNS { c.resolver.imap.Store(true) }
 	if resolverErr != nil {
 		cancel()
 		return nil, resolverErr

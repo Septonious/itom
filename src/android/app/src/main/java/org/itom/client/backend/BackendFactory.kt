@@ -18,8 +18,16 @@ class NativeBackend(private val context: Context, val vault: VaultStore) : Sessi
     override val admin: kotlinx.coroutines.flow.StateFlow<String> = adminState
     @Volatile var adminClient: org.itom.nativecore.mobile.Client? = null
     override suspend fun adminCall(request: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val before = snapshot.value
         val client = adminClient ?: throw DomainError("ADMIN_CONNECTION_FAILED")
-        try { client.adminCall(request) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { throw DomainError("ADMIN_CONNECTION_FAILED") }
+        if (before.phase != Phase.CONNECTED || !AdminCodec.view(adminState.value).authorized ||
+            before.generation != snapshot.value.generation) throw DomainError("ADMIN_CONNECTION_FAILED")
+        try {
+            val result = client.adminCall(request)
+            if (before.generation != snapshot.value.generation || adminClient !== client || snapshot.value.phase != Phase.CONNECTED)
+                throw DomainError("ADMIN_CONNECTION_FAILED")
+            result
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { throw DomainError("ADMIN_CONNECTION_FAILED") }
     }
     override val snapshot = machine.state
     private val startupFile = AtomicFile(File(context.noBackupFilesDir, "startup-diagnostics.json"))

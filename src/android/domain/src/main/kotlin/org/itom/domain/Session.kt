@@ -6,7 +6,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 
 enum class Phase { OFF, CONNECTING, CONNECTED, ERROR }
-data class Metrics(val downBps: Long = 0, val upBps: Long = 0, val rttMs: Int? = null, val tcp: Int = 0, val activeLines: Int = 0, val totalLines: Int = 0, val networkKind: NetworkKind? = null, val minimumAccountsDegraded: Boolean = false, val dnsConfigured: Boolean = false, val dnsRttMs: Int? = null, val dnsUpBps: Long = 0, val dnsDownBps: Long = 0, val imapUpBps: Long = 0, val imapDownBps: Long = 0, val imapConfigured: Boolean = true)
+data class Metrics(val downBps: Long = 0, val upBps: Long = 0, val rttMs: Int? = null, val tcp: Int = 0, val activeLines: Int = 0, val totalLines: Int = 0, val networkKind: NetworkKind? = null, val minimumAccountsDegraded: Boolean = false, val dnsConfigured: Boolean = false, val dnsRttMs: Int? = null, val dnsUpBps: Long = 0, val dnsDownBps: Long = 0, val imapUpBps: Long = 0, val imapDownBps: Long = 0, val imapConfigured: Boolean = true,
+    val evidence: NetworkEvidence = NetworkEvidence.UNAVAILABLE,
+    val alwaysOn: Boolean = false, val lockdown: Boolean = false)
 data class Sample(val downBps: Long, val upBps: Long)
 data class ExitIdentity(val ip: String, val country: String = "")
 data class SessionSnapshot(

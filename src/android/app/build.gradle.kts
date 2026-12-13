@@ -2,7 +2,7 @@ plugins { id("com.android.application"); kotlin("plugin.serialization"); id("org
 val itomSigningStore = providers.environmentVariable("ITOM_ANDROID_SIGNING_STORE_FILE").orNull
 android {
     namespace = "org.itom.client"
-    sourceSets.getByName("main").java.srcDir("../../../app/client/src/shared/java")
+    sourceSets.getByName("main").kotlin.srcDir("../../../app/client/src/shared/java")
     compileSdk = 37
     compileSdkMinor = 0
     defaultConfig {

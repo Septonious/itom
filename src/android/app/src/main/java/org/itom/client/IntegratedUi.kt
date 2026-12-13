@@ -66,7 +66,10 @@ internal fun IntegratedHome(config: PublicConfig, session: SessionSnapshot, moti
         Phase.ERROR -> session.error?.let { errorText(it) }
         Phase.CONNECTING -> "Tap to cancel"
         Phase.OFF -> profile?.let { "${it.name} · tap to connect" }
-        Phase.CONNECTED -> profile?.name
+        Phase.CONNECTED -> when (m.evidence) {
+            NetworkEvidence.POSSIBLE_WHITELIST, NetworkEvidence.CAPTIVE -> m.evidence.label
+            else -> profile?.name
+        }
     }
     val notice = remember(session.transport, connected) {
         if (connected) runCatching { JSONObject(session.transport).optString("ServerMessage") }.getOrNull() else null
@@ -87,6 +90,10 @@ internal fun FieldMeasurements(session: SessionSnapshot) {
         runCatching { JSONObject(session.transport).optJSONObject("Echo30s") }.getOrNull()
     }
     InfoCard(Modifier.fillMaxWidth()) {
+        if (session.phase == Phase.CONNECTED) {
+            SmallNote(session.metrics.evidence.label)
+            SmallNote(session.metrics.protectionLabel())
+        }
         Text("IMAP echo · 30 seconds")
         if (session.phase == Phase.CONNECTED && window != null) {
             val count = window.optInt("Replies")
@@ -99,4 +106,10 @@ internal fun FieldMeasurements(session: SessionSnapshot) {
         } else SmallNote("Waiting for verified transport replies")
         SmallNote("ITOM ${BuildConfig.VERSION_NAME} · ARM64")
     }
+}
+
+internal fun Metrics.protectionLabel() = when {
+    lockdown -> "Block connections without VPN enabled"
+    alwaysOn -> "Always-on VPN enabled · blocking off"
+    else -> "Always-on VPN and blocking off"
 }

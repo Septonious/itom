@@ -17,6 +17,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.itom.client.*
@@ -43,9 +44,41 @@ class ItomVpnService : VpnService() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("itom_vpn", "ITOM VPN", NotificationManager.IMPORTANCE_LOW))
     }
+    private var restoring: Job? = null
+
+    private fun enterForeground() {
+        val notification = notification()
+        if (Build.VERSION.SDK_INT >= 34) startForeground(72, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        else startForeground(72, notification)
+    }
+
+    // Android starts an always-on VPN without the app's generation extras.
+    // The encrypted vault is loaded by Application. A manual start or stop wins.
+    private fun restoreSelected(startId: Int) {
+        val before = backend.snapshot.value
+        if (before.phase == Phase.CONNECTED || before.phase == Phase.CONNECTING || restoring?.isActive == true) return
+        try { enterForeground() } catch (_: RuntimeException) { stopSelf(startId); return }
+        restoring = scope.launch(Dispatchers.Main.immediate) {
+            val current = withTimeoutOrNull(15000) { backend.vault.state.first { !it.loading } }
+            val profile = current?.selected
+            if (backend.snapshot.value.generation != before.generation) return@launch
+            if (current == null || current.error != null || profile == null ||
+                profile.profileId in current.incompleteProfileIds || prepare(this@ItomVpnService) != null) {
+                stopSelf(startId)
+                return@launch
+            }
+            backend.start(profile, current.revision)
+            if (backend.snapshot.value.phase != Phase.CONNECTING) stopSelf(startId)
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val requested = intent?.getLongExtra("generation", -1) ?: -1
         if (intent?.action == "STOP") { requestStop(requested); return START_NOT_STICKY }
+        if (requested == -1L && (intent?.action == SERVICE_INTERFACE || intent?.action == null && isAlwaysOn)) {
+            restoreSelected(startId)
+            return START_NOT_STICKY
+        }
         if (requested != backend.snapshot.value.generation || backend.snapshot.value.phase != Phase.CONNECTING) {
             if (running == null) stopSelf(startId)
             return START_NOT_STICKY
@@ -54,9 +87,7 @@ class ItomVpnService : VpnService() {
         generation = requested
         running?.cancel()
         try {
-            val notification = notification()
-            if (Build.VERSION.SDK_INT >= 34) startForeground(72, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            else startForeground(72, notification)
+            enterForeground()
         } catch (_: RuntimeException) {
             backend.machine.fail(requested, "VPN_SERVICE_START_FAILED")
             stopSelf(startId)
@@ -69,6 +100,7 @@ class ItomVpnService : VpnService() {
     }
     fun requestStop(expected: Long) {
         if (backend.snapshot.value.generation != expected) return
+        restoring?.cancel()
         backend.recordStartup(expected, "{}", StartupOutcome.STOPPED)
         backend.machine.stop(expected)
         running?.cancel()
@@ -278,6 +310,7 @@ class ItomVpnService : VpnService() {
             val started = SystemClock.elapsedRealtime()
             var previous = started
             var previousDown = 0L; var previousUp = 0L
+            val monitor = WhitelistMonitor()
             var lastHealthy = started
             var lastTransportHealthCheck = started
             var previousAcked = 0L
@@ -317,11 +350,7 @@ class ItomVpnService : VpnService() {
                 }
                 val active = if (underlyingAvailable) stats.getInt("ActiveLines") else 0
                 val degraded = stats.optBoolean("MinimumAccountsDegraded", false)
-                val dnsStatus = stats.optJSONObject("DNS")
-                val dnsState = dnsStatus?.optString("state")
-                // A diagnostic-only DNS echo is not an application route.
-                val dnsReady = underlyingAvailable && dnsStatus?.optString("mode") !in setOf("coexistence", "feedback") && dnsState in setOf("ready", "degraded")
-                if ((active >= 8 && !degraded) || dnsReady) {
+                if (active >= 8 && !degraded) {
                     lastHealthy = now
                     if (backend.machine.connected(g, now, interfaceUp = true)) backend.recordStartup(g, snapshot, StartupOutcome.CONNECTED)
                 } else if (underlyingAvailable && now - lastHealthy > 90_000 && softRebindAttempts.get() >= 2) {
@@ -334,7 +363,7 @@ class ItomVpnService : VpnService() {
                 if (rebinding || !underlyingAvailable) {
                     exitLookup?.cancel(); exitLookup = null; exitRequested = false
                     backend.machine.exitIdentity(g, profileId, null)
-                } else if ((active > 0 || dnsReady) && backend.snapshot.value.phase == Phase.CONNECTED && !exitRequested && stats.optLong("RTTMillis", 0) > 0L) {
+                } else if (active > 0 && backend.snapshot.value.phase == Phase.CONNECTED && !exitRequested && stats.optLong("RTTMillis", 0) > 0L) {
                     exitRequested = true
                     exitLookup = scope.launch {
                         val identity = try {
@@ -348,13 +377,17 @@ class ItomVpnService : VpnService() {
                 val down = stats.getLong("Download"); val up = stats.getLong("Upload")
                 if (down > previousDown || up > previousUp) lastDemandAt = now
                 val elapsed = (now - previous).coerceAtLeast(1)
-                val dnsMetrics = stats.optJSONObject("DNS")
-                val dnsConfigured = config.profile.dnsTransport != null
-                val dnsAge = stats.optLong("SampledAtMS") - (dnsMetrics?.optLong("probe_sampled_at_ms") ?: 0L)
-                val dnsRTT = if (dnsConfigured && dnsMetrics?.optString("state") in setOf("ready", "degraded")) {
-                    if (dnsMetrics?.optString("mode") in setOf("feedback", "coexistence")) dnsMetrics?.optInt("probe_rtt_ms")?.takeIf { it > 0 && dnsAge in 0L..1500L }
-                    else dnsMetrics?.optInt("rtt_ms")?.takeIf { it > 0 }
-                } else null
+                val caps = physical?.let { capabilities[it] }
+                val exit = stats.optJSONObject("ExitProbe")
+                val evidence = monitor.observe(
+                    backend.vault.state.value.settings.networks.monitorNetwork, physical?.networkHandle,
+                    caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
+                    caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) == true,
+                    caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED) && !rebinding,
+                    now, exit?.optLong("SampledAtMS") ?: 0L,
+                    active > 0 && stats.optLong("RTTMillis") > 0 && (exit?.optLong("RTTMillis") ?: 0L) > 0L
+                )
                 val lines = stats.optJSONArray("Lines")
                 var mailUp = 0L; var mailDown = 0L
                 if (lines != null) for (i in 0 until lines.length()) {
@@ -364,8 +397,10 @@ class ItomVpnService : VpnService() {
                 }
                 val acceptedMetrics = backend.machine.sample(g, Metrics((down - previousDown).coerceAtLeast(0) * 8000 / elapsed,
                     (up - previousUp).coerceAtLeast(0) * 8000 / elapsed,
-                    stats.optInt("RTTMillis").takeIf { (active > 0 || dnsReady) && it > 0 },
-                    stats.getInt("TCP"), active, stats.getInt("TotalLines"), kindOf(physical?.let { capabilities[it] }), degraded, dnsConfigured, dnsRTT, if (dnsConfigured && dnsMetrics?.optString("state") in setOf("ready", "degraded")) dnsMetrics?.optLong("wire_upload_bps")?.coerceAtLeast(0) ?: 0L else 0L, if (dnsConfigured && dnsMetrics?.optString("state") in setOf("ready", "degraded")) dnsMetrics?.optLong("wire_download_bps")?.coerceAtLeast(0) ?: 0L else 0L, mailUp, mailDown, stats.optInt("ConfiguredAccounts") > 0), stats.toString(), now)
+                    stats.optInt("RTTMillis").takeIf { active > 0 && it > 0 },
+                    stats.getInt("TCP"), active, stats.getInt("TotalLines"), kindOf(caps), degraded,
+                    imapUpBps = mailUp, imapDownBps = mailDown, imapConfigured = stats.optInt("ConfiguredAccounts") > 0,
+                    evidence = evidence, alwaysOn = isAlwaysOn, lockdown = isLockdownEnabled), snapshot, now)
                 if (!acceptedMetrics && backend.snapshot.value.generation == g) networkEvent("invalid_metrics_sample", selectedUnderlying.get())
                 previous = now; previousDown = down; previousUp = up
                 if (!rebinding && now - lastTransportHealthCheck >= 5000 && !restartForNetwork.get()) {
@@ -477,6 +512,7 @@ class ItomVpnService : VpnService() {
     }
     override fun onRevoke() { requestStop(generation); super.onRevoke() }
     override fun onDestroy() {
+        restoring?.cancel()
         backend.service = null
         running?.cancel()
         // The coroutine joins native workers and closes TUN in its finally block.

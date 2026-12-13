@@ -26,26 +26,29 @@ import org.itom.domain.*
 @Composable fun SettingsScreen(backend: SessionBackend, session: SessionSnapshot, onMessage: (String) -> Unit, navigate: (Page) -> Unit) {
     val raw by backend.admin.collectAsStateWithLifecycle()
     val admin = remember(raw) { AdminCodec.view(raw) }
+    val canManage = admin.authorized && session.phase == Phase.CONNECTED
     var selected by remember { mutableIntStateOf(0) }
-    LaunchedEffect(admin.authorized) { if (!admin.authorized) selected = 0 }
+    LaunchedEffect(canManage) { if (!canManage) selected = 0 }
     Column(Modifier.fillMaxSize()) {
-        if (admin.authorized) PrimaryTabRow(selectedTabIndex = selected, containerColor = androidx.compose.ui.graphics.Color.Transparent) {
+        if (canManage) PrimaryTabRow(selectedTabIndex = selected, containerColor = androidx.compose.ui.graphics.Color.Transparent) {
             Tab(selected = selected == 0, onClick = { selected = 0 }, text = { UiLabel("App settings") })
             Tab(selected = selected == 1, onClick = { selected = 1 }, text = { UiLabel("Server admin") })
         }
-        if (selected == 1 && admin.authorized) AdminScreen(backend, session, onMessage)
+        if (selected == 1 && canManage) AdminScreen(backend, session, onMessage)
         else PageColumn {
-            NavigationRow(Glyph.NETWORK, "VPN networks", "Wi-Fi and mobile") { navigate(Page.NETWORKS) }
+            NavigationRow(Glyph.NETWORK, "VPN networks", "Kill switch, whitelist detection and UDP") { navigate(Page.NETWORKS) }
             NavigationRow(Glyph.NETWORK, "DNS", "Resolvers and fallback") { navigate(Page.DNS) }
             NavigationRow(Glyph.NETWORK, "SOCKS5", "Port and authentication") { navigate(Page.SOCKS) }
             NavigationRow(Glyph.BELL, "Notifications", "Permission and display") { navigate(Page.NOTIFICATION) }
             NavigationRow(Glyph.CHART, "Diagnostics", "Metrics and trace export") { navigate(Page.DIAGNOSTICS) }
-            if (!admin.authorized) SmallNote("Server administration appears here when the connected server grants this client admin access.")
+            if (!canManage) SmallNote("Server administration appears here when the connected server grants this client admin access.")
         }
     }
 }
 
-@Composable fun NetworkScreen(config: PublicConfig, busy: Boolean, onNetworksChanged: (NetworkPolicy) -> Unit) {
+@Composable fun NetworkScreen(config: PublicConfig, session: SessionSnapshot, busy: Boolean, onNetworksChanged: (NetworkPolicy) -> Unit) {
+    val context = LocalContext.current
+    var unavailable by remember { mutableStateOf(false) }
     PageColumn {
         SmallNote("VPN stops when you switch to an unselected network type. Select both to keep VPN active across Wi-Fi and mobile changes.")
         InfoCard(Modifier.fillMaxWidth()) {
@@ -55,6 +58,25 @@ import org.itom.domain.*
                 enabled = !busy && !config.loading && (config.settings.networks.wifi || !config.settings.networks.mobile))
         }
         SmallNote("At least one network type must remain selected.")
+        val policy = config.settings.networks
+        InfoCard(Modifier.fillMaxWidth()) {
+            OptionRow("Allow UDP", policy.allowUDP, { onNetworksChanged(policy.copy(allowUDP = it)) },
+                enabled = !busy, subtitle = "Changes restart the connection. App DNS is configured separately.")
+            OptionRow("Whitelist detection", policy.monitorNetwork, { onNetworksChanged(policy.copy(monitorNetwork = it)) },
+                enabled = !busy, subtitle = "Uses Android validation and existing exit replies. No test traffic.")
+            if (session.phase == Phase.CONNECTED && policy.monitorNetwork) SmallNote(session.metrics.evidence.label)
+            SmallNote("A working exit on an unvalidated network can indicate a whitelist or a blocked Android check.")
+        }
+        InfoCard(Modifier.fillMaxWidth()) {
+            UiLabel("Android kill switch", style = MaterialTheme.typography.titleMedium)
+            SmallNote(if (session.phase == Phase.CONNECTED) session.metrics.protectionLabel()
+                else "Connect to check the current system setting.")
+            SmallNote("In Android VPN settings, open ITOM Field 2 and enable Always-on VPN and Block connections without VPN. Android may block excluded apps. Direct rules are intentional exceptions while connected.")
+            GradientButton("Open VPN settings", {
+                unavailable = runCatching { context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }.isFailure
+            })
+            if (unavailable) SmallNote("Open VPN from Android network settings.", color = Red)
+        }
     }
 }
 

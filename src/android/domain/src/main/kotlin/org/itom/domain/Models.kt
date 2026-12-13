@@ -86,6 +86,7 @@ data class DNSSettings(
     val primary: String = "31.131.251.83",
     val backup: String = "185.22.234.229",
     @SerialName("itom_fallback") val itomFallback: Boolean = false,
+    @SerialName("via_tunnel") val viaTunnel: Boolean = true,
 )
 @Serializable
 data class RttThresholds(@SerialName("green_max") val greenMax: Int = 399, @SerialName("yellow_max") val yellowMax: Int = 799)
@@ -101,7 +102,8 @@ data class AppSettings(
 )
 enum class NetworkKind { WIFI, MOBILE, OTHER }
 @Serializable
-data class NetworkPolicy(val wifi: Boolean = true, val mobile: Boolean = true) {
+data class NetworkPolicy(val wifi: Boolean = true, val mobile: Boolean = true,
+    val monitorNetwork: Boolean = true, val allowUDP: Boolean = true) {
     fun allows(kind: NetworkKind?): Boolean = when {
         kind == null || wifi && mobile -> true
         kind == NetworkKind.WIFI -> wifi

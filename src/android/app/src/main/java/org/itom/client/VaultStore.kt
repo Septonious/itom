@@ -73,7 +73,7 @@ class VaultStore(private val context: Context) {
         demand(v.revision == revision, "CONFIG_CHANGED")
         val p = v.profiles.singleOrNull { it.profileId == profileId } ?: throw DomainError("PROFILE_MISSING")
         demand(profileId !in v.incompleteProfileIds, "PROFILE_INCOMPLETE")
-        demand((p.profileAccountMaximum >= 2 && p.effectiveMaximumAllocatedAccounts >= 2) || (p.accounts.isEmpty() && p.dnsTransport != null), "ACCOUNT_COUNT")
+        demand((p.profileAccountMaximum >= 2 && p.effectiveMaximumAllocatedAccounts >= 2), "ACCOUNT_COUNT")
         Validation.vault(v)
         val key = java.util.Base64.getDecoder().decode(v.keys.getValue(p.encryptionKeyRef).pskBase64)
         val user = org.json.JSONObject().put("uid", p.userId).put("name", p.name).put("enabled", true)
@@ -94,7 +94,6 @@ class VaultStore(private val context: Context) {
         val profile = org.json.JSONObject().put("schema", 1).put("kind", "itom-android")
             .put("server", server).put("provider", p.providerId).put("imap_dial_ip", pinnedIMAPIP).put("user", user).put("accounts", accounts)
             .put("maximum_allocated_accounts", p.maximumAllocatedAccounts)
-        p.dnsTransport?.let { profile.put("dns_transport", org.json.JSONObject(Codec.json.encodeToString(DNSTransport.serializer(), it))) }
         val resources = p.transportResources
         profile.put("transport", org.json.JSONObject().put("layout", resources.layout)
             .put("data_shards", resources.dataShards).put("account_sessions", resources.accountSessions)
@@ -103,25 +102,11 @@ class VaultStore(private val context: Context) {
         val socks = org.json.JSONObject().put("Port", v.settings.socks.port).put("Authentication", v.settings.socks.authentication)
             .put("Username", v.socksCredential?.username ?: "").put("Password", v.socksCredential?.password ?: "")
         RuntimeConfig(p, v.settings, org.json.JSONObject().put("Profile", profile).put("DNS", org.json.JSONArray(dns)).put("Socks", socks)
+            .put("AllowUDP", v.settings.networks.allowUDP)
+            .put("TunnelDNS", v.settings.dnsResolver.viaTunnel)
             .put("DNSResolver", org.json.JSONObject(Codec.json.encodeToString(DNSSettings.serializer(), v.settings.dnsResolver)))
             .put("Diagnostics", v.settings.diagnosticsEnabled)
             .put("SampleAccountRTT", v.settings.diagnosticsEnabled).toString())
-    } }
-    /** Minimal in-memory secret handoff for a disconnected DNS-only test. */
-    suspend fun dnsDiagnosticRuntime(profileId: String, revision: Long): String = withContext(Dispatchers.IO) { lock.withLock {
-        val v = document ?: throw DomainError("VAULT_UNAVAILABLE")
-        demand(v.revision == revision, "CONFIG_CHANGED")
-        val p = v.profiles.singleOrNull { it.profileId == profileId } ?: throw DomainError("PROFILE_MISSING")
-        demand(profileId !in v.incompleteProfileIds, "PROFILE_INCOMPLETE")
-        val dns = p.dnsTransport ?: throw DomainError("DNS_TRANSPORT_MISSING")
-        val key = java.util.Base64.getDecoder().decode(v.keys.getValue(p.encryptionKeyRef).pskBase64)
-        try {
-            org.json.JSONObject()
-                .put("uid", p.userId)
-                .put("key", key.joinToString("") { "%02x".format(it.toInt() and 255) })
-                .put("dns_transport", org.json.JSONObject(Codec.json.encodeToString(DNSTransport.serializer(), dns)))
-                .toString()
-        } finally { key.fill(0) }
     } }
     private fun publish(v: VaultDocument) {
         mutable.value = PublicConfig(profiles = v.profiles, selectedProfileId = v.selectedProfileId, settings = v.settings,

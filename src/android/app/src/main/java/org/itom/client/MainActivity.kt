@@ -287,7 +287,11 @@ fun errorText(code: String) = when (code) {
                         }
                         Page.DASHBOARD, Page.DIAGNOSTICS -> DiagnosticsScreen(config, session, graph.vault, if (session.phase == Phase.CONNECTED && !config.settings.diagnosticsEnabled) session.transport else diagnostics, { enabled -> perform { graph.vault.diagnostics(enabled); restartIfActive() } }, ::message)
                         Page.SETTINGS -> SettingsScreen(graph.backend, session, ::message) { page = it }
-                        Page.NETWORKS -> NetworkScreen(config, busy) { policy -> perform { graph.vault.networks(policy) } }
+                        Page.NETWORKS -> NetworkScreen(config, session, busy) { policy -> perform {
+                            val restart = policy.allowUDP != config.settings.networks.allowUDP
+                            graph.vault.networks(policy)
+                            if (restart) restartIfActive()
+                        } }
                         Page.DNS -> DNSScreen(config, busy) { value -> perform { graph.vault.dns(value); restartIfActive(); page = Page.SETTINGS } }
                         Page.SOCKS -> SocksScreen(graph, onSaved = { restartIfActive(); page = Page.SETTINGS })
                         Page.NOTIFICATION -> NotificationScreen()
