@@ -79,33 +79,38 @@ func (m *Mailbox) nextUID(selected *protocol.SelectData, after protocol.UID) (pr
 	return firstAfter(data, after)
 }
 
+func firstAfter(data *protocol.SearchData, after protocol.UID) (protocol.UID, error) {
+	set, err := checkedUIDs(data, after)
+	if err != nil || len(set) == 0 {
+		return 0, err
+	}
+	return set[0].Start, nil
+}
+
 // Inspect compact ranges directly. Expanding a range into individual UIDs
 // before checking the generation bound would make a sparse inventory costly.
-func firstAfter(data *protocol.SearchData, after protocol.UID) (protocol.UID, error) {
+func checkedUIDs(data *protocol.SearchData, after protocol.UID) (protocol.UIDSet, error) {
 	if data == nil {
-		return 0, ErrUnverified
+		return nil, ErrUnverified
 	}
 	set, ok := data.All.(protocol.UIDSet)
 	if !ok || set.Dynamic() {
-		return 0, ErrUnverified
+		return nil, ErrUnverified
 	}
 	if len(set) > retention.GenerationMessages {
-		return 0, ErrSize
+		return nil, ErrSize
 	}
 	last := after
 	var count uint64
 	for _, r := range set {
 		if r.Start <= last || r.Stop < r.Start {
-			return 0, ErrUnverified
+			return nil, ErrUnverified
 		}
 		count += uint64(r.Stop-r.Start) + 1
 		if count > retention.GenerationMessages {
-			return 0, ErrSize
+			return nil, ErrSize
 		}
 		last = r.Stop
 	}
-	if len(set) == 0 {
-		return 0, nil
-	}
-	return set[0].Start, nil
+	return set, nil
 }
