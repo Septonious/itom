@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Matching and voluntary turnover · 13 December 2026
+
+[First assignments](docs/stage2/waiting.md) · [Clean combined qualification](docs/stage2/results/76bb5e0401e4.md)
+
+Keep the existing stable planner by default. The optional queue reduced starts and long waits in a synthetic 92,000-decision comparison, with some loss in served device decisions. Verify startup delays, failures and drains before considering any runtime policy. The queue cannot supply capacity when compatible grants never come free. The independent latency gate is unchanged.
+
 ## Joined TLS readers and storage · 13 December 2026
 
 [Measured changes](docs/stage2/retention-cost.md) · [Full report](docs/stage2/results/066e109a2677.md)
