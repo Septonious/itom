@@ -90,7 +90,7 @@ fun errorText(code: String) = when (code) {
     "PROVIDER_ID" -> "Provider ID: up to 64 lowercase ASCII letters, digits, hyphens or underscores."
     "FOLDER_NAMESPACE" -> "Mailbox namespace: 2 to 128 ASCII letters, digits, dots, hyphens, underscores or slashes; empty segments and .. are not allowed."
     "PSK_FORMAT" -> "The key must contain 32 bytes encoded in Base64."
-    "ACCOUNT_COUNT" -> "A profile needs at least one account, with at least one enabled."
+    "ACCOUNT_COUNT" -> "A profile needs at least two enabled mail accounts."
     "ACCOUNT_ID" -> "Account ID: 1 to 64 ASCII letters, digits, hyphens or underscores."
     "DUPLICATE_ACCOUNT" -> "Account IDs must be unique within a profile."
     "IMAP_PORT" -> "IMAP port must be a number from 1 to 65535."

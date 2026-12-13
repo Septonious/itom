@@ -74,7 +74,7 @@ func TestRC17CompactAndEncryptedInvitations(t *testing.T) {
 		t.Fatal(e)
 	}
 	legacy := androidLinkPrefix + base64.RawURLEncoding.EncodeToString(old)
-	compact, e := c.AndroidLink(c.Users[0].ID)
+	compact, e := c.legacyLink(c.Users[0].ID)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -88,7 +88,7 @@ func TestRC17CompactAndEncryptedInvitations(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	sealed, e := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(locked, androidLinkPrefix+"e1."))
+	sealed, e := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(locked, androidLinkPrefix+"e2."))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -108,7 +108,20 @@ func TestRC17CompactAndEncryptedInvitations(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	testRC17Same(t, old, testRC17Inflate(t, decrypted))
+	var fields []json.RawMessage
+	if json.Unmarshal(testRC17Inflate(t, decrypted), &fields) != nil || len(fields) != 10 || string(fields[9]) != `["",""]` || len(locked) >= len(compact) {
+		t.Fatal("invalid or oversized e2 invitation")
+	}
+	var rows [][]any
+	if json.Unmarshal(fields[7], &rows) != nil || len(rows) != len(c.Accounts) {
+		t.Fatal("account count")
+	}
+	for i, row := range rows {
+		a := c.Accounts[i]
+		if !reflect.DeepEqual(row, []any{a.ID, a.Mail.Username, a.Mail.Password, a.Mail.Host, float64(a.Mail.Port), a.Mail.TLS, a.Mail.DialIP}) {
+			t.Fatal("account data loss")
+		}
+	}
 	corrupt := append([]byte(nil), sealed...)
 	corrupt[len(corrupt)-1] ^= 1
 	if _, e := gcm.Open(nil, corrupt[:gcm.NonceSize()], corrupt[gcm.NonceSize():], []byte(androidEncryptedAAD)); e == nil {
@@ -133,7 +146,7 @@ func TestRC17CompactAndEncryptedInvitations(t *testing.T) {
 func TestServerOwnedDNSInvitation(t *testing.T) {
 	c := testRC17Config()
 	c.DNS = &DNSTransport{DNSConfig: mailstream.DNSConfig{Domain: "t.example.invalid", Resolvers: []string{"192.0.2.10", "192.0.2.11"}}, Listen: "192.0.2.20:53"}
-	for _, accounts := range [][]Account{c.Accounts, nil} {
+	for _, accounts := range [][]Account{c.Accounts, c.Accounts[:2]} {
 		c.Accounts = accounts
 		body, e := c.androidInvitation(c.Users[0].ID)
 		if e != nil {
@@ -156,5 +169,55 @@ func TestServerOwnedDNSInvitation(t *testing.T) {
 	body, e := c.androidInvitation(c.Users[0].ID)
 	if e != nil || bytes.Contains(body, []byte("dns_transport")) {
 		t.Fatal("optional DNS", e)
+	}
+}
+
+func (c Config) androidCompact(uid string) ([]byte, error) {
+	body, err := c.androidInvitation(uid)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(body)
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, body); err != nil {
+		return nil, err
+	}
+	defer clear(compact.Bytes())
+	if compact.Len() > androidInvitationLimit {
+		return nil, ErrConfigSize
+	}
+	return deflate(compact.Bytes())
+}
+
+func (c Config) legacyLink(uid string) (string, error) {
+	body, err := c.androidCompact(uid)
+	if err != nil {
+		return "", err
+	}
+	defer clear(body)
+	return androidLinkPrefix + "z1." + base64.RawURLEncoding.EncodeToString(body), nil
+}
+
+func TestProfileFloorAndResolverSlots(t *testing.T) {
+	c := testRC17Config()
+	c.Accounts = c.Accounts[:2]
+	if c.RemoveAccount(c.Accounts[1].ID) == nil || len(c.Accounts) != 2 {
+		t.Fatal("removed second mailbox")
+	}
+	for _, bad := range []FutureResolvers{{Backup: "192.0.2.1"}, {Primary: "invalid"}, {Primary: "::"}, {Primary: "192.0.2.1", Backup: "::ffff:192.0.2.1"}} {
+		c.FutureResolvers = bad
+		if c.Validate() == nil {
+			t.Fatal("accepted unusable resolver pair")
+		}
+	}
+	c.FutureResolvers = FutureResolvers{Primary: "192.0.2.1", Backup: "2001:db8::1"}
+	if _, _, err := c.AndroidEncryptedLink(c.Users[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{1, 0} {
+		c.Accounts = c.Accounts[:n]
+		if _, _, err := c.AndroidEncryptedLink(c.Users[0].ID); err == nil {
+			t.Fatal("profile accepted with too few accounts")
+		}
 	}
 }

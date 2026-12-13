@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"itom.local/core/mailbox"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +30,11 @@ func TestFieldAdminPermissionAndTrace(t *testing.T) {
 	regular, err := cfg.AddUser("viewer")
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, login := range []string{"a", "b"} {
+		if _, err := cfg.AddAccount(mailbox.Config{Host: "imap.example.invalid", Username: login, Port: 993, TLS: "tls", Password: "fixture"}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	db := filepath.Join(state, "server.db")
 	if err = servercfg.Update(db, func(c *servercfg.Config) error { *c = cfg; return nil }); err != nil {
@@ -72,6 +79,10 @@ func TestFieldAdminPermissionAndTrace(t *testing.T) {
 			t.Fatal("admin response", response.Error, err)
 		}
 		return response
+	}
+	invite := call(adminapi.Request{Operation: "profile", UID: regular.ID})
+	if !strings.HasPrefix(invite.Text, "itom://import#e2.") || len(invite.UnlockKey) != 43 || strings.Contains(invite.Text, invite.UnlockKey) {
+		t.Fatal("admin export must split ciphertext and key")
 	}
 	status := call(adminapi.Request{Operation: "status"}).Status
 	if status == nil || !status.Admin || status.CurrentUID != owner.ID || len(status.Users) != 2 {

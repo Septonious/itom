@@ -55,6 +55,7 @@ private enum class AdminSection(val label: String, val description: String, val 
     var confirmation by remember { mutableStateOf<AdminChange?>(null) }
     var output by remember { mutableStateOf("") }
     var invitation by remember { mutableStateOf("") }
+    var unlockKey by remember { mutableStateOf("") }
     var checkID by remember { mutableStateOf("") }
     val traces = (context.applicationContext as ItomApplication).graph.traces
     val currentExport by traces.status.collectAsStateWithLifecycle()
@@ -95,7 +96,7 @@ private enum class AdminSection(val label: String, val description: String, val 
         if (uri != null && text.isNotEmpty()) scope.launch {
             try {
                 withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: throw DomainError("EXPORT_FAILED") }
-                form = null; invitation = ""
+                onMessage("Encrypted link saved. Send its unlock key separately.")
             } catch (e: CancellationException) { throw e } catch (_: Exception) { onMessage("Could not save the invitation.") }
         }
     }
@@ -164,19 +165,19 @@ private enum class AdminSection(val label: String, val description: String, val 
                             TextButton(onClick = { change(if (user.enabled) "Disable client" else "Enable client", "client_enabled") { put("uid", user.id); put("enabled", !user.enabled) } }, enabled = canChange) { UiLabel(if (user.enabled) "Disable" else "Enable") }
                             TextButton(onClick = { change("Remove ${user.name}", "client_remove") { put("uid", user.id) } }, enabled = canChange) { UiLabel("Remove", color = if (canChange) Red else Muted) }
                         }
-                        OutlinedButton(onClick = { call(request("profile") { put("uid", user.id) }) { reply -> form = AdminForm("Android invitation", emptyList(), submit = {}) ; invitation = reply.text } }, enabled = !busy && user.enabled) { UiLabel("Export Android invitation") }
+                        OutlinedButton(onClick = { call(request("profile") { put("uid", user.id) }) { reply -> demand(Codec.requiresInvitationKey(reply.text) && reply.unlock_key.isNotBlank(), "ADMIN_PROFILE_UNAVAILABLE"); form = AdminForm("Encrypted invitation", emptyList(), submit = {}); invitation = reply.text; unlockKey = reply.unlock_key } }, enabled = !busy && user.enabled) { UiLabel("Export Android invitation") }
                     } }
                     item { GradientButton("Add client", { textForm("Add client", "Client name") { value -> change("Add client", "client_add") { put("name", value) } } }, Modifier.fillMaxWidth(), enabled = canChange && status.users.size < 2, glyph = Glyph.PLUS) }
                 }
                 AdminSection.ACCOUNTS -> {
-                    item { AdminHeading("Mail accounts", "Update client invitations after changing account credentials or membership.") }
+                    item { AdminHeading("Mail accounts", "Keep at least two accounts. Issue new encrypted invitations after changing credentials or membership.") }
                     items(status.accounts, key = { it.id }) { account -> InfoCard(Modifier.fillMaxWidth()) {
                         UiLabel(account.username, style = MaterialTheme.typography.titleMedium)
                         SmallNote("${account.id}, ${account.host}:${account.port}, ${if (account.tls == "tls") "TLS" else "STARTTLS"}")
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                             TextButton(onClick = { call(request("check") { put("account_id", account.id) }) { checkID = it.id } }, enabled = !busy && checkID.isEmpty()) { UiLabel("Check") }
                             TextButton(onClick = { textForm("Change account password", "Application password", secret = true) { value -> change("Change account password", "account_password") { put("account_id", account.id); put("password", value) } } }, enabled = canChange) { UiLabel("Password") }
-                            TextButton(onClick = { change("Remove account", "account_remove") { put("account_id", account.id) } }, enabled = canChange) { UiLabel("Remove", color = if (canChange) Red else Muted) }
+                            TextButton(onClick = { change("Remove account", "account_remove") { put("account_id", account.id) } }, enabled = canChange && status.accounts.size > 2) { UiLabel("Remove", color = if (canChange) Red else Muted) }
                         }
                     } }
                     item { InfoCard(Modifier.fillMaxWidth(), accent = Blue) {
@@ -258,7 +259,7 @@ private enum class AdminSection(val label: String, val description: String, val 
         }
     }
     form?.let { dialog ->
-        if (dialog.fields.isEmpty()) AlertDialog(onDismissRequest = { form = null; invitation = "" }, title = { UiLabel(dialog.title) }, text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) { SmallNote("This invitation contains credentials. Share it only with the intended client."); SelectionContainer { Text(invitation, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) } } }, confirmButton = { TextButton(onClick = { saveInvitation.launch("ITOM-invitation.txt") }) { UiLabel("Save invitation") } }, dismissButton = { TextButton(onClick = { form = null; invitation = "" }) { UiLabel("Done") } })
+        if (dialog.fields.isEmpty()) AlertDialog(onDismissRequest = { form = null; invitation = ""; unlockKey = "" }, title = { UiLabel(dialog.title) }, text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) { SmallNote("Send this unlock key separately. Only the encrypted link is saved."); SelectionContainer { Text(unlockKey, fontFamily = FontFamily.Monospace) }; SmallNote("Encrypted link"); SelectionContainer { Text(invitation, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) } } }, confirmButton = { TextButton(onClick = { saveInvitation.launch("ITOM-invitation.txt") }) { UiLabel("Save link") } }, dismissButton = { TextButton(onClick = { form = null; invitation = ""; unlockKey = "" }) { UiLabel("Done") } })
         else AdminFormDialog(dialog, dismiss = { form = null }, submit = { values -> form = null; dialog.submit(values) })
     }
     confirmation?.let { change -> AlertDialog(onDismissRequest = { confirmation = null }, title = { UiLabel(change.title) }, text = { Text(change.detail) }, confirmButton = { TextButton(onClick = { confirmation = null; call(change.request) }, enabled = canChange) { UiLabel("Apply with rollback") } }, dismissButton = { TextButton(onClick = { confirmation = null }) { UiLabel("Cancel") } }) }

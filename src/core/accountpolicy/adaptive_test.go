@@ -221,3 +221,33 @@ func TestHealthyTrafficHoldsBaseline(t *testing.T) {
 		current = d.Target
 	}
 }
+
+func TestRapidChangesRespectAccountFloor(t *testing.T) {
+	for n := 2; n <= 20; n++ {
+		for ceiling := 2; ceiling <= n; ceiling++ {
+			for user := range 2 {
+				base := Baseline(n, user, ceiling)
+				current := base
+				var p Controller
+				for tick := range 360 {
+					now := time.Unix(1000+int64(tick), 0)
+					bad := tick%45 < 20
+					obs := Observation{Ready: current, Fresh: true, Healthy: !bad, Progress: !bad, Demand: true, Severe: bad, Congested: bad, Queue: 1, BaselineSamples: 10}
+					if bad {
+						obs.Ready = 1
+					}
+					var d Decision
+					if tick%7 == 0 {
+						d = p.NoNewPeer(now, current, ceiling, true, obs)
+					} else {
+						d = p.Decide(now, current, base, ceiling, obs, obs, tick%13 == 0)
+					}
+					if d.Target < 2 || d.Target > ceiling {
+						t.Fatalf("n=%d cap=%d tick=%d decision=%+v", n, ceiling, tick, d)
+					}
+					current = d.Target
+				}
+			}
+		}
+	}
+}

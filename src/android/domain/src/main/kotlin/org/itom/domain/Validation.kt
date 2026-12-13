@@ -12,7 +12,9 @@ object Validation {
         return if (bytes.size == 4) (bytes[0].toInt() and 255) !in 224..239 && !bytes.all { it == (-1).toByte() }
         else (bytes[0].toInt() and 255) != 255
     }
-    fun profile(p: ServerProfile) {
+    fun profile(p: ServerProfile) = validateProfile(p, stored = false)
+    // Keep an old vault readable so an undersized entry can be edited or deleted.
+    private fun validateProfile(p: ServerProfile, stored: Boolean) {
         demand(p.schemaVersion == 2, "PROFILE_VERSION")
         demand(p.profileId.matches(Regex("[A-Za-z0-9_-]{1,64}")), "PROFILE_ID")
         demand(p.name.isNotBlank() && p.name.length <= 80 && p.name.none(Char::isISOControl), "PROFILE_NAME")
@@ -24,12 +26,17 @@ object Validation {
             p.mailboxNamespace.split('/').none { it.isEmpty() || it == "." || it == ".." }, "FOLDER_NAMESPACE")
         demand(p.transportProfile in setOf("balanced-lab-v1", "imap-tcp-v1"), "TRANSPORT_PROFILE")
         demand(validDialIP(p.imapDialIP), "IMAP_DIAL_IP_INVALID")
-        demand(p.accounts.any { it.enabled } || (p.accounts.isEmpty() && p.dnsTransport != null), "ACCOUNT_COUNT")
+        val legacy = stored && p.profileAccountMaximum < 2
+        demand(legacy || p.profileAccountMaximum >= 2, "ACCOUNT_COUNT")
+        p.futureResolvers.let { future ->
+            demand(future.primary.isNotEmpty() || future.backup.isEmpty(), "DNS_ADDRESS")
+            if (future.primary.isNotEmpty()) dns(DNSSettings(primary = future.primary, backup = future.backup))
+        }
         p.dnsTransport?.let { dns ->
             demand(Addresses.domain(dns.domain).length <= 100 && dns.resolvers.size in 1..100 && dns.resolvers.distinct().size == dns.resolvers.size, "DNS_TRANSPORT")
             demand(dns.resolvers.all { Addresses.ip(it) != null }, "DNS_TRANSPORT")
         }
-        demand(p.maximumAllocatedAccounts == 0 || p.maximumAllocatedAccounts in p.profileAccountMinimum..p.profileAccountMaximum, "MAXIMUM_ALLOCATED_ACCOUNTS")
+        demand(p.maximumAllocatedAccounts == 0 || (legacy && p.maximumAllocatedAccounts == 1) || p.maximumAllocatedAccounts in p.profileAccountMinimum..p.profileAccountMaximum, "MAXIMUM_ALLOCATED_ACCOUNTS")
         val resources = p.transportResources
         demand(resources.layout in setOf("auto", "mixed", "split") && resources.dataShards in setOf(1, 2, 4) &&
             resources.participants in 1..10 && resources.accountSessions in (2 * resources.participants)..128 &&
@@ -97,7 +104,7 @@ object Validation {
         demand(v.profiles.map { it.serverId }.distinct().size == v.profiles.size, "DUPLICATE_SERVER")
         demand(v.selectedProfileId == null || v.profiles.any { it.profileId == v.selectedProfileId }, "SELECTED_PROFILE_MISSING")
         demand(v.incompleteProfileIds.all { id -> v.profiles.any { it.profileId == id } }, "INCOMPLETE_PROFILE_MISSING")
-        v.profiles.forEach(::profile); settings(v.settings)
+        v.profiles.forEach { validateProfile(it, stored = true) }; settings(v.settings)
         if (v.settings.socks.authentication) demand(v.socksCredential != null, "SOCKS_CREDENTIALS")
         v.socksCredential?.let { c ->
             demand(c.username.toByteArray(Charsets.UTF_8).size in 1..255 && c.password.toByteArray(Charsets.UTF_8).size in 1..255 &&

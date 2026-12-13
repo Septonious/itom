@@ -50,7 +50,7 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 	if err = c.Validate(); err != nil {
 		return err
 	}
-	if len(c.Accounts) > maxPlanAccounts || (len(c.Accounts) < 2 && !(len(c.Accounts) == 0 && c.DNS != nil)) {
+	if !servercfg.ValidProfileSize(len(c.Accounts)) || len(c.Accounts) > maxPlanAccounts {
 		return servercfg.ErrConfig
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -163,7 +163,7 @@ func ServeManagedWithRoute(ctx context.Context, c servercfg.Config, dir string, 
 			continue
 		}
 		active++
-		p := servercfg.Profile{DNS: c.DNSProfile(), Schema: 1, Kind: "itom-imap-probe", Server: c.Server, Provider: c.Provider, User: u, Accounts: c.Accounts, Transport: c.TransportForUsers()}
+		p := servercfg.Profile{Settings: c.SettingsForClient(u.ID), DNS: c.DNSProfile(), Schema: 1, Kind: "itom-imap-probe", Server: c.Server, Provider: c.Provider, User: u, Accounts: c.Accounts, Transport: c.TransportForUsers()}
 		if authority == nil {
 			p.DNS = nil
 		}
@@ -216,6 +216,9 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 			return upstream.Dial(ctx,relay.RTTTarget,direct)
 		}
 		if strings.EqualFold(host, pathHost) {
+			if port == "2" && network == "tcp" && p.Settings.Valid() {
+				return settingsPipe(ctx, p.Settings), nil
+			}
 			if port != "1" {
 				return nil, mailstream.ErrProtocol
 			}

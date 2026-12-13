@@ -82,6 +82,7 @@ func (c Config) DNSProfile() *mailstream.DNSConfig {
 }
 
 type Config struct {
+	FutureResolvers  FutureResolvers   `json:"future_resolvers"`
 	DNS              *DNSTransport     `json:"dns_transport,omitempty"`
 	AccountNamespace string            `json:"account_namespace,omitempty"`
 	Transport        Transport         `json:"transport,omitempty"`
@@ -97,6 +98,7 @@ type Config struct {
 	RetiredUsers     []UserIdentity    `json:"retired_users,omitempty"`
 }
 type Profile struct {
+	Settings                 ClientSettings        `json:"-"`
 	DNS                      *mailstream.DNSConfig `json:"dns_transport,omitempty"`
 	MaximumAllocatedAccounts int                   `json:"maximum_allocated_accounts,omitempty"`
 	Transport                Transport             `json:"transport,omitempty"`
@@ -123,6 +125,9 @@ func accountID(s string) bool {
 	return true
 }
 func (c Config) Validate() error {
+	if !c.FutureResolvers.Valid() {
+		return ErrConfig
+	}
 	if c.DNS != nil {
 		if err := c.DNS.Validate(); err != nil {
 			return ErrConfig
@@ -386,7 +391,7 @@ func (c Config) Export(uid, path string) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
-	if len(c.Accounts) == 0 && c.DNS == nil {
+	if !ValidProfileSize(len(c.Accounts)) {
 		return ErrConfig
 	}
 	var u User
@@ -447,7 +452,7 @@ func ReadProfile(path string) (Profile, error) {
 		return p, ErrConfig
 	}
 	c := Config{Schema: 1, Server: p.Server, Provider: p.Provider, Users: []User{p.User}, Accounts: p.Accounts, Transport: p.Transport}
-	if validateDNSProfile(p.DNS) != nil || len(p.Accounts) == 0 && p.DNS == nil {
+	if validateDNSProfile(p.DNS) != nil || !ValidProfileSize(len(p.Accounts)) || p.MaximumAllocatedAccounts != 0 && (p.MaximumAllocatedAccounts < MinimumProfileAccounts || p.MaximumAllocatedAccounts > len(p.Accounts)) {
 		return p, ErrConfig
 	}
 	return p, c.Validate()

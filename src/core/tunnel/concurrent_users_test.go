@@ -28,6 +28,10 @@ func testConcurrentUsers(t *testing.T, cfg servercfg.Config, origin string, mail
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	cfg.Transport.AccountSessions = 16
+	cfg.FutureResolvers = servercfg.FutureResolvers{Primary: "192.0.2.1", Backup: "2001:db8::1"}
+	if cfg.SetNotice("shared") != nil || cfg.SetClientNotice(cfg.Users[0].ID, "individual") != nil {
+		t.Fatal("fixture notices")
+	}
 	root := t.TempDir()
 	ports := map[string]uint16{cfg.Users[0].ID: 10001, cfg.Users[1].ID: 10002}
 	done := make(chan error, 1)
@@ -84,6 +88,19 @@ func testConcurrentUsers(t *testing.T, cfg servercfg.Config, origin string, mail
 		clients[j.i] = j.c
 		if s := j.c.Snapshot(); s.ActiveLines != 8 || s.TotalLines != 8 {
 			t.Fatalf("eight real lines were not ready: %+v", s.Stats)
+		}
+	}
+	for i, client := range clients {
+		deadline := time.Now().Add(5 * time.Second)
+		for !client.Snapshot().SettingsSynced && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		got := client.Snapshot()
+		if !got.SettingsSynced || got.Settings == nil || *got.Settings != cfg.SettingsForClient(cfg.Users[i].ID) {
+			t.Fatal("missing or cross-user startup settings", i)
+		}
+		if got.Application.PayloadBytes != 0 {
+			t.Fatal("settings counted as user data")
 		}
 	}
 	transfer := func(i int) error {

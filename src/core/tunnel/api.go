@@ -53,6 +53,8 @@ type StartupProgress struct {
 	SelectedLines, TotalLines        int
 }
 type ClientSnapshot struct {
+	Settings *servercfg.ClientSettings `json:"-"`
+	SettingsSynced bool
 	Application mailstream.ApplicationProgress
 	ControlOutstanding int
 	DNS mailstream.AuxiliaryStatus `json:"DNS"`
@@ -98,6 +100,7 @@ type ProbeSnapshot struct {
 	Failure                string
 }
 type Client struct {
+	settings *servercfg.ClientSettings
 	session     *mailstream.Session
 	link        *mailstream.IMAPLink
 	dnsOnly     *mailstream.DNSCarrier
@@ -148,7 +151,7 @@ func profileConfigHash(p servercfg.Profile) string {
 	return hex.EncodeToString(digest[:])
 }
 func profileAccounts(p servercfg.Profile, d Dial, roots *tls.Config) ([]mailstream.MailAccount, []byte, error) {
-	if p.Schema != 1 || p.Kind != "itom-imap-probe" || !p.User.Enabled || len(p.Accounts) > maxPlanAccounts || (len(p.Accounts) < 2 && !(len(p.Accounts) == 0 && p.DNS != nil)) {
+	if p.Schema != 1 || p.Kind != "itom-imap-probe" || !p.User.Enabled || !servercfg.ValidProfileSize(len(p.Accounts)) || len(p.Accounts) > maxPlanAccounts {
 		return nil, nil, servercfg.ErrConfig
 	}
 	if err := (servercfg.Config{Schema: 1, Server: p.Server, Provider: p.Provider, Users: []servercfg.User{p.User}, Accounts: p.Accounts, Transport: p.Transport}).Validate(); err != nil {
@@ -386,6 +389,7 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 	client.workers.Add(1)
 	go client.accountController(life)
 	client.workers.Go(func(){client.runMailPathProbes(life)})
+	client.workers.Go(func() { client.refreshSettings(life) })
 	client.workers.Add(1)
 	go func() {
 		defer client.workers.Done()
@@ -545,6 +549,12 @@ func (c *Client) Snapshot() ClientSnapshot {
 	if c.dnsMonitor != nil {
 		s.DNS = c.dnsMonitor.Status()
 	}
+	c.mu.Lock()
+	if c.settings != nil {
+		settings := *c.settings
+		s.Settings, s.SettingsSynced = &settings, true
+	}
+	c.mu.Unlock()
 	s.Application = c.session.ApplicationProgress()
 	for _, line := range mail.Lines {
 		s.ControlOutstanding += max(0, line.ControlOutstanding)

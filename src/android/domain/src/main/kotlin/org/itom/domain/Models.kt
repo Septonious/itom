@@ -22,7 +22,12 @@ data class TransportResources(
     @SerialName("bootstrap_account") val bootstrapAccount: String = "",
 )
 @Serializable
-data class DNSTransport(val domain: String, val resolvers: List<String>)
+data class DNSTransport(val domain: String, val resolvers: List<String>,
+    @SerialName("parallel_feedback") val parallelFeedback: Boolean = false,
+    @SerialName("hybrid_data") val hybridData: Boolean = false)
+
+@Serializable
+data class FutureResolvers(val primary: String = "", val backup: String = "")
 
 @Serializable
 data class ServerProfile(
@@ -37,15 +42,14 @@ data class ServerProfile(
     @SerialName("imap_dial_ip") val imapDialIP: String = "",
     @SerialName("maximum_allocated_accounts") val maximumAllocatedAccounts: Int = 0,
     @SerialName("dns_transport") val dnsTransport: DNSTransport? = null,
+    @SerialName("future_resolvers") val futureResolvers: FutureResolvers = FutureResolvers(),
 ) {
     // Legacy invitations stored the pin per account. A conflicting set of
     // legacy pins must fall back to DNS rather than splitting the profile.
     fun effectiveIMAPDialIP(): String = if (imapDialIP.isNotEmpty()) imapDialIP
         else accounts.map { it.dialIP }.distinct().singleOrNull().orEmpty()
     val profileAccountMaximum: Int get() = accounts.count { it.enabled }
-    // Preserve legacy stored profiles with fewer than three accounts; the
-    // native startup readiness floor remains three.
-    val profileAccountMinimum: Int get() = minOf(2, profileAccountMaximum)
+    val profileAccountMinimum: Int get() = 2
     val effectiveMaximumAllocatedAccounts: Int get() = if (maximumAllocatedAccounts == 0) profileAccountMaximum else maximumAllocatedAccounts
     val totalLines: Int get() = profileAccountMaximum * 4
 }

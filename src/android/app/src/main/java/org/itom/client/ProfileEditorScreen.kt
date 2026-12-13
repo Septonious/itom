@@ -139,7 +139,7 @@ class ProfileEditorViewModel : ViewModel() {
                         ProfileField("Name", draft.name, 80, !state.saving) { value -> editor.change { it.copy(name = value) } }
                         ProfileField("User ID", draft.userId, 8, !state.saving, KeyboardType.Ascii) { value -> editor.change { it.copy(userId = value) } }
                         val maximum = draft.accounts.count { it.enabled }
-                        val minimum = minOf(2, maximum)
+                        val minimum = 2
                         val selected = if (draft.maximumAllocatedAccounts == 0) maximum else draft.maximumAllocatedAccounts
                         UiLabel("Maximum allocated accounts", style = MaterialTheme.typography.bodyMedium)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

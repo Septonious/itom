@@ -64,21 +64,27 @@ func (a *sessionAdmission) observeStorage(identity string, mail mailstream.MailS
 			delete(w.blocked, id)
 		}
 	}
-	occupied := map[string]bool{}
-	for _, g := range a.grants {
-		for _, id := range g {
-			occupied[id] = true
+	// Build the preference list at most once per repair. A healthy tick
+	// needs neither the occupied set nor a sorted copy of the snapshot.
+	var next []string
+	var ranked []string
+	var occupied map[string]bool
+	pick := func(old string, storage, shared bool) string {
+		if occupied == nil {
+			occupied = make(map[string]bool, len(a.accounts))
+			for _, g := range a.grants {
+				for _, id := range g {
+					occupied[id] = true
+				}
+			}
+			ranked = preferredGrantAccounts(mail.Lines)
 		}
-	}
-	// Replace persistent unavailable paths in one authenticated update. A
-	// single replacement could leave another dead account in the desired set,
-	// preventing either peer from completing the all-account preparation.
-	next := slices.Clone(grant)
-	replaced := false
-	pick := func(old string, storage bool) string {
-		for _, id := range preferredGrantAccounts(mail.Lines) {
+		for _, id := range ranked {
 			line := inventory[id]
-			if !a.eligible(identity, id) || occupied[id] || !slices.Contains(a.accounts, id) || !line.Ready || line.Failure != "" || line.BulkBlocked || line.PeerStoragePressure || line.PeerUnavailable || line.BulkHeadroomBytes < storageGrantMinimumHeadroom {
+			if !a.eligible(identity, id) || occupied[id] != shared || !slices.Contains(a.accounts, id) || !line.Ready || line.Failure != "" || line.BulkBlocked || line.PeerStoragePressure || line.PeerUnavailable || line.BulkHeadroomBytes < storageGrantMinimumHeadroom {
+				continue
+			}
+			if shared && (slices.Contains(grant, id) || slices.Contains(next, id)) {
 				continue
 			}
 			if storage && line.BulkHeadroomBytes-inventory[old].BulkHeadroomBytes < storageGrantMinimumHeadroom {
@@ -88,15 +94,33 @@ func (a *sessionAdmission) observeStorage(identity string, mail mailstream.MailS
 		}
 		return ""
 	}
+	// Keep healthy members. Prefer exclusive spares, and share only to
+	// restore the two-account floor within pre-reserved participant slots.
+	// Never publish an unpreparable singleton or alter another user's grant.
+	replaced := false
 	for i, id := range grant {
 		if w.unavailable[id] < 3 {
 			continue
 		}
-		spare := pick(id, false)
-		if spare == "" {
-			return false
+		if !replaced {
+			next = slices.Clone(grant)
+			replaced = true
 		}
-		next[i], occupied[spare], replaced = spare, true, true
+		spare := pick(id, false, false)
+		next[i] = spare
+		if spare != "" {
+			occupied[spare] = true
+		}
+	}
+	if replaced {
+		next = slices.DeleteFunc(next, func(id string) bool { return id == "" })
+		for len(next) < 2 {
+			spare := pick("", false, true)
+			if spare == "" {
+				return false
+			}
+			next = append(next, spare)
+		}
 	}
 	if !replaced {
 		if changing {
@@ -114,10 +138,11 @@ func (a *sessionAdmission) observeStorage(identity string, mail mailstream.MailS
 		if worst < 0 {
 			return false
 		}
-		spare := pick(grant[worst], true)
+		spare := pick(grant[worst], true, false)
 		if spare == "" {
 			return false
 		}
+		next = slices.Clone(grant)
 		next[worst] = spare
 	}
 	a.grants[identity] = next

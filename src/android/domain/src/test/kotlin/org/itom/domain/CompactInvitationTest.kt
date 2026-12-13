@@ -34,6 +34,19 @@ class CompactInvitationTest {
         assertTrue(Codec.requiresInvitationKey(field("encrypted")))
         assertFalse(Codec.requiresInvitationKey(field("compact")))
     }
+    @Test fun goE2MatchesLegacyInvitationAndAuthenticatesItsVersion() {
+        val raw = requireNotNull(javaClass.getResourceAsStream("/rc1-e2.json")).bufferedReader().use { it.readText() }
+        val fields = Codec.json.parseToJsonElement(raw).jsonObject
+        val link = fields.getValue("encrypted").jsonPrimitive.content
+        val key = fields.getValue("key").jsonPrimitive.content
+        assertTrue(Codec.requiresInvitationKey(link))
+        val decoded = Codec.invitation(link, 1, key)
+        assertTrue(normalized(decoded) == normalized(Codec.invitation(field("legacy"), 1)))
+        assertEquals(FutureResolvers(), decoded.profile.futureResolvers)
+        assertEquals("INVITATION_KEY_REQUIRED", assertFailsWith<DomainError> { Codec.invitation(link, 1) }.code)
+        assertEquals("INVITATION_KEY_INVALID", assertFailsWith<DomainError> { Codec.invitation(link.replace("#e2.", "#e1."), 1, key) }.code)
+        assertEquals("INVITATION_KEY_INVALID", assertFailsWith<DomainError> { Codec.invitation(link, 1, field("key")) }.code)
+    }
     @Test fun lockedLinksRequireCorrectSeparateKey() {
         val link = field("encrypted")
         assertEquals("INVITATION_KEY_REQUIRED", assertFailsWith<DomainError> { Codec.invitation(link, 1) }.code)

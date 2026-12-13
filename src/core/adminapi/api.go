@@ -57,14 +57,15 @@ type Resources struct {
 	LoginParallelism    int    `json:"login_parallelism"`
 }
 type Response struct {
-	OK      bool     `json:"ok"`
-	Error   string   `json:"error,omitempty"`
-	Status  *Status  `json:"status,omitempty"`
-	Pending *Pending `json:"pending,omitempty"`
-	Text    string   `json:"text,omitempty"`
-	Data    []byte   `json:"data,omitempty"`
-	ID      string   `json:"id,omitempty"`
-	Total   int64    `json:"total,omitempty"`
+	UnlockKey string   `json:"unlock_key,omitempty"`
+	OK        bool     `json:"ok"`
+	Error     string   `json:"error,omitempty"`
+	Status    *Status  `json:"status,omitempty"`
+	Pending   *Pending `json:"pending,omitempty"`
+	Text      string   `json:"text,omitempty"`
+	Data      []byte   `json:"data,omitempty"`
+	ID        string   `json:"id,omitempty"`
+	Total     int64    `json:"total,omitempty"`
 }
 type Pending struct {
 	Owner          string `json:"owner"`

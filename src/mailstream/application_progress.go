@@ -22,7 +22,7 @@ type applicationProgress struct {
 
 func internalTarget(target string) bool {
 	switch target {
-	case mailLatencyProbeTarget, "path.mailstream.itom.invalid:1", "itom-admin.internal:1":
+	case mailLatencyProbeTarget, "path.mailstream.itom.invalid:1", "path.mailstream.itom.invalid:2", "itom-admin.internal:1":
 		return true
 	}
 	return false

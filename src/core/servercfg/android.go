@@ -21,7 +21,7 @@ func (c Config) androidInvitation(uid string) ([]byte, error) {
 	if e := c.Validate(); e != nil {
 		return nil, e
 	}
-	if len(c.Accounts) == 0 && c.DNS == nil {
+	if !ValidProfileSize(len(c.Accounts)) {
 		return nil, ErrConfig
 	}
 	var u User
@@ -64,6 +64,7 @@ func (c Config) androidInvitation(uid string) ([]byte, error) {
 	pair := sha256.Sum256([]byte(id + "/" + u.ID))
 	profile := map[string]any{"schema_version": 2, "profile_id": profileID, "name": u.Name, "server_id": id, "user_id": u.ID, "provider_id": provider, "encryption_key_ref": keyref, "mailbox_namespace": namespace, "accounts": accounts, "transport_profile": "imap-tcp-v1"}
 	profile["transport_resources"] = c.TransportForUsers()
+	profile["future_resolvers"] = c.FutureResolvers
 	if c.DNS != nil {
 		profile["dns_transport"] = c.DNSProfile()
 	}
@@ -78,26 +79,49 @@ func (c Config) androidInvitation(uid string) ([]byte, error) {
 	return body, nil
 }
 
-// The compact link carries the exact invitation, without whitespace, in a
-// versioned zlib stream. Dictionary backreferences preserve repeated usernames,
-// password strings and other account fields losslessly (including numbering gaps).
-// A bearer link is not confidential: recipients have all the profile secrets.
 const androidInvitationLimit = 128 << 10
 const androidLinkPrefix = "itom://import#"
-const androidEncryptedAAD = "itom-invitation-e1"
+const androidEncryptedAAD = "itom-invitation-e2"
 
-func (c Config) androidCompact(uid string) ([]byte, error) {
-	body, err := c.androidInvitation(uid)
+// E2 stores variable fields once. Profile, provider, pair and credential IDs
+// are derived by Android with the same rules as the full JSON invitation.
+func (c Config) compactFields(uid string) ([]byte, error) {
+	if err := c.Validate(); err != nil || !ValidProfileSize(len(c.Accounts)) {
+		return nil, ErrConfig
+	}
+	var u User
+	for _, x := range c.Users {
+		if x.ID == uid && x.Enabled {
+			u = x
+			break
+		}
+	}
+	ns := strings.TrimSuffix(u.Up, "-up")
+	if u.ID == "" || ns == u.Up || u.Down != ns+"-down" {
+		return nil, ErrConfig
+	}
+	key, err := hex.DecodeString(u.Key)
 	if err != nil {
-		return nil, err
+		return nil, ErrConfig
 	}
-	defer clear(body)
-	var compact bytes.Buffer
-	if err := json.Compact(&compact, body); err != nil {
-		return nil, err
+	defer clear(key)
+	t := c.TransportForUsers()
+	rows := make([]any, 0, len(c.Accounts))
+	for _, a := range c.Accounts {
+		v := a.Mail
+		rows = append(rows, []any{a.ID, v.Username, v.Password, v.Host, v.Port, v.TLS, v.DialIP})
 	}
-	defer clear(compact.Bytes())
-	if compact.Len() > androidInvitationLimit {
+	var dns any
+	if d := c.DNSProfile(); d != nil {
+		dns = []any{d.Domain, d.Resolvers, d.ParallelFeedback, d.HybridData}
+	}
+	return json.Marshal([]any{hex.EncodeToString(c.Server[:]), u.ID, u.Name, ns, key, time.Now().Add(30 * 24 * time.Hour).Unix(),
+		[]any{t.Layout, t.DataShards, t.AccountSessions, t.EndpointConnections, t.LoginParallelism, t.Participants},
+		rows, dns, []string{c.FutureResolvers.Primary, c.FutureResolvers.Backup}})
+}
+
+func deflate(raw []byte) ([]byte, error) {
+	if len(raw) > androidInvitationLimit {
 		return nil, ErrConfigSize
 	}
 	var compressed bytes.Buffer
@@ -105,7 +129,7 @@ func (c Config) androidCompact(uid string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := writer.Write(compact.Bytes()); err != nil {
+	if _, err := writer.Write(raw); err != nil {
 		_ = writer.Close()
 		return nil, err
 	}
@@ -118,20 +142,15 @@ func (c Config) androidCompact(uid string) ([]byte, error) {
 	return compressed.Bytes(), nil
 }
 
-func (c Config) AndroidLink(uid string) (string, error) {
-	body, err := c.androidCompact(uid)
-	if err != nil {
-		return "", err
-	}
-	defer clear(body)
-	return androidLinkPrefix + "z1." + base64.RawURLEncoding.EncodeToString(body), nil
-}
-
 // AndroidEncryptedLink compresses before encryption and returns a random key
 // separately. Sharing the key together with the link defeats confidentiality.
-// This is an optional export mode; no password guessing or embedded key.
 func (c Config) AndroidEncryptedLink(uid string) (link, unlockKey string, err error) {
-	body, err := c.androidCompact(uid)
+	raw, err := c.compactFields(uid)
+	if err != nil {
+		return "", "", err
+	}
+	defer clear(raw)
+	body, err := deflate(raw)
 	if err != nil {
 		return "", "", err
 	}
@@ -154,7 +173,7 @@ func (c Config) AndroidEncryptedLink(uid string) (link, unlockKey string, err er
 		return "", "", err
 	}
 	sealed := gcm.Seal(nonce, nonce, body, []byte(androidEncryptedAAD))
-	return androidLinkPrefix + "e1." + base64.RawURLEncoding.EncodeToString(sealed), base64.RawURLEncoding.EncodeToString(key), nil
+	return androidLinkPrefix + "e2." + base64.RawURLEncoding.EncodeToString(sealed), base64.RawURLEncoding.EncodeToString(key), nil
 }
 
 // ExportAndroid remains available for tools; the interactive manager uses a link.

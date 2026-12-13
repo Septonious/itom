@@ -21,7 +21,7 @@ func sameMailbox(a AccountIdentity, b mailbox.Config) bool {
 }
 
 func (c *Config) RemoveAccount(id string) error {
-	if len(c.Retired) >= 1024 {
+	if len(c.Accounts) == MinimumProfileAccounts || len(c.Retired) >= 1024 {
 		return ErrConfig
 	}
 	for i, a := range c.Accounts {
@@ -43,7 +43,7 @@ func (c *Config) RemoveAccount(id string) error {
 }
 
 func (c *Config) AddAccount(mail mailbox.Config) (string, error) {
-	if mail.Validate() != nil {
+	if len(c.Accounts) >= MaximumProfileAccounts || mail.Validate() != nil {
 		return "", ErrConfig
 	}
 	n := *c

@@ -90,10 +90,13 @@ object Codec {
     const val INVITATION_LINK_PREFIX = "itom://import#"
     const val INVITATION_LINK_LIMIT = (INVITATION_LIMIT + 28) * 4 / 3 + 32
     private const val ENCRYPTED_PREFIX = "e1."
+    private const val E2_PREFIX = "e2."
     private const val COMPACT_PREFIX = "z1."
     private const val ENCRYPTED_AAD = "itom-invitation-e1"
 
-    fun requiresInvitationKey(input: String): Boolean = input.trim().startsWith(INVITATION_LINK_PREFIX + ENCRYPTED_PREFIX)
+    fun requiresInvitationKey(input: String): Boolean = input.trim().let {
+        it.startsWith(INVITATION_LINK_PREFIX + ENCRYPTED_PREFIX) || it.startsWith(INVITATION_LINK_PREFIX + E2_PREFIX)
+    }
 
     private fun decodeCanonical(encoded: String, maxBytes: Int): ByteArray {
         demand(encoded.isNotEmpty() && encoded.length <= (maxBytes * 4 + 2) / 3 &&
@@ -128,14 +131,14 @@ object Codec {
         finally { inflater.end(); chunk.fill(0) }
     }
 
-    private fun unlockInvitation(bytes: ByteArray, unlockKey: String?): ByteArray {
+    private fun unlockInvitation(bytes: ByteArray, unlockKey: String?, e2: Boolean): ByteArray {
         if (unlockKey.isNullOrBlank()) throw DomainError("INVITATION_KEY_REQUIRED")
         val key = try { decodeCanonical(unlockKey.trim(), 32) } catch (_: DomainError) { throw DomainError("INVITATION_KEY_INVALID") }
         try {
             demand(key.size == 32 && bytes.size > 28, "INVITATION_KEY_INVALID")
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, bytes, 0, 12))
-            cipher.updateAAD(ENCRYPTED_AAD.toByteArray(Charsets.US_ASCII))
+            cipher.updateAAD((if (e2) "itom-invitation-e2" else ENCRYPTED_AAD).toByteArray(Charsets.US_ASCII))
             return cipher.doFinal(bytes, 12, bytes.size - 12)
         } catch (_: Exception) { throw DomainError("INVITATION_KEY_INVALID") }
         finally { key.fill(0) }
@@ -146,17 +149,19 @@ object Codec {
         if (!text.startsWith(INVITATION_LINK_PREFIX)) return input
         demand(text.length <= INVITATION_LINK_LIMIT, "INPUT_LIMIT")
         val encoded = text.removePrefix(INVITATION_LINK_PREFIX)
-        val encrypted = encoded.startsWith(ENCRYPTED_PREFIX)
+        val e2 = encoded.startsWith(E2_PREFIX)
+        val encrypted = e2 || encoded.startsWith(ENCRYPTED_PREFIX)
         val compressed = encoded.startsWith(COMPACT_PREFIX) || encrypted
         val payload = if (compressed) encoded.substring(3) else encoded
         val bytes = decodeCanonical(payload, INVITATION_LIMIT + if (encrypted) 28 else 0)
         var decrypted: ByteArray? = null
         var inflated: ByteArray? = null
         try {
-            val content = if (encrypted) unlockInvitation(bytes, unlockKey).also { decrypted = it } else bytes
+            val content = if (encrypted) unlockInvitation(bytes, unlockKey, e2).also { decrypted = it } else bytes
             val raw = if (compressed) inflateInvitation(content).also { inflated = it } else content
-            return try { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(raw)).toString() }
+            val decoded = try { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(raw)).toString() }
             catch (_: Exception) { throw DomainError("INVITATION_FORMAT") }
+            return if (e2) CompactInvitation.expand(decoded) else decoded
         } finally { inflated?.fill(0); decrypted?.fill(0); bytes.fill(0) }
     }
     fun formatInvitation(text: String): String {

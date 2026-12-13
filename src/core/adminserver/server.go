@@ -269,11 +269,13 @@ func (s *Server) Execute(ctx context.Context, user servercfg.User, q adminapi.Re
 		}
 		return ok(text)
 	case "profile":
-		link, e := c.AndroidLink(q.UID)
+		link, key, e := c.AndroidEncryptedLink(q.UID)
 		if e != nil {
 			return fail("ADMIN_PROFILE_UNAVAILABLE")
 		}
-		return ok(link)
+		reply := ok(link)
+		reply.UnlockKey = key
+		return reply
 	case "check":
 		return s.startCheck(user, c, q.AccountID)
 	case "check_status":

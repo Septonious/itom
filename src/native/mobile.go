@@ -366,11 +366,18 @@ func (c *Client) Snapshot() string {
 	if pool := c.currentPool(); pool != nil {
 		snapshot = pool.Snapshot()
 	}
+	// Keep notice text and reserved settings out of transport trace exports.
+	var reserved any
+	if v := snapshot.Settings; v != nil {
+		snapshot.ServerMessage, snapshot.ServerMessageRevision = v.Notice.Text, v.Notice.Revision
+		reserved = v.FutureResolvers
+	}
 	native := c.trafficSnapshot()
 	raw, _ := json.Marshal(struct {
 		clientObservation
 		Native trafficSnapshot
-	}{c.decorateSnapshot(snapshot, native), native})
+		FutureResolvers any `json:"FutureResolvers,omitempty"`
+	}{c.decorateSnapshot(snapshot, native), native, reserved})
 	return string(raw)
 }
 

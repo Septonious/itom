@@ -169,3 +169,34 @@ func TestRC7RepairUnacknowledgedGrant(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestFloorRepairSharesOnlyWhenNeeded(t *testing.T) {
+	a := &sessionAdmission{limit: 2, owners: map[string]int{}, accounts: []string{"a", "b", "c", "d"}}
+	for _, user := range []string{"first", "second"} {
+		release, err := a.acquire(user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+	}
+	original, other := a.grant("first"), a.grant("second")
+	m := storageSnapshot(original, a.accounts)
+	m.Lines[0].PeerUnavailable = true
+	for n := range 3 {
+		a.observeStorage("first", m, time.Unix(100+int64(n)*2, 0))
+	}
+	got := a.grant("first")
+	if len(got) != 2 || got[0] == got[1] || !slices.Contains(got, original[1]) || slices.Contains(got, original[0]) || !slices.Equal(other, a.grant("second")) {
+		t.Fatal("missed floor repair", got)
+	}
+	m = storageSnapshot(got, a.accounts)
+	for i := range m.Lines {
+		m.Lines[i].Ready = i == 1
+	}
+	for n := range 4 {
+		a.observeStorage("first", m, time.Unix(120+int64(n)*2, 0))
+	}
+	if !slices.Equal(a.grant("first"), got) {
+		t.Fatal("must retain last viable grant when only one mailbox survives")
+	}
+}
