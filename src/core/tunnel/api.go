@@ -27,7 +27,7 @@ import (
 	mailstream "itom.local/mailstream"
 )
 
-const TransportRevision = "itom-1-7-0-rc41"
+const TransportRevision = "itom-2-0-field2"
 const pathHost = "path.mailstream.itom.invalid"
 
 type Dial = mailstream.NetworkDialer
@@ -56,6 +56,7 @@ type ClientSnapshot struct {
 	DNS mailstream.AuxiliaryStatus `json:"DNS"`
 	IngressProbe ProbeSnapshot
 	ExitProbe ExitProbeSnapshot
+	Echo30s EchoWindow
 	Stats
 	ServerMessage            string
 	ServerMessageRevision    uint64
@@ -105,6 +106,7 @@ type Client struct {
 	mu          sync.Mutex
 	probe       ProbeSnapshot
 	exitProbe ExitProbeSnapshot
+	echo echoHistory
 	latestPathToken uint64
 	accountPathRTT map[string]*accountRTTHistory
 	pathCapture *pathProbeCapture
@@ -579,6 +581,7 @@ func (c *Client) Snapshot() ClientSnapshot {
 	s.TargetSocketCapacity = c.session.TargetActiveAccounts(s.AllocatedAccounts) * mailstream.ConnectionsPerAccount
 	c.mu.Lock()
 	now:=time.Now()
+	s.Echo30s = c.echo.snapshot(now)
 	c.sampleAccountRates(s.Lines, now)
 	for i:=range s.Lines {
 		line:=&s.Lines[i]

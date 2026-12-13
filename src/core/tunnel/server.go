@@ -420,7 +420,7 @@ func (a *sessionAdmission) acquire(identity string) (func(), error) {
 func (a *sessionAdmission) acquirePreferred(identity string, preferred []string) (func(), error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if len(a.accounts) < 2 || (a.owners[identity] == 0 && len(a.owners) >= a.limit) {
+	if len(a.accounts) < 2 || len(a.accounts)>maxPlanAccounts || (a.owners[identity] == 0 && len(a.owners) >= min(a.limit,maxPlanUsers)) {
 		return nil, mailstream.ErrBusy
 	}
 	if a.owners[identity] == 0 {

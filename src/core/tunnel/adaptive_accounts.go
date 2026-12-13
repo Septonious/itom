@@ -291,7 +291,7 @@ func (a *sessionAdmission) capacityTick(id string, s *mailstream.Session, mail m
 }
 
 func (a *sessionAdmission) controllerBaselines() {
-	a.grants = accountpolicy.AdaptiveBaselinesForScope(a.accounts, a.order, a.grants, a.ceilings, a.scopes)
+	a.grants = a.planAuthenticatedAccounts()
 }
 
 // Healthy available accounts follow configured order. Storage and health

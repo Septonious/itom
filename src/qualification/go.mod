@@ -28,6 +28,7 @@ require (
 	golang.org/x/text v0.42.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	golang.org/x/tools v0.50.0 // indirect
+	itom.local/engine v0.0.0
 	itom.local/mailstream v0.0.0 // indirect
 )
 
@@ -40,3 +41,5 @@ replace itom.local/mailstream => ../mailstream
 replace itom.local/mobile => ../native
 
 replace github.com/Septonious/multidns => ../multidns
+
+replace itom.local/engine => ../../engine

@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"itom.local/core/adminserver"
-	"itom.local/core/chat"
 	"itom.local/core/manager"
 	"itom.local/core/probe"
 	"itom.local/core/relay"
@@ -40,7 +39,9 @@ func run(args []string) error {
 		if len(args) != 0 {
 			return errors.New("update-from-tmp takes no arguments")
 		}
-		if filepath.Base(os.Args[0]) == "itom-exit" {return manager.InstallLatestExitUpload(os.Stdout)}
+		if filepath.Base(os.Args[0]) == "itom-exit" {
+			return manager.InstallLatestExitUpload(os.Stdout)
+		}
 		return manager.InstallLatestUpload(os.Stdout)
 	}
 	exitOnly := filepath.Base(os.Args[0]) == "itom-exit"
@@ -206,6 +207,12 @@ func run(args []string) error {
 		if e != nil {
 			return e
 		}
+		// Field 2 has one IMAP data plane. Never start a second carrier from
+		// an old profile or allow a DNS-only profile to appear ready.
+		if len(cfg.Accounts) < 2 {
+			return errors.New("Field 2 requires IMAP accounts")
+		}
+		cfg.DNS = nil
 		if e = manager.VerifyCapacityState(*state); e != nil {
 			return e
 		}
@@ -219,7 +226,6 @@ func run(args []string) error {
 		if e = adminserver.RecoverGuard(*state); e != nil {
 			return errors.New("ADMIN_GUARD_RECOVERY_FAILED")
 		}
-		go chat.RunRosterPublisher(ctx, func() (servercfg.Config, error) { return servercfg.Load(filepath.Join(*state, "server.db")) }, logger)
 		admin := adminserver.New(ctx, *state)
 		defer admin.Close()
 		upstream, e := relay.OpenRoutesWithLog(filepath.Join(*state, "egress.json"), logger)

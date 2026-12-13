@@ -97,6 +97,7 @@ func (c *Client) recordPathRTT(r mailstream.PathProbeResult) {
  c.mu.Lock()
  if capture:=c.pathCapture;capture!=nil {capture.add(r)}
  if r.Account=="" {
+  c.echo.record(r)
   p:=&c.exitProbe
   if r.Err!=nil {p.Failures++} else {p.Samples++}
   if r.Token>=c.latestPathToken {

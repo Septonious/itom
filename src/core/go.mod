@@ -20,6 +20,7 @@ require (
 	golang.org/x/net v0.59.0 // indirect
 	golang.org/x/sync v0.19.0 // indirect
 	golang.org/x/tools v0.41.0 // indirect
+	itom.local/engine v0.0.0
 )
 
 replace github.com/emersion/go-imap/v2 => ./third_party/go-imap
@@ -27,3 +28,5 @@ replace github.com/emersion/go-imap/v2 => ./third_party/go-imap
 replace itom.local/mailstream => ../mailstream
 
 replace github.com/Septonious/multidns => ../multidns
+
+replace itom.local/engine => ../../engine

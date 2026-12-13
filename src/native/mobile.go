@@ -100,6 +100,7 @@ func New(raw, dir string, host Host) (*Client, error) {
 	if cfg.Profile.Kind == "itom-android" {
 		cfg.Profile.Kind = "itom-imap-probe"
 	}
+	cfg.Profile.DNS = nil // Field 2 uses IMAP only. Application DNS is independent.
 	if len(cfg.DNS) == 0 {
 		return nil, errors.New("UNDERLYING_DNS_MISSING")
 	}
