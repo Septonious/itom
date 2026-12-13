@@ -10,6 +10,7 @@ import (
 // writers consume credit. Removing a grant must never renumber another
 // application's outstanding ticket.
 type deviceBinding struct {
+	blocked [2]int
 	profile *Profile
 	device  int
 }
@@ -34,7 +35,7 @@ func (p *Profile) Attach(expected uint64, device int, at time.Duration, cfg Conf
 	if err != nil {
 		return nil, err
 	}
-	f.binding = &deviceBinding{p, device}
+	f.binding = &deviceBinding{profile: p, device: device}
 	p.flights[device] = f
 	p.view.Revision++
 	return f, nil

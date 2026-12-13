@@ -144,6 +144,9 @@ func (f *Flight) BeginAvailable(epoch uint64, d estimate.Direction, preferred in
 	// A physical stall cannot count as a gap in application demand.
 	f.last = at
 	l.blocked = true
+	if f.binding != nil {
+		f.binding.blocked[d] = max(f.binding.blocked[d], occupied)
+	}
 	// Repeatedly spacing work behind busy writers can stack two
 	// independent waits. Use the existing minimum interval briefly, only
 	// with multiple live commands and recent clean, high-volume progress.

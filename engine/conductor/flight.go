@@ -279,6 +279,9 @@ type Sample struct {
 	Limited, NearLimit                                              bool
 }
 type Decision struct {
+	// Maximum busy writers on failed device admissions this tick.
+	// Byte and pacing holds alone do not imply writer saturation.
+	BlockedWriters int
 	Sample
 	InFlight, Limit uint64
 	PressureAt      time.Duration
@@ -329,6 +332,10 @@ func (f *Flight) Tick(epoch uint64, now time.Duration) (Plan, error) {
 		plan.Directions[i] = Decision{
 			Sample: s, InFlight: l.used, Limit: l.limit, Reason: reason,
 			PressureAt: threshold, PressureLate: l.pressureLate,
+		}
+		if f.binding != nil {
+			plan.Directions[i].BlockedWriters = f.binding.blocked[i]
+			f.binding.blocked[i] = 0
 		}
 		l.pressureLate = 0
 		l.sample = Sample{}
