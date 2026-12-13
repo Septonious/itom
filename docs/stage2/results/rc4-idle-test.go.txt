@@ -1,0 +1,55 @@
+package tunnel
+
+import (
+	"os"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+// Run this against the exact RC4 source via a go test overlay. Accelerate
+// timer delivery only. The trace writer and filesystem are real.
+func TestRC4IdleTimerAndReplacement(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		open := func() *traceWriter {
+			w, err := newTrace(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return w
+		}
+		check := func(w *traceWriter, present bool) {
+			t.Helper()
+			synctest.Wait()
+			_, err := os.Stat(w.path)
+			if present && err != nil || !present && !os.IsNotExist(err) {
+				t.Fatalf("want present %v at %s, stat error %v", present, time.Now(), err)
+			}
+		}
+		old := open()
+		old.event("original")
+		time.Sleep(299 * time.Second)
+		check(old, true)
+		next := open()
+		defer next.close()
+		check(old, false)
+		next.event("replacement")
+		time.Sleep(time.Second)
+		check(next, true)
+		if err := old.close(); err != nil {
+			t.Fatal(err)
+		}
+		old.event("late")
+		time.Sleep(298 * time.Second)
+		check(next, true)
+		time.Sleep(time.Second)
+		check(next, false)
+		next.event("after_idle")
+		check(next, true)
+		if err := next.close(); err != nil {
+			t.Fatal(err)
+		}
+		check(next, false)
+	})
+}

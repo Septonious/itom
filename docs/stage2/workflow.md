@@ -2,6 +2,16 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## RC4 application and session checks
+
+Use the [RC4 reproduction steps](rc4.md#reproduction) and [full trial records](rc4.md#qualification-decision).
+The delayed-mailbox fixture is diagnostic only. Retain the original native home
+screen, both routes, fixed-eight grants, per-account probes and cold starts.
+Test expiration during silence, replacement, stale callbacks, stale pickers,
+temporary admin downloads and two simultaneous users. Keep the durable ledger
+through resets. Take phone and server snapshots before stopping the session.
+The [field package](rc4.md#field-package) has no RC4 handset measurements yet.
+
 ## RC3 application checks
 
 Follow the [RC3 reproduction and installation record](rc3.md). Verify pre-attach routing and QUIC stream integrity before packaging. Preserve UI9 resources and the versioned E3 format across RCs. Handle one-tap links as private credentials. Repeat the direct and paired screens, then compare the mobile model with RC2 and selected source 1c7a2dd6. Check skipped probes, server queue depth, retransmission classes and the full tail distributions. Do not reinstate the 7e88c03b reader experiment without stronger mobile evidence. Do not select on a single phase or lower the policy thresholds.

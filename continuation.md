@@ -7,6 +7,17 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC4 home replay and trace retention · 13 December 2026
+
+Use [b0f82f39](https://github.com/Septonious/itom/commit/b0f82f3935de785d56661790671a66c5b54dc7c4) as the tested diagnostic source.
+Read the [RC4 field analysis and run register](docs/stage2/rc4.md) before further work.
+The shared suite, Linux smoke and Android 15 emulator passed. One direct trial passed
+strict. The other direct and both paired trials failed. Delayed fixed-eight goodput
+averaged 180.0/177.6 Mbps with a worse 332.8 ms peak at the start of download.
+Keep Stage II open. Preserve the unchanged workload, both policies and per-account
+checks. Focus next on stream opening and post-burst pinned latency. Export current
+phone and server traces while connected. Stop and replacement clear their history.
+
 ## Stage II · RC3 field investigation · 13 December 2026
 
 [RC3 and verification](docs/stage2/rc3.md) record the RC2 5G failure, startup repair, UI9 resources, one-tap invitation risk, 16 development screens and mobile comparisons. Use [1c7a2dd6](https://github.com/Septonious/itom/commit/1c7a2dd6e63edb55661674ee8c00aba6e6065194) for the diagnostic package. The read grouping experiment at 7e88c03b passed one strict home check but underperformed both controls on mobile and was reverted. The selected transport has no full home pass. **Cellular throughput and tail latency remain open.** Keep RC2 for rollback. Never treat a shared check or a single passing trial as field acceptance.
