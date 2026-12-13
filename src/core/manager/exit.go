@@ -19,7 +19,16 @@ import (
 	"itom.local/core/relay"
 )
 
-const exitUnit = "itom-exit.service"
+const (
+	exitUnit     = "itom-exit.service"
+	exitBinary   = "/usr/local/bin/itom-exit"
+	exitUnitFile = "/etc/systemd/system/" + exitUnit
+	exitState    = "/var/lib/itom-exit"
+)
+
+func exitUnitContents() []byte {
+	return []byte(strings.Join([]string{"[Unit]", "Description=ITOM encrypted exit", "After=network-online.target", "[Service]", "ExecStart=/usr/local/bin/itom-exit exit", "Restart=on-failure", "UMask=0077", "NoNewPrivileges=yes", "[Install]", "WantedBy=multi-user.target", ""}, "\n"))
+}
 
 func writePrivate(path string, v any) error {
 	b, err := json.MarshalIndent(v, "", "  ")
@@ -33,7 +42,7 @@ func (u *UI) RunExit() error {
 		return err
 	}
 	for {
-		fmt.Fprintln(u.Out, "ITOM exit manager\n1. Set up exit\n2. Start exit\n3. Stop exit\n4. Export configuration\n0. Quit")
+		fmt.Fprintln(u.Out, "ITOM exit manager\n1. Set up exit\n2. Start exit\n3. Stop exit\n4. Export configuration\n5. Update exit from newest ITOM .bin in /tmp\n6. Uninstall exit from this server\n0. Quit")
 		choice, err := u.ask("Selection")
 		if err != nil {
 			return err
@@ -56,6 +65,14 @@ func (u *UI) RunExit() error {
 				if c, err = relay.Export(c); err == nil {
 					err = json.NewEncoder(u.Out).Encode(c)
 				}
+			}
+		case "5":
+			err = InstallLatestExitUpload(u.Out)
+		case "6":
+			var removed bool
+			removed, err = u.ConfirmExitRemoval()
+			if removed {
+				return nil
 			}
 		default:
 			err = errors.New("enter a menu number")
@@ -228,14 +245,13 @@ func InstallExit() error {
 	if err != nil {
 		return err
 	}
-	if err = os.MkdirAll("/var/lib/itom-exit", 0700); err != nil {
+	if err = os.MkdirAll(exitState, 0700); err != nil {
 		return err
 	}
-	if err = atomicFile("/usr/local/bin/itom-exit", data, 0755); err != nil {
+	if err = atomicFile(exitBinary, data, 0755); err != nil {
 		return err
 	}
-	contents := strings.Join([]string{"[Unit]", "Description=ITOM encrypted exit", "After=network-online.target", "[Service]", "ExecStart=/usr/local/bin/itom-exit exit", "Restart=on-failure", "UMask=0077", "NoNewPrivileges=yes", "[Install]", "WantedBy=multi-user.target", ""}, "\n")
-	if err = atomicFile("/etc/systemd/system/"+exitUnit, []byte(contents), 0644); err != nil {
+	if err = atomicFile(exitUnitFile, exitUnitContents(), 0644); err != nil {
 		return err
 	}
 	if err = boundedSystemctl(os.Stdout, "daemon-reload"); err != nil {

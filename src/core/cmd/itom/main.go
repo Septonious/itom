@@ -48,6 +48,13 @@ func run(args []string) error {
 	if command == "install-exit" || (exitOnly && command == "install") {
 		return manager.InstallExit()
 	}
+	if exitOnly && command == "uninstall" {
+		if len(args) != 0 {
+			return errors.New("itom-exit uninstall takes no arguments")
+		}
+		_, err := manager.New("/var/lib/itom-exit").ConfirmExitRemoval()
+		return err
+	}
 	if exitOnly && command != "menu" && command != "exit" {
 		return errors.New("use itom-exit to open the exit manager")
 	}
