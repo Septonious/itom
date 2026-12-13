@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	protocol "github.com/emersion/go-imap/v2"
 	"itom.local/engine/carrier/imap/retention"
@@ -18,17 +19,41 @@ var ErrNoMessage = errors.New("no subsequent message in selected generation")
 // destructive operation occurs. Validate ownership and accept the body before
 // advancing the caller's cursor. A UID by itself is not a trusted receipt.
 func (m *Mailbox) ReadNext(ctx context.Context, after Reference) (Reference, []byte, error) {
-	if after.Mailbox == "" || strings.EqualFold(after.Mailbox, "INBOX") || after.Validity == 0 || after.UID == ^protocol.UID(0) {
+	return m.ReadNextWait(ctx, after, 0)
+}
+
+// ReadNextWait adds one bounded wait after an empty selection. A wakeup or a
+// timer only authorizes another inventory. No selection survives the wait.
+// A non-IDLE server uses the timer alone. The operation deadline still wins.
+func (m *Mailbox) ReadNextWait(ctx context.Context, after Reference, wait time.Duration) (Reference, []byte, error) {
+	if wait < 0 || wait > m.timeout || after.Mailbox == "" || strings.EqualFold(after.Mailbox, "INBOX") || after.Validity == 0 || after.UID == ^protocol.UID(0) {
 		return Reference{}, nil, ErrUnverified
 	}
 	var next Reference
 	var body []byte
 	err := m.operate(ctx, func() error {
+		if wait > 0 {
+			// Drain a stale hint before (never after) the authoritative check.
+			select {
+			case <-m.changed:
+			default:
+			}
+		}
 		selected, err := m.selectGeneration(after)
 		if err != nil {
 			return err
 		}
 		uid, err := m.nextUID(selected, after.UID)
+		if err == nil && uid == 0 && wait > 0 {
+			if err = m.waitForInventory(ctx, wait); err != nil {
+				return err
+			}
+			selected, err = m.selectGeneration(after)
+			if err != nil {
+				return err
+			}
+			uid, err = m.nextUID(selected, after.UID)
+		}
 		if err != nil || uid == 0 {
 			return err
 		}
@@ -113,4 +138,34 @@ func checkedUIDs(data *protocol.SearchData, after protocol.UID) (protocol.UIDSet
 		last = r.Stop
 	}
 	return set, nil
+}
+
+// Called only by the operation owner. Close and join IDLE before sending
+// any new command, including when the client is cancelled or the socket dies.
+func (m *Mailbox) waitForInventory(ctx context.Context, wait time.Duration) error {
+	var done func() error
+	if m.changed != nil && m.client.Caps().Has(protocol.CapIdle) {
+		idle, err := m.client.Idle()
+		if err != nil {
+			return err
+		}
+		done = func() error {
+			if err := idle.Close(); err != nil {
+				return err
+			}
+			return idle.Wait()
+		}
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-m.changed:
+	case <-timer.C:
+	case <-ctx.Done():
+	case <-m.client.Closed():
+	}
+	if done != nil {
+		return done()
+	}
+	return ctx.Err()
 }

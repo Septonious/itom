@@ -16,13 +16,13 @@ import (
 
 // The invitation and final receipt carry no sample. Every other publication
 // acknowledges the exact preceding UID and challenges the opposite endpoint.
-const final = 2*rounds + 1
+const final = 2*rounds + 3
 
 func size(seq int) int {
-	if seq == 0 || seq == final {
+	if seq < 3 || seq == final {
 		return 0
 	}
-	return [...]int{64, 1400, 16384, maxPayload}[(seq-1)/2%4]
+	return [...]int{64, 1400, 16384, maxPayload}[(seq-3)/2%4]
 }
 
 // Only the fixed corpus is accepted. No untrusted message fields are parsed.
@@ -105,15 +105,10 @@ func (t *trial) publish(ctx context.Context, seq int) error {
 // Waiting for the operator is deliberately separate from measured samples.
 func (t *trial) receive(ctx context.Context, seq int, interval time.Duration) error {
 	for {
-		ref, body, err := t.reader.ReadNext(ctx, t.cursor)
+		ref, body, err := t.reader.ReadNextWait(ctx, t.cursor, interval)
 		t.report.Reads++
 		if errors.Is(err, imap.ErrNoMessage) {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(interval):
-				continue
-			}
+			continue
 		}
 		if err != nil {
 			return err
@@ -166,7 +161,9 @@ func (t *trial) acknowledge() error {
 }
 
 func (t *trial) exchange(ctx context.Context) error {
-	seq := 1
+	// Exchange a ready pair before measuring. The invitation wait, login and
+	// operator reaction must not enter the first RTT or be silently discarded.
+	seq := 3
 	if t.peer {
 		t.report.Status = "waiting for phone"
 		wait, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -178,7 +175,21 @@ func (t *trial) exchange(ctx context.Context) error {
 		if err = t.acknowledge(); err != nil {
 			return err
 		}
-		seq = 2
+		seq = 4
+	}
+	warm := seq - 2
+	t.report.Status = "ready exchange"
+	if err := t.publish(ctx, warm); err != nil {
+		return err
+	}
+	ready, stop := context.WithTimeout(ctx, timeout)
+	err := t.receive(ready, warm+1, 100*time.Millisecond)
+	stop()
+	if err != nil {
+		return err
+	}
+	if err := t.acknowledge(); err != nil {
+		return err
 	}
 	t.report.Armed = time.Since(t.clock)
 	for ; seq < final; seq += 2 {

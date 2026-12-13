@@ -34,7 +34,7 @@ type lostTag struct{ imapserver.Session }
 
 func (s lostTag) Append(folder string, r protocol.LiteralReader, o *protocol.AppendOptions) (*protocol.AppendData, error) {
 	data, err := s.Session.Append(folder, r, o)
-	if folder == upFolder && err == nil {
+	if folder == upFolder && err == nil && data.UID == 2 {
 		return nil, errors.New("test-only lost acknowledgement")
 	}
 	return data, err
@@ -55,7 +55,7 @@ func local(t *testing.T, cfg Config, lose bool) imap.TLSConfig {
 	}
 	mem.AddUser(user)
 	srv := imapserver.New(&imapserver.Options{
-		Caps: protocol.CapSet{protocol.CapIMAP4rev1: {}, protocol.CapUIDPlus: {}},
+		Caps: protocol.CapSet{protocol.CapIMAP4rev1: {}, protocol.CapUIDPlus: {}, protocol.CapIdle: {}},
 		NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
 			s := imapserver.Session(mem.NewSession())
 			if lose {

@@ -63,7 +63,21 @@ func ConnectTLS(ctx context.Context, cfg TLSConfig, username, password string) (
 	if err := secure.HandshakeContext(bounded); err != nil {
 		return nil, connectionContextError(bounded, err)
 	}
-	client = imapclient.New(secure, nil)
+	// One coalescing hint. Never block the decoder and never use an
+	// unsolicited count as receipt evidence.
+	changed := make(chan struct{}, 1)
+	client = imapclient.New(secure, &imapclient.Options{
+		UnilateralDataHandler: &imapclient.UnilateralDataHandler{
+			Mailbox: func(data *imapclient.UnilateralDataMailbox) {
+				if data.NumMessages != nil {
+					select {
+					case changed <- struct{}{}:
+					default:
+					}
+				}
+			},
+		},
+	})
 	// The connection's closure unblocks the decoder and login on all errors.
 	if err := client.WaitGreeting(); err != nil {
 		return nil, connectionContextError(bounded, err)
@@ -84,6 +98,7 @@ func ConnectTLS(ctx context.Context, cfg TLSConfig, username, password string) (
 	if err != nil {
 		return nil, err
 	}
+	mailbox.changed = changed
 	success = true
 	return mailbox, nil
 }

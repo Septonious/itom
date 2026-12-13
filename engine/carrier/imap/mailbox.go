@@ -36,6 +36,7 @@ type Mailbox struct {
 	conn    net.Conn
 	client  *imapclient.Client
 	token   chan struct{}
+	changed <-chan struct{}
 	done    chan struct{}
 	once    sync.Once
 	max     int64

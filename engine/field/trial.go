@@ -193,6 +193,8 @@ func (t *trial) start(ctx context.Context, endpoint imap.TLSConfig, ready func(s
 	if !t.peer {
 		t.report.Status = "invalid invitation, account, code or build"
 		ref, body, e := t.reader.ReadNext(ctx, t.cursor)
+		t.report.Reads++
+		t.report.Fetched += len(body)
 		if e != nil || !hmac.Equal(body, t.message(0, 0)) {
 			return invalid
 		}
@@ -218,7 +220,7 @@ func (t *trial) start(ctx context.Context, endpoint imap.TLSConfig, ready func(s
 		return invalid
 	}
 	g := s.Generations[0]
-	if len(g.Records)+rounds+1 > retention.GenerationMessages {
+	if len(g.Records)+rounds+2 > retention.GenerationMessages {
 		return invalid
 	}
 	for _, r := range g.Records {
