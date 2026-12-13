@@ -9,7 +9,8 @@ The current development entry point is [continuation.md](../continuation.md). St
 - [Earlier handoff](stage2/codex-handoff.md) and [consolidated change evaluation](stage2/codex-change-evaluation.md)
 
 - [Architecture and stage gates](ITOM-2.0-PLAN.md)
-- [Stage 1 — accepted UI8](../app/README.md)
+- [Stage I final UI9](../app/README.md#final-stage-i-closure--2026-12-12)
+- [Field 1 installation and measurement](stage2/field-guide.md) · [Evidence and limitations](stage2/field-evidence.md)
 - [Stage 2 — local subsystem evaluations](stage2/codex-handoff.md#evaluated-changes-and-evidence)
 - [Stage 2 — checkpoint 14 handoff](stage2/cp14-handoff.md)
 - [Stage 2 — independent requalification](stage2/independent-requalification.md)

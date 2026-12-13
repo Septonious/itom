@@ -2,6 +2,10 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## UI9 field integration
+
+Use `94b7edb21521b567ee27578bfd2293591e82299a` from `work-2.0-ui-final` for the frozen Stage I source. Its app tree is `09353e2357d705d27bae8accdb2e118dad6dd1fa`. The UI8 tree in the CP14 integration baseline is historical. Keep field code in the field flavor, preserving the clean and simulation variants. The separate [field workflow](../../.github/workflows/itom-2-stage2-field.yml) builds test artifacts without publication. See [field checks](field-evidence.md) and [operating instructions](field-guide.md). Keep the source, app tree, engine tree and CI links together. Match artifact revisions before pairing. Reserve production and field acceptance for the owner.
+
 ## Stream admission
 
 For credit and receiver changes, include the [independent stalled-consumer check](consumer.md#verification). Require both streams to reach EOF and return the full receive commitment. Validate the sender after reopening its ledger. Keep the one-byte boundary, incorrect progress and repeated ticket controls. Recheck [all four consumer exits](consumer.md#recovery-at-the-credit-boundary) with no hint to the replacement about the last report. Count actual command repeats separately from application delivery. Reproduce [the opposite-direction cases](consumer.md#reproduction-and-controls) and validate the complete transcript. All reverse application evidence must arrive before either the forward reader replacement or command release.

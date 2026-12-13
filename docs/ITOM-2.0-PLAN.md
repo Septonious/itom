@@ -1,13 +1,12 @@
 # ITOM 2.0 architecture and qualification plan
 
-Reconciled 12 December 2026 against [continuation.md](../continuation.md) at
-`0a5e2806`. The three stages below replace the previous seven-phase build order.
+Updated 13 December 2026 after checking the final Stage I source and [current handoff](../continuation.md). The three stages below replace the previous seven-phase build order.
 ChatGPT through Codex owns design, implementation, review and release preparation.
 The project owner accepts milestones and authorizes integration and field evaluation.
 
 | Stage | Status | Exit criterion |
 |---|---|---|
-| I · Android UI | **Complete** | Owner accepted UI8 compact on 12 December |
+| I · Android UI | **Complete** | UI9 closed at `94b7edb2` on 12 December |
 | II · Standalone IMAP, then integration | **In progress** | Reproducible standalone qualification followed by a matched client/server field pass using IMAP alone |
 | III · MultiDNS and classification | **Deferred** | Opens after Stage II field acceptance. Requires independent evidence of benefit against the accepted IMAP baseline |
 
@@ -15,7 +14,9 @@ The project owner accepts milestones and authorizes integration and field evalua
 [standalone workflow](stage2/workflow.md) and [results register](stage2/results/README.md).
 The [archive](stage2/checkpoints.md) preserves the prior independent histories.
 
-**Integration baseline.** Checkpoint 14 is recovered and
+**Field branch.** [UI9](https://github.com/Septonious/itom/tree/94b7edb21521b567ee27578bfd2293591e82299a/app) supersedes UI8 for Android. The dedicated development branch imports the complete final app tree at `ae539240`. The [field flavor](stage2/field-guide.md) adds an owner-requested diagnostic path only. The production integration and comparative gates remain open.
+
+**Historical integration baseline.** Checkpoint 14 is recovered and
 published at `8733238fd0832e20e5ace8deaf03fb9399268ba6`. The integration branch `2.0-rework`
 contains the exact CP14 engine and the accepted UI8 app as separate modules.
 Neither is newly transport-integrated. The separate `work-2.0-stage2-recheck`
@@ -29,7 +30,8 @@ Only independently reproduced work qualifies for the current build.
 
 | Reference | What it establishes |
 |---|---|
-| [UI8 source](https://github.com/Septonious/itom/tree/d8f1077379455fe2b3fa1015a1bb369ad1f571b4/app) · [acceptance](https://github.com/Septonious/itom/blob/a9fc28524ef007dfe54202cb84ab81f75edb507a/app/README.md#stage-i-acceptance--2026-12-12) · [CI](https://github.com/Septonious/itom/actions/runs/48906568952) | Accepted standalone Kotlin/Compose app on `work-2.0-ui` |
+| [UI9 final source](https://github.com/Septonious/itom/tree/94b7edb21521b567ee27578bfd2293591e82299a/app) · [Earlier clean and simulation artifacts](https://github.com/Septonious/itom/actions/runs/49020816671) | Source includes two later layout commits beyond the tested `cfc4d1dd` build. Retain the distinct simulation and clean flavors. |
+| [UI8 source](https://github.com/Septonious/itom/tree/d8f1077379455fe2b3fa1015a1bb369ad1f571b4/app) · [acceptance](https://github.com/Septonious/itom/blob/a9fc28524ef007dfe54202cb84ab81f75edb507a/app/README.md#stage-i-acceptance--2026-12-12) · [CI](https://github.com/Septonious/itom/actions/runs/48906568952) | Historical Kotlin/Compose app on `work-2.0-ui` |
 | [Checkpoint 14](https://github.com/Septonious/itom/tree/8733238fd0832e20e5ace8deaf03fb9399268ba6/engine) | Exact recovered 66-file engine snapshot, tested independently |
 | [Checkpoint 14 handoff](stage2/cp14-handoff.md) · [independent audit](stage2/independent-requalification.md) | Source is restored; full historical logs remain in the separately preserved archive. The audit identifies unresolved discrepancies. |
 | [Earlier design](https://github.com/Septonious/itom/blob/c9892df1078d6161d7450ffcb0363d14713f85cd/docs/ITOM-2.0-PLAN.md) · [wire audit](https://github.com/Septonious/itom/blob/8a9df3e12c3010c4cd15507bb3a4ba96b612f761/docs/ITOM-RC41-wire-overhead-audit.md) | Historical design alternatives and sizing assumptions. Wire approval and integration require separate review |
@@ -43,8 +45,7 @@ in the Stage II baseline.
 
 ## 2. Stage I handoff
 
-Preserve UI8's dark theme, fixed backdrop, system language, orbital motion,
-inline feedback, profiles and global ordered rules. Reopen UI work only for a
+Preserve UI9's dark theme, fixed backdrop, system language, independent cloud and moon motion, hidden-screen suspension, reduced motion, power-saving behavior, final compact Home statistics, profiles and global ordered rules. Keep hotspot and kill-switch preferences off by default. Reopen UI work only for a
 specific defect or required integration change. The accepted manifest has no
 VPN service or internet permission. The compact build uses a test certificate.
 UI acceptance closes visual design. Device behavior with a running service,
@@ -193,7 +194,7 @@ runs only and preserve raw records and failures with each manifest.
 ### 4.3 Integration and field acceptance
 
 Require reproducible standalone correctness and comparative synthetic results
-before connecting UI8 and the server. Review permissions, credential lifecycle,
+before promoting a UI9 VPN and server pair. An isolated diagnostic build may gather field evidence independently. Review permissions, credential lifecycle,
 privacy, signing, migration, rollback and supported device behavior. Test a
 matched APK and binary with IMAP alone on home and cellular paths. Measure
 battery, CPU, startup, rebind, sustained use and recovery. Record practical

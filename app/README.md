@@ -1,3 +1,9 @@
+# ITOM 2.0 Android
+
+UI9 from `work-2.0-ui-final` at `94b7edb2` is the current Stage I base. Read the [closure](#final-stage-i-closure--2026-12-12) below. On the Stage II branch the separate `field` flavor connects Diagnostics to the paired IMAP test. Use the [field build workflow](../.github/workflows/itom-2-stage2-field.yml) and [setup guide](../docs/stage2/field-guide.md). Building a Gradle flavor without its native assets does not produce a usable field pair.
+
+The following entries describe the history of the offline preview.
+
 # ITOM 2.0 Stage I — UI preview
 
 Standalone Kotlin/Compose project. Installs as org.itom.client.preview alongside

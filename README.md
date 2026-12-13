@@ -2,7 +2,9 @@
 
 ## ITOM 2.0 development
 
-Continue on `work-2.0-stage2-development`. Stage I is accepted, Stage II is open and Stage III is deferred.
+Continue on `work-2.0-stage2-development`. Stage I closed at UI9 on `work-2.0-ui-final`. Stage II is open and Stage III is deferred.
+
+[Field 1 setup](docs/stage2/field-guide.md) · [IMAP trial boundaries](docs/stage2/field-evidence.md)
 
 [Start here](continuation.md) · [Qualification workflow](docs/stage2/workflow.md) · [Results and regressions](docs/stage2/results/README.md) · [Architecture](docs/ITOM-2.0-PLAN.md) · [Checkpoint archive](docs/stage2/checkpoints.md)
 
