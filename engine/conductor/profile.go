@@ -20,6 +20,7 @@ type ProfileView struct {
 // account inventory and socket budget. Never copy it or call from workers.
 // Mailbox identities behind slot indices are fixed for its lifetime.
 type Profile struct {
+	flights     [ProfileDevices]*Flight
 	budget      ProfileBudget
 	view        ProfileView
 	generations [ProfileDevices]uint64
@@ -88,7 +89,9 @@ func (p *Profile) Reconcile(expected uint64, d ProfileDemand, retry Assignments)
 		if v.Generation != next.Demand[i].Generation {
 			keep = 0
 		}
-		next.Draining[i] |= (next.Starting[i] | next.Usable[i]) &^ keep
+		removed := (next.Starting[i] | next.Usable[i]) &^ keep
+		p.retire(i, removed)
+		next.Draining[i] |= removed
 		if v.Generation != next.Demand[i].Generation {
 			p.fenced[i] = next.Draining[i]
 		}
@@ -112,6 +115,9 @@ func (p *Profile) Reserve(expected uint64, device, account int) (AccountOwner, e
 	v := &p.view
 	if account < 0 || account >= p.budget.Count || v.Plan.Granted(device)&(1<<account) == 0 {
 		return AccountOwner{}, ErrBudget
+	}
+	if f := p.flights[device]; f != nil && f.epoch != v.Demand[device].Generation {
+		return AccountOwner{}, ErrEpoch
 	}
 	bit := Accounts(1) << account
 	if p.owners[device][account] != 0 || p.fenced[device] != 0 || v.Failed[device]&bit != 0 ||
@@ -165,6 +171,7 @@ func (p *Profile) Failed(h AccountOwner) error {
 	v, bit := &p.view, Accounts(1)<<h.account
 	v.Starting[h.device] &^= bit
 	v.Usable[h.device] &^= bit
+	p.retire(h.device, bit)
 	v.Failed[h.device] |= bit
 	v.Draining[h.device] |= bit
 	v.Revision = saturatingRevision(v.Revision)
@@ -179,6 +186,9 @@ func (p *Profile) Joined(h AccountOwner) error {
 		return ErrRevision
 	}
 	v, bit := &p.view, Accounts(1)<<h.account
+	if f := p.flights[h.device]; f != nil && !f.settled(h.account) {
+		return ErrBusy
+	}
 	p.owners[h.device][h.account] = 0
 	v.Draining[h.device] &^= bit
 	p.fenced[h.device] &^= bit

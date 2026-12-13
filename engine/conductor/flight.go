@@ -72,6 +72,7 @@ type lane struct {
 	healthy      int
 }
 type Flight struct {
+	binding              *deviceBinding
 	writers              *writerTable
 	cfg                  Config
 	epoch, seq, revision uint64

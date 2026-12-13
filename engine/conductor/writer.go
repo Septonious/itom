@@ -37,6 +37,13 @@ func NewWriterFlight(epoch uint64, at time.Duration, cfg Config) (*Flight, error
 // BindWriter registers a cold owner after authorization. Rebind requires
 // retirement and settlement of both command and flight liabilities.
 func (f *Flight) BindWriter(epoch uint64, d estimate.Direction, path int, at time.Duration) (*Writer, error) {
+	if f.binding != nil {
+		return nil, ErrWriter
+	}
+	return f.bindWriter(epoch, d, path, at)
+}
+
+func (f *Flight) bindWriter(epoch uint64, d estimate.Direction, path int, at time.Duration) (*Writer, error) {
 	if epoch != f.epoch {
 		return nil, ErrEpoch
 	}
@@ -67,6 +74,9 @@ func (l *lane) hasWork(path int) bool {
 // A temporary pause never cancels admitted commands or discards receipts.
 func (w *Writer) SetReady(ready bool, at time.Duration) error {
 	if w == nil || w.owner == nil || w.retiring || w.owner.writers[w.dir][w.path] != w {
+		return ErrWriter
+	}
+	if b := w.owner.binding; ready && b != nil && b.profile.view.Usable[b.device]&(1<<w.path) == 0 {
 		return ErrWriter
 	}
 	if at < w.owner.last {
@@ -164,6 +174,10 @@ func (f *Flight) WriterDone(t Ticket, usable bool, at time.Duration) error {
 	f.last = at
 	w.command = 0
 	if !usable {
+		if b := f.binding; b != nil && !w.retiring {
+			p := b.profile
+			return p.Failed(AccountOwner{p, b.device, t.path, p.owners[b.device][t.path]})
+		}
 		w.ready = false
 		w.retiring = true
 	}
