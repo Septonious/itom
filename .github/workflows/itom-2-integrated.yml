@@ -6,7 +6,7 @@ on:
       - src/**
       - engine/**
       - app/client/src/shared/**
-      - scripts/stage2/integrated-*
+      - scripts/stage2/arm-smoke.*
       - .github/workflows/itom-2-integrated.yml
   workflow_dispatch:
 permissions:
@@ -166,3 +166,45 @@ jobs:
           name: itom-field2-arm64-amd64
           path: dist/
           if-no-files-found: error
+      - name: Split large downloads for clients with a 32 MiB transfer limit
+        id: volumes
+        run: |
+          cd dist
+          zip -q -r "$RUNNER_TEMP/field.zip" .
+          if (( $(stat -c %s "$RUNNER_TEMP/field.zip") > 30000000 )); then
+            mkdir ../part-a ../part-b
+            split -n 2 -d "$RUNNER_TEMP/field.zip" ../volume
+            mv ../volume00 ../part-a/
+            mv ../volume01 ../part-b/
+            echo "split=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: steps.volumes.outputs.split == 'yes'
+        with:
+          name: itom-field2-part-a
+          path: part-a/
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: steps.volumes.outputs.split == 'yes'
+        with:
+          name: itom-field2-part-b
+          path: part-b/
+          compression-level: 0
+  launch:
+    needs: integrated
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/stage2
+      - uses: actions/download-artifact@v4
+        with:
+          name: itom-field2-arm64-amd64
+          path: pair
+      - name: Exercise packaged ARM64 client on Android 15 with ARM translation
+        env:
+          FIELD_SHA: ${{ github.sha }}
+          FIELD_INTEGRATED: '1'
+        run: bash scripts/stage2/arm-smoke.sh

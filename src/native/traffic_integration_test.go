@@ -55,6 +55,9 @@ func TestRealNativeClientProcessHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
+	if os.Getenv("ITOM_NATIVE_TEST_PAIRED") == "1" {
+		bindFixtureResolvers(t,c)
+	}
 	defer func() {
 		if t.Failed() {
 			_ = os.WriteFile(os.Getenv("ITOM_NATIVE_TEST_EVIDENCE"), []byte(c.Diagnostics()), 0600)
@@ -88,7 +91,14 @@ func TestRealNativeClientProcessHelper(t *testing.T) {
 	}
 	app.SetRouteTable([]tcpip.Route{{Destination: headerIPv4EmptySubnet(), NIC: 1}})
 	verifyReusedTUNDNSAssociation(t, app)
-	socks, err := proxy.SOCKS5("tcp", c.listener.Addr().String(), nil, proxy.Direct)
+	var auth *proxy.Auth
+    expectedRoute := "direct"
+    if os.Getenv("ITOM_NATIVE_TEST_PAIRED") == "1" {
+        expectedRoute = "exit"
+        auth = &proxy.Auth{User:"local-test",Password:"loopback-only"}
+        verifyPairedFieldFlows(t,c,app)
+    }
+    socks, err := proxy.SOCKS5("tcp", c.listener.Addr().String(), auth, proxy.Direct)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +123,7 @@ func TestRealNativeClientProcessHelper(t *testing.T) {
 				t.Fatalf("%s size=%d body=%d err=%v diagnostics=%s", mode, size, len(got), e, c.Diagnostics())
 			}
 		}
-		verifyNativeDNSAndSocketBurst(t, c, tr)
+		if auth == nil { verifyNativeDNSAndSocketBurst(t, c, tr) }
 		tr.CloseIdleConnections()
 	}
 	var stats map[string]any
@@ -129,7 +139,7 @@ func TestRealNativeClientProcessHelper(t *testing.T) {
     for {
       snapshot:=c.pool.Snapshot()
       p:=snapshot.ExitProbe
-      if p.Samples>0 && p.Route=="direct" && snapshot.RTTMillis>0 && p.Failure=="" {break}
+      if p.Samples>0 && p.Route==expectedRoute && snapshot.RTTMillis>0 && p.Failure=="" {break}
       if time.Now().After(deadline) {t.Fatalf("real mail-path RTT missing: %+v",p)}
       time.Sleep(50*time.Millisecond)
     }

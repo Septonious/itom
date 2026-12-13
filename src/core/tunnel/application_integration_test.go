@@ -45,6 +45,10 @@ import (
 // address is mapped to a local verified HTTPS origin; the encrypted transport,
 // IMAP sockets, protected dial path and application copies are production code.
 func TestNativeVPNProcessUsesReplacement(t *testing.T) {
+	exerciseNativeVPN(t, false)
+}
+
+func exerciseNativeVPN(t *testing.T, paired bool) {
 	root := t.TempDir()
 	// Compilation is not part of the connection's runtime deadline. A cold
 	// toolchain cache must not turn build time into a fake startup timeout.
@@ -135,7 +139,15 @@ func TestNativeVPNProcessUsesReplacement(t *testing.T) {
 	defer cancel()
 	serverDone := make(chan error, 1)
 	serverJoined := false
+	var exit ExitRoute
+	if paired {
+		exit = fieldExit(t, root, origin.Listener.Addr().String())
+	}
 	go func() {
+		if paired {
+			serverDone <- ServeManagedWithRoute(ctx, cfg, filepath.Join(root, "server"), nil, nil, exit)
+			return
+		}
 		serverDone <- ServeManaged(ctx, cfg, filepath.Join(root, "server"), nil, func(ctx context.Context, _ servercfg.User, target wire.Connect) (*net.TCPConn, bool, error) {
 			if target.Host != "203.0.113.80" || target.Port != 443 {
 				return nil, true, errors.New("FIXTURE_TARGET_DENIED")
@@ -166,15 +178,26 @@ func TestNativeVPNProcessUsesReplacement(t *testing.T) {
 	portListener.Close()
 	profile := servercfg.Profile{Schema: 1, Kind: "itom-android", Server: cfg.Server, Provider: cfg.Provider, Accounts: cfg.Accounts, User: u, Transport: cfg.TransportForUsers()}
 	runtimeConfig := map[string]any{"Profile": profile, "DNS": []string{"127.0.0.1"}, "Socks": map[string]any{"Port": socksPort, "Authentication": false}, "Diagnostics": true}
+	if paired {
+		runtimeConfig["AllowUDP"] = true
+		runtimeConfig["Socks"] = map[string]any{"Port": socksPort, "Authentication": true, "Username": "local-test", "Password": "loopback-only"}
+	}
 	raw, _ := json.Marshal(runtimeConfig)
 	configPath := filepath.Join(root, "native.json")
 	if err = os.WriteFile(configPath, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	for process := 0; process < 2; process++ {
+	first := 0
+	if paired {
+		first = 1
+	}
+	for process := first; process < 2; process++ {
 		_ = os.Remove(filepath.Join(root, "native-stop"))
 		child := exec.CommandContext(ctx, binary, "-test.run=^TestRealNativeClientProcessHelper$", "-test.v", "-test.timeout=60s")
 		child.Env = append(os.Environ(), "ITOM_NATIVE_TEST_CONFIG="+configPath, "ITOM_NATIVE_TEST_STATE="+filepath.Join(root, "phone"), "ITOM_NATIVE_TEST_HTTPS_ROOT="+httpsTrust, "ITOM_NATIVE_TEST_EVIDENCE="+filepath.Join(root, "native-evidence.json"), "ITOM_NATIVE_TEST_STOP="+filepath.Join(root, "native-stop"), "SSL_CERT_FILE="+trust)
+		if paired {
+			child.Env = append(child.Env, "ITOM_NATIVE_TEST_PAIRED=1")
+		}
 		if process == 0 {
 			child.Env = append(child.Env, "ITOM_NATIVE_TEST_CRASH=1")
 		}
@@ -188,6 +211,12 @@ func TestNativeVPNProcessUsesReplacement(t *testing.T) {
 			t.Fatalf("actual native SOCKS/TUN process %d: %v\n%s", process, err, output)
 		}
 		t.Logf("native process=%d abrupt_exit=%t: %s", process, killed, output)
+	}
+	if paired {
+		if exit.NegotiationCounts()["credit"] < 4 {
+			t.Fatal("missing encrypted application flows")
+		}
+		return
 	}
 	phoneTrace, err := os.ReadFile(filepath.Join(root, "phone", "transport", "transport-trace.jsonl"))
 	if err != nil {

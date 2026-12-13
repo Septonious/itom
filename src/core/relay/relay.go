@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"itom.local/core/datagram"
 	"itom.local/mailstream"
 	"math/big"
 	mrand "math/rand/v2"
@@ -501,7 +502,9 @@ func serveConn(ctx context.Context, c *tls.Conn, dial targetDial, m *Metrics) {
 		// TLS peer is already authenticated. Terminate here, not at an
 		// external server; use the same credit framing as application DATA.
 		out=OpenRTTEcho(ctx,RTTExit)
-	} else {out,e=dial(setup,"tcp",string(b))}
+	} else {
+		out, e = datagram.Open(setup, string(b), dial)
+	}
 	setupErr := setup.Err()
 	cancel()
 	if e == nil && (out == nil || setupErr != nil) {

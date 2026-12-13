@@ -3,38 +3,61 @@ package org.itom.client
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import org.json.JSONObject
 import androidx.compose.ui.Modifier
 import org.itom.domain.*
 
-@Composable fun DNSScreen(config: PublicConfig, busy: Boolean, onSave: (DNSSettings) -> Unit) {
+@Composable fun DNSScreen(config: PublicConfig, session: SessionSnapshot, busy: Boolean, onSave: (DNSSettings) -> Unit) {
     var value by remember(config.revision) { mutableStateOf(config.settings.dnsResolver) }
     var error by remember { mutableStateOf<String?>(null) }
     val editable = !busy && !config.loading
     PageColumn {
         InfoCard(Modifier.fillMaxWidth()) {
-            UiLabel("DNS resolvers", style = MaterialTheme.typography.titleMedium)
-            OptionRow("Resolve through VPN", value.viaTunnel, { value = value.copy(viaTunnel = it) }, enabled = editable)
-            SmallNote(if (value.viaTunnel) "App DNS uses TCP through ITOM and the configured exit. The backup is tried if the first resolver fails."
-                else "Direct DNS sends queries outside ITOM to both resolvers. The first answer wins.")
+            UiLabel("Direct DNS", style = MaterialTheme.typography.titleMedium)
+            DNSNote(if (value.backup.isBlank()) "Uncached queries go directly to the primary resolver."
+                else "Both resolvers are queried directly in parallel. The first valid answer wins within 250 ms.")
             OutlinedTextField(value.primary, { value = value.copy(primary = it.trim()); error = null },
                 label = { UiLabel("Primary resolver") }, singleLine = true, enabled = editable, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value.backup, { value = value.copy(backup = it.trim()); error = null },
                 label = { UiLabel("Backup resolver") }, singleLine = true, enabled = editable, modifier = Modifier.fillMaxWidth())
         }
         InfoCard(Modifier.fillMaxWidth()) {
-            if (!value.viaTunnel) {
             OptionRow("IMAP fallback", value.itomFallback, { value = value.copy(itomFallback = it); error = null }, enabled = editable)
-            SmallNote(if (value.itomFallback) "If neither resolver answers, use IMAP DNS until you restart the VPN."
-                else "DNS will fail if both direct resolvers are unreachable.")
-            } else SmallNote("Use public IPv4 resolvers that support TCP port 53.")
+            DNSNote(if (value.itomFallback) "If both resolvers fail, DNS switches to IMAP for the rest of this connection."
+                else "DNS stays outside IMAP and the exit server. If both resolvers fail, the lookup fails.")
         }
+        LiveDNS(session)
         TextButton({ value = DNSSettings(); error = null }, enabled = editable) { UiLabel("Use defaults") }
-        SmallNote("Saving restarts an active connection. Domain routing rules remain in effect.")
+        DNSNote("Saving restarts an active connection. Direct DNS is unencrypted and visible to your network.")
         error?.let { SmallNote(errorText(it), color = Red) }
         GradientButton("Save", {
             try { Validation.dns(value); onSave(value) }
             catch (e: DomainError) { error = e.code }
         }, enabled = editable, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun DNSNote(message: String) {
+    Text(message, style = MaterialTheme.typography.bodySmall, color = Muted)
+}
+
+@Composable
+internal fun LiveDNS(session: SessionSnapshot) {
+    if (session.phase != Phase.CONNECTED) return
+    val native = remember(session.transport) {
+        runCatching { JSONObject(session.transport).optJSONObject("Native") }.getOrNull()
+    } ?: return
+    if (!native.has("DNSPrimaryWins")) return
+    val fallback = native.optBoolean("DNSIMAPFallback")
+    val mode = when {
+        fallback -> "IMAP fallback active"
+        native.optBoolean("DNSFallbackAllowed") -> "Direct · fallback armed"
+        else -> "Direct only"
+    }
+    InfoCard(Modifier.fillMaxWidth()) {
+        Text("Live DNS · $mode", color = if (fallback) Yellow else Green)
+        DNSNote("Direct wins   Primary ${native.optLong("DNSPrimaryWins")}   Backup ${native.optLong("DNSBackupWins")}")
+        DNSNote("Rejected ${native.optLong("DNSInvalidReplies")}   Failed lookups ${native.optLong("DNSLookupFailures")}")
     }
 }

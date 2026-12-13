@@ -45,7 +45,6 @@ type config struct {
 	Diagnostics bool
 	SampleAccountRTT bool
 	AllowUDP bool
-	TunnelDNS bool
 	DNSResolver *dnsSettings
 	RoutingPolicy json.RawMessage
 	RoutingDataDir string
@@ -74,6 +73,7 @@ type Client struct {
 	wg       sync.WaitGroup
 	slots    chan struct{}
 	dnsSlots chan struct{}
+	udpSlots chan struct{}
 	dns      *fakeDNS
 	resolver *dnsResolver
 	listener net.Listener
@@ -132,8 +132,10 @@ func New(raw, dir string, host Host) (*Client, error) {
 		}
 		return nil
 	}
-	// Android's network-scoped resolver supports Private DNS and network changes.
-	// Limit outstanding platform calls: getAllByName cannot be canceled by Go.
+	if cfg.AllowUDP {
+		c.udpSlots = make(chan struct{}, 32)
+	}
+	// Bound platform lookups because getAllByName cannot be canceled by Go.
 	lookupSlots := make(chan struct{}, 8)
 	c.dialer = &netroute.Dialer{Socket: net.Dialer{Timeout: 20 * time.Second, Control: control}, Lookup: func(call context.Context, name string) ([]netip.Addr, error) {
 		select {
@@ -190,7 +192,6 @@ func New(raw, dir string, host Host) (*Client, error) {
 		}
 		return conn, nil
 	})
-	if resolverErr == nil && cfg.TunnelDNS { c.resolver.imap.Store(true) }
 	if resolverErr != nil {
 		cancel()
 		return nil, resolverErr
@@ -440,41 +441,10 @@ func (c *Client) open(ctx context.Context, target wire.Connect) (socks.Stream, n
 	return &countStream{Stream: stream, client: c}, addr, nil
 }
 func (c *Client) openRoute(ctx context.Context, target wire.Connect) (socks.Stream, netip.AddrPort, error) {
-	if ip, e := netip.ParseAddr(target.Host); e == nil {
-		if !ip.Is4() {
-			c.traffic.ipv6Blocked.Add(1)
-			c.traffic.openBlocked.Add(1)
-			return nil, netip.AddrPort{}, errors.New("IPV6_BLOCKED")
-		}
-		if fakePrefix.Contains(ip) {
-			name, e := c.dns.name(ip)
-			if e != nil {
-				return nil, netip.AddrPort{}, e
-			}
-			target.Host = name
-		}
+	target, route, err := c.resolveRoute(ctx, target)
+	if err != nil {
+		return nil, netip.AddrPort{}, err
 	}
-	originalHost := target.Host
-	ip, _ := netip.ParseAddr(originalHost)
-	route := c.route(originalHost, ip)
-	if route != "VPN" && route != "DIRECT" {
-		c.traffic.openBlocked.Add(1)
-		return nil, netip.AddrPort{}, socks.OpenError{Code: wire.ReasonPolicy}
-	}
-	// Apply domain rules BEFORE substituting the resolver's address. Synthetic
-	// DNS keeps this name association stable when multiple domains share an IP.
-	if c.resolver != nil {
-		if _, err := netip.ParseAddr(target.Host); err != nil {
-			addresses, err := c.resolver.lookup(ctx, target.Host)
-			if err != nil {
-				return nil, netip.AddrPort{}, err
-			}
-			if len(addresses) == 0 { return nil, netip.AddrPort{}, errors.New("DNS_NO_ADDRESS") }
-			target.Host = addresses[0].String()
-			if c.routing != nil { route = c.route(originalHost, addresses[0]) }
-		}
-	}
-	if c.routing != nil && c.resolver == nil && !ip.IsValid() { return nil, netip.AddrPort{}, errors.New("ROUTING_RESOLVER_MISSING") }
 	switch route {
 	case "VPN":
 		c.traffic.openVPN.Add(1)
@@ -559,15 +529,6 @@ func (c *Client) recordCopyStage(stream socks.Stream, direction string, n int64,
 		}
 	}
 	pool.RecordApplicationCopyEvent(id, direction, n, err, stage)
-}
-
-func (c *Client) handleUDP(conn adapter.UDPConn) {
-	if conn.ID().LocalPort != 53 {
-		c.traffic.udpBlocked.Add(1)
-		conn.Close()
-		return
-	}
-	c.dnsWorker(conn, func() { c.udpDNS(conn) })
 }
 
 type countStream struct {

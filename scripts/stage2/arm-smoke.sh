@@ -35,8 +35,13 @@ adb shell wm dismiss-keyguard
 adb shell settings put global animator_duration_scale 0
 adb shell getprop ro.dalvik.vm.native.bridge
 adb shell getprop ro.product.cpu.abilist | grep -F arm64-v8a
-adb install pair/itom-2.0.0-field1-arm64-v8a.apk
-adb shell am start -W -n org.itom.client.field/org.itom.preview.MainActivity
+if [[ ${FIELD_INTEGRATED:-0} == 1 ]]; then
+    adb install pair/itom-2.0-field2-arm64.apk
+    adb shell am start -W -n org.itom.client.field2/org.itom.client.MainActivity
+else
+    adb install pair/itom-2.0.0-field1-arm64-v8a.apk
+    adb shell am start -W -n org.itom.client.field/org.itom.preview.MainActivity
+fi
 if ! python3 scripts/stage2/arm-smoke.py; then
     adb logcat -d -s ndk_translation NativeBridge AndroidRuntime GoLog | tail -50
     adb logcat -d -b crash | tail -80

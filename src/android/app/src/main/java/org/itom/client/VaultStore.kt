@@ -103,7 +103,6 @@ class VaultStore(private val context: Context) {
             .put("Username", v.socksCredential?.username ?: "").put("Password", v.socksCredential?.password ?: "")
         RuntimeConfig(p, v.settings, org.json.JSONObject().put("Profile", profile).put("DNS", org.json.JSONArray(dns)).put("Socks", socks)
             .put("AllowUDP", v.settings.networks.allowUDP)
-            .put("TunnelDNS", v.settings.dnsResolver.viaTunnel)
             .put("DNSResolver", org.json.JSONObject(Codec.json.encodeToString(DNSSettings.serializer(), v.settings.dnsResolver)))
             .put("Diagnostics", v.settings.diagnosticsEnabled)
             .put("SampleAccountRTT", v.settings.diagnosticsEnabled).toString())

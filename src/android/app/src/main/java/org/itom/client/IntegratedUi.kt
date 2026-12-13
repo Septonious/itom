@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import org.itom.domain.*
 import org.itom.preview.*
 import org.itom.preview.Page as UiPage
+import org.itom.preview.SocketCounts as UiSocketCounts
 import org.itom.preview.Profile as DisplayProfile
 import org.json.JSONObject
 import java.util.Locale
@@ -58,7 +59,7 @@ internal fun IntegratedHome(config: PublicConfig, session: SessionSnapshot, moti
         downloadMbps = if (connected) m.downBps / 1e6 else null,
         uploadMbps = if (connected) m.upBps / 1e6 else null,
         streams = m.tcp,
-        sockets = SocketCounts(m.activeLines, m.totalLines.takeIf { it > 0 }, null)
+        sockets = UiSocketCounts(m.activeLines, m.totalLines.takeIf { it > 0 }, null)
     )
     val orbit = rememberSaveable { mutableFloatStateOf(0f) }
     val atmosphere = rememberSaveable { mutableFloatStateOf(0f) }
@@ -104,7 +105,8 @@ internal fun FieldMeasurements(session: SessionSnapshot) {
                 SmallNote("p95 ${ms("P95MS")} · p99 ${ms("P99MS")} · max ${ms("MaxMS")} ms")
             }
         } else SmallNote("Waiting for verified transport replies")
-        SmallNote("ITOM ${BuildConfig.VERSION_NAME} · ARM64")
+        val engine = remember { org.itom.nativecore.mobile.Mobile.version() }
+        SmallNote("Engine $engine · ARM64")
     }
 }
 

@@ -6,6 +6,10 @@ import time
 from xml.etree import ElementTree
 
 
+integrated = os.getenv("FIELD_INTEGRATED") == "1"
+package = "org.itom.client.field2" if integrated else "org.itom.client.field"
+
+
 def adb(*args):
     return subprocess.check_output(["adb", *args], timeout=15)
 
@@ -23,7 +27,7 @@ def find(attr, label):
             continue
         seen = []
         for node in root.iter("node"):
-            if node.get("package") != "org.itom.client.field":
+            if node.get("package") != package:
                 continue
             value = node.get(attr, "")
             if value:
@@ -33,6 +37,39 @@ def find(attr, label):
     # The disposable emulator has no accounts and the test never enters any text.
     print("Visible field labels", seen[:12])
     raise SystemExit("Field smoke failed to find " + label)
+
+
+def tap(label, attr="text"):
+    node = find(attr, label)
+    left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+    adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
+
+
+if integrated:
+    tap("Select a profile", "content-desc")
+    find("text", "No server profiles")
+    tap("Rules")
+    find("text", "Applications")
+    tap("Settings")
+    tap("DNS")
+    find("text", "Direct DNS")
+    find("text", "31.131.251.83")
+    find("text", "185.22.234.229")
+    find("text", "IMAP fallback")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    tap("VPN networks")
+    find("text", "Whitelist detection")
+    find("text", "Android kill switch")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    tap("SOCKS5")
+    find("text", "Authentication")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    tap("Diagnostics")
+    find("text", "Engine itom-2-0-field2 · ARM64")
+    tap("Home")
+    find("content-desc", "Select a profile")
+    print("Integrated UI9 navigation, direct DNS defaults and native engine passed")
+    raise SystemExit(0)
 
 
 planet = find("content-desc", "IMAP field test")

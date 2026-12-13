@@ -19,7 +19,7 @@ var (
 // Numeric dialing uses the addresses actually checked here, so a second DNS
 // lookup cannot rebind a public hostname to a local management endpoint.
 func publicDial(ctx context.Context, network, target string) (net.Conn, error) {
-	if network != "tcp" {
+	if network != "tcp" && network != "udp" {
 		return nil, ErrProtocol
 	}
 	host, port, err := net.SplitHostPort(target)
@@ -44,7 +44,7 @@ func publicDial(ctx context.Context, network, target string) (net.Conn, error) {
 			continue
 		}
 		allowed = true
-		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(address.String(), port))
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(address.String(), port))
 		if err == nil {
 			return conn, nil
 		}

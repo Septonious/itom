@@ -37,7 +37,7 @@ import org.itom.domain.*
         if (selected == 1 && canManage) AdminScreen(backend, session, onMessage)
         else PageColumn {
             NavigationRow(Glyph.NETWORK, "VPN networks", "Kill switch, whitelist detection and UDP") { navigate(Page.NETWORKS) }
-            NavigationRow(Glyph.NETWORK, "DNS", "Resolvers and fallback") { navigate(Page.DNS) }
+            NavigationRow(Glyph.NETWORK, "DNS", "Direct resolvers and fallback") { navigate(Page.DNS) }
             NavigationRow(Glyph.NETWORK, "SOCKS5", "Port and authentication") { navigate(Page.SOCKS) }
             NavigationRow(Glyph.BELL, "Notifications", "Permission and display") { navigate(Page.NOTIFICATION) }
             NavigationRow(Glyph.CHART, "Diagnostics", "Metrics and trace export") { navigate(Page.DIAGNOSTICS) }
@@ -146,6 +146,7 @@ import org.itom.domain.*
         }
         if (assignedLines.isEmpty() && (!dnsConfigured || session.metrics.imapConfigured)) SmallNote("Account metrics appear when you connect.")
         FieldMeasurements(session)
+        LiveDNS(session)
         assignedLines.forEach { line -> TransportLine(config, session, line) }
         // The export button already identifies the archive; no duplicate subtitle.
         GradientButton("Export full diagnostics", onClick = {

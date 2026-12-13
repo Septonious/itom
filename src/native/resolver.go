@@ -58,15 +58,16 @@ type dnsCacheEntry struct {
 	until time.Time
 }
 type dnsResolver struct {
-	settings                              dnsSettings
-	direct                                dnsDial // must protect and bind every UDP/TCP socket before connect
-	tunnel                                dnsDial // used ONLY when explicitly configured
-	mu                                    sync.Mutex
-	cache                                 map[string]dnsCacheEntry
-	answers                               dnsReplyCache
-	queries                               map[dnsQueryKey]*dnsQueryPending
-	cacheHits, cacheMisses, sharedQueries atomic.Uint64
-	imap                                  atomic.Bool // scoped to one native/VPN session; never reset on line reconnect
+	settings                                          dnsSettings
+	direct                                            dnsDial // must protect and bind every UDP/TCP socket before connect
+	tunnel                                            dnsDial // used ONLY when explicitly configured
+	mu                                                sync.Mutex
+	cache                                             map[string]dnsCacheEntry
+	answers                                           dnsReplyCache
+	queries                                           map[dnsQueryKey]*dnsQueryPending
+	cacheHits, cacheMisses, sharedQueries             atomic.Uint64
+	primaryWins, backupWins, invalidReplies, failures atomic.Uint64
+	imap                                              atomic.Bool // scoped to one native/VPN session; never reset on line reconnect
 }
 
 func newDNSResolver(s dnsSettings, direct, tunnel dnsDial) (*dnsResolver, error) {
@@ -94,8 +95,64 @@ func validDNSReply(query, reply []byte) bool {
 	}
 	return strings.EqualFold(a.Questions[0].Name.String(), q.Questions[0].Name.String()) && a.Questions[0].Type == q.Questions[0].Type && a.Questions[0].Class == q.Questions[0].Class
 }
+
+type dnsAnswerKind uint8
+
+const (
+	rejected dnsAnswerKind = iota
+	negativeAnswer
+	positiveAnswer
+)
+
+// A negative response can be legitimate. Prefer a matching positive answer
+// within the same direct deadline. Never let a transient error win a race.
+func replyKind(query, reply []byte) dnsAnswerKind {
+	if !validDNSReply(query, reply) {
+		return rejected
+	}
+	var msg dnsmessage.Message
+	if msg.Unpack(reply) != nil || msg.Truncated {
+		return rejected
+	}
+	for _, extra := range msg.Additionals {
+		if extra.Header.Type == dnsmessage.TypeOPT && extra.Header.TTL>>24 != 0 {
+			return rejected
+		}
+	}
+	if msg.RCode == dnsmessage.RCodeNameError {
+		return negativeAnswer
+	}
+	if msg.RCode != dnsmessage.RCodeSuccess {
+		return rejected
+	}
+	if len(msg.Answers) == 0 {
+		return negativeAnswer
+	}
+	q := msg.Questions[0]
+	name := q.Name.String()
+	for range 16 {
+		next := ""
+		for _, answer := range msg.Answers {
+			if answer.Header.Class != q.Class || !strings.EqualFold(answer.Header.Name.String(), name) {
+				continue
+			}
+			if answer.Header.Type == q.Type || q.Type == dnsmessage.TypeALL {
+				return positiveAnswer
+			}
+			if cname, ok := answer.Body.(*dnsmessage.CNAMEResource); ok {
+				next = cname.CNAME.String()
+			}
+		}
+		if next == "" {
+			return rejected
+		}
+		name = next
+	}
+	return rejected
+}
+
 func usableDNSReply(query, reply []byte) bool {
-	return validDNSReply(query, reply) && reply[2]&2 == 0 && reply[3]&15 != 2 && reply[3]&15 != 5
+	return replyKind(query, reply) != rejected
 }
 
 func (r *dnsResolver) exchange(ctx context.Context, raw []byte) ([]byte, error) {
@@ -111,7 +168,7 @@ func (r *dnsResolver) exchange(ctx context.Context, raw []byte) ([]byte, error) 
 	}
 	var reply []byte
 	var err error
-	if r.imap.Load() {
+	if r.settings.ITOMFallback && r.imap.Load() {
 		reply, err = r.imapQuery(ctx, packet)
 	} else {
 		reply, err = r.directRace(ctx, packet)
@@ -121,6 +178,9 @@ func (r *dnsResolver) exchange(ctx context.Context, raw []byte) ([]byte, error) 
 		}
 	}
 	if err != nil || !validDNSReply(packet, reply) {
+		if ctx.Err() == nil {
+			r.failures.Add(1)
+		}
 		return nil, errors.New("DNS_RESOLVER_FAILED")
 	}
 	copy(reply[:2], raw[:2])
@@ -133,8 +193,9 @@ func (r *dnsResolver) exchange(ctx context.Context, raw []byte) ([]byte, error) 
 func (r *dnsResolver) directRace(ctx context.Context, raw []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, directDNSTimeout)
 	type result struct {
-		body []byte
-		err  error
+		primary bool
+		body    []byte
+		err     error
 	}
 	results := make(chan result, 2)
 	var workers sync.WaitGroup
@@ -151,23 +212,51 @@ func (r *dnsResolver) directRace(ctx context.Context, raw []byte) ([]byte, error
 			if err == nil && len(body) >= 12 && binary.BigEndian.Uint16(body) == binary.BigEndian.Uint16(raw) && body[2]&2 != 0 {
 				body, err = dnsSocketExchange(ctx, r.direct, "tcp", address, raw)
 			}
-			results <- result{body, err}
+			results <- result{host == r.settings.Primary, body, err}
 		})
 	}
+	accept := func(v result) ([]byte, error) {
+		if v.primary {
+			r.primaryWins.Add(1)
+		} else {
+			r.backupWins.Add(1)
+		}
+		return v.body, nil
+	}
+	var negative result
 	for range count {
 		select {
 		case <-ctx.Done():
+			if ctx.Err() == context.DeadlineExceeded && negative.body != nil {
+				return accept(negative)
+			}
 			return nil, ctx.Err()
-		case result := <-results:
-			if result.err == nil && usableDNSReply(raw, result.body) {
-				return result.body, nil
+		case v := <-results:
+			if v.err != nil {
+				continue
+			}
+			switch replyKind(raw, v.body) {
+			case positiveAnswer:
+				return accept(v)
+			case negativeAnswer:
+				if negative.body == nil {
+					negative = v
+				}
+			default:
+				r.invalidReplies.Add(1)
 			}
 		}
+	}
+	if negative.body != nil {
+		return accept(negative)
 	}
 	return nil, errors.New("DNS_RESOLVER_FAILED")
 }
 
 func (r *dnsResolver) imapQuery(ctx context.Context, raw []byte) ([]byte, error) {
+	if !r.settings.ITOMFallback || r.tunnel == nil {
+		return nil, errors.New("DNS_FALLBACK_DISABLED")
+	}
 	for _, host := range []string{r.settings.Primary, r.settings.Backup} {
 		if host == "" {
 			continue

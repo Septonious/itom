@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"context"
+	"itom.local/core/datagram"
 	"itom.local/mailstream"
 	"net"
 )
@@ -19,7 +20,7 @@ func dialUserExit(ctx context.Context, network, address string, upstream ExitRou
 		return nil, mailstream.ErrProtocol
 	}
 	direct := func(ctx context.Context, target string) (net.Conn, error) {
-		return mailstream.PublicDial(ctx, network, target)
+		return datagram.Open(ctx, target, mailstream.PublicDial)
 	}
 	if upstream == nil {
 		return direct(ctx, address)

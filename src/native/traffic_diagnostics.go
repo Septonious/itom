@@ -3,6 +3,7 @@ package mobile
 import "sync/atomic"
 
 type trafficDiagnostics struct {
+	udpVPN, udpDirect, udpFailures, udpRefused                                          atomic.Uint64
 	openVPN, openDirect, openBlocked                                                    atomic.Uint64
 	dnsWorkerRefusals, tcpWorkerRefusals                                                atomic.Uint64
 	openAttempts, openEstablished, openFailures, openTimeouts                           atomic.Uint64
@@ -12,6 +13,10 @@ type trafficDiagnostics struct {
 }
 
 type trafficSnapshot struct {
+	DNSPrimaryWins, DNSBackupWins, DNSInvalidReplies, DNSLookupFailures                 uint64
+	DNSFallbackAllowed                                                                  bool
+	UDPVPN, UDPDirect, UDPFailures, UDPRefused                                          uint64
+	UDPWorkers                                                                          int
 	OpenVPN, OpenDirect, OpenBlocked                                                    uint64
 	OpenPolicy, OpenCapacity, OpenClosed, OpenCanceled, OpenDNS, OpenRefused, OpenOther uint64
 	DNSWorkerRefusals, TCPWorkerRefusals                                                uint64
@@ -31,6 +36,8 @@ type trafficSnapshot struct {
 func (c *Client) trafficSnapshot() trafficSnapshot {
 	d := &c.traffic
 	s := trafficSnapshot{OpenPolicy: d.openPolicy.Load(), OpenCapacity: d.openCapacity.Load(), OpenClosed: d.openClosed.Load(), OpenCanceled: d.openCanceled.Load(), OpenDNS: d.openDNS.Load(), OpenRefused: d.openRefused.Load(), OpenOther: d.openOther.Load(), DNSWorkerRefusals: d.dnsWorkerRefusals.Load(), TCPWorkerRefusals: d.tcpWorkerRefusals.Load(), DNSWorkers: len(c.dnsSlots), TCPWorkers: len(c.slots), OpenAttempts: d.openAttempts.Load(), OpenEstablished: d.openEstablished.Load(), OpenFailures: d.openFailures.Load(), OpenTimeouts: d.openTimeouts.Load(), WorkerRefusals: d.workerRefusals.Load(), IPv6Blocked: d.ipv6Blocked.Load(), UDPBlocked: d.udpBlocked.Load(), DNSFailures: d.dnsFailures.Load(), Opening: d.opening.Load(), ActiveTCP: c.tcp.Load(), Upload: c.up.Load(), Download: c.down.Load()}
+	s.UDPVPN, s.UDPDirect, s.UDPFailures, s.UDPRefused = d.udpVPN.Load(), d.udpDirect.Load(), d.udpFailures.Load(), d.udpRefused.Load()
+	s.UDPWorkers = len(c.udpSlots)
 	s.OpenVPN, s.OpenDirect, s.OpenBlocked = d.openVPN.Load(), d.openDirect.Load(), d.openBlocked.Load()
 	// Read existing atomic TUN-stack counters only when a snapshot is requested.
 	// No packet tracing, profiling worker or sampling timer runs on the phone.
@@ -45,7 +52,10 @@ func (c *Client) trafficSnapshot() trafficSnapshot {
 		s.TUNDroppedPackets = stats.DroppedPackets.Value()
 	}
 	if c.resolver != nil {
-		s.DNSIMAPFallback = c.resolver.imap.Load()
+		s.DNSFallbackAllowed = c.resolver.settings.ITOMFallback
+		s.DNSIMAPFallback = s.DNSFallbackAllowed && c.resolver.imap.Load()
+		s.DNSPrimaryWins, s.DNSBackupWins = c.resolver.primaryWins.Load(), c.resolver.backupWins.Load()
+		s.DNSInvalidReplies, s.DNSLookupFailures = c.resolver.invalidReplies.Load(), c.resolver.failures.Load()
 		s.DNSCacheHits, s.DNSCacheMisses, s.DNSSharedQueries = c.resolver.cacheHits.Load(), c.resolver.cacheMisses.Load(), c.resolver.sharedQueries.Load()
 		c.resolver.mu.Lock()
 		s.DNSAddressCacheEntries, s.DNSReplyCacheEntries = len(c.resolver.cache), len(c.resolver.answers.entries)

@@ -74,6 +74,10 @@ func (r *Routes) current() (*Dialer, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The live manager must never route around a failed encrypted exit.
+	if c.DirectFallback != nil && *c.DirectFallback {
+		return nil, errors.New("direct fallback is disabled for managed exits")
+	}
 	d, err := New(c)
 	if err != nil {
 		return nil, err

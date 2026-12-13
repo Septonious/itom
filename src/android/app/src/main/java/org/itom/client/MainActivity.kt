@@ -146,7 +146,7 @@ fun errorText(code: String) = when (code) {
     // verified server-admin status becomes available, not only when the user
     // visits Server admin. Guarded server changes must commit before syncing.
     // This persists the next-connection endpoint; live tunnels are unchanged.
-    LaunchedEffect(adminView.authorized, status?.server_id, status?.imap_dial_ip,
+    LaunchedEffect(adminView.authorized, session.phase, status?.server_id, status?.imap_dial_ip,
         status?.current_uid, adminView.pending?.state, session.profileId, session.generation) {
         val current = status ?: return@LaunchedEffect
         val profileId = session.profileId ?: return@LaunchedEffect
@@ -292,7 +292,7 @@ fun errorText(code: String) = when (code) {
                             graph.vault.networks(policy)
                             if (restart) restartIfActive()
                         } }
-                        Page.DNS -> DNSScreen(config, busy) { value -> perform { graph.vault.dns(value); restartIfActive(); page = Page.SETTINGS } }
+                        Page.DNS -> DNSScreen(config, session, busy) { value -> perform { graph.vault.dns(value); restartIfActive(); page = Page.SETTINGS } }
                         Page.SOCKS -> SocksScreen(graph, onSaved = { restartIfActive(); page = Page.SETTINGS })
                         Page.NOTIFICATION -> NotificationScreen()
                     }
