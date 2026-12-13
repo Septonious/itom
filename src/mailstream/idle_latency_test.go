@@ -19,20 +19,20 @@ func TestRC7IdleSelectionUsesIndependentPublicationTail(t *testing.T) {
 		allowed[i] = true
 	}
 	l.accounts[0].controlServiceJitter.Store(int64(50 * time.Millisecond))
-	order := l.idleInteractiveOrder(1, allowed, nil)
+	order := l.idleInteractiveOrder(1, 1, allowed, nil, &[20]int{})
 	if len(order) != 4 || order[0] != 3 {
 		t.Fatalf("tail ranking %v", order)
 	}
 	l.accounts[3].interactive <- mailWork{}
-	order = l.idleInteractiveOrder(1, allowed, nil)
+	order = l.idleInteractiveOrder(1, 1, allowed, nil, &[20]int{})
 	if order[0] != 2 {
 		t.Fatalf("queued path preferred %v", order)
 	}
-	if l.idleInteractiveOrder(0, allowed, nil) != nil {
+	if l.idleInteractiveOrder(0, 0, allowed, nil, &[20]int{}) != nil {
 		t.Fatal("round robin exploration disabled")
 	}
 	l.lastBulk.Store(time.Now().UnixNano())
-	if l.idleInteractiveOrder(1, allowed, nil) != nil {
+	if l.idleInteractiveOrder(1, 1, allowed, nil, &[20]int{}) != nil {
 		t.Fatal("ranking under bulk")
 	}
 }

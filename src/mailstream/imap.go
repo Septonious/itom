@@ -174,6 +174,7 @@ type IMAPLink struct {
 	remoteUnavailable   map[string]bool
 	remoteHealthVersion uint64
 	roundRobin          uint64
+	interactiveTurn     uint64
 	bulkAccount         uint64
 	bulkBytes           int
 	bulkPackets         int
@@ -478,7 +479,12 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		}
 	}
 	start := int(l.roundRobin % uint64(len(l.accounts)))
-	if feedback {
+	ordinary := matched && priority && !feedback && !recovery && !negotiation
+	var turn uint64
+	if ordinary {
+		turn = l.interactiveTurn
+		l.interactiveTurn++
+	} else if feedback {
 		if l.feedbackAt.IsZero() || time.Since(l.feedbackAt) >= l.feedbackCoalesceDelay() || l.feedbackPackets >= 16 {
 			l.feedbackAccount = l.roundRobin % uint64(len(l.accounts))
 			l.roundRobin++
@@ -499,6 +505,9 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		}
 	}
 	l.mu.Unlock()
+	if ordinary {
+		start = l.interactiveStart(turn, peerAllowed, exclude)
+	}
 	// Rank only small interactive traffic outside bulk bursts. The score is
 	// based on independent control APPEND service, not mixed DATA completion.
 	// Continue periodic round-robin exploration and keep the independent
@@ -514,8 +523,9 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 				}
 			}
 		}
-	} else if matched && priority && !feedback && !recovery && !negotiation && len(body) <= 4096+13+headerSize+16 {
-		order = l.rc35InteractiveOrder(start, peerAllowed, exclude)
+	} else if ordinary && len(body) <= 4096+13+headerSize+16 {
+		var ranked [20]int
+		order = l.rc35InteractiveOrder(start, turn, peerAllowed, exclude, &ranked)
 	} else if rc35FeedbackOrderEnabled && matched && feedback {
         order = l.rc35FeedbackOrder(start,peerAllowed,time.Now())
     }

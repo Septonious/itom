@@ -2,7 +2,6 @@ package mailstream
 
 import (
 	"context"
-	"sort"
 	"time"
 )
 
@@ -53,17 +52,18 @@ func (a *mailAccountState) observeControlPublication(d time.Duration) {
 	a.controlServiceAt.Store(time.Now().UnixNano())
 }
 
-func (l *IMAPLink) idleInteractiveOrder(start int, allowed [20]bool, excluded *mailAccountState) []int {
+func (l *IMAPLink) idleInteractiveOrder(start int, turn uint64, allowed [20]bool, excluded *mailAccountState, ranked *[20]int) []int {
 	now := time.Now()
 	bulk := l.lastBulk.Load()
 	if bulk != 0 && now.Sub(time.Unix(0, bulk)) < time.Second {
 		return nil
 	}
 	// Keep one full-pool round-robin exploration position for stale estimates.
-	if start == 0 {
+	if turn%uint64(len(l.accounts)) == 0 {
 		return nil
 	}
-	candidates := make([]interactiveRoute, 0, len(l.accounts))
+	var storage [20]interactiveRoute
+	candidates := storage[:0]
 	measured := 0
 	for n := range l.accounts {
 		i := (start + n) % len(l.accounts)
@@ -88,14 +88,7 @@ func (l *IMAPLink) idleInteractiveOrder(start int, allowed [20]bool, excluded *m
 	if measured < 2 {
 		return nil
 	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		return candidates[i].cost/(5*time.Millisecond) < candidates[j].cost/(5*time.Millisecond)
-	})
-	order := make([]int, len(candidates))
-	for i, c := range candidates {
-		order[i] = c.index
-	}
-	return order
+	return rankInteractive(candidates, 5*time.Millisecond, ranked)
 }
 
 // One bounded reconnect at the last fully consumed control UID. A changed
