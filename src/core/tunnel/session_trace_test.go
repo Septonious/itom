@@ -4,6 +4,7 @@ import (
 	"itom.local/mailstream"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -50,4 +51,39 @@ func TestTraceTwoSessionsReplaceAndStop(t *testing.T) {
 	}
 	_, err = os.Stat(b.path)
 	must(err)
+}
+
+func TestTraceRetirementInvalidatesTemporaryDownloads(t *testing.T) {
+	state := t.TempDir()
+	cache := filepath.Join(state, "admin-exports")
+	if err := os.Mkdir(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(cache, name), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := strings.Repeat("a", 32)
+	write("12345678-" + id + ".zip")
+	write("saved-archive.zip")
+	pair, err := serverTraces(filepath.Join(state, "tunnel-server"), 2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pair[0].close()
+	defer pair[1].close()
+	session := new(mailstream.Session)
+	if err = pair[1].changeSession(nil, session, ""); err != nil {
+		t.Fatal(err)
+	}
+	write("12345678-" + id + "-" + id + ".zip")
+	if err = pair[1].changeSession(session, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	items, err := os.ReadDir(cache)
+	if err != nil || len(items) != 1 || items[0].Name() != "saved-archive.zip" {
+		t.Fatal(items, err)
+	}
 }

@@ -55,6 +55,7 @@ type traceWriter struct {
 	started  time.Time
 	ages     [TraceRotations + 1]time.Time
 	timer    *time.Timer
+	cacheDir string
 	snapshot string
 	session  *mailstream.Session
 }
@@ -102,6 +103,9 @@ func (t *traceWriter) resetLocked(start bool) error {
 	t.started = time.Time{}
 	t.ages = [TraceRotations + 1]time.Time{}
 	err := removeTraceFile(TraceEpochPath(t.path))
+	if t.cacheDir != "" {
+		err = errors.Join(err, clearAdminTraceCache(t.cacheDir))
+	}
 	names := traceNames(t.path)
 	if filepath.Base(t.path) == TraceBase {
 		names = append(names, traceNames(filepath.Join(filepath.Dir(t.path), "startup-trace.jsonl"))...)

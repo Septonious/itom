@@ -158,6 +158,7 @@ func (w *deliveryWindow) observeInteractive(sample time.Duration, now time.Time)
 			w.controlBase = sample
 		}
 		w.observeSharedQueue(sample, now)
+		w.checkLongFlight(now)
 		// Small DATA and pings use the independent control carrier. Their
 		// queued receipts expose a shared access-link backlog, unlike a
 		// slow full-body FETCH. Drain bulk before browsing stalls.
@@ -299,11 +300,7 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 			w.ratePeak, w.ratePeakAt = rate, now
 		}
 		w.rate = w.ratePeak
-		if w.adaptive && w.saturatedBase > 300*time.Millisecond && w.controlBase > 0 && w.rate >= 10_000_000 {
-			// A rate decrease must never reopen the former, longer queue.
-			// Retain the safety bound for this burst, not its peak rate.
-			w.longFlightBound = true
-		}
+		w.checkLongFlight(now)
 		w.observeHomeRate(sample, now)
 		w.rateSampleMax = 0
 		// Use the minimum bulk path RTT plus a finite queue allowance. A

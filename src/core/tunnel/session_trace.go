@@ -3,7 +3,9 @@ package tunnel
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"itom.local/mailstream"
@@ -26,6 +28,17 @@ func serverTraces(dir string, users int, off bool) ([2]*traceWriter, error) {
 		}
 		w.disabled = off
 		writers[i] = w
+		if filepath.Base(dir) == "tunnel-server" {
+			w.cacheDir = filepath.Join(filepath.Dir(dir), "admin-exports")
+		}
+	}
+	if path := writers[0].cacheDir; path != "" {
+		if err := clearAdminTraceCache(path); err != nil {
+			for _, writer := range writers {
+				_ = writer.close()
+			}
+			return writers, err
+		}
 	}
 	return writers, nil
 }
@@ -61,6 +74,34 @@ func (t *traceWriter) sessionRecord(s *mailstream.Session, row any, latest bool)
 	err = t.writeLocked(raw, time.Now())
 	if latest && t.snapshot != "" {
 		err = errors.Join(err, writePrivate(t.snapshot, row))
+	}
+	return err
+}
+
+// Admin downloads are temporary snapshots of all active sessions. A change
+// to either slot invalidates these combined snapshots. Never remove a user's
+// saved archive, a subdirectory or an unrelated file in the state directory.
+var adminTraceName = regexp.MustCompile(`^[0-9]{8}-([0-9a-f]{32}-)?[0-9a-f]{32}\.zip$`)
+
+func clearAdminTraceCache(dir string) error {
+	info, err := os.Lstat(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("invalid diagnostics cache directory")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && adminTraceName.MatchString(entry.Name()) {
+			err = errors.Join(err, removeTraceFile(filepath.Join(dir, entry.Name())))
+		}
 	}
 	return err
 }

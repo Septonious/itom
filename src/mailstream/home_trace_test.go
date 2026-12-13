@@ -26,6 +26,7 @@ func TestHomeRC3FlightReplay(t *testing.T) {
 		now := time.Unix(100, 0).Add(ms(r.ms))
 		w := deliveryWindow{adaptive: true, rate: float64(r.rate), base: ms(r.base), saturatedBase: ms(r.full), bulkRTT: ms(r.data),
 			controlBase: ms(r.controlMin), controlRTT: ms(r.control), controlAt: now, limit: r.oldLimit, bulkFlight: r.inFlight, flight: r.inFlight, last: now}
+		w.checkLongFlight(now)
 		got := w.publicationAllowanceAt(now)
 		t.Logf("t=%d ms observed flight=%d old=%d proposed=%d", r.ms, r.inFlight, r.oldLimit, got)
 		if got > r.oldLimit || w.bulkFlight != r.inFlight {
@@ -42,6 +43,13 @@ func TestHomeRC3FlightReplay(t *testing.T) {
 
 func TestHomeLongRoundOnlyRestrictsMeasuredFlight(t *testing.T) {
 	w := deliveryWindow{adaptive: true, rate: 20e6, base: 170 * time.Millisecond, controlBase: 140 * time.Millisecond, saturatedBase: 325 * time.Millisecond, limit: 24 << 20}
+	now := time.Unix(100, 0)
+	w.bulkRTT = 340 * time.Millisecond
+	w.observeInteractive(140*time.Millisecond, now)
+	if w.longFlightBound || w.allowance() != w.limit {
+		t.Fatal("healthy CONTROL mistaken for a shared queue")
+	}
+	w.observeInteractive(210*time.Millisecond, now.Add(time.Second))
 	if w.homeBudgetActive() || w.homePacingCeiling(27e6) != 27e6 {
 		t.Fatal("long round enabled home probe")
 	}
@@ -51,7 +59,7 @@ func TestHomeLongRoundOnlyRestrictsMeasuredFlight(t *testing.T) {
 	for _, clear := range []func(*deliveryWindow){
 		func(x *deliveryWindow) { x.controlBase = 0 },
 		func(x *deliveryWindow) { x.adaptive = false },
-		func(x *deliveryWindow) { x.rate = 1e6 },
+		func(x *deliveryWindow) { x.rate = 0 },
 		func(x *deliveryWindow) { x.saturatedBase = 0 },
 	} {
 		x := w
@@ -72,6 +80,7 @@ func TestHomeRateDropKeepsFlightBoundUntilIdle(t *testing.T) {
 	now := time.Unix(100, 0)
 	w := deliveryWindow{adaptive: true, base: 170 * time.Millisecond, controlBase: 140 * time.Millisecond, saturatedBase: 325 * time.Millisecond,
 		limit: 24 << 20, rate: 11e6, flight: 5 << 20, bulkFlight: 5 << 20, bulkRTT: 320 * time.Millisecond, last: now, start: now.Add(-time.Second), acked: 11_000_000 - 1024}
+	w.observeInteractive(210*time.Millisecond, now)
 	w.delivered(1024, 325*time.Millisecond, now, true)
 	atPeak := w.allowance()
 	if atPeak != 4675000 {
