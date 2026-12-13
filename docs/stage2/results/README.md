@@ -6,6 +6,7 @@
 
 | Tested source | Evidence | Offline decision | Standalone promotion | Production integration | Field acceptance |
 |---|---|---|---|---|---|
+| [ca3312b1](https://github.com/Septonious/itom/commit/ca3312b193e821e45d0dc2acdfbf41c288038455) | [Local report](ca3312b193e8.md) · [Manifest](ca3312b193e8.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49044681169) · [Paired records](ca3312b193e8-writes.csv) | Shared suite **PASS** · [fixed writes](../home-writes.md) **FAIL** 6/84 | Blocked | Unassessed | Unassessed |
 | [2b62a35a](https://github.com/Septonious/itom/commit/2b62a35aa8b6060cca7685361d934c372d5aae03) | [Local report](2b62a35aa8b6.md) · [Manifest](2b62a35aa8b6.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49042958287) | **PASS** · 11/11 sensitivity and 42/42 transitions | Open | Unassessed | Unassessed |
 | [abcff57d](https://github.com/Septonious/itom/commit/abcff57dadbfb2fe64d243103fc66838621419b8) | [Local report](abcff57dadbf.md) · [Manifest](abcff57dadbf.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49037137507) | **PASS** · 11/11 sensitivity cases | Open | Unassessed | Unassessed |
 | [052a0e4c](https://github.com/Septonious/itom/commit/052a0e4cbb2cab1d55b9f9fa15c2eb6441410dce) | [Local report](052a0e4cbb2c.md) · [Manifest](052a0e4cbb2c.json) · [Actions](https://github.com/Septonious/itom/actions/runs/49035032703) | **FAIL** · 3/11 sensitivity cases over 200 ms | Blocked | Unassessed | Unassessed |
@@ -14,6 +15,10 @@
 | `8733238f` and `e87a5e7c` | [CP14 and independent recheck](../independent-requalification.md) | Original suites passed with additional audit gaps | Historical | Unassessed | Unassessed |
 
 ## Latest decision
+
+Retain [intermittent demand pacing](../home-writes.md) for standalone work. The original 19 checks passed. Matched fixed-rate writes showed 27.4% fewer late completions. Six cases still crossed 200 ms, with 40,369 late writes and no losses. The separate alternating schedule failed four more cases. All existing cellular observations matched. Keep the 200 ms limit and strict criteria.
+
+## Previous decision at `2b62a35a`
 
 Retain [receipt-based pacing](../home-transitions.md) in standalone development. All 19 checks passed. The worst original sensitivity case was 195.75 ms. The new transition study reached 200 ms in four cases. The slowest transition window fell from 233.203 to 232.102 Mbps. Cellular records were unchanged. The strict median goal remains unmet.
 

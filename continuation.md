@@ -9,14 +9,14 @@ The integration baseline remains `2.0-rework`.
 
 ## Latest measured checkpoint
 
-[Home transition review](docs/stage2/home-transitions.md) · [Local qualification](docs/stage2/results/2b62a35aa8b6.md) · [Tested code](https://github.com/Septonious/itom/commit/2b62a35aa8b6060cca7685361d934c372d5aae03)
+[Fixed-rate study](docs/stage2/home-writes.md) · [Local qualification](docs/stage2/results/ca3312b193e8.md) · [Tested code](https://github.com/Septonious/itom/commit/ca3312b193e821e45d0dc2acdfbf41c288038455)
 
-All 19 checks passed locally and in Actions. The 42 changing-load cases went from 27 late receipts to zero. Fifteen reached exactly 200 ms. Cellular records matched the previous engine. The strict home median goal remains open. Production and field results are unassessed.
+The shared offline suite passed. **Hold promotion.** The additional fixed-rate test failed 6/84 cases, down from 9/84. The worst write took 244 ms. Cellular records and all 42 previous transition cases matched the previous engine. The strict home median goal remains open. Production and field results are unassessed.
 
 ## Next checkpoint
 
-1. Confirm a clean checkout and match the engine, fork and fixture IDs to the [manifest](docs/stage2/results/2b62a35aa8b6.json). Use `abcff57d` for the previous pacing comparison. Preserve the existing timing fixtures, deadlines and resource bounds.
-2. Prioritize lower latency and stability. Retain throughput unless a large latency improvement justifies a reduction toward 150 Mbps each way. Aim for roughly 100 ms median and p95 ≤150 ms. Separate physical service, sender wait and time spent forming batches. Compare equal application workloads and count mailbox operations before promoting a smaller unit. Keep the responsive controller opt-in. Repeat the [cellular evaluation](docs/stage2/cellular-requalification.md) after controller changes.
+1. Confirm a clean checkout and match the engine, fork and fixture IDs to the [manifest](docs/stage2/results/ca3312b193e8.json). Compare with `2b62a35a`. Run `python3 docs/stage2/studies/home_writes.py` in addition to the shared suite. The study exits nonzero while any case misses the target.
+2. Prioritize latency and stability. Retain throughput unless a large latency improvement justifies a reduction toward 150 Mbps each way. Aim for roughly 100 ms median and p95 ≤150 ms. Preserve useful-byte accounting, the 4 MiB ceiling and fixed application release times. Investigate service delay and sender wait separately at 19–20 ms write periods, including recovery when fixed demand becomes saturated. Keep the responsive controller opt-in. Repeat the [cellular evaluation](docs/stage2/cellular-requalification.md) after controller changes.
 3. Run targeted tests during edits and the full `python3 scripts/stage2/qualify.py` on a clean checkpoint. Update the register in a following commit. Keep integration and field acceptance separate from standalone checks.
 
 ## Earlier handoffs
