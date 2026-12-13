@@ -196,3 +196,97 @@ func BenchmarkProfileFirstGrants(b *testing.B) {
 		})
 	}
 }
+
+// Reduced from seed 311413. Re-ranking the previous borrowers on an
+// identical request used to drop device 2's only grant.
+func TestQueuedUnchangedDemand(t *testing.T) {
+	p, err := NewQueuedProfile(testBudget(3, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := ProfileDemand{testDemand(1, 2, 6), testDemand(0, 2, 7), testDemand(0, 1, 4), testDemand(2, 2, 1), testDemand(0, 1, 7)}
+	d[0].Share, d[2].Share, d[4].Share = true, true, true
+	updateProfile(t, p, d)
+	a := p.Snapshot()
+	if a.Plan.Granted(2) != 4 {
+		t.Fatal("missing first grant")
+	}
+	owner := reserve(t, p, 2, 2)
+	if p.Verified(owner) != nil {
+		t.Fatal("startup")
+	}
+	for range 3 {
+		before, q := p.Snapshot(), *p.queue
+		updateProfile(t, p, d)
+		before.Revision++
+		if p.Snapshot() != before || *p.queue != q || p.Retiring(owner) {
+			t.Fatal("repeat displaced a live borrower")
+		}
+	}
+	if p.Failed(owner) != nil {
+		t.Fatal("failure")
+	}
+	updateProfile(t, p, d)
+	if p.view.Plan.Granted(2) != 0 || !p.Retiring(owner) || p.view.Failed[2] != 4 {
+		t.Fatal("unchanged input hid failure")
+	}
+	if p.Joined(owner) != nil || p.Reconcile(p.Revision(), d, Assignments{2: 4}) != nil || p.view.Failed[2] != 0 {
+		t.Fatal("explicit retry ignored")
+	}
+}
+
+func TestQueuedPreserveBorrower(t *testing.T) {
+	p, err := NewQueuedProfile(testBudget(15, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d ProfileDemand
+	for i := range 20 {
+		d[i] = testDemand(i%5, 8, 0x7fff)
+		d[i].Share = true
+	}
+	updateProfile(t, p, d)
+	var owners grantHarness
+	var stats grantStats
+	owners.settle(t, p, &stats)
+	before := p.Snapshot()
+	if before.Usable[0] != 3 || before.Usable[15] != 1<<10 {
+		t.Fatal("unexpected initial allocation")
+	}
+	if err := p.Failed(owners.owners[0][0]); err != nil {
+		t.Fatal(err)
+	}
+	updateProfile(t, p, d)
+	checkAccounts(t, p.budget, d, p.view.Plan)
+	if p.view.Draining != (Assignments{1}) || p.view.Usable[15] != before.Usable[15] ||
+		p.view.Plan.Granted(15) != 1|(1<<10) || p.view.Plan.Granted(0) != 2 {
+		t.Fatal("retired another device", p.view.Plan.Primary[:20], p.view.Plan.Extra[:20], p.view.Draining[:20])
+	}
+	owners.settle(t, p, &stats)
+	if stats.starts != 31 || stats.joins != 1 || p.Snapshot().Sockets != 120 {
+		t.Fatal("extra churn", stats)
+	}
+	for i := range 20 {
+		if p.view.Usable[i] == 0 {
+			t.Fatal("lost device", i)
+		}
+	}
+	updateProfile(t, p, ProfileDemand{})
+	owners.settle(t, p, &stats)
+	if stats.starts != stats.joins {
+		t.Fatal("leaked roles")
+	}
+}
+
+// These additional turnover sequences include the live borrower displaced
+// by a repeated input at PCG (311413, 18), decision index 451. Keep the
+// existing comparative campaign and its coverage gates independent.
+func TestQueuedAdditionalTurnover(t *testing.T) {
+	if testing.Short() {
+		t.Skip("extended turnover campaign")
+	}
+	for _, key := range []uint64{611209, 311413, 890117} {
+		stats := exerciseGrants(t, NewQueuedProfile, key, 24, 1500, 6, 24)
+		t.Logf("key=%d decisions=36000 results=%+v", key, stats)
+	}
+}

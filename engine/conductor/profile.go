@@ -66,6 +66,14 @@ func (p *Profile) reconcile(expected uint64, d ProfileDemand, retry Assignments,
 	if !p.budget.valid(&d) {
 		return ErrBudget
 	}
+	// An identical request advances the revision. Keep its allocation
+	// when eligible. Re-ranking the newly selected borrowers can otherwise
+	// retire a healthy device on the next identical call. A failure can
+	// invalidate a planned grant even when demand has not changed.
+	if p.queue != nil && d == p.view.Demand && retry == (Assignments{}) && p.planEligible() {
+		p.view.Revision++
+		return nil
+	}
 	next := p.view
 	effective := d
 	preferred := next.Plan
@@ -124,6 +132,15 @@ func (p *Profile) reconcile(expected uint64, d ProfileDemand, retry Assignments,
 	next.Revision++
 	p.view = next
 	return nil
+}
+
+func (p *Profile) planEligible() bool {
+	for device, failed := range p.view.Failed {
+		if failed&p.view.Plan.Granted(device) != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Reserve charges all four sockets before starting any work. A new device

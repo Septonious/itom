@@ -79,3 +79,20 @@ func (m *matching) earlier(i, other int, spare Accounts) bool {
 	}
 	return a < b
 }
+
+// In the sharing pass two devices of the same user may already have one
+// grant each. If the first has retained its borrowed account and has
+// a narrower authorization, let the second keep an eligible borrowed account
+// before taking it away for the first. Both must request the same count.
+// Matching still decides whether a compatible assignment is possible.
+func (m *matching) retainBorrower(i, first int) bool {
+	if m.priority == nil || m.base[i] == 0 || m.current[first]&m.preferred[first] == 0 {
+		return false
+	}
+	a, b := m.demand[i], m.demand[first]
+	if a.User != b.User || a.Target != b.Target || b.Allowed&^a.Allowed != 0 || a.Allowed == b.Allowed {
+		return false
+	}
+	return m.preferred[i]&a.Allowed&^m.base[i] != 0 &&
+		m.preferred[first]&b.Allowed&^m.current[first] == 0
+}

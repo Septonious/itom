@@ -133,7 +133,8 @@ func (m *matching) fill(sharing bool) {
 			}
 			u := m.users[v.User]
 			if best < 0 || u < fewest || (u == fewest && n < local) ||
-				(u == fewest && n == 0 && local == 0 && m.earlier(i, best, spare)) {
+				(u == fewest && n == 0 && local == 0 && m.earlier(i, best, spare)) ||
+				(sharing && n == 1 && local == 1 && m.retainBorrower(i, best)) {
 				best, fewest, local = i, u, n
 			}
 		}
