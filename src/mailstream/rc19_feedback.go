@@ -59,8 +59,16 @@ func (w *deliveryWindow) observeHomeRate(sample time.Duration, now time.Time) {
 	fast := w.fastHomeSample(sample, now)
 	room := fast && w.controlRTT <= 100*time.Millisecond &&
 		max(sample, w.bulkRTT) <= w.saturatedBase+50*time.Millisecond
-	healthy := sample > 0 && controlFresh && w.controlRTT <= w.controlBase+max(45*time.Millisecond, w.controlBase/2) &&
-		w.bulkRTT > 0 && w.bulkRTT <= baseline+150*time.Millisecond && (w.rate >= p.ceiling*.85 || room)
+	// One unusually fast setup reply can put normal interactive service
+	// outside the baseline band. Accept moderate variation only with both
+	// current rate clocks and low full-body delay. Keep the wide first
+	// step exclusive to two observations with the tighter headroom.
+	stable := fast && w.controlRTT <= 110*time.Millisecond &&
+		w.controlRTT <= w.controlBase+60*time.Millisecond &&
+		max(sample, w.bulkRTT) <= w.saturatedBase+75*time.Millisecond
+	normal := w.controlRTT <= w.controlBase+max(45*time.Millisecond, w.controlBase/2)
+	healthy := sample > 0 && controlFresh && w.bulkRTT > 0 && w.bulkRTT <= baseline+150*time.Millisecond &&
+		((normal || stable) && w.rate >= p.ceiling*.85 || normal && room)
 	if !healthy {
 		p.healthyAt = time.Time{}
 		return
@@ -69,7 +77,7 @@ func (w *deliveryWindow) observeHomeRate(sample time.Duration, now time.Time) {
 	p.controlSeen = w.controlAt
 	if p.healthyAt.IsZero() || now.Sub(p.healthyAt) > 750*time.Millisecond {
 		p.healthyAt = now
-		p.fastSample, p.headroom = fast, room
+		p.fastSample, p.headroom = fast, room && normal
 		return
 	}
 	if now.Sub(p.healthyAt) < 200*time.Millisecond || (!p.stepAt.IsZero() && now.Sub(p.stepAt) < 500*time.Millisecond) { return }
@@ -81,7 +89,7 @@ func (w *deliveryWindow) observeHomeRate(sample time.Duration, now time.Time) {
 			// framing. Permit one slightly wider first step only when
 			// current DATA and CONTROL both have spare delay headroom.
 			// Flight is still limited by the delivered rate, not this cap.
-			if p.ceiling == rc5HomePacingCeiling && p.headroom && room {
+			if p.ceiling == rc5HomePacingCeiling && p.headroom && room && normal {
 				gain = 1.65
 			}
 		}

@@ -121,3 +121,40 @@ func TestHomeRampUnderUnevenReceipts(t *testing.T) {
 		t.Fatal(w.homeRateCeiling(), w.homeFlightCeiling())
 	}
 }
+
+func TestHomeControlVarianceRequiresCurrentDelivery(t *testing.T) {
+	now := time.Unix(100, 0)
+	w := deliveryWindow{adaptive: true, rate: 16e6, base: 65 * time.Millisecond,
+		saturatedBase: 150 * time.Millisecond, bulkRTT: 205 * time.Millisecond,
+		controlBase: 50 * time.Millisecond, controlRTT: 105 * time.Millisecond,
+		acked: 4_000_000, rateSampleMax: 16e6}
+	observe := func(w *deliveryWindow, at time.Time) {
+		w.start = at.Add(-250 * time.Millisecond)
+		w.controlAt = at.Add(-time.Millisecond)
+		w.bulkSampleAt = at
+		w.observeHomeRate(w.bulkRTT, at)
+	}
+	for key, change := range map[string]func(*deliveryWindow){
+		"stale peak": func(d *deliveryWindow) { d.acked = 150000 },
+		"send clock": func(d *deliveryWindow) { d.rateSampleMax = 2e6 },
+		"control":    func(d *deliveryWindow) { d.controlRTT = 111 * time.Millisecond },
+		"relative":   func(d *deliveryWindow) { d.controlBase = 35 * time.Millisecond },
+		"data":       func(d *deliveryWindow) { d.bulkRTT = 226 * time.Millisecond },
+		"guard":      func(d *deliveryWindow) { d.pacer.guarded = true },
+	} {
+		t.Run(key, func(t *testing.T) {
+			d := w
+			observe(&d, now)
+			change(&d)
+			observe(&d, now.Add(250*time.Millisecond))
+			if d.homeRateCeiling() != 16e6 {
+				t.Fatal(d.homeRateCeiling())
+			}
+		})
+	}
+	observe(&w, now)
+	observe(&w, now.Add(250*time.Millisecond))
+	if w.homeRateCeiling() != 24e6 || w.homeFlightCeiling() != 4_000_000 {
+		t.Fatal(w.homeRateCeiling(), w.homeFlightCeiling())
+	}
+}

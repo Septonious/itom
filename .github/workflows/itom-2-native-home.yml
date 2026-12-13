@@ -56,3 +56,34 @@ jobs:
           path: ${{ runner.temp }}/native-home/screen.json
           if-no-files-found: error
           retention-days: 30
+  transport-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            src
+            engine
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Fetch pinned dependencies
+        run: |
+          for module in mailstream qualification core; do
+            (cd "src/$module" && go mod download)
+          done
+      - name: Check delivery, mail writer, rotation, cleanup and UDP exit
+        env:
+          GOPROXY: 'off'
+        run: |
+          cd src/mailstream
+          go test -mod=readonly -race -count=3 -shuffle=on -run 'Test.*(LiveControlPage|ControlWriterFresh|Interactive|FeedbackBursts|RC35Urgent|RC35Shared|PinnedProbe|IdleSelection|Home|Pacing|Delivery|PathEcho|Probe|QueueGuard|Guard|RC2[12]|RC19|Radio|ControlTail|MaintenanceRefuses)' .
+          cd ../qualification
+          go test -mod=readonly ./...
+          cd ../core
+          go test -mod=readonly -race -count=2 -shuffle=on ./relay

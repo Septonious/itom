@@ -334,6 +334,7 @@ func (a *mailAccountState) maintenanceStep(ctx context.Context, p *mailPipe, idl
 		a.collectionPaged = true
 		pageMessages = a.collectionMessageLimitLocked()
 	}
+	controlPage := a.controlPageLimitLocked(idle, recovering)
 	inventoried := m.inventoried
 	a.mu.Unlock()
 	if historical && !inventoried && retry == "" {
@@ -427,7 +428,7 @@ func (a *mailAccountState) maintenanceStep(ctx context.Context, p *mailPipe, idl
 	}
 
 	if eligibleIn && (!eligibleOut || !preferOut || retry == l.controlFolder(false)) {
-		proof, n, _, e := p.collectPrefix(c, l.controlFolder(false), inputTarget, false, pageMessages)
+		proof, n, _, e := p.collectPrefix(c, l.controlFolder(false), inputTarget, false, controlPage)
 		if e != nil {
 			return l.controlFolder(false), e
 		}
@@ -440,7 +441,7 @@ func (a *mailAccountState) maintenanceStep(ctx context.Context, p *mailPipe, idl
 		return l.controlFolder(false), nil
 	}
 	if eligibleOut {
-		proof, n, _, e := p.collectPrefix(c, l.controlFolder(true), outputTarget, false, pageMessages)
+		proof, n, _, e := p.collectPrefix(c, l.controlFolder(true), outputTarget, false, controlPage)
 		if e != nil {
 			return l.controlFolder(true), e
 		}
@@ -713,19 +714,30 @@ func (a *mailAccountState) needsMaintenanceLocked() bool {
 	return max(m.controlBytes, m.incomingBytes) >= reservationQuantum/2 || uint64(m.initialMessages)+uint64(len(m.writes)) >= controlBatch || len(m.reads) >= controlBatch
 }
 
+// A large prefix can cause hundreds of untagged EXPUNGE updates on a
+// live reader. Limit optional CONTROL work per turn. Keep the full UID
+// inventory for clearing deferred flags and never increase a retry limit.
+func (a *mailAccountState) controlPageLimitLocked(idle, recovering bool) uint64 {
+	limit := a.collectionMessageLimitLocked()
+	if idle || recovering || a.urgentMaintenanceLocked() {
+		return limit
+	}
+	return min(limit, 2*controlBatch)
+}
+
+func (a *mailAccountState) urgentMaintenanceLocked() bool {
+	m := &a.maintenance
+	return a.historyRequiredLocked() && !m.recoveryReady ||
+		max(m.controlBytes, m.incomingBytes) >= controlCollectionBytes ||
+		a.controlMessagePressureLocked() ||
+		a.controlMessageReservationsLocked() >= controlMessageLimit/2 || len(m.reads) >= controlMessageLimit/2
+}
+
 // Control tails can wait during a bulk burst when storage has ample headroom.
 // DATA collection remains eligible. Capacity-critical historical recovery and real
 // retention pressure always override this optimization. Account.mu is held.
 func (a *mailAccountState) deferMaintenanceLocked() bool {
-	if a.historyRequiredLocked() && !a.maintenance.recoveryReady || max(a.maintenance.controlBytes, a.maintenance.incomingBytes) >= controlCollectionBytes || a.controlMessagePressureLocked() {
-		return false
-	}
-	// A moderately large, provably consumed tail must not wait indefinitely
-	// for a quiet interval. Keep the hard caps and audited UID fences unchanged.
-	// Give DATA collection priority for small tails, and let the existing
-	// shared mutation lease bound concurrent reclamation.
-	m := &a.maintenance
-	if a.controlMessageReservationsLocked() >= 1024 || len(m.reads) >= 1024 {
+	if a.urgentMaintenanceLocked() {
 		return false
 	}
 	// Incoming DATA uses this end's publisher for receipts. Keep optional
