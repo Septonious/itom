@@ -7,9 +7,9 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,13 +51,24 @@ type consumptionProof struct {
 	Used     uint64
 }
 
-func checkConsumption(t *testing.T, b *session.ReceiveBuffer, stream, n int) {
+func checkConsumption(t *testing.T, b *session.ReceiveBuffer, base uint64, stream, n int) {
 	t.Helper()
-	at := int(b.Status().Consumed)
+	at := int(base + b.Status().Consumed)
 	buf := make([]byte, n)
 	if got, err := b.Read(buf); err != nil || got != n {
 		t.Fatalf("read %d/%d: %v", got, n, err)
 	}
+	sink, err := os.OpenFile(outputs[stream], os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	assertProcessOK(t, err)
+	st, err := sink.Stat()
+	assertProcessOK(t, err)
+	if st.Size() != int64(at) {
+		t.Fatal("wrong application frontier")
+	}
+	_, err = sink.Write(buf)
+	assertProcessOK(t, err)
+	assertProcessOK(t, sink.Sync())
+	assertProcessOK(t, sink.Close())
 	for len(buf) > 0 {
 		msg := fixtureBlock(stream, at/feedbackUnit)
 		body := msg[len(msg)-feedbackUnit+at%feedbackUnit:]
@@ -69,7 +80,7 @@ func checkConsumption(t *testing.T, b *session.ReceiveBuffer, stream, n int) {
 	}
 }
 
-func observeConsumer(t *testing.T) {
+func observeConsumer(t *testing.T, role string) {
 	f, m := localFixtureInput(t)
 	budget, err := session.NewReceiveBudget(2 * consumerWindow)
 	assertProcessOK(t, err)
@@ -85,13 +96,15 @@ func observeConsumer(t *testing.T) {
 	defer cancel()
 	cursor := Reference{Mailbox: f.slot().Folder, Validity: f.Validity}
 	out := json.NewEncoder(os.Stdout)
+	var base [2]uint64
+	var held []Reference
 	report := func(refs []Reference) {
 		t.Helper()
 		p := consumptionProof{Refs: refs, Used: budget.Used()}
 		var queued uint64
 		for i, b := range buffers {
 			s := b.Status()
-			p.Consumed[i] = s.Consumed
+			p.Consumed[i] = base[i] + s.Consumed
 			queued += s.Queued
 		}
 		if queued != p.Used || budget.Committed() != 2*consumerWindow {
@@ -99,7 +112,20 @@ func observeConsumer(t *testing.T) {
 		}
 		assertProcessOK(t, out.Encode(p))
 	}
+	restarted := strings.HasPrefix(role, "restart-")
+	if restarted {
+		saved := restoreConsumer(t, ctx, f, m, buffers[0])
+		base, cursor = saved.Consumed, saved.Cursor
+		if role == "restart-before" {
+			report(nil)
+		}
+		checkConsumption(t, buffers[0], base[0], 0, 1)
+		report(nil)
+	}
 	for batch, g := range consumerBatches() {
+		if restarted && batch < 4 {
+			continue
+		}
 		var refs []Reference
 		b := buffers[g.stream]
 		for _, delta := range g.order {
@@ -124,13 +150,13 @@ func observeConsumer(t *testing.T) {
 			}
 			body := msg[len(msg)-feedbackUnit:]
 			for _, want := range []uint64{feedbackUnit, 0} {
-				if n, err := b.Insert(uint64(index*feedbackUnit), body); err != nil || n != want {
+				if n, err := b.Insert(uint64(index*feedbackUnit)-base[g.stream], body); err != nil || n != want {
 					t.Fatal("duplicate or missing bytes", n, err)
 				}
 			}
 			before, used := b.Status(), budget.Used()
 			bad := []byte{body[0] ^ 1}
-			if added, err := b.Insert(uint64(index*feedbackUnit), bad); err != session.ErrConflict || added != 0 || b.Status() != before || budget.Used() != used {
+			if added, err := b.Insert(uint64(index*feedbackUnit)-base[g.stream], bad); err != session.ErrConflict || added != 0 || b.Status() != before || budget.Used() != used {
 				t.Fatal("conflicting byte changed the receive window")
 			}
 			if delta != 0 {
@@ -148,15 +174,29 @@ func observeConsumer(t *testing.T) {
 			if budget.Used() != 2*consumerWindow {
 				t.Fatal("missing stalled stream")
 			}
-			checkConsumption(t, b, 1, consumerWindow)
+			checkConsumption(t, b, base[1], 1, consumerWindow)
 		} else if batch != 0 {
-			checkConsumption(t, b, 0, consumerWindow)
+			checkConsumption(t, b, base[0], 0, consumerWindow)
+		}
+		if batch == 0 {
+			held = refs
 		}
 		report(refs)
 		if batch == 3 {
-			checkConsumption(t, buffers[0], 0, feedbackUnit-1)
+			checkConsumption(t, buffers[0], base[0], 0, feedbackUnit-1)
+			if role != "normal" {
+				saved := savedConsumer{Held: held, Cursor: cursor, Consumed: [2]uint64{buffers[0].Status().Consumed, buffers[1].Status().Consumed}}
+				if !saved.valid(f) {
+					t.Fatal("invalid saved state")
+				}
+				saveConsumer(t, saved)
+				if role == "after" {
+					report(nil)
+				}
+				os.Exit(consumerExit)
+			}
 			report(nil)
-			checkConsumption(t, buffers[0], 0, 1)
+			checkConsumption(t, buffers[0], base[0], 0, 1)
 			report(nil)
 		}
 	}
@@ -164,7 +204,7 @@ func observeConsumer(t *testing.T) {
 		t.Fatal("unexpected tail", err)
 	}
 	for i, b := range buffers {
-		assertProcessOK(t, b.Finish([2]uint64{5 * feedbackUnit, 12 * feedbackUnit}[i]))
+		assertProcessOK(t, b.Finish([2]uint64{5 * feedbackUnit, 12 * feedbackUnit}[i]-base[i]))
 		if _, err := b.Read(make([]byte, 1)); err != io.EOF {
 			t.Fatal("missing EOF")
 		}
@@ -176,42 +216,21 @@ func observeConsumer(t *testing.T) {
 }
 
 func TestConsumerPressure(t *testing.T) {
-	if len(os.Args) == 4 && os.Args[2] == "--" && os.Args[3] == "consumer" {
-		observeConsumer(t)
+	if len(os.Args) == 4 && os.Args[2] == "--" {
+		switch role := os.Args[3]; role {
+		case "normal", "before", "after", "restart-before", "restart-after":
+			observeConsumer(t, role)
+		default:
+			t.Fatal("unexpected test mode")
+		}
 		return
 	}
-	cfg, _ := tlsFixture(t)
-	f, m := localFixtureInfo(t, cfg)
-	bin, err := os.Executable()
-	assertProcessOK(t, err)
-	input, err := json.Marshal(f)
-	assertProcessOK(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "-test.run=^TestConsumerPressure$", "--", "consumer")
-	cmd.Dir = t.TempDir()
-	cmd.Stdin = bytes.NewReader(input)
-	cmd.Stderr = os.Stderr
-	pipe, err := cmd.StdoutPipe()
-	assertProcessOK(t, err)
-	assertProcessOK(t, cmd.Start())
-	defer func() {
-		if cmd.ProcessState == nil {
-			cancel()
-			_ = cmd.Wait()
-		}
-	}()
-	in := json.NewDecoder(io.LimitReader(pipe, 16384))
-	publishToConsumer(t, ctx, f, m, in)
-	tail, err := io.ReadAll(io.MultiReader(in.Buffered(), pipe))
-	assertProcessOK(t, err)
-	assertProcessOK(t, cmd.Wait())
-	if string(bytes.TrimSpace(tail)) != "PASS" {
-		t.Fatalf("unexpected terminal evidence %q", tail)
+	for _, role := range []string{"normal", "before", "after"} {
+		t.Run(role, func(t *testing.T) { runConsumer(t, role) })
 	}
 }
 
-func publishToConsumer(t *testing.T, ctx context.Context, f processFixture, m *Mailbox, in *json.Decoder) {
+func publishToConsumer(t *testing.T, ctx context.Context, f processFixture, m *Mailbox, readProof func(*consumptionProof) error) {
 	t.Helper()
 	const unit = feedbackUnit
 	slot := f.slot()
@@ -288,7 +307,7 @@ func publishToConsumer(t *testing.T, ctx context.Context, f processFixture, m *M
 			t.Fatal("invented credit")
 		}
 		var p consumptionProof
-		assertProcessOK(t, in.Decode(&p))
+		assertProcessOK(t, readProof(&p))
 		if len(p.Refs) != len(outstanding) {
 			t.Fatal("missing evidence")
 		}
@@ -328,7 +347,7 @@ func publishToConsumer(t *testing.T, ctx context.Context, f processFixture, m *M
 		if batch == 3 {
 			for _, n := range []uint64{unit - 1, unit} {
 				var partial consumptionProof
-				assertProcessOK(t, in.Decode(&partial))
+				assertProcessOK(t, readProof(&partial))
 				if len(partial.Refs) != 0 || partial.Consumed != [2]uint64{n, published[1]} || partial.Used != consumerWindow-n {
 					t.Fatal("invalid partial consumption", partial)
 				}

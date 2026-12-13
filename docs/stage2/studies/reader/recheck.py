@@ -15,7 +15,7 @@ cases.add_argument("--cost", action="store_true", help="Compare reader command c
 args = parser.parse_args()
 if args.consumer:
     name = "consumer_test.go"
-    suite = "^TestConsumerPressure$"
+    suite = "^TestConsumer(Pressure|Prefix)$"
     flags = ["-race", "-count=5"]
 elif args.overlap:
     name = "overlap_test.go"
@@ -40,6 +40,8 @@ else:
 source = Path(__file__).resolve().with_name(name)
 engine = source.parents[4] / "engine"
 files = [source]
+if args.consumer:
+    files.extend(source.with_name(n) for n in ("consumer_restart_test.go", "overlap_test.go"))
 if args.overlap or args.consumer:
     files.append(source.with_name("process_pair_test.go"))
 replace = {}
