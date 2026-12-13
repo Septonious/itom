@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Joined TLS readers and storage · 13 December 2026
+
+[Measured changes](docs/stage2/retention-cost.md) · [Full report](docs/stage2/results/066e109a2677.md)
+
+The local TLS pair joins all inventories before releasing sockets. Ledger validation is cheaper without weakening receipt and generation checks. The large reference store still exceeds the illustrative average service budget at 200 Mbps duplex. Keep synchronous durable commits, corroborated receipts and verified-before-reuse. Investigate storage contention separately. Independent demand is unchanged and still blocks promotion.
+
 ## Sparse local TLS · 13 December 2026
 
 [Paired results and reproduction](docs/stage2/timed-pair.md) · [Full report](docs/stage2/results/89584662491b.md)

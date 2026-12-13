@@ -10,6 +10,10 @@ For stream selection and competing users, run the [shared-link study and capacit
 
 For changes to stream selection, also run the [paired TLS comparison](timed-pair.md#reproduction). Preserve order, size, direction and missed notifications. Check worker shutdown separately from complete delivery. Report the per-stage and ordered distributions. The finite local transfer rate cannot qualify a ten-second window. Reader calls must equal delivered messages plus empty checks on each path. Only for historical log files through 89584662 use the explicit `--legacy-tail` parser option, which permits a single interrupted tail inventory per reader.
 
+## Retention
+
+For ledger validation changes compare [full synchronous mutations and validation](retention-cost.md#reproduce) on the same storage class with the same toolchain. Record full reopen checks and active generation counts. Keep the previous version reader, corruption, ambiguous debt, restart and process-exit tests. Memory-backed performance cannot establish device durability or throughput.
+
 ## Receiver and estimator evidence
 
 Use [all complete rolling windows](rolling-estimator.md) on new home and demand runs. Preserve aligned bytes and earliest minimum offsets alongside exact receiver counts. Historical aligned-only logs require their original parser. For estimator changes compare cold and dense models, fresh and reused storage, both cellular groups and all three allocation groups.
