@@ -47,7 +47,10 @@ adb shell wm dismiss-keyguard
 adb shell settings put global animator_duration_scale 0
 adb shell getprop ro.dalvik.vm.native.bridge
 adb shell getprop ro.product.cpu.abilist | grep -F arm64-v8a
-if [[ ${FIELD_INTEGRATED:-0} == 1 ]]; then
+if [[ -n ${LAYOUT_APK:-} ]]; then
+    adb install "$LAYOUT_APK"
+    adb shell am start -W -n org.itom.client.layout/org.itom.client.MainActivity
+elif [[ ${FIELD_INTEGRATED:-0} == 1 ]]; then
     adb install pair/itom-2.0-rc5-arm64.apk
     adb shell am start -W -n org.itom.client.rc5/org.itom.client.MainActivity
 else

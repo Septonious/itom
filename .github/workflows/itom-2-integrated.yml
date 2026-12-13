@@ -8,6 +8,7 @@ on:
       - app/client/src/shared/**
       - app/client/src/main/res/**
       - scripts/stage2/arm-smoke.*
+      - scripts/stage2/android-layout.sh
       - scripts/stage2/integrated-arm64.sh
       - .github/workflows/itom-2-integrated.yml
   workflow_dispatch:
@@ -195,6 +196,17 @@ jobs:
           name: itom-rc5-part-b
           path: part-b/
           compression-level: 0
+      - name: Verify connected diagnostics on an isolated offline emulator
+        env:
+          FIELD_SHA: ${{ github.sha }}
+        run: bash scripts/stage2/android-layout.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: populated-ui
+          path: emulator-ui/*.png
+          retention-days: 7
+          if-no-files-found: warn
   launch:
     needs: integrated
     runs-on: ubuntu-latest

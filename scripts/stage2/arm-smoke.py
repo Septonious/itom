@@ -24,7 +24,7 @@ def capture(name):
 
 def find(attr, label, *, scroll=False):
     seen = []
-    for attempt in range(6):
+    for attempt in range(12 if scroll else 6):
         time.sleep(1)
         try:
             output = adb("shell", "uiautomator", "dump", "/data/local/tmp/itom-ui.xml")
@@ -42,7 +42,7 @@ def find(attr, label, *, scroll=False):
                 seen.append(value[:60])
             if label in value.splitlines():
                 return node
-        if scroll and seen and attempt in (1, 3):
+        if scroll and seen and attempt % 2 == 1:
             adb("shell", "input", "swipe", "540", "1440", "540", "770", "450")
     # The disposable emulator has no accounts and the test never enters any text.
     print("Visible field labels", seen[:12])
@@ -55,12 +55,27 @@ def tap(label, attr="text"):
     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
 
+if os.getenv("LAYOUT_APK"):
+    package = "org.itom.client.layout"
+    find("text", "Direct RTT")
+    find("text", "399.9")
+    capture("populated")
+    find("text", "Account a01", scroll=True)
+    tap("Account a01")
+    find("text", "258", scroll=True)
+    capture("expanded")
+    find("text", "Account a08", scroll=True)
+    capture("last-account")
+    print("Synthetic connected diagnostics passed")
+    raise SystemExit(0)
+
 if integrated:
     tap("Select a profile", "content-desc")
     find("text", "No server profiles")
     tap("Rules")
     find("text", "Applications", scroll=True)
     tap("Settings")
+    find("text", "VPN networks")
     capture("settings")
     tap("DNS")
     find("text", "Direct DNS")
