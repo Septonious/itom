@@ -47,11 +47,11 @@ func (f *fieldTail) observedService(now time.Time, user string, server bool, wri
 	side, base := 0, 6*time.Millisecond
 	if server {
 		side, base = 1, 2*time.Millisecond
-	} else if f.route == "rc22-cell" {
+	} else if f.route == "rc22-cell" || f.route == "rc8-cell" {
 		base = 31 * time.Millisecond
 	}
 	rows := f.capture[phase.index][side]
-	i := int(now.Sub(phase.at) / (2 * time.Second))
+	i := int(now.Sub(phase.at) / f.interval())
 	if i >= len(rows) {
 		return 0
 	}

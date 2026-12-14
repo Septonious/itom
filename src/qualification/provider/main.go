@@ -552,7 +552,8 @@ func run() error {
 	unavailableControlAccounts := flag.Int("unavailable-control-accounts", 0, "first N accounts refuse control lookup while healthy accounts continue")
 	mutationRowCost := flag.Duration("mutation-row-cost", 0, "per UID STORE service time; independent of APPEND and NOOP")
 	earlyVisible := flag.Bool("early-visible", false, "shift half of CONTROL service after publication in a field-tail diagnostic")
-	tailRoute := flag.String("field-tail", "", "CONTROL service envelope (direct, exit, rc6, rc6-lines, rc6-adverse, rc16-a, rc16-b, rc22-home, rc22-cell)")
+	tailProfile := flag.String("field-profile", "", "paired RC8 numeric CONTROL timing bins")
+	tailRoute := flag.String("field-tail", "", "CONTROL service envelope (direct, exit, rc6, rc6-lines, rc6-adverse, rc16-a, rc16-b, rc22-home, rc22-cell, rc8-home, rc8-cell)")
 	appendService := flag.Duration("append-service", 0, "all APPEND per-command provider cost before mailbox visibility, with independent bounded jitter")
 	appendTagDelay := flag.Duration("append-tag-delay",0,"additional tagged-response delay after mailbox commit; independent diagnostic stress")
 	rejectSelected := flag.Bool("reject-selected-status", false, "reject selected STATUS after EXPUNGE, while SELECT and other account operations work")
@@ -626,7 +627,15 @@ func run() error {
 		return fmt.Errorf("early-visible requires field-tail")
 	}
 	var tail *fieldTail
-	if *tailRoute != "" {
+	custom := *tailRoute == "rc8-home" || *tailRoute == "rc8-cell"
+	if custom != (*tailProfile != "") {
+		return fmt.Errorf("RC8 field timing requires both profile and matching route")
+	}
+	if custom {
+		capture, err := loadFieldProfile(*tailProfile)
+		if err != nil { return err }
+		tail = &fieldTail{capture: capture, route: *tailRoute, earlyVisible: *earlyVisible}
+	} else if *tailRoute != "" {
 		if *tailRoute != "direct" && *tailRoute != "exit" && *tailRoute != "rc6" && *tailRoute != "rc6-lines" && *tailRoute != "rc6-adverse" && observedRuns[*tailRoute] == nil {
 			return fmt.Errorf("unknown field tail %q", *tailRoute)
 		}
@@ -682,7 +691,7 @@ func run() error {
 	} else if *clientLatencyProfile != "historical" {
 		panic("invalid client IMAP latency profile")
 	}
-	if *tailRoute == "rc22-cell" {
+	if *tailRoute == "rc22-cell" || *tailRoute == "rc8-cell" {
 		clientNet.rtts = []time.Duration{31 * time.Millisecond}
 	}
 	if *mobileTails {

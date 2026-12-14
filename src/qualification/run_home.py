@@ -10,7 +10,8 @@ import time
 
 from home_gate import REVISION, check, ramp_summary
 
-OBSERVED = {"rc16-a": 40, "rc16-b": 58, "rc22-home": 26, "rc22-cell": 38}
+CUSTOM = ("rc8-home", "rc8-cell")
+OBSERVED = {**dict.fromkeys(CUSTOM, 0), "rc16-a": 40, "rc16-b": 58, "rc22-home": 26, "rc22-cell": 38}
 
 HERE = Path(__file__).resolve().parent
 
@@ -25,10 +26,13 @@ def build(package, dest):
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
-def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False, packets=False, field_mix=False, field_tail=False, early_visible=False, tail_source=None, rc6_retention=False, mobile_trial=None):
+def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False, packets=False, field_mix=False, field_tail=False, early_visible=False, tail_source=None, rc6_retention=False, mobile_trial=None, field_profile=None):
     if mobile_trial is not None and (not diagnostic or profile != "mobile" or
                                      mobile_trial not in ("timed", "file", "drain")):
         raise ValueError("the mobile workload is diagnostic only")
+    if (tail_source in CUSTOM) != (field_profile is not None):
+        raise ValueError("use a paired profile only with an RC8 tail source")
+    idle_seconds = OBSERVED.get(tail_source, 0)
     dest.mkdir()
     with tempfile.TemporaryDirectory() as name, (dest / "log.txt").open("w") as log:
         state = Path(name)
@@ -57,10 +61,18 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
             if not field_mix or not churn or not trace_home:
                 raise ValueError("tail requires mixed pressure replay")
             args.extend(["-field-tail", tail_source or ("exit" if encrypted else "direct")])
+        if field_profile is not None:
+            # Freeze exactly the bytes whose SHA-256 is recorded by the caller.
+            profile_path = state / "profile.csv"
+            profile_path.write_bytes(field_profile)
+            args.extend(["-field-profile", profile_path])
+            idle_seconds = sum(row.startswith(b"rc8-250ms,0,0,") for row in field_profile.splitlines()) / 4
+            if not 0 < idle_seconds <= 300:
+                raise ValueError("invalid observed idle window")
         if tail_source in OBSERVED:
             if not diagnostic or account_ceiling != 8 or fixed_accounts is not None:
                 raise ValueError("observed reader replay requires eight-account diagnostic")
-            if tail_source == "rc22-cell":
+            if tail_source in ("rc22-cell", "rc8-cell"):
                 # Sensitivity limits, independent of observed application goodput.
                 args[args.index("-client-upload-mbps")+1] = "40"
                 args[args.index("-client-download-mbps")+1] = "40"
@@ -81,8 +93,8 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                        "-duration", f"{seconds}s", "-streams", "8", "-download-first",
                        "-idle-probes", "24", "-post-probes", "24"]
             if tail_source in OBSERVED:
-                command.extend(["-idle-observe", f"{OBSERVED[tail_source]}s"])
-                if tail_source == "rc22-cell":
+                command.extend(["-idle-observe", f"{idle_seconds}s"])
+                if tail_source in ("rc22-cell", "rc8-cell"):
                     command.append("-cellular")
             if rc6_retention:
                 if tail_source != "rc6-lines" or fixed_accounts is not None:
@@ -109,7 +121,7 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
             if encrypted:
                 command.append("-encrypted-exit")
             result = subprocess.run(command, env=dict(os.environ, SSL_CERT_FILE=cfg["root"]),
-                                    stdout=log, stderr=log, timeout=2*seconds + 100 + 75*cycles + OBSERVED.get(tail_source, 0))
+                                    stdout=log, stderr=log, timeout=2*seconds + 100 + 75*cycles + idle_seconds)
         finally:
             proc.terminate()
             try:

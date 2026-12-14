@@ -1,0 +1,125 @@
+package main
+
+import (
+	"archive/zip"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const sessionKey = "f3a5db45391111c044445487"
+
+func archive(t *testing.T, server bool) map[string]stream {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "trace.zip")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zip.NewWriter(f)
+	// Rotation order in the ZIP is irrelevant. Deliberately skew wall clocks.
+	for i := 7; i >= 0; i-- {
+		name := "transport-trace.jsonl"
+		if i < 4 {
+			name += ".1"
+		}
+		if i == 7 || i == 3 {
+			w, err := z.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			enc := json.NewEncoder(w)
+			for k := i; k > i-4; k-- {
+				at := int64(k * 250000)
+				row := &window{Pair: sessionKey, Sequence: uint64(k + 1), ElapsedUS: at + 250000, WallUS: at + 500_000_000}
+				token := uint64(k + 1)
+				if server {
+					row.WallUS += 90_000_000
+					row.Probes = []probe{{Kind: "received", Token: token, AtUS: at + 40000}, {Kind: "challenge", Token: token, AtUS: at + 41000}, {Kind: "reply", Token: token, AtUS: at + 50000}}
+				} else {
+					row.Probes = []probe{{Kind: "sweep", Eligible: 831, AtUS: at}, {Kind: "admitted", AtUS: at, Token: token}, {Kind: "returned", AtUS: at + 90000, ElapsedUS: 90000, Token: token}, {Kind: "declined", AtUS: at, Reason: "reserved_tag"}}
+				}
+				row.Commands = [][9]int64{{at, 9000, 9, 1}, {at, 19000, 9, 1}, {at, 400000, 9, 1, 1}, {at, 54000, 9, 3, 1}, {at, 750000, 9, 3, -1}}
+				if err := enc.Encode(record{"field_window_v1", "itom-2-0-rc8", server, row}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	if err = z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	groups := map[string]stream{}
+	if err = readArchive(path, server, groups); err != nil {
+		t.Fatal(err)
+	}
+	return groups
+}
+func TestCausalPairAndServiceBins(t *testing.T) {
+	p, err := match(archive(t, false), archive(t, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := analyze(p)
+	if a.Matched != 8 || a.Timeouts != 0 || a.Declined["reserved_tag"] != 8 || a.ServerMinusPhoneLowerUS != -40000 || a.ServerMinusPhoneUpperUS != 40000 || a.RTT["relay_challenge"].MedianMS != 9 {
+		t.Fatal(a)
+	}
+	const bounds = "0,0.5,0.5,1,1,1.5,1.5,2"
+	m, err := a.profile(p, bounds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := m[1][1][0]; b.Append[6] != 54 || b.Fetch[6] != 14 || b.Append[7] != 0 {
+		t.Fatal(b)
+	}
+	for _, bad := range []string{"0,1", "0,0.5,0.25,1,1,1.5,1.5,2", "0,0.5,0.5,1,1,1.5,1.5,4"} {
+		if _, err = a.profile(p, bad); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	b := a
+	b.Server.DroppedCommands++
+	if _, err = b.profile(p, bounds); err == nil {
+		t.Fatal("command overflow accepted")
+	}
+	b = a
+	b.ServerMinusPhoneLowerUS = 42000
+	if _, err = b.profile(p, bounds); err == nil {
+		t.Fatal("contradictory causal clocks accepted")
+	}
+	p[0][0].Probes[0].Eligible = 255
+	if _, err = analyze(p).profile(p, bounds); err == nil {
+		t.Fatal("changing membership accepted")
+	}
+}
+func TestRejectGapsAndCrossSession(t *testing.T) {
+	p, s := archive(t, false), archive(t, true)
+	if _, err := match(p, map[string]stream{"wrong": s[sessionKey]}); err == nil {
+		t.Fatal("unrelated server accepted")
+	}
+	s[sessionKey][0].Sequence++
+	if _, err := match(p, s); err == nil {
+		t.Fatal("gap accepted")
+	}
+	if err := scan(strings.NewReader("{"), true, s); err == nil {
+		t.Fatal("truncated capture accepted")
+	}
+}
+
+func TestPhaseKeepsCrossBoundaryTimeoutAndDecline(t *testing.T) {
+	rows := stream{&window{Probes: []probe{
+		{Kind: "admitted", AtUS: 1000, Token: 1}, {Kind: "declined", AtUS: 1200, Reason: "feedback"},
+		{Kind: "admitted", AtUS: 1400, Token: 2, Slot: 6}, {Kind: "admitted", AtUS: 1600, Token: 3},
+		{Kind: "returned", AtUS: 5000, Token: 1, ElapsedUS: 4000}, {Kind: "timeout", AtUS: 2000000, Token: 2},
+	}}}
+	out := phases(rows, [8]int64{0, 2000, 2000, 6000, 6000, 2e6, 2e6, 3e6})
+	p := out["idle"]
+	if p.Admitted != 3 || p.Timeouts != 1 || p.WithoutOutcome != 1 || p.Declined["feedback"] != 1 || p.RTT["adaptive"].MedianMS != 4 || out["download"].Admitted != 0 {
+		t.Fatal(out)
+	}
+}

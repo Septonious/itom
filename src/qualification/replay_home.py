@@ -1,5 +1,6 @@
 """Encrypted RC3 home sensitivity run. Never substitutes for stage2_screen."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,7 @@ import subprocess
 import tempfile
 
 from latency_floor import latency_failures
-from run_home import OBSERVED, HERE, build, output, run
+from run_home import CUSTOM, OBSERVED, HERE, build, output, run
 from stage2_screen import distribution, summarize
 
 
@@ -77,7 +78,15 @@ def main():
                         help="select the timing capture independently of the test route")
     parser.add_argument("--rc6-retention", action="store_true", help="restore the initial RC6 server ledger in the generated profile")
     parser.add_argument("--early-visible", action="store_true", help="control visibility sensitivity with constant tag budget")
+    parser.add_argument("--field-profile", type=Path, help="numeric CSV from the paired RC8 Go importer")
     args = parser.parse_args()
+    if (args.tail_source in CUSTOM) != bool(args.field_profile):
+        parser.error("--field-profile requires rc8-home or rc8-cell and vice versa")
+    profile_bytes = None
+    if args.field_profile:
+        if args.dynamic or not args.field_profile.is_file() or args.field_profile.stat().st_size > 1 << 20:
+            parser.error("paired replay requires a bounded file and an eight-account ceiling")
+        profile_bytes = args.field_profile.read_bytes()
     if args.rc6_retention and args.tail_source != "rc6-lines":
         parser.error("--rc6-retention requires --tail-source rc6-lines")
     if args.tail_source and not args.field_tail:
@@ -97,10 +106,12 @@ def main():
                         dirty=bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=HERE)),
                         provider=build('provider', provider), worker=build('worker', worker),
                         gomaxprocs=os.getenv('GOMAXPROCS', 'auto'))
+        if profile_bytes is not None:
+            identity["field_profile_sha256"] = hashlib.sha256(profile_bytes).hexdigest()
         issues = run(provider, worker, args.out, 15, 'plus' if args.pressure else 'minus', 0, False, encrypted=args.field_mix != 'direct',
                      profile='rc3-home', diagnostic=True, account_ceiling=0 if args.dynamic else 8,
                      expected_revision=args.revision, trace_home=True, churn=args.pressure, packets=args.packets, field_mix=bool(args.field_mix),
-                     field_tail=args.field_tail, early_visible=args.early_visible, tail_source=args.tail_source, rc6_retention=args.rc6_retention)
+                     field_tail=args.field_tail, early_visible=args.early_visible, tail_source=args.tail_source, rc6_retention=args.rc6_retention, field_profile=profile_bytes)
     data = json.loads((args.out/'result.json').read_text())
     if (data.get('diagnostics') or {}).get('Revision') != args.revision:
         issues.append('unexpected revision')
