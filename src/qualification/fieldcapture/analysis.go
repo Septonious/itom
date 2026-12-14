@@ -181,6 +181,7 @@ func analyze(p pair) report {
 // Assign a reply to the phase where the offer began. A late reply in a
 // different window cannot improve the next phase or disappear at the boundary.
 type phase struct {
+	Sender                                   *senderEvidence `json:",omitempty"`
 	StartUS, EndUS                           int64
 	Declined                                 map[string]int
 	Admitted, Timeouts, Late, WithoutOutcome int

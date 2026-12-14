@@ -167,6 +167,7 @@ func run() error {
 			return err
 		}
 		a.Phases = phases(p[0], times)
+		a.describeSenders(p)
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
