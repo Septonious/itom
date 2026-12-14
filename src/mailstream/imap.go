@@ -423,41 +423,7 @@ func (l *IMAPLink) feedbackCoalesceDelay() time.Duration {
 	}
 	// May run with link.mu held. Never block on an account mutex here:
 	// the receiver and APPEND actor have independent lock order.
-	var total int64
-	var samples int64
-	now := time.Now().UnixNano()
-	for _, a := range l.accounts {
-		if !a.mu.TryLock() {
-			continue
-		}
-		p := a.control
-		a.mu.Unlock()
-		if p == nil {
-			continue
-		}
-		at := p.latencyAt.Load()
-		if at <= 0 || now-at > int64(30*time.Second) {
-			continue
-		}
-		if sample := p.latency.Load(); sample > 0 {
-			total += sample
-			samples++
-		}
-		if samples == 4 {
-			break
-		}
-	}
-	if samples == 0 {
-		return 16 * time.Millisecond
-	}
-	service := time.Duration(total / samples)
-	if service >= 60*time.Millisecond {
-		return 24 * time.Millisecond
-	}
-	if service >= 40*time.Millisecond {
-		return 16 * time.Millisecond
-	}
-	return 12 * time.Millisecond
+	return l.feedbackServiceDelay(time.Now().UnixNano())
 }
 
 func (l *IMAPLink) sendClass(ctx context.Context, body []byte, priority bool, exclude *mailAccountState, recovery bool) (*mailAccountState, error) {
@@ -1931,7 +1897,13 @@ type MailAccountSnapshot struct {
 	UploadBytes, DownloadBytes uint64
 }
 
-func (l *IMAPLink) Snapshot() MailSnapshot {
+func (l *IMAPLink) Snapshot() MailSnapshot { return l.snapshot(false) }
+
+// TraceSnapshot samples the actual role sockets only when a trace is
+// requested. Normal admission, statistics and scheduling avoid these syscalls.
+func (l *IMAPLink) TraceSnapshot() MailSnapshot { return l.snapshot(true) }
+
+func (l *IMAPLink) snapshot(live bool) MailSnapshot {
 	s := MailSnapshot{Accounts: len(l.accounts), Durable: l.store != nil, Reclamation: l.reclaimer.snapshot()}
 	// Capture ownership together: reading per-account flags while writers turn
 	// over can splice more than two different owners into one snapshot.
@@ -1982,7 +1954,11 @@ func (l *IMAPLink) Snapshot() MailSnapshot {
 			pipe *mailPipe
 		}{{"control_read", a.control}, {"control_write", a.controlWriter}, {"data_read", a.data}, {"data_write", a.writer}} {
 			if role.pipe != nil && role.pipe.path.ID != 0 {
-				line.Paths = append(line.Paths, role.pipe.pathSnapshot(role.name))
+				path := role.pipe.pathSnapshot(role.name)
+				if live && role.pipe.conn != nil {
+					path.CurrentTCP = pathdiag.ReadTCP(role.pipe.conn.NetConn())
+				}
+				line.Paths = append(line.Paths, path)
 			}
 		}
 		line.WriterRecovering, line.WriterReconnects, line.WriterRecoveryReason = a.writerRecovering, a.writerReconnects, a.writerRecoveryReason

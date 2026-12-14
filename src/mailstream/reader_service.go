@@ -1,0 +1,55 @@
+package mailstream
+
+import "time"
+
+// One counter per control reader, owned by receiveControl. Pace empty
+// completions, never a successful page. Charge command wall time once.
+// A slow service already limits the request rate without extra sleeping.
+type readerCadence struct{ empty int }
+
+func (r *readerCadence) afterEmpty(command, floor time.Duration) time.Duration {
+	r.empty = min(r.empty+1, 16)
+	period := 8 * time.Millisecond
+	switch {
+	case r.empty >= 16:
+		period = 20 * time.Millisecond
+	case r.empty >= 4:
+		period = 12 * time.Millisecond
+	}
+	return max(floor, period-command)
+}
+
+// A shared coalescing deadline must not be decided by the first few
+// configured accounts. Vote on the existing delay bands in a single pass.
+// The lower median preserves responsive half-pools during asymmetric stalls.
+func (l *IMAPLink) feedbackServiceDelay(now int64) time.Duration {
+	var fast, medium, count int
+	for _, a := range l.accounts {
+		if a.unallocated.Load() || a.scaleBlocked.Load() || a.parking.Load() || !a.mu.TryLock() {
+			continue
+		}
+		p := a.control
+		ignore := a.failed
+		a.mu.Unlock()
+		if p == nil || ignore {
+			continue
+		}
+		at, d := p.latencyAt.Load(), time.Duration(p.latency.Load())
+		if at <= 0 || now < at || now-at > int64(3*time.Second) || d <= 0 {
+			continue
+		}
+		count++
+		if d < 40*time.Millisecond {
+			fast++
+		} else if d < 60*time.Millisecond {
+			medium++
+		}
+	}
+	if count != 0 && fast*2 >= count {
+		return 12 * time.Millisecond
+	}
+	if (fast+medium)*2 < count {
+		return 24 * time.Millisecond
+	}
+	return 16 * time.Millisecond
+}

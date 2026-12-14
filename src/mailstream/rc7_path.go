@@ -12,6 +12,7 @@ type RolePath struct {
 	Role       string              `json:"role"`
 	Connection pathdiag.Connection `json:"connection"`
 	InitialTCP *pathdiag.TCP       `json:"tcp_after_login,omitempty"`
+	CurrentTCP *pathdiag.TCP       `json:"tcp_at_sample,omitempty"`
 	LastNoop   *pathdiag.Noop      `json:"last_noop,omitempty"`
 }
 

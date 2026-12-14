@@ -379,7 +379,10 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 		}
 	}
 	recordRuntime := func() {
-		event := map[string]any{"Event": "client_runtime", "Revision": TransportRevision, "Client": client.Snapshot(), "Session": session.Snapshot(), "Mail": link.Snapshot(), "SampledAtMS": time.Now().UnixMilli()}
+		if !o.Diagnostics {
+			return
+		}
+		event := map[string]any{"Event": "client_runtime", "Revision": TransportRevision, "Client": client.Snapshot(), "Session": session.Snapshot(), "Mail": link.TraceSnapshot(), "SampledAtMS": time.Now().UnixMilli()}
 		if o.FrontendDiagnostics != nil {
 			event["Native"] = o.FrontendDiagnostics()
 		}

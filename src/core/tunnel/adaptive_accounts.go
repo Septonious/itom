@@ -9,6 +9,24 @@ import (
 	mailstream "itom.local/mailstream"
 )
 
+// Keep P95 for diagnostics. A split pool is neither evidence of shared
+// queueing nor permission to expand. With at least half the grant sampled
+// healthy, compare the lower cohort with the historical baseline. App and
+// storage pressure remain independent vetoes.
+func sharedService(sorted []int64, ready int) (int64, bool) {
+	if len(sorted) < 2 {
+		return 0, false
+	}
+	tail := sorted[(len(sorted)*95+99)/100-1]
+	if len(sorted) >= 4 && len(sorted) == ready {
+		center := sorted[(len(sorted)-1)/2]
+		if tail >= max(3*center, center+40) {
+			return center, true
+		}
+	}
+	return tail, false
+}
+
 type qualitySample struct {
 	at                        time.Time
 	command, app, publication int64
@@ -39,7 +57,8 @@ func (o *capacityObserver) observe(now time.Time, mail mailstream.MailSnapshot, 
 	// authenticated grant transaction; no credit, custody or debt is refunded.
 	out.Demand = out.Queue >= 512<<10 || (s.BulkWindowLimited && out.Queue >= 128<<10 && s.BulkOutstanding >= 512<<10)
 	out.Quiet = !out.Demand && out.Rate < 1250 && s.PendingBytes < 8192 && s.DeliveryFlight < 8192 && s.ReceiveBuffered < 8192
-	var commands, publications []int64
+	var cmdValues, pubValues [maxPlanAccounts]int64
+	commands, publications := cmdValues[:0], pubValues[:0]
 	var newest int64
 	pressure := false
 	for _, l := range mail.Lines {
@@ -77,6 +96,8 @@ func (o *capacityObserver) observe(now time.Time, mail mailstream.MailSnapshot, 
 	if len(commands) >= 2 {
 		out.CommandP95 = commands[(len(commands)*95+99)/100-1]
 	}
+	cmd, readerSplit := sharedService(commands, out.Ready)
+	pub, writerSplit := sharedService(publications, out.Ready)
 	if out.Fresh {
 		out.QualityAtMS = min(newest, appAt)
 	}
@@ -89,7 +110,7 @@ func (o *capacityObserver) observe(now time.Time, mail mailstream.MailSnapshot, 
 	}
 	o.samples = keep
 	if out.Fresh && out.Quiet && !pressure && newest > o.sampleAt && appAt > o.appAt {
-		o.samples = append(o.samples, qualitySample{now, commands[(len(commands)*95+99)/100-1], app, publication})
+		o.samples = append(o.samples, qualitySample{now, cmd, app, pub})
 		o.sampleAt, o.appAt = newest, appAt
 		if len(o.samples) > 64 {
 			o.samples = o.samples[len(o.samples)-64:]
@@ -113,16 +134,15 @@ func (o *capacityObserver) observe(now time.Time, mail mailstream.MailSnapshot, 
 	sort.Slice(cmdBase, func(i, j int) bool { return cmdBase[i] < cmdBase[j] })
 	sort.Slice(appBase, func(i, j int) bool { return appBase[i] < appBase[j] })
 	cb, ab := cmdBase[len(cmdBase)/5], appBase[len(appBase)/5]
-	cmd := commands[(len(commands)*95+99)/100-1]
 	out.ExcessMS = max(0, cmd-cb, app-ab)
 	out.Congested = out.Congested || cmd > max(cb*2, cb+30) || app > ab+60
-	out.Healthy = !out.Congested && cmd <= max(cb*3/2, cb+15) && app <= ab+30
-	if publication > 0 && len(pubBase) >= 5 {
+	out.Healthy = !out.Congested && !readerSplit && !writerSplit && cmd <= max(cb*3/2, cb+15) && app <= ab+30
+	if pub > 0 && len(pubBase) >= 5 {
 		sort.Slice(pubBase, func(i, j int) bool { return pubBase[i] < pubBase[j] })
 		pb := pubBase[len(pubBase)/5]
-		out.ExcessMS = max(out.ExcessMS, publication-pb)
-		out.Congested = out.Congested || publication > max(pb*2, pb+30)
-		out.Healthy = out.Healthy && !out.Congested && publication <= max(pb*3/2, pb+15)
+		out.ExcessMS = max(out.ExcessMS, pub-pb)
+		out.Congested = out.Congested || pub > max(pb*2, pb+30)
+		out.Healthy = out.Healthy && !out.Congested && pub <= max(pb*3/2, pb+15)
 	}
 	return out
 }

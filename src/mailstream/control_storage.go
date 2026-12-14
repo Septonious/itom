@@ -308,6 +308,13 @@ func (a *mailAccountState) refundControlLocked(mark uidWatermark) error {
 // UID FETCH does not depend on sequence positions, which change after EXPUNGE.
 // Polls use an absolute forward UID range; no reversed n:* range re-reads the tail.
 func (p *mailPipe) receiveControl(ctx context.Context, out chan<- []byte) error {
+	var cadence readerCadence
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	for {
 		p.phase.Store(11)
 		select {
@@ -398,7 +405,9 @@ func (p *mailPipe) receiveControl(ctx context.Context, out chan<- []byte) error 
 		if err := command.Close(); err != nil {
 			return ErrClosed
 		}
-		if p.after == before {
+		if p.after != before {
+			cadence.empty = 0
+		} else {
 			// The empty FETCH is itself a direct IMAP command sample.
 			// A separate periodic NOOP delays the receive critical path.
 			p.observeEmptyControlFetch(fetchStarted)
@@ -407,7 +416,13 @@ func (p *mailPipe) receiveControl(ctx context.Context, out chan<- []byte) error 
 			if p.controlPollDelay != nil {
 				delay = p.controlPollDelay()
 			}
+			delay = cadence.afterEmpty(time.Since(fetchStarted), delay)
 			p.controlPollMS.Store(delay.Milliseconds())
+			if timer == nil {
+				timer = time.NewTimer(delay)
+			} else {
+				timer.Reset(delay)
+			}
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -419,7 +434,7 @@ func (p *mailPipe) receiveControl(ctx context.Context, out chan<- []byte) error 
 				}
 			case <-p.wake:
 				// An unsolicited EXISTS update can interrupt standby polling.
-			case <-time.After(delay):
+			case <-timer.C:
 			}
 		}
 	}

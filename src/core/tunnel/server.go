@@ -301,7 +301,12 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 				if s != nil {
 					session = s.Snapshot()
 				}
-				mail := link.Snapshot()
+				var mail mailstream.MailSnapshot
+				if trace != nil && !trace.disabled && s != nil {
+					mail = link.TraceSnapshot()
+				} else {
+					mail = link.Snapshot()
+				}
 				if current.Load() != nil {
 					if admission.observeStorage(p.User.ID, mail, time.Now()) && log != nil {
 						log("event=storage_grant_replacement user=" + p.User.ID)
