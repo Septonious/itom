@@ -83,6 +83,7 @@ func describe(rows stream) summary {
 }
 
 type report struct {
+	ReaderStress                                      bool `json:",omitempty"`
 	Adaptive                                          adaptiveCounts
 	ControlPaths                                      map[int]controlPath `json:",omitempty"`
 	AdaptiveTail                                      *adaptiveTail       `json:",omitempty"`

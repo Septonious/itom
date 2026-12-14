@@ -85,7 +85,7 @@ func (a report) profile(p pair, bounds string) (*fieldprofile.Matrix, error) {
 					op := 0
 					if c[3] == 3 {
 						op = 1
-					} else if c[3] != 1 || c[4] != 0 {
+					} else if c[3] != 1 || (!a.ReaderStress && c[4] != 0) {
 						continue
 					}
 					ms := max(1, (c[1]+500)/1000)
@@ -107,8 +107,14 @@ func (a report) profile(p pair, bounds string) (*fieldprofile.Matrix, error) {
 						if len(v) == 0 {
 							continue
 						}
-						// Median for each slot, never carry forward a stale value.
+						// Stress repeats a high observed read cost throughout the
+						// bin. This can amplify stalls and includes local handling.
+						// Keep the default and all APPENDs at the median.
 						slices.Sort(v)
+						if op == 0 && a.ReaderStress {
+							t[i] = uint16(v[(95*len(v)-1)/100])
+							continue
+						}
 						t[i] = uint16((v[(len(v)-1)/2] + v[len(v)/2] + 1) / 2)
 					}
 				}

@@ -145,9 +145,10 @@ func match(phone, server map[string]stream) (pair, error) {
 func run() error {
 	bounds := flag.String("windows", "", "eight comma-separated phone elapsed seconds, start and stop of idle, download, upload, recovery")
 	out := flag.String("out", "", "new numeric provider CSV (requires -windows)")
+	stress := flag.Bool("reader-stress", false, "diagnostic only: p95 of all successful CONTROL reads in each bin, including nonempty reads")
 	flag.Parse()
-	if flag.NArg() != 2 || (*out == "") != (*bounds == "") {
-		return errors.New("usage: fieldcapture [-windows intervals -out new.csv] phone.zip server.zip")
+	if flag.NArg() != 2 || (*stress && *out == "") || (*out == "") != (*bounds == "") {
+		return errors.New("usage: fieldcapture [-windows intervals -out new.csv [-reader-stress]] phone.zip server.zip")
 	}
 	phone, server := map[string]stream{}, map[string]stream{}
 	if err := readArchive(flag.Arg(0), false, phone); err != nil {
@@ -161,6 +162,7 @@ func run() error {
 		return err
 	}
 	a := analyze(p)
+	a.ReaderStress = *stress
 	if *bounds != "" {
 		times, err := parseWindows(*bounds)
 		if err != nil {

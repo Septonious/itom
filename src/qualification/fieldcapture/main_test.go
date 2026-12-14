@@ -79,6 +79,22 @@ func TestCausalPairAndServiceBins(t *testing.T) {
 	if b := m[1][1][0]; b.Append[6] != 54 || b.Fetch[6] != 14 || b.Append[7] != 0 {
 		t.Fatal(b)
 	}
+	stress := a
+	stress.ReaderStress = true
+	tails, err := stress.profile(p, bounds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for phase, sides := range *tails {
+		for side, bins := range sides {
+			for k, b := range bins {
+				base := m[phase][side][k]
+				if b.Append != base.Append || b.Fetch[6] != 400 || b.Fetch[7] != 0 || base.Fetch[6] != 14 {
+					t.Fatalf("reader stress changed unrelated timing or lost a nonempty read: %+v", b)
+				}
+			}
+		}
+	}
 	for _, bad := range []string{"0,1", "0,0.5,0.25,1,1,1.5,1.5,2", "0,0.5,0.5,1,1,1.5,1.5,4"} {
 		if _, err = a.profile(p, bad); err == nil {
 			t.Fatal(bad)
