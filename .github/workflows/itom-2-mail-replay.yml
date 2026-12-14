@@ -4,6 +4,7 @@ on:
     branches: [work-2.0-stage2-development]
     paths:
       - src/mailstream/**
+      - src/core/tunnel/**
       - src/qualification/**
       - .github/workflows/itom-2-mail-replay.yml
   workflow_dispatch:
@@ -35,6 +36,9 @@ jobs:
           # Cross the route with the opposite trace to separate routing from service.
           - {trial: 18, args: '--field-mix direct --field-tail --tail-source exit'}
           - {trial: 19, args: '--field-mix exit --field-tail --tail-source direct'}
+          # Same RC6 occupancy, visibility immediately before the tag or halfway through.
+          - {trial: 20, args: '--field-mix direct --field-tail --tail-source rc6'}
+          - {trial: 21, args: '--field-mix direct --field-tail --tail-source rc6 --early-visible'}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

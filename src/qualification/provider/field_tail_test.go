@@ -67,3 +67,42 @@ func TestEarlyVisibilityPreservesSerializedBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestRC6ServiceByPhase(t *testing.T) {
+	t0 := time.Now()
+	f := &fieldTail{route: "rc6"}
+	const tag = 6 * time.Millisecond
+	for _, tc := range []struct {
+		phase              string
+		bin, phone, server int
+	}{{"idle", 1, 151, 326}, {"download", 0, 208, 262}, {"upload", 6, 406, 889}, {"post_load", 2, 156, 366}} {
+		f.mark(tc.phase, t0)
+		at := t0.Add(time.Duration(2*tc.bin) * time.Second)
+		for _, server := range []bool{false, true} {
+			link, want := 6*time.Millisecond, tc.phone
+			if server {
+				link, want = 2*time.Millisecond, tc.server
+			}
+			var peak time.Duration
+			for _, user := range []string{"a01", "a02", "a03", "a04", "a05", "a06", "a07", "a08"} {
+				peak = max(peak, f.serviceForControl(at, true, user, server, tag))
+				if f.serviceForControl(at, false, user, server, tag) != 0 {
+					t.Fatal("DATA contaminated")
+				}
+			}
+			if got := peak + tag + link; got != time.Duration(want)*time.Millisecond {
+				t.Fatalf("%s server=%v peak %v", tc.phase, server, got)
+			}
+		}
+		for _, dt := range []time.Duration{-1, 16 * time.Second} {
+			if f.service(t0.Add(dt), "a01", false, tag) != 0 {
+				t.Fatal("service outside observed bins")
+			}
+		}
+		t0 = t0.Add(20 * time.Second)
+	}
+	f.mark("stop", t0)
+	if f.service(t0, "a01", false, tag) != 0 {
+		t.Fatal("residual after stop")
+	}
+}

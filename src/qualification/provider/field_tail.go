@@ -57,6 +57,7 @@ var exitServer = envelope{
 }
 
 type fieldTail struct {
+	rc6          atomic.Pointer[rc6Phase]
 	earlyVisible bool
 	route        string
 	start        atomic.Pointer[time.Time]
@@ -64,6 +65,23 @@ type fieldTail struct {
 }
 
 func (f *fieldTail) mark(phase string, now time.Time) {
+	if f.route == "rc6" {
+		index := 0
+		switch phase {
+		case "idle":
+		case "download":
+			index = 1
+		case "upload":
+			index = 2
+		case "post_load":
+			index = 3
+		default:
+			f.rc6.Store(nil)
+			return
+		}
+		f.rc6.Store(&rc6Phase{at: now, index: index})
+		return
+	}
 	if phase == "download" {
 		f.start.Store(&now)
 	} else {
@@ -71,9 +89,20 @@ func (f *fieldTail) mark(phase string, now time.Time) {
 	}
 }
 
+func fieldRank(user string, bin int) int {
+	rank := 0
+	for i := range user {
+		rank = (rank*10 + int(user[i])) % 8
+	}
+	return (rank + 3*bin) % 8
+}
+
 func (f *fieldTail) service(now time.Time, user string, server bool, tag time.Duration) time.Duration {
 	if f == nil {
 		return 0
+	}
+	if f.route == "rc6" {
+		return f.rc6Delay(now, user, server, tag)
 	}
 	start := f.start.Load()
 	if start == nil {
@@ -86,11 +115,7 @@ func (f *fieldTail) service(now time.Time, user string, server bool, tag time.Du
 	bin := int(d / (2 * time.Second))
 	// Stable for a line throughout each bin. Rotate ranks between bins
 	// rather than assuming a persistent identity for the slowest line.
-	rank := 0
-	for i := range user {
-		rank = (rank*10 + int(user[i])) % 8
-	}
-	rank = (rank + 3*bin) % 8
+	rank := fieldRank(user, bin)
 	sheet, link, side := &directPhone, 7*time.Millisecond, 0
 	if f.route == "exit" {
 		sheet = &exitPhone
@@ -116,7 +141,7 @@ func (f *fieldTail) serviceForControl(now time.Time, control bool, user string, 
 	return f.service(now, user, server, tag)
 }
 
-// splitControlTime brackets an unobservable quantity in RC5. A tag
+// splitControlTime brackets an unobservable quantity in the captures. A tag
 // measures connection occupancy, not the instant the reader could FETCH.
 // In this sensitivity arm only, move half of the modeled CONTROL service
 // behind visibility without making that connection available any earlier.

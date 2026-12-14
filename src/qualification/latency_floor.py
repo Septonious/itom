@@ -28,6 +28,6 @@ def latency_failures(report):
 
     # Each opening measures a 64-byte echo after the TLS dial. Concurrent
     # path probes cannot substitute for that first application round trip.
-    if "opening_waves" in report or report.get("profile") in ("rc4-pressure", "rc5-mix", "rc5-tail"):
+    if "opening_waves" in report or report.get("profile") in ("rc4-pressure", "rc5-mix", "rc5-tail", "rc6-home"):
         check("opening_waves", report.get("opening_waves") or {})
     return failures

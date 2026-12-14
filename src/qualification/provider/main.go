@@ -547,7 +547,7 @@ func run() error {
 	unavailableControlAccounts := flag.Int("unavailable-control-accounts", 0, "first N accounts refuse control lookup while healthy accounts continue")
 	mutationRowCost := flag.Duration("mutation-row-cost", 0, "per UID STORE service time; independent of APPEND and NOOP")
 	earlyVisible := flag.Bool("early-visible", false, "shift half of CONTROL service after publication in a field-tail diagnostic")
-	tailRoute := flag.String("field-tail", "", "optional RC5 CONTROL service envelope for direct or exit download")
+	tailRoute := flag.String("field-tail", "", "CONTROL service envelope (direct, exit, rc6)")
 	appendService := flag.Duration("append-service", 0, "all APPEND per-command provider cost before mailbox visibility, with independent bounded jitter")
 	appendTagDelay := flag.Duration("append-tag-delay",0,"additional tagged-response delay after mailbox commit; independent diagnostic stress")
 	rejectSelected := flag.Bool("reject-selected-status", false, "reject selected STATUS after EXPUNGE, while SELECT and other account operations work")
@@ -622,7 +622,7 @@ func run() error {
 	}
 	var tail *fieldTail
 	if *tailRoute != "" {
-		if *tailRoute != "direct" && *tailRoute != "exit" {
+		if *tailRoute != "direct" && *tailRoute != "exit" && *tailRoute != "rc6" {
 			return fmt.Errorf("unknown field tail %q", *tailRoute)
 		}
 		tail = &fieldTail{route: *tailRoute, earlyVisible: *earlyVisible}
