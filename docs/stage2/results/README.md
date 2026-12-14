@@ -4,6 +4,8 @@
 
 ## Decision register
 
+[RC8 paired instrumentation and replay](../rc8.md) · Packaged 2edb3922 · Importer 28c2525b · Field acceptance open.
+
 [Current Stage II scope and next steps](../progress.md) · [Earlier interim review](../interim-review.md)
 
 | Tested source | Evidence | Offline decision | Standalone promotion | Production integration | Field acceptance |

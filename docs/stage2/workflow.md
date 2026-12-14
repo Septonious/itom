@@ -2,6 +2,13 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## RC8 paired field collection
+
+Use the [field guide](rc8.md) to export both archives before disconnecting.
+Run the Go importer on the original phone and primary ZIPs. Keep unmodified field archives private.
+Select phase times from measured load. Generate a numeric fixture only for a matching session with a stable eight-slot mapping.
+Use the paired timing diagnostic independently of the unmodified home checks and historical controls.
+
 ## Queue and quiet reader verification
 
 Read the [decision](queue-horizon.md), [controlled experiments](queue-study.md),

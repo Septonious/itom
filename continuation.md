@@ -7,6 +7,13 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC8 instrumented field pair · 14 December 2026
+
+[RC8 downloads, measurements and reproduction](docs/stage2/rc8.md) are ready for a controlled retest.
+Use 2edb3922 for the actual APK and binary and 28c2525b or later for paired archive analysis.
+Preserve the eight logical paths and distinguish declines, timeouts, missing outcomes and recorder drops.
+Neither home policy passed. Stage II remains open.
+
 ## Stage II · Delivery under variable delay · 14 December 2026
 
 Continue on the development branch at [4484815c](https://github.com/Septonious/itom/commit/4484815c5f0a20b59cbe9eaa5026e6756376a479) or its evidence commit.
