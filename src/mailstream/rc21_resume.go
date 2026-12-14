@@ -63,5 +63,16 @@ func (w *deliveryWindow) publicationAllowanceAt(now time.Time) int {
 		if hint.window > 0 { return hint.window }
 		return initialDeliveryWindow
 	}
-	return w.allowanceAt(now)
+	limit := w.allowanceAt(now)
+	// The initial 512 KiB alone can queue over a second at 3 Mbps. The
+	// high-rate queue guard cannot observe that link. Require both a full
+	// byte-weighted slow sample and current delay before trimming new DATA.
+	// Keep four full records plus framing, and leave the measured window
+	// intact so a faster receipt clock can reopen it immediately.
+	if w.adaptive && w.rc35 == nil && !w.newBulkEpoch && w.rate > 0 && w.rate < 1_700_000 &&
+		w.saturatedBase >= 400*time.Millisecond && w.bulkRTT >= 380*time.Millisecond {
+		const floor = 4*maxPayload + 1024
+		return min(limit, max(floor, int(w.rate*0.65)))
+	}
+	return limit
 }

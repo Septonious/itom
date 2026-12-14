@@ -82,3 +82,19 @@ class StageTwo(unittest.TestCase):
         r["Phases"][0]["download"]["half_second_mbps"].pop()
         for errors in summarize(r, REVISION, 60)["failed_checks"].values():
             self.assertIn("download incomplete or invalid receiver buckets", errors)
+
+
+class Usability(unittest.TestCase):
+    def test_ceiling_is_per_phase_and_missing_is_not_success(self):
+        from latency_floor import latency_failures
+        from stage2_screen import distribution
+        good = distribution([399, 401])
+        app = {k: good for k in ("idle", "download", "upload", "post_load")}
+        report = dict(application=app)
+        self.assertEqual(latency_failures(report), [])
+        app["upload"] = distribution([401, 405, 100])
+        app["download"] = distribution([1, 0, 40])
+        del app["post_load"]
+        report["udp"] = {"download": distribution([401])}
+        report["paths"] = {"idle/a01": distribution([410])}
+        self.assertEqual(len(latency_failures(report)), 6)

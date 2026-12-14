@@ -167,6 +167,9 @@ func run() (err error) {
 	out := flag.String("out", "", "result JSON")
 	state := flag.String("state", "", "private state directory")
 	label := flag.String("label", "", "immutable source label")
+	cellular := flag.Bool("cellular", false, "set the Android cellular bearer before attaching the native TUN")
+	fixedFile := flag.Bool("fixed-file", false, "send exactly 512 KiB on each HTTPS stream and verify every byte")
+	const fileBytes = 512 << 10
 	frontend := flag.String("frontend", "direct", "direct or actual native TUN application path")
 	probeTimeout := flag.Duration("probe-timeout", 3*time.Second, "application echo deadline; 30s only in abrupt rate-collapse recovery model")
 	duration := flag.Duration("duration", 12*time.Second, "application send duration per phase")
@@ -205,6 +208,9 @@ func run() (err error) {
 	}
 	if *lightCycles < 0 || *lightCycles > 5 {
 		return errors.New("invalid light workload cycle count")
+	}
+	if *cellular && *frontend != "native-tun" || *fixedFile && (*timedSpeedtest || *cancelDownload != 0 || *fieldMix || *duplex) {
+		return errors.New("invalid cellular or file fixture")
 	}
 	if *uploadStreams < 0 || *uploadStreams > 48 || *timedSpeedtest && (*cancelDownload <= 0 || *duplex || !*downloadFirst) {
 		return errors.New("invalid timed speedtest fixture")
@@ -323,7 +329,7 @@ func run() (err error) {
 				time.Sleep(time.Millisecond)
 			}
 		}
-		for time.Now().Before(stop) {
+		for (*fixedFile && offset < fileBytes) || (!*fixedFile && time.Now().Before(stop)) {
 			fill(buffer, offset)
 			n, e := w.Write(buffer)
 			offset += uint64(n)
@@ -454,7 +460,7 @@ func run() (err error) {
 	}
 	r.Stage = "startup"
 	started := time.Now()
-	client, err := startPerformanceClient(ctx, profile, filepath.Join(*state, "client"), *frontend, *packets)
+	client, err := startPerformanceClient(ctx, profile, filepath.Join(*state, "client"), *frontend, *packets, *cellular)
 	if err != nil {
 		return err
 	}
@@ -712,7 +718,7 @@ func run() (err error) {
 						buffer := make([]byte, 64<<10)
 						offset := uint64(0)
 						defer func() { sent <- offset }()
-						for time.Since(begin) < *duration {
+						for (*fixedFile && offset < fileBytes) || (!*fixedFile && time.Since(begin) < *duration) {
 							fill(buffer, offset)
 							n, e := writer.Write(buffer)
 							offset += uint64(n)
@@ -743,7 +749,7 @@ func run() (err error) {
 						errs <- e
 						return
 					}
-					if count := <-sent; received != count {
+					if count := <-sent; received != count || (*fixedFile && count != fileBytes) {
 						errs <- fmt.Errorf("upload truncation: received %d sent %d", received, count)
 					}
 				}()
@@ -786,6 +792,10 @@ func run() (err error) {
 							down.add(n)
 						}
 						if e == io.EOF {
+							if *fixedFile && offset != fileBytes {
+								errs <- fmt.Errorf("download size %d, want %d", offset, fileBytes)
+								return
+							}
 							completedDownloads.Add(1)
 							return
 						}

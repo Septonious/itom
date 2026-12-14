@@ -78,7 +78,7 @@ func (c *nativePerformanceClient) Open(ctx context.Context, target wire.Connect)
 	return conn, netip.AddrPort{}, nil
 }
 
-func startPerformanceClient(ctx context.Context, p servercfg.Profile, dir, frontend string, packets bool) (performanceClient, error) {
+func startPerformanceClient(ctx context.Context, p servercfg.Profile, dir, frontend string, packets, cellular bool) (performanceClient, error) {
 	if frontend == "direct" {
 		return tunnel.StartClientWithOptions(ctx, p, dir, nil, tunnel.ClientOptions{Diagnostics: true})
 	}
@@ -98,6 +98,9 @@ func startPerformanceClient(ctx context.Context, p servercfg.Profile, dir, front
 	client, e := mobile.New(string(raw), dir, nativeHost{ctx})
 	if e != nil {
 		return nil, e
+	}
+	if cellular {
+		client.SetNetworkType("cellular")
 	}
 	fail := func(err error) (performanceClient, error) { client.Close(); return nil, err }
 	pair, e := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_NONBLOCK, 0)

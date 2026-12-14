@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 from home_gate import check
+from latency_floor import latency_failures
 from run_home import HERE, build, output, run
 
 
@@ -113,6 +114,7 @@ def main():
                 misses.append("missing or mismatched exit fixture evidence")
             if identity["dirty"]:
                 misses.append("uncommitted source changes")
+        report["latency_failures"] = latency_failures(report)
         output(opt.out / "screen.json", report)
         print(identity, "encrypted_exit", data.get("encrypted_exit"))
         for phase in ("idle", "download", "upload", "post_load"):

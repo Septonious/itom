@@ -92,7 +92,7 @@ jobs:
           GOPROXY: 'off'
         run: |
           cd src/mailstream
-          go test -mod=readonly -race -count=3 -shuffle=on -run 'Test.*(ControlWake|ControlBurst|ControlTurn|FeedbackProgress|SmallReceipt|LiveControlPage|PublisherKeepalive|RC5FeedbackBatch|CommittedIdleFeedback|ControlWriterFresh|Interactive|FeedbackBursts|RC35Urgent|RC35Shared|PinnedProbe|IdleSelection|Home|Pacing|Delivery|PathEcho|Probe|QueueGuard|Guard|RC2[12]|RC19|Radio|ControlTail|MaintenanceRefuses)' .
+          go test -mod=readonly -race -count=3 -shuffle=on -run 'Test.*(SlowPublication|ControlWake|ControlBurst|ControlTurn|FeedbackProgress|SmallReceipt|LiveControlPage|PublisherKeepalive|RC5FeedbackBatch|CommittedIdleFeedback|ControlWriterFresh|Interactive|FeedbackBursts|RC35Urgent|RC35Shared|PinnedProbe|IdleSelection|Home|Pacing|Delivery|PathEcho|Probe|QueueGuard|Guard|RC2[12]|RC19|Radio|ControlTail|MaintenanceRefuses)' .
           cd ../qualification
           go test -mod=readonly ./...
           cd ../core
@@ -103,3 +103,46 @@ jobs:
         env:
           GOPROXY: 'off'
         run: go test -mod=readonly -count=1 -run '^TestWriterKeepaliveTimeoutDuringVideoRecovers$' .
+
+  mobile:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {trial: file, args: '--rates 5-5 --workload file'}
+          - {trial: slow, args: '--rates 5-5 --workload timed'}
+          - {trial: moderate, args: '--rates 20-10 --workload timed'}
+          - {trial: moderate-exit, args: '--rates 20-10 --workload timed --exit'}
+          - {trial: fast-exit, args: '--rates 170-88 --workload timed --exit'}
+          - {trial: drain, args: '--rates 5-5 --workload drain'}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GOWORK: 'off'
+      GOMEMLIMIT: 768MiB
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            src
+            engine
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Fetch pinned dependencies
+        working-directory: src/qualification
+        run: go mod download
+      - name: Exercise cellular TUN and verify HTTPS recovery
+        env:
+          GOPROXY: 'off'
+        run: python3 src/qualification/mobile_screen.py "$RUNNER_TEMP/phone" --revision itom-2-0-rc5 ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-${{ matrix.trial }}
+          path: ${{ runner.temp }}/phone/mobile.json
+          if-no-files-found: error
+          retention-days: 30

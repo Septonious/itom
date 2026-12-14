@@ -23,7 +23,10 @@ def build(package, dest):
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
-def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False, packets=False, field_mix=False, field_tail=False, early_visible=False, tail_source=None):
+def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False, packets=False, field_mix=False, field_tail=False, early_visible=False, tail_source=None, mobile_trial=None):
+    if mobile_trial is not None and (not diagnostic or profile != "mobile" or
+                                     mobile_trial not in ("timed", "file", "drain")):
+        raise ValueError("the mobile workload is diagnostic only")
     dest.mkdir()
     with tempfile.TemporaryDirectory() as name, (dest / "log.txt").open("w") as log:
         state = Path(name)
@@ -68,6 +71,12 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                        "-active-grant", str(fixed_accounts or 8), "-account-probes", "-light-cycles", str(cycles),
                        "-duration", f"{seconds}s", "-streams", "8", "-download-first",
                        "-idle-probes", "24", "-post-probes", "24"]
+            if mobile_trial:
+                command.append("-cellular")
+                if mobile_trial == "timed":
+                    command.extend(["-timed-speedtest", "-cancel-download-after", f"{seconds}s"])
+                elif mobile_trial == "file":
+                    command.append("-fixed-file")
             if field_mix:
                 command.append("-field-mix")
             if packets:

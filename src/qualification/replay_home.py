@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from latency_floor import latency_failures
 from run_home import HERE, build, output, run
 from stage2_screen import distribution, summarize
 
@@ -140,6 +141,7 @@ def main():
                   dynamic=args.dynamic,
                   diagnostic_only=True, issues=issues, stage=data.get('stage'),
                   server=server_samples(args.out, data.get('Phases')))
+    report['latency_failures'] = latency_failures(report)
     output(args.out/'replay.json', report)
     print(identity, issues)
     for name, row in {**report['application'], **report['paths']}.items():
