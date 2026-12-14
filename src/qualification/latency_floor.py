@@ -21,6 +21,17 @@ def latency_failures(report):
         required = set()
         if group == "application":
             required.update(("idle", "download", "upload", "post_load"))
+        if group == "paths" and report.get("granted") and not report.get("dynamic"):
+            # Skipped opportunities have no RTT. Do not silently drop a
+            # path just because every opportunity in a phase was skipped.
+            phases = {"idle", "download", "upload", "post_load"}
+            for name in report.get("application", {}):
+                index, _, phase = name.partition("_")
+                if index.isdecimal() and phase:
+                    phases.add(phase)
+            for phase in phases:
+                required.add(phase + "/adaptive")
+                required.update(phase + "/" + account for account in report["granted"])
         if group == "udp" and "udp" in report:
             required.update(("download", "upload"))
         for phase in sorted(required | rows.keys()):

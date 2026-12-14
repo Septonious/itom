@@ -99,6 +99,24 @@ class Usability(unittest.TestCase):
         report["paths"] = {"idle/a01": distribution([410])}
         self.assertEqual(len(latency_failures(report)), 6)
 
+    def test_entirely_skipped_paths_are_missing_not_zero_latency(self):
+        from latency_floor import latency_failures
+        from stage2_screen import distribution
+        healthy = distribution([110, 125])
+        app = {k: healthy for k in ("idle", "download", "upload", "post_load")}
+        accounts = ["a02", "a10"]
+        paths = {f"{k}/{id_}": healthy for k in app for id_ in [*accounts, "adaptive"]}
+        report = dict(application=app, granted=accounts, paths=paths)
+        self.assertEqual(latency_failures(report), [])
+        del paths["download/a10"]
+        del paths["post_load/adaptive"]
+        self.assertEqual(latency_failures(report), [
+            "paths/download/a10 missing RTT", "paths/post_load/adaptive missing RTT"])
+        app["2_idle_after_100k"] = healthy
+        self.assertIn("paths/idle_after_100k/a02 missing RTT", latency_failures(report))
+        report["dynamic"] = True
+        self.assertEqual(latency_failures(report), [])
+
     def test_first_echo_is_independent_of_path_probes(self):
         from latency_floor import latency_failures
         from stage2_screen import distribution

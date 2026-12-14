@@ -29,6 +29,7 @@ def server_samples(directory, phases):
                 ('Session', ('bulk_receipt_rtt_ms', 'bulk_saturated_round_rtt_ms',
                              'bulk_pacing_bytes_per_second', 'bulk_delivery_bytes_per_second',
                              'delivery_window_bytes', 'delivery_flight_bytes', 'pending_bytes', 'pending_packets',
+                             'bulk_pacing_deferrals', 'interactive_queue_limited', 'receipt_recovery_probes',
                              'relative_queue_guard_activations', 'retransmissions')),
             ):
                 for key in fields:
