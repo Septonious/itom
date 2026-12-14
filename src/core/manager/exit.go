@@ -197,7 +197,7 @@ func (u *UI) routeStatus() error {
 		if _, markerErr := os.Lstat(filepath.Join(u.State, "egress.json.required")); !errors.Is(markerErr, os.ErrNotExist) {
 			return errors.New("required egress configuration missing; new streams blocked")
 		}
-		fmt.Fprintln(u.Out, "No exit configuration present (fresh startup uses direct routing)")
+		fmt.Fprintln(u.Out, "Forwarding mode: Direct (no exit paired)")
 	case err != nil:
 		return err
 	default:
@@ -224,39 +224,6 @@ func (u *UI) routeStatus() error {
 	fmt.Fprintf(u.Out, "Last routing check: %s  %s  %s\n", check.At.Format(time.RFC3339), check.Address, check.Result)
 	return nil
 }
-func (u *UI) exitRouting() error {
-	fmt.Fprintln(u.Out, `1. Import exit JSON and verify route
-2. Show routing status
-3. Show forwarding rules
-4. Replace GeoIP and GeoSite selectors
-5. Replace manual list
-6. Restore default selective preset
-7. Forward everything
-8. Disable forwarding (direct)
-9. Enable selective forwarding
-10. Refresh GeoData now
-11. Check a route
-0. Back`)
-	s, err := u.ask("Selection")
-	if err != nil {
-		return err
-	}
-	switch s {
-	case "0":
-		return nil
-	case "1":
-		fmt.Fprintln(u.Out, "Paste the exported JSON and press Enter.")
-		err = u.importExit(verifyExit)
-		return errors.Join(err, u.routeStatus())
-	case "2":
-		return u.routeStatus()
-	case "3", "4", "5", "6", "7", "8", "9", "10", "11":
-		return u.manageExitPolicy(s)
-	default:
-		return errors.New("enter a menu number")
-	}
-}
-
 func InstallExit() error {
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
 		return errors.New("exit installation requires Linux and root")
