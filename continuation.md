@@ -7,6 +7,13 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC12 forwarding modes and same-session variation · 14 December 2026
+
+Use the [RC12 field pair and analysis](docs/stage2/rc12.md) at efb9e3db. Use 8ed12521 or later for per-phase sender evidence.
+Under manager option 19, choose 0 Direct, 1 Selective or 2 Full. Import is 3, status is 4 and Enter returns. Keep the route fixed across runs.
+RC11 reached 81.1/164 and 134/123 Mbps in one Direct session with eight accounts. RC12 bounds rising queues and adjusts the first pacing step. Replays failed to reproduce the full spread.
+Standalone qualification passed. Home, mobile and field acceptance remain open. Keep the eight-account cap and the original gates.
+
 ## Stage II · RC11 direct DNS and paired Wi-Fi captures · 14 December 2026
 
 Use the [RC11 downloads, installation and measurements](docs/stage2/rc11.md) at e06f7810. Offline analysis at 2d0cf37e adds directional bounds for adaptive outliers.

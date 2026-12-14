@@ -2,6 +2,11 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## RC12 forwarding and transfer comparisons
+
+Follow the [RC12 instructions](rc12.md). Record the primary mode with 19 → 4, independently of router configuration. Use the same profile and Speedtest destination twice in one session, then compare against a fresh connection. Export both sides before disconnecting.
+For each set of phase boundaries, run the paired importer with a distinct output CSV. Check the Sender section on the primary for download and on the phone for upload. Report the active sample count, boundary uncertainty, missing snapshots, effective publication limit, pacing and guard activity. Keep the normal and early-visibility runs separate. Neither can qualify a field build.
+
 ## RC11 resolver verification and delay attribution
 
 Follow the [RC11 procedure](rc11.md). Check the configured pair, opt-in state, cache hits, direct wins, lookup failures and mail retries separately. Record the router route independently of the primary's routing policy. Direct DNS requires no external configuration beyond the app settings.
