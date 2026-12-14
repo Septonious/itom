@@ -286,6 +286,14 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 	}
 	monitor, stop := context.WithCancel(ctx)
 	defer stop()
+	if !trace.disabled {
+		fieldDone := make(chan struct{})
+		go func() {
+			defer close(fieldDone)
+			trace.fieldWindows(monitor, current.Load, true)
+		}()
+		defer func() { stop(); <-fieldDone }()
+	}
 	joined := make(chan struct{})
 	go func() {
 		defer close(joined)
@@ -359,6 +367,7 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 		return admission.acquirePreferred(p.User.ID, initialGrantPreference(admission.accounts, link.Snapshot().Lines))
 	}, AccountCeiling: func(ceiling int) { admission.setCeiling(p.User.ID, ceiling) }, AccountScope: func(ceiling int, ids []string) { admission.setScope(p.User.ID, ceiling, ids) }, Disconnected: func(s *mailstream.Session) {
 		if feedback!=nil {feedback.UnbindFeedbackSession(p.User.ID,s)}
+		s.DisableFieldTrace()
 		if current.CompareAndSwap(s, nil) {
 			if err := trace.changeSession(s, nil, ""); err != nil && log != nil {
 				log("event=trace_reset_failed")
@@ -369,6 +378,9 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 	}, InitialAccountGrant: func() []string { return admission.grant(p.User.ID) }, LiveAccountGrant: func() []string { return admission.grant(p.User.ID) }, IdleTimeout: 30 * time.Second, Connected: func(s *mailstream.Session) {
 		if err := trace.changeSession(nil, s, "mailstream-"+p.User.ID+".json"); err != nil && log != nil {
 			log("event=trace_reset_failed")
+		}
+		if !trace.disabled {
+			s.EnableFieldTrace()
 		}
 		current.Store(s)
 		if feedback!=nil {feedback.BindFeedbackSession(p.User.ID,s)}

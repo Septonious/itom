@@ -53,6 +53,7 @@ type pendingPacket struct {
 }
 
 type Session struct {
+	field atomic.Pointer[fieldCapture]
 	app applicationProgress
 	interactivePending int
 	duplexInput        atomic.Int64

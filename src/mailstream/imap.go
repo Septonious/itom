@@ -151,6 +151,7 @@ type mailAccountState struct {
 }
 
 type IMAPLink struct {
+	field atomic.Pointer[fieldCapture]
 	dnsStartup          func(context.Context, *DNSConfig)
 	bootstrapRelease    chan struct{}
 	bootstrapOnce       sync.Once
@@ -642,6 +643,9 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 			continue
 		}
 		q := a.bulk
+		if !priority && l.field.Load() != nil {
+			work.queuedAt = time.Now()
+		}
 		if priority {
 			work.target = nil
 			work.joinFeedback = n < 0 && !sharing
@@ -1747,7 +1751,12 @@ func (a *mailAccountState) run() {
             a.actorControlStarts.Add(1)
             if len(target.interactiveTags)>0 {a.actorControlOverlaps.Add(1)}
         }
+		obs := a.fieldAppend(target, work.control, appendStarted, work.queuedAt, len(encoded))
 		cmd, startErr := target.startAppend(folder, encoded)
+		obs.row()
+		if startErr != nil {
+			obs.finish(startErr)
+		}
 		if work.control {
 			lastControlWrite = time.Now()
 		} else {
@@ -1766,6 +1775,7 @@ func (a *mailAccountState) run() {
 		go func() {
 			defer appendWait.Done()
 			result, err := cmd.Wait()
+			obs.finish(err)
             if actorControl {target.actorControlActive.Add(-1)}
 			if err == nil {
 				if segment == nil {
@@ -2055,6 +2065,7 @@ func (l *IMAPLink) snapshot(live bool) MailSnapshot {
 }
 
 type mailPipe struct {
+	fieldOwner *mailAccountState
 	path                pathdiag.Connection
 	initialTCP          *pathdiag.TCP
 	lastNoop            atomic.Pointer[pathdiag.Noop]
@@ -2362,8 +2373,10 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 			if p.rotate != nil {
 				stop = min(stop, segmentAppends)
 			}
+			obs := p.fieldOwner.fieldCommand(p, commandDataFetch, time.Time{})
 			cmd := p.client.Fetch(imap.SeqSet{{Start: p.after + 1, Stop: stop}}, &imap.FetchOptions{UID: true, RFC822Size: true, BodySection: []*imap.FetchItemBodySection{{Peek: true}}})
 			for row := cmd.Next(); row != nil; row = cmd.Next() {
+				obs.row()
 				if p.invalid.Load() || row.SeqNum != p.after+1 || row.SeqNum > stop {
 					p.conn.NetConn().Close()
 					cmd.Close()
@@ -2399,6 +2412,7 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 						}
 					}
 				}
+				obs.size += int64(len(raw))
 				if raw == nil || int64(len(raw)) != size {
 					p.conn.NetConn().Close()
 					cmd.Close()
@@ -2432,7 +2446,9 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 				p.after = row.SeqNum
 				p.cursor.Store(p.after)
 			}
-			if err := cmd.Close(); err != nil {
+			err := cmd.Close()
+			obs.finish(err)
+			if err != nil {
 				return ErrClosed
 			}
 			if p.after != stop {
@@ -2446,6 +2462,7 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 		// DATA retains IDLE and batch FETCH for high-throughput delivery.
 		if p.rotate != nil && p.client.Caps().Has(imap.CapIdle) {
 			p.phase.Store(3)
+			idleObs := p.fieldOwner.fieldCommand(p, commandIdleWake, time.Time{})
 			idle, err := p.client.Idle()
 			if err != nil {
 				return ErrClosed
@@ -2484,6 +2501,7 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 				continue
 			case <-p.wake:
 			case <-repair.C:
+				idleObs.op = commandIdleTimer
 				refresh = true
 			}
 			repair.Stop()
@@ -2492,6 +2510,7 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 				return ErrClosed
 			}
 			<-idleDone
+			idleObs.finish(nil)
 			if refresh {
 				// A timer and EXISTS may become ready together. Freshly
 				// announced mail does not need a second tail-discovery round
@@ -2504,7 +2523,12 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 				// stranded forever by a lost or coalesced notification.
 				p.phase.Store(6)
 				begin := time.Now()
+				audit := p.fieldOwner.fieldCommand(p, commandDataAudit, begin)
 				status, err := p.inventoryMailbox(mbox.Name, &imap.StatusOptions{NumMessages: true, UIDValidity: true})
+				if err == nil && status.NumMessages != nil && *status.NumMessages > p.after {
+					audit.count = int64(*status.NumMessages - p.after)
+				}
+				audit.finish(err)
 				if err != nil {
 					return ErrClosed
 				}

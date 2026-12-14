@@ -27,7 +27,7 @@ import (
 	mailstream "itom.local/mailstream"
 )
 
-const TransportRevision = "itom-2-0-rc7"
+const TransportRevision = "itom-2-0-rc8"
 const pathHost = "path.mailstream.itom.invalid"
 
 type Dial = mailstream.NetworkDialer
@@ -398,6 +398,13 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 		_ = trace.record(event)
 	}
 	recordRuntime()
+	if o.Diagnostics {
+		session.EnableFieldTrace()
+		client.workers.Go(func() {
+			defer session.DisableFieldTrace()
+			trace.fieldWindows(life, func() *mailstream.Session { return session }, false)
+		})
+	}
 	owned = true
 	client.workers.Add(1)
 	go client.accountController(life)

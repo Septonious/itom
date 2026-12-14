@@ -16,6 +16,7 @@ type readerCheckpoint struct {
 }
 
 func (a *mailAccountState) dataCallback(p *mailPipe) {
+	p.fieldOwner = a
 	p.onPacket = func(packet []byte) {
 		// Inbound demand is recorded after authentication in receiveLoop.
 		// It must never extend the outbound writer's partial turn.
@@ -24,6 +25,7 @@ func (a *mailAccountState) dataCallback(p *mailPipe) {
 	}
 }
 func (a *mailAccountState) startReader(p *mailPipe, data bool) chan struct{} {
+	p.fieldOwner = a
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

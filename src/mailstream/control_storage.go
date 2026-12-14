@@ -341,8 +341,10 @@ func (p *mailPipe) receiveControl(ctx context.Context, out chan<- []byte) error 
 		end := uint32(math.MaxUint32)
 		before := p.after
 		fetchStarted := time.Now()
+		obs := p.fieldOwner.fieldCommand(p, commandControlFetch, fetchStarted)
 		command := p.client.Fetch(imap.UIDSet{{Start: imap.UID(p.after + 1), Stop: imap.UID(end)}}, &imap.FetchOptions{UID: true, RFC822Size: true, BodySection: []*imap.FetchItemBodySection{{Peek: true}}})
 		for row := command.Next(); row != nil; row = command.Next() {
+			obs.row()
 			var uid imap.UID
 			size := int64(-1)
 			var raw []byte
@@ -372,6 +374,7 @@ func (p *mailPipe) receiveControl(ctx context.Context, out chan<- []byte) error 
 				command.Close()
 				return ErrProtocol
 			}
+			obs.size += int64(len(raw))
 			packets, err := decodeMail(raw)
 			if err != nil {
 				if p.onControlConsumed != nil {
@@ -402,7 +405,9 @@ func (p *mailPipe) receiveControl(ctx context.Context, out chan<- []byte) error 
 			p.after = uint32(uid)
 			p.cursor.Store(p.after)
 		}
-		if err := command.Close(); err != nil {
+		err := command.Close()
+		obs.finish(err)
+		if err != nil {
 			return ErrClosed
 		}
 		if p.after != before {

@@ -270,8 +270,11 @@ func (a *mailAccountState) publishWithSlot(works []mailWork, collect func(mailWo
 		a.link.note("append", a.config.ID, packet, 0, true)
 	}
 	started := time.Now()
+	obs := a.fieldAppend(p, true, started, work.queuedAt, len(encoded))
 	cmd, err := p.startAppend(a.link.controlFolder(true), encoded)
+	obs.row()
 	if err != nil {
+		obs.finish(err)
 		return err
 	}
 	// Measure the oldest included receipt, including time held outside
@@ -296,6 +299,7 @@ func (a *mailAccountState) publishWithSlot(works []mailWork, collect func(mailWo
 		defer p.interactiveWait.Done()
 		defer p.releaseControlTag()
 		result, err := cmd.Wait()
+		obs.finish(err)
 		if err != nil {
 			select {
 			case <-p.done:

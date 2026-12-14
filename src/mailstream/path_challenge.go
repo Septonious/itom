@@ -24,6 +24,7 @@ func writePathChallenges(ctx context.Context, conn net.Conn, request pathEchoReq
 			if err := conn.SetWriteDeadline(request.received.Add(pathProbeTimeout)); err != nil {
 				return err
 			}
+			request.observe("challenge",request.account,"")
 			n, err := conn.Write(challenge[:])
 			if err != nil {
 				return err
