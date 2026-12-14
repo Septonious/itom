@@ -38,6 +38,7 @@ func (l *IMAPLink) installInitialGrant(ctx context.Context, id SessionID, ids []
 	}
 	l.grantSession, l.grant = id, allowed
 	l.stableGrant = allowed
+	l.peakGrantUnion = len(allowed)
 	// Until the peer acknowledges a new active set, ordinary traffic must
 	// continue to use the original grant, including grant-update frames.
 	if !l.client {

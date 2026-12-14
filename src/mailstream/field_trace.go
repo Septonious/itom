@@ -37,10 +37,18 @@ type FieldDelivery struct {
 	Pending, Flight, BulkFlight, Allowance                               int
 	Delivered, Retransmits, PaceDeferrals                                uint64
 	RateBPS, PaceBPS, BaseUS, BulkUS, ControlUS, ControlMinUS, HorizonUS int64
+	SaturatedUS, RateCeilingBPS                                          int64
 	Limited, Guard, ControlSlow                                          bool
 }
 
+// PeakUnion includes preparations between samples, even if they rolled back.
+// Standing server discovery readers are outside this per-user grant.
+type FieldGrant struct {
+	Ceiling, Committed, Union, PeakUnion int
+}
+
 type FieldWindow struct {
+	Grant                    *FieldGrant `json:",omitempty"`
 	Pair                     string
 	Sequence                 uint64
 	ElapsedUS, WallUS        int64
@@ -91,12 +99,19 @@ func (s *Session) SampleFieldTrace() *FieldWindow {
 	f.sequence++
 	w := &FieldWindow{Pair: f.pair, Sequence: f.sequence, ElapsedUS: now.Sub(f.start).Microseconds(), WallUS: now.UnixMicro(),
 		CommandDrops: f.commandDrops.Load(), ProbeDrops: f.probeDrops.Load()}
+	if l, ok := s.link.(*IMAPLink); ok && l.mu.TryLock() {
+		if l.grantSession == s.cipher.id && len(l.stableGrant) != 0 {
+			w.Grant = &FieldGrant{int(l.accountCeiling.Load()), len(l.stableGrant), len(l.grant), l.peakGrantUnion}
+		}
+		l.mu.Unlock()
+	}
 	if s.mu.TryLock() {
 		d := &s.delivery
 		w.Delivery = &FieldDelivery{Pending: s.pendingBytes, Flight: d.flight, BulkFlight: d.bulkFlight, Allowance: d.allowanceAt(now),
 			Delivered: d.totalDelivered, Retransmits: s.retransmissions, PaceDeferrals: d.pacer.deferrals,
 			RateBPS: int64(d.rate), PaceBPS: int64(d.pacingRate(now)), BaseUS: d.base.Microseconds(), BulkUS: d.bulkRTT.Microseconds(),
 			ControlUS: d.controlRTT.Microseconds(), ControlMinUS: d.controlBase.Microseconds(), HorizonUS: d.horizon.Microseconds(),
+			SaturatedUS: d.saturatedBase.Microseconds(), RateCeilingBPS: int64(d.homeProbe.ceiling),
 			Limited: d.limited, Guard: now.Before(d.queueGuardUntil), ControlSlow: now.Before(d.controlSlowUntil)}
 		s.mu.Unlock()
 	}

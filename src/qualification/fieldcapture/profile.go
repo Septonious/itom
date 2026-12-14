@@ -22,6 +22,9 @@ func (a report) profile(p pair, bounds string) (*fieldprofile.Matrix, error) {
 		return nil, errors.New("clock bounds do not fit one replay bin")
 	}
 	for _, s := range []summary{a.Phone, a.Server} {
+		if s.PeakUnion > 8 || s.PeakEligible > 8 || s.Ceiling > 8 {
+			return nil, errors.New("capture exceeds the eight-account replay budget")
+		}
 		if s.DroppedCommands != 0 || s.DroppedProbes != 0 || s.MaxGapUS > 1000000 {
 			return nil, errors.New("recorder overflow or prolonged sampling gap")
 		}

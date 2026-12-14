@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"itom.local/mailstream"
 )
 
 const sessionKey = "f3a5db45391111c044445487"
@@ -99,10 +101,10 @@ func TestCausalPairAndServiceBins(t *testing.T) {
 }
 func TestRejectGapsAndCrossSession(t *testing.T) {
 	p, s := archive(t, false), archive(t, true)
-	if _, err := match(p, map[string]stream{"wrong": s[sessionKey]}); err == nil {
+	if _, err := match(p, map[string]stream{"wrong": s["itom-2-0-rc8/"+sessionKey]}); err == nil {
 		t.Fatal("unrelated server accepted")
 	}
-	s[sessionKey][0].Sequence++
+	s["itom-2-0-rc8/"+sessionKey][0].Sequence++
 	if _, err := match(p, s); err == nil {
 		t.Fatal("gap accepted")
 	}
@@ -121,5 +123,40 @@ func TestPhaseKeepsCrossBoundaryTimeoutAndDecline(t *testing.T) {
 	p := out["idle"]
 	if p.Admitted != 3 || p.Timeouts != 1 || p.WithoutOutcome != 1 || p.Declined["feedback"] != 1 || p.RTT["adaptive"].MedianMS != 4 || out["download"].Admitted != 0 {
 		t.Fatal(out)
+	}
+}
+
+func TestFieldBuildAndTransientGrantEvidence(t *testing.T) {
+	phone, server := archive(t, false), archive(t, true)
+	const oldKey = "itom-2-0-rc8/" + sessionKey
+	const key = "itom-2-0-rc9/" + sessionKey
+	upgrade := func(m map[string]stream) {
+		m[key] = m[oldKey]
+		delete(m, oldKey)
+	}
+	upgrade(phone)
+	if _, err := match(phone, server); err == nil {
+		t.Fatal("different revisions joined")
+	}
+	upgrade(server)
+	if _, err := match(phone, server); err == nil {
+		t.Fatal("missing account evidence")
+	}
+	for _, m := range []map[string]stream{phone, server} {
+		for _, w := range m[key] {
+			w.Grant = &mailstream.FieldGrant{Ceiling: 8, Committed: 8, Union: 8, PeakUnion: 8}
+		}
+	}
+	p, err := match(phone, server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const bounds = "0,0.5,0.5,1,1,1.5,1.5,2"
+	if _, err := analyze(p).profile(p, bounds); err != nil {
+		t.Fatal(err)
+	}
+	p[1][0].Grant.PeakUnion = 9
+	if _, err := analyze(p).profile(p, bounds); err == nil {
+		t.Fatal("transient ninth lane accepted")
 	}
 }

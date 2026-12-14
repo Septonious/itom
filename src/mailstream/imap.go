@@ -176,6 +176,7 @@ type IMAPLink struct {
 	stableGrant         map[string]bool
 	healthTarget        map[string]bool
 	grantChanging       bool
+	peakGrantUnion      int // under mu, reset on each initial grant
 	remoteActive        map[string]bool
 	remoteActiveVersion uint64
 	remoteUnavailable   map[string]bool

@@ -181,3 +181,26 @@ func TestFieldTracePairedMailEcho(t *testing.T) {
 		t.Fatal(stages)
 	}
 }
+
+func TestFieldGrantPeakSurvivesRollback(t *testing.T) {
+	id := SessionID{2}
+	l := &IMAPLink{attached: id, grantSession: id, grant: map[string]bool{"a": true, "b": true}}
+	l.stableGrant = l.grant
+	l.accountCeiling.Store(8)
+	s := &Session{link: l, cipher: &cipherPair{id: id}}
+	s.EnableFieldTrace()
+	defer s.DisableFieldTrace()
+	if err := l.unionGrant(id, map[string]bool{"b": true, "c": true}); err != nil {
+		t.Fatal(err)
+	}
+	l.commitGrant(id, l.stableGrant)
+	if g := s.SampleFieldTrace().Grant; g == nil || *g != (FieldGrant{8, 2, 2, 3}) {
+		t.Fatal(g)
+	}
+	l.mu.Lock()
+	w := s.SampleFieldTrace()
+	l.mu.Unlock()
+	if w.Grant != nil {
+		t.Fatal("contended grant reported")
+	}
+}

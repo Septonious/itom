@@ -1,4 +1,4 @@
-// Command fieldcapture joins RC8 phone and primary archives without extracting
+// Command fieldcapture joins paired phone and primary archives without extracting
 // any files or passing private metadata into the simulator.
 package main
 
@@ -71,13 +71,18 @@ func scan(r io.Reader, server bool, groups map[string]stream) error {
 			continue
 		}
 		w := e.Window
-		if e.Server != server || e.Revision != "itom-2-0-rc8" || w == nil || w.Sequence == 0 || w.ElapsedUS <= 0 || w.ElapsedUS > 1<<55 || len(w.Commands) > 512 || len(w.Probes) > 128 {
+		if e.Server != server || (e.Revision != "itom-2-0-rc8" && e.Revision != "itom-2-0-rc9") || w == nil || w.Sequence == 0 || w.ElapsedUS <= 0 || w.ElapsedUS > 1<<55 || len(w.Commands) > 512 || len(w.Probes) > 128 {
 			return errors.New("wrong build, side or window")
 		}
 		if _, err := hex.DecodeString(w.Pair); len(w.Pair) != 24 || err != nil {
 			return errors.New("invalid pairing label")
 		}
-		if len(groups[w.Pair]) >= 1202 {
+		key := e.Revision + "/" + w.Pair
+		if g := w.Grant; g != nil && (g.Ceiling < 2 || g.Ceiling > 20 || g.Committed < 2 || g.Committed > g.Ceiling ||
+			g.Union < g.Committed || g.PeakUnion < g.Union || g.PeakUnion > 20) {
+			return errors.New("invalid account evidence")
+		}
+		if len(groups[key]) >= 1202 {
 			return errors.New("window limit")
 		}
 		for _, c := range w.Commands {
@@ -90,7 +95,7 @@ func scan(r io.Reader, server bool, groups map[string]stream) error {
 				return errors.New("invalid probe")
 			}
 		}
-		groups[w.Pair] = append(groups[w.Pair], w)
+		groups[key] = append(groups[key], w)
 		if len(groups) > 2 {
 			return errors.New("mixed generations")
 		}
@@ -100,11 +105,18 @@ func scan(r io.Reader, server bool, groups map[string]stream) error {
 
 func match(phone, server map[string]stream) (pair, error) {
 	if len(phone) != 1 {
-		return pair{}, errors.New("expected one RC8 phone trace with diagnostics on")
+		return pair{}, errors.New("expected one phone trace with diagnostics on")
 	}
 	var paired pair
 	for k, rows := range phone {
 		paired = pair{rows, server[k]}
+		if strings.HasPrefix(k, "itom-2-0-rc9/") {
+			for _, side := range paired {
+				if !slices.ContainsFunc(side, func(w *window) bool { return w.Grant != nil }) {
+					return pair{}, errors.New("missing RC9 grant evidence")
+				}
+			}
+		}
 	}
 	for _, rows := range paired {
 		if len(rows) < 2 {

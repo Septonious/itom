@@ -21,10 +21,11 @@ func summarize(x []int64) distribution {
 }
 
 type summary struct {
-	Windows, MissingDelivery, MaxGapUS, Commands, FailedCommands int
-	FirstUS, LastUS                                              int64
-	DroppedCommands, DroppedProbes                               uint64
-	Timing                                                       map[string]distribution
+	GrantSamples, Ceiling, PeakCommitted, PeakUnion, PeakEligible int
+	Windows, MissingDelivery, MaxGapUS, Commands, FailedCommands  int
+	FirstUS, LastUS                                               int64
+	DroppedCommands, DroppedProbes                                uint64
+	Timing                                                        map[string]distribution
 	// Per-second increments in the sender's authenticated delivery counter.
 	// A missing second has no complete observation.
 	DeliveredBytes map[int64]uint64
@@ -39,6 +40,17 @@ func describe(rows stream) summary {
 	for i, w := range rows {
 		if i > 0 {
 			r.MaxGapUS = max(r.MaxGapUS, int(w.ElapsedUS-rows[i-1].ElapsedUS))
+		}
+		if g := w.Grant; g != nil {
+			r.GrantSamples++
+			r.Ceiling = max(r.Ceiling, g.Ceiling)
+			r.PeakCommitted = max(r.PeakCommitted, g.Committed)
+			r.PeakUnion = max(r.PeakUnion, g.PeakUnion)
+		}
+		for _, e := range w.Probes {
+			if e.Kind == "sweep" {
+				r.PeakEligible = max(r.PeakEligible, bits.OnesCount32(e.Eligible))
+			}
 		}
 		if w.Delivery == nil {
 			r.MissingDelivery++
