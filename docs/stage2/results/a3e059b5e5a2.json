@@ -1,0 +1,626 @@
+{
+  "candidate": "a3e059b5e5a2f4c3ff85c19a81172a60839a11f5",
+  "report": "../rc14.md",
+  "diagnostic_only": true,
+  "release_qualified": false,
+  "go": "1.27.1",
+  "route": "direct",
+  "account_limit": 8,
+  "units": "ms unless specified",
+  "artifacts": {
+    "apk_sha256": "8061d3c33316e4296b1f1cf65bf9301b55b6d7904a08af88b608f503eace3e68",
+    "server_sha256": "6a8f34f0e932e31f5dd1a10d11be204ef8f769162b47be077bf01d7b76f24571",
+    "paired_archive": 16813758355
+  },
+  "workflow_runs": {
+    "integrated": "https://github.com/Septonious/itom/actions/runs/49404624054",
+    "qualification": "https://github.com/Septonious/itom/actions/runs/49404623817",
+    "native": "https://github.com/Septonious/itom/actions/runs/49404624024",
+    "sensitivity": "https://github.com/Septonious/itom/actions/runs/49404623856"
+  },
+  "profiles": {
+    "one": {
+      "phone_bounds_s": [
+        6,
+        70,
+        72,
+        88,
+        90,
+        100,
+        101,
+        125
+      ],
+      "csv_sha256": "cc448e4fab69fc849779d6d4aabafb73881d61e6a812f16ae35a02ffcc2dffcf"
+    },
+    "two": {
+      "phone_bounds_s": [
+        125,
+        147,
+        148,
+        165,
+        166,
+        177,
+        178,
+        190
+      ],
+      "csv_sha256": "89fa6854a4c07fe1705acec100eb5705bc9e84cabfb43902a54fe11fbd370364"
+    },
+    "three": {
+      "phone_bounds_s": [
+        190,
+        205,
+        206,
+        224,
+        225,
+        236,
+        237,
+        274
+      ],
+      "csv_sha256": "85c301486728e12c31e7e40f083a7e67198bcefcd393074e8f582ddd14308269"
+    }
+  },
+  "replays": [
+    {
+      "profile": "one",
+      "variant": "pre",
+      "identity": {
+        "source": "1c0eb25ce2c33f509ee132c691f2cdb0c2efeac2",
+        "dirty": false,
+        "provider": "f000028e5084a6e26d041cfa20c711b8a119fe0d31859582b592c35a4d8d2a88",
+        "worker": "ec9c1f455c08f4198b887931941aff82a683da564738db518b7585572fedbefa",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "cc448e4fab69fc849779d6d4aabafb73881d61e6a812f16ae35a02ffcc2dffcf"
+      },
+      "application": {
+        "idle": {
+          "attempts": 170,
+          "replies": 170,
+          "lost": 0,
+          "late": 7,
+          "median": 116.238,
+          "p95": 196.665,
+          "max": 265.507
+        },
+        "download": {
+          "attempts": 72,
+          "replies": 72,
+          "lost": 0,
+          "late": 10,
+          "median": 136.1985,
+          "p95": 266.773,
+          "max": 396.632,
+          "mbps": 127.7446,
+          "verified_bytes": 288126976
+        },
+        "upload": {
+          "attempts": 66,
+          "replies": 66,
+          "lost": 0,
+          "late": 25,
+          "median": 187.0395,
+          "p95": 286.934,
+          "max": 450.397,
+          "mbps": 128.4273,
+          "verified_bytes": 266272768
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "lost": 0,
+          "late": 3,
+          "median": 146.1355,
+          "p95": 205.48,
+          "max": 230.86
+        }
+      },
+      "issues": [],
+      "screen_400ms": []
+    },
+    {
+      "profile": "two",
+      "variant": "pre",
+      "identity": {
+        "source": "1c0eb25ce2c33f509ee132c691f2cdb0c2efeac2",
+        "dirty": false,
+        "provider": "f000028e5084a6e26d041cfa20c711b8a119fe0d31859582b592c35a4d8d2a88",
+        "worker": "ec9c1f455c08f4198b887931941aff82a683da564738db518b7585572fedbefa",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "89fa6854a4c07fe1705acec100eb5705bc9e84cabfb43902a54fe11fbd370364"
+      },
+      "application": {
+        "idle": {
+          "attempts": 56,
+          "replies": 56,
+          "lost": 0,
+          "late": 7,
+          "median": 131.6295,
+          "p95": 217.102,
+          "max": 394.342
+        },
+        "download": {
+          "attempts": 70,
+          "replies": 70,
+          "lost": 0,
+          "late": 9,
+          "median": 144.4865,
+          "p95": 242.31,
+          "max": 369.504,
+          "mbps": 128.9565,
+          "verified_bytes": 283604992
+        },
+        "upload": {
+          "attempts": 69,
+          "replies": 69,
+          "lost": 0,
+          "late": 26,
+          "median": 160.559,
+          "p95": 292.673,
+          "max": 298.742,
+          "mbps": 121.035,
+          "verified_bytes": 263258112
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "lost": 0,
+          "late": 4,
+          "median": 153.0365,
+          "p95": 215.495,
+          "max": 258.34
+        }
+      },
+      "issues": [],
+      "screen_400ms": []
+    },
+    {
+      "profile": "three",
+      "variant": "pre",
+      "identity": {
+        "source": "1c0eb25ce2c33f509ee132c691f2cdb0c2efeac2",
+        "dirty": false,
+        "provider": "f000028e5084a6e26d041cfa20c711b8a119fe0d31859582b592c35a4d8d2a88",
+        "worker": "ec9c1f455c08f4198b887931941aff82a683da564738db518b7585572fedbefa",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "85c301486728e12c31e7e40f083a7e67198bcefcd393074e8f582ddd14308269"
+      },
+      "application": {
+        "idle": {
+          "attempts": 36,
+          "replies": 36,
+          "lost": 0,
+          "late": 5,
+          "median": 146.7715,
+          "p95": 256.654,
+          "max": 278.563
+        },
+        "download": {
+          "attempts": 75,
+          "replies": 75,
+          "lost": 0,
+          "late": 26,
+          "median": 172.392,
+          "p95": 343.105,
+          "max": 423.544,
+          "mbps": 77.001,
+          "verified_bytes": 180844544
+        },
+        "upload": {
+          "attempts": 68,
+          "replies": 68,
+          "lost": 0,
+          "late": 27,
+          "median": 189.2675,
+          "p95": 313.398,
+          "max": 344.947,
+          "mbps": 96.1251,
+          "verified_bytes": 207486976
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "lost": 0,
+          "late": 3,
+          "median": 136.5735,
+          "p95": 206.202,
+          "max": 268.391
+        }
+      },
+      "issues": [],
+      "screen_400ms": []
+    },
+    {
+      "profile": "one",
+      "variant": "rc14",
+      "identity": {
+        "source": "a3e059b5e5a2f4c3ff85c19a81172a60839a11f5",
+        "dirty": false,
+        "provider": "0738662488b30008179291b750df059b729f09440b99926669b38e2883422840",
+        "worker": "70d4a88ad8def185248fb5595170d660b4a43cfcb0d6496299c62e8c76f84890",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "cc448e4fab69fc849779d6d4aabafb73881d61e6a812f16ae35a02ffcc2dffcf"
+      },
+      "application": {
+        "idle": {
+          "attempts": 170,
+          "replies": 170,
+          "lost": 0,
+          "late": 2,
+          "median": 117.2415,
+          "p95": 181.05,
+          "max": 232.549
+        },
+        "download": {
+          "attempts": 71,
+          "replies": 71,
+          "lost": 0,
+          "late": 10,
+          "median": 139.034,
+          "p95": 231.749,
+          "max": 312.761,
+          "mbps": 129.2536,
+          "verified_bytes": 288126976
+        },
+        "upload": {
+          "attempts": 65,
+          "replies": 65,
+          "lost": 0,
+          "late": 24,
+          "median": 173.048,
+          "p95": 274.876,
+          "max": 278.013,
+          "mbps": 123.5268,
+          "verified_bytes": 254017536
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "lost": 0,
+          "late": 4,
+          "median": 140.333,
+          "p95": 224.144,
+          "max": 228.005
+        }
+      },
+      "issues": [],
+      "screen_400ms": []
+    },
+    {
+      "profile": "two",
+      "variant": "rc14",
+      "identity": {
+        "source": "a3e059b5e5a2f4c3ff85c19a81172a60839a11f5",
+        "dirty": false,
+        "provider": "0738662488b30008179291b750df059b729f09440b99926669b38e2883422840",
+        "worker": "70d4a88ad8def185248fb5595170d660b4a43cfcb0d6496299c62e8c76f84890",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "89fa6854a4c07fe1705acec100eb5705bc9e84cabfb43902a54fe11fbd370364"
+      },
+      "application": {
+        "idle": {
+          "attempts": 58,
+          "replies": 58,
+          "lost": 0,
+          "late": 3,
+          "median": 119.924,
+          "p95": 205.57,
+          "max": 251.942
+        },
+        "download": {
+          "attempts": 70,
+          "replies": 70,
+          "lost": 0,
+          "late": 11,
+          "median": 143.535,
+          "p95": 242.675,
+          "max": 414.38,
+          "mbps": 126.2621,
+          "verified_bytes": 280000512
+        },
+        "upload": {
+          "attempts": 67,
+          "replies": 67,
+          "lost": 0,
+          "late": 24,
+          "median": 169.942,
+          "p95": 287.349,
+          "max": 353.404,
+          "mbps": 121.3782,
+          "verified_bytes": 255197184
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "lost": 0,
+          "late": 2,
+          "median": 134.3715,
+          "p95": 204.602,
+          "max": 259.062
+        }
+      },
+      "issues": [],
+      "screen_400ms": []
+    },
+    {
+      "profile": "three",
+      "variant": "rc14",
+      "identity": {
+        "source": "a3e059b5e5a2f4c3ff85c19a81172a60839a11f5",
+        "dirty": false,
+        "provider": "0738662488b30008179291b750df059b729f09440b99926669b38e2883422840",
+        "worker": "70d4a88ad8def185248fb5595170d660b4a43cfcb0d6496299c62e8c76f84890",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "85c301486728e12c31e7e40f083a7e67198bcefcd393074e8f582ddd14308269"
+      },
+      "application": {
+        "idle": {
+          "attempts": 39,
+          "replies": 39,
+          "lost": 0,
+          "late": 3,
+          "median": 129.945,
+          "p95": 222.036,
+          "max": 227.459
+        },
+        "download": {
+          "attempts": 67,
+          "replies": 67,
+          "lost": 0,
+          "late": 19,
+          "median": 151.137,
+          "p95": 385.989,
+          "max": 574.096,
+          "mbps": 62.7449,
+          "verified_bytes": 137590784
+        },
+        "upload": {
+          "attempts": 65,
+          "replies": 65,
+          "lost": 0,
+          "late": 19,
+          "median": 164.866,
+          "p95": 268.619,
+          "max": 339.341,
+          "mbps": 130.2492,
+          "verified_bytes": 266207232
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "lost": 0,
+          "late": 0,
+          "median": 139.9495,
+          "p95": 181.948,
+          "max": 185.298
+        }
+      },
+      "issues": [],
+      "screen_400ms": []
+    },
+    {
+      "profile": "three",
+      "variant": "loaded",
+      "identity": {
+        "source": "fa8522d26f1f938eb8bfaa03c73c22f5d87e4b14",
+        "dirty": false,
+        "provider": "e1957fb6706e02a8d3af33e5792477262557c9598711696c95485a9c181d826c",
+        "worker": "efd973fd669165e9d5597a04b1ed0c9304520f842735ec4ffdceff7e7ca02677",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "85c301486728e12c31e7e40f083a7e67198bcefcd393074e8f582ddd14308269"
+      },
+      "application": {
+        "idle": {
+          "attempts": 39,
+          "replies": 39,
+          "lost": 0,
+          "late": 1,
+          "median": 132.735,
+          "p95": 180.493,
+          "max": 239.548
+        },
+        "download": {
+          "attempts": 70,
+          "replies": 70,
+          "lost": 0,
+          "late": 6,
+          "median": 146.424,
+          "p95": 211.857,
+          "max": 331.485,
+          "mbps": 126.0075,
+          "verified_bytes": 276723712
+        },
+        "upload": {
+          "attempts": 65,
+          "replies": 65,
+          "lost": 0,
+          "late": 25,
+          "median": 174.812,
+          "p95": 307.303,
+          "max": 372.5,
+          "mbps": 122.7534,
+          "verified_bytes": 251527168
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "lost": 0,
+          "late": 1,
+          "median": 135.8225,
+          "p95": 179.921,
+          "max": 225.307
+        }
+      },
+      "go_overlay_publication_order_sha256": "c186ca51a07f7914862c65808cc61630f045306228be5e094438b7b09817e0b9",
+      "issues": [],
+      "screen_400ms": []
+    },
+    {
+      "profile": "two",
+      "variant": "loaded",
+      "identity": {
+        "source": "fa8522d26f1f938eb8bfaa03c73c22f5d87e4b14",
+        "dirty": false,
+        "provider": "e1957fb6706e02a8d3af33e5792477262557c9598711696c95485a9c181d826c",
+        "worker": "efd973fd669165e9d5597a04b1ed0c9304520f842735ec4ffdceff7e7ca02677",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "89fa6854a4c07fe1705acec100eb5705bc9e84cabfb43902a54fe11fbd370364"
+      },
+      "application": {
+        "idle": {
+          "attempts": 55,
+          "replies": 55,
+          "lost": 0,
+          "late": 9,
+          "median": 128.903,
+          "p95": 342.408,
+          "max": 394.727
+        },
+        "download": {
+          "attempts": 69,
+          "replies": 69,
+          "lost": 0,
+          "late": 9,
+          "median": 146.067,
+          "p95": 260.796,
+          "max": 357.765,
+          "mbps": 127.7572,
+          "verified_bytes": 279148544
+        },
+        "upload": {
+          "attempts": 65,
+          "replies": 65,
+          "lost": 0,
+          "late": 24,
+          "median": 160.776,
+          "p95": 275.994,
+          "max": 375.498,
+          "mbps": 126.9037,
+          "verified_bytes": 258146304
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "lost": 0,
+          "late": 0,
+          "median": 132.118,
+          "p95": 195.313,
+          "max": 197.336
+        }
+      },
+      "go_overlay_publication_order_sha256": "c186ca51a07f7914862c65808cc61630f045306228be5e094438b7b09817e0b9",
+      "issues": [],
+      "screen_400ms": []
+    },
+    {
+      "profile": "three",
+      "variant": "repeat1",
+      "identity": {
+        "source": "fa8522d26f1f938eb8bfaa03c73c22f5d87e4b14",
+        "dirty": false,
+        "provider": "e1957fb6706e02a8d3af33e5792477262557c9598711696c95485a9c181d826c",
+        "worker": "505e8ce19c061b487dbea48217a2b8d431fe89c2c5f0b2769949ff089bf2922d",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "85c301486728e12c31e7e40f083a7e67198bcefcd393074e8f582ddd14308269"
+      },
+      "application": {
+        "idle": {
+          "attempts": 38,
+          "replies": 38,
+          "lost": 0,
+          "late": 5,
+          "median": 137.2165,
+          "p95": 233.544,
+          "max": 380.767
+        },
+        "download": {
+          "attempts": 69,
+          "replies": 69,
+          "lost": 0,
+          "late": 15,
+          "median": 152.203,
+          "p95": 376.696,
+          "max": 570.718,
+          "mbps": 117.6869,
+          "verified_bytes": 262174720
+        },
+        "upload": {
+          "attempts": 65,
+          "replies": 65,
+          "lost": 0,
+          "late": 22,
+          "median": 170.106,
+          "p95": 305.791,
+          "max": 355.595,
+          "mbps": 121.5147,
+          "verified_bytes": 249495552
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "lost": 0,
+          "late": 2,
+          "median": 144.7265,
+          "p95": 258.952,
+          "max": 274.319
+        }
+      },
+      "issues": [],
+      "screen_400ms": []
+    },
+    {
+      "profile": "three",
+      "variant": "repeat2",
+      "identity": {
+        "source": "fa8522d26f1f938eb8bfaa03c73c22f5d87e4b14",
+        "dirty": false,
+        "provider": "e1957fb6706e02a8d3af33e5792477262557c9598711696c95485a9c181d826c",
+        "worker": "505e8ce19c061b487dbea48217a2b8d431fe89c2c5f0b2769949ff089bf2922d",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "85c301486728e12c31e7e40f083a7e67198bcefcd393074e8f582ddd14308269"
+      },
+      "application": {
+        "idle": {
+          "attempts": 38,
+          "replies": 38,
+          "lost": 0,
+          "late": 5,
+          "median": 132.4225,
+          "p95": 242.812,
+          "max": 262.476
+        },
+        "download": {
+          "attempts": 70,
+          "replies": 70,
+          "lost": 0,
+          "late": 9,
+          "median": 152.964,
+          "p95": 233.873,
+          "max": 478.217,
+          "mbps": 117.9326,
+          "verified_bytes": 259094528
+        },
+        "upload": {
+          "attempts": 66,
+          "replies": 66,
+          "lost": 0,
+          "late": 24,
+          "median": 168.6525,
+          "p95": 248.001,
+          "max": 312.477,
+          "mbps": 123.3721,
+          "verified_bytes": 254869504
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "lost": 0,
+          "late": 4,
+          "median": 151.31,
+          "p95": 239.917,
+          "max": 253.232
+        }
+      },
+      "issues": [],
+      "screen_400ms": []
+    }
+  ]
+}

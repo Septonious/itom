@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC14 direct Wi-Fi and DNS · 14 December 2026
+
+Use the [RC14 field pair and comparison](docs/stage2/rc14.md) at a3e059b5. The offline importer at fa8522d2 also reports adaptive 150 ms coverage and per-slot outliers above 500 ms. RC13 showed slow control reads on two accounts and distinct slow DATA writers. The RC14 decision prefers recent verified delivery for fresh client control work. Existing pinned probes, DNS defaults, grant limits and session retirement remain in force.
+
+Measure idle below 150 ms and loaded at most 150 ms in Direct mode alongside the existing qualification checks. Trace-driven upload still missed. Check failed lookups, no-record outcomes and rejected replies separately. Field acceptance remains open.
+
 ## Stage II · RC13 session retirement and portrait UI · 14 December 2026
 
 Use the [RC13 matched field pair and test record](docs/stage2/rc13.md) at 1aad3514. The following two commits through b37774aa add tests only.

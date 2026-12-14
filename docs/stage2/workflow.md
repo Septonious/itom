@@ -2,6 +2,10 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## RC14 direct latency and DNS
+
+Use the [RC14 procedure](rc14.md) to compare three consecutive runs and a fresh session. Record Direct status separately from the router route. Report application idle, download and upload medians and p95 alongside the paired importer’s adaptive probe counts below 150 ms, exactly 150 ms and above 500 ms. Preserve missing outcomes and pinned samples. Compare slot-specific reader times, scan skips and fallback admissions. Keep DNS lookups, individual rejected replies and successful negative answers separate. Repeat the RC13 retirement checks.
+
 ## RC13 session retirement
 
 Follow the [RC13 field procedure](rc13.md). Export both traces before disconnect. Keep the primary running and observe the next idle audit in manager option 10 or the service journal. Check the denominator, remaining names and quarantine state. Confirm the result independently in the provider inventory.
