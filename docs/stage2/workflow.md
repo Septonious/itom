@@ -2,6 +2,19 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## Queue and quiet reader verification
+
+Read the [decision](queue-horizon.md), [controlled experiments](queue-study.md),
+[matched runs](queue-followup.md) and [rotating access delays](queue-variation.md).
+Run TestDeliveryWithDelayedControl and TestFastDeliveryWithVariableLatency before
+the paired native cases. Preserve the 5 Mbps shifting-delay failure in the extended
+study and the silent-final-APPEND test. On a constrained runner serialize workloads.
+Replay the ordinary observed profile before testing earlier visibility. Keep
+both runtime traces, pinned observations, loss, coverage, phase drain, verified bytes,
+worker and fixture identities. Distinguish application RTT from UDP, service
+and control timings. Record regressions on fast cellular as well as improvements
+on slow links. A diagnostic pass cannot promote a build.
+
 ## Paired transport and provider evidence
 
 Start with the [rebuild](reader-rebuild.md) and [trial register](reader-register.md).

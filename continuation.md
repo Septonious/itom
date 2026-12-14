@@ -7,11 +7,21 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
-## Stage II · Paired IMAP transport rebuild · 14 December 2026
+## Stage II · Delivery under variable delay · 14 December 2026
+
+Continue on the development branch at [4484815c](https://github.com/Septonious/itom/commit/4484815c5f0a20b59cbe9eaa5026e6756376a479) or its evidence commit.
+Start with the [decision and qualification](docs/stage2/queue-horizon.md),
+[matched mobile repeats](docs/stage2/queue-followup.md#matched-mobile)
+and [guard experiments](docs/stage2/queue-study.md). The clean 323014ae sender
+improved the constrained synthetic cases but regressed fast mobile delivery.
+Keep its evidence separate from the correction. Preserve the 400 ms usability veto,
+including lost and missing paths. No new RC or provider qualification.
+
+## Previous Stage II · Paired IMAP transport rebuild · 14 December 2026
 
 Continue on the development branch. Read the [rebuild and experiments](docs/stage2/reader-rebuild.md)
 and [per-trial register](docs/stage2/reader-register.md) first.
-Use 97f8c976 for the active reader and 55ecda15 for the preceding comparison.
+The active reader was 97f8c976. The preceding comparison used 55ecda15.
 The fixture, coverage and CI changes through e16735dd are included. RC7 remains the previous
 field build. These development checkpoints share its version string.
 All four ordinary home trials exceeded 200 Mbps in both directions. No full home policy passed.
