@@ -12,6 +12,9 @@ type deliveryMark struct {
 }
 
 type deliveryWindow struct {
+	recovery receiptRecovery
+	severeUntil time.Time
+	receiptRecoveries uint64
 	rc35 *rc35DeliveryController // isolated experimental controller, session-mutex-owned
 	resume resumeHint
 	resumeAtTime time.Time
@@ -166,7 +169,7 @@ func (w *deliveryWindow) observeInteractive(sample time.Duration, now time.Time)
 			// A control-provider tail alone does not prove that bulk filled
 			// the shared access queue. Keep immediate flight protection below,
 			// but sustain pacing only with bulk-delay evidence or severe delay.
-			w.controlSlowUntil = now.Add(2 * time.Second)
+			w.holdControl(sample, now)
 			if w.bulkFlight > 0 {
 				if sample >= 2*time.Second || w.bulkRTT > max(w.base, w.saturatedBase)+250*time.Millisecond {
 					w.pacer.guarded = true
@@ -175,7 +178,8 @@ func (w *deliveryWindow) observeInteractive(sample time.Duration, now time.Time)
 			} else {
 				w.idleControlTails++
 			}
-
+		} else {
+			w.recoverControl(sample, now)
 		}
 	}
 }
@@ -201,6 +205,7 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 		w.resume = resumeHint{}
 		w.newBulkEpoch = false
 		w.bulkEpochResets++
+		w.recovery = receiptRecovery{}
 		w.start, w.acked, w.rate = now, 0, 0
 		w.longFlightBound = false
 		w.limit = initialDeliveryWindow
@@ -256,6 +261,9 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 	w.last = now
 	if sample > 0 {
 		w.bulkSampleAt = now
+		if !w.recovery.progress.IsZero() && !w.recoveredData(sample) {
+			w.recovery.progress, w.recovery.healthy = time.Time{}, time.Time{}
+		}
 		if w.bulkRTT == 0 {
 			w.bulkRTT = sample
 		} else {
@@ -293,6 +301,7 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 		if w.rateSampleMax > 0 {
 			rate = min(rate, w.rateSampleMax)
 		}
+		w.noteRecoveryInterval(rate, sample, now, marked && !marks[0].sent.Before(w.recovery.held))
 		// A single sparse receipt batch is not a capacity drop. Keep a short
 		// peak of compression-safe delivery samples; expire it promptly when
 		// a genuinely slower path supplies lower samples for a full second.
@@ -382,6 +391,7 @@ func (w *deliveryWindow) sent(n int, now time.Time, bulk bool) deliveryMark {
 	if w.bulkFlight == 0 {
 		w.firstSent = now
 		if w.needsBulkEpoch(now) {
+			w.recovery = receiptRecovery{}
 			w.beginResume(now, w.resumeAt(now))
 			w.newBulkEpoch = true
 			// A drained flight is not proof that an active guard has expired.
