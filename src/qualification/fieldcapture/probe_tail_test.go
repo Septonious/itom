@@ -64,8 +64,14 @@ func TestControlPathsSeparateReturnsFromOutboundStalls(t *testing.T) {
 			p[1][0].Probes = append(p[1][0].Probes, probe{Kind: kind, Slot: 3, Token: token, AtUS: at})
 		}
 	}
+	p[0][0].Commands = [][9]int64{{0, 51000, 3, 3, 1}, {0, 9000, 4, 1, 0}, {0, 170000, 4, 1, 1}, {0, 999000, 4, 1, -1}}
+	p[1][0].Commands = append(p[1][0].Commands, [9]int64{0, 49000, 4, 3, 1}, [9]int64{0, 999000, 4, 3, -1})
 	r := analyze(p)
 	a := r.ControlPaths[3]
+	b := r.ReturnPaths[4]
+	if len(r.ReturnPaths) != 1 || a.pathRounds != b.pathRounds || a.PhoneAppend.MedianMS != 51 || b.ServerAppend.MedianMS != 49 || b.PhoneFetch.N != 2 || b.NonemptyPhoneFetch.MedianMS != 170 {
+		t.Fatal("direction or failed command mixed into results", a, b)
+	}
 	if r.Adaptive != (adaptiveCounts{6, 1, 1, 3}) || len(r.ControlPaths) != 1 || a.Adaptive != (adaptiveCounts{5, 1, 1, 2}) || a.RoundTrip.N != 5 || a.OutboundDominantOver500MS != 1 || a.ReturnDominantOver500MS != 1 || a.ServerFetch.N != 2 || a.NonemptyServerFetch.MedianMS != 85 {
 		t.Fatal(r.Adaptive, r.ControlPaths)
 	}

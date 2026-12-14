@@ -18,64 +18,106 @@ func (c *adaptiveCounts) observe(us int64) {
 	}
 }
 
-// Group by the physical slot that actually received a round. A return may
-// use another account. Do not assign an outbound cause solely from the RTT.
-type controlPath struct {
+// A request and its reply need not use the same physical account.
+// RoundTrip always measures both legs. Only the bounded comparisons
+// below attribute individual outliers to a direction.
+type pathRounds struct {
 	Adaptive                                                               adaptiveCounts
-	RoundTrip, ServerFetch, NonemptyServerFetch                            distribution
+	RoundTrip                                                              distribution
 	OutboundDominantOver500MS, ReturnDominantOver500MS, AmbiguousOver500MS int
 }
 
-func (r report) controlPaths(primary stream, tokens map[uint64]map[string]probe) map[int]controlPath {
-	lo, hi := r.ServerMinusPhoneLowerUS, r.ServerMinusPhoneUpperUS
-	if r.Matched == 0 || lo > hi {
-		return nil
+type controlPath struct {
+	pathRounds
+	PhoneAppend, ServerFetch, NonemptyServerFetch distribution
+}
+
+type returnPath struct {
+	pathRounds
+	ServerAppend, PhoneFetch, NonemptyPhoneFetch distribution
+}
+
+type pathSamples struct {
+	rounds                             pathRounds
+	elapsed, appendUS, fetch, nonempty []int64
+}
+
+func (s *pathSamples) observe(b probeBounds, half int64) {
+	s.rounds.Adaptive.observe(b.RTTUS)
+	s.elapsed = append(s.elapsed, b.RTTUS)
+	if b.RTTUS <= 500_000 {
+		return
 	}
-	var rounds, fetch, nonempty [21][]int64
-	paths := make(map[int]controlPath)
+	switch {
+	case b.OutboundLowerUS > half:
+		s.rounds.OutboundDominantOver500MS++
+	case b.ReturnLowerUS > half:
+		s.rounds.ReturnDominantOver500MS++
+	default:
+		s.rounds.AmbiguousOver500MS++
+	}
+}
+
+func (r *report) describeControlPaths(p pair, tokens map[uint64]map[string]probe) {
+	if r.Matched == 0 || r.ServerMinusPhoneLowerUS > r.ServerMinusPhoneUpperUS {
+		return
+	}
+	// Index 0 receives at the phone and 1 at the primary. Keep samples
+	// only for slots with a causal, matched, adaptive round.
+	var paths [2][21]pathSamples
 	for _, events := range tokens {
 		start, end := events["admitted"], events["returned"]
 		if start.Kind == "" || end.Kind == "" || start.Slot != 0 {
 			continue
 		}
 		b, ok := r.roundBounds(events)
-		if !ok || b.ReceivedSlot < 1 || b.ReceivedSlot > 20 {
+		if !ok {
 			continue
 		}
-		slot := b.ReceivedSlot
-		p := paths[slot]
-		p.Adaptive.observe(b.RTTUS)
-		rounds[slot] = append(rounds[slot], b.RTTUS)
-		if b.RTTUS > 500_000 {
-			half := (end.AtUS - start.AtUS) / 2
-			switch {
-			case b.OutboundLowerUS > half:
-				p.OutboundDominantOver500MS++
-			case b.ReturnLowerUS > half:
-				p.ReturnDominantOver500MS++
-			default:
-				p.AmbiguousOver500MS++
+		for side, slot := range [2]int{b.ReturnedSlot, b.ReceivedSlot} {
+			if slot > 0 && slot <= 20 {
+				paths[side][slot].observe(b, (end.AtUS-start.AtUS)/2)
 			}
 		}
-		paths[slot] = p
 	}
-	for _, w := range primary {
-		for _, cmd := range w.Commands {
-			slot := int(cmd[2])
-			if _, measured := paths[slot]; !measured || cmd[3] != 1 || cmd[4] < 0 {
+	for side, windows := range p {
+		for _, w := range windows {
+			for _, cmd := range w.Commands {
+				slot := int(cmd[2])
+				if slot < 1 || slot > 20 || cmd[4] < 0 {
+					continue
+				}
+				if cmd[3] == 3 {
+					s := &paths[1-side][slot]
+					if len(s.elapsed) > 0 {
+						s.appendUS = append(s.appendUS, cmd[1])
+					}
+				}
+				s := &paths[side][slot]
+				if cmd[3] != 1 || len(s.elapsed) == 0 {
+					continue
+				}
+				s.fetch = append(s.fetch, cmd[1])
+				if cmd[4] > 0 {
+					s.nonempty = append(s.nonempty, cmd[1])
+				}
+			}
+		}
+	}
+	r.ControlPaths = make(map[int]controlPath)
+	r.ReturnPaths = make(map[int]returnPath)
+	for side := range paths {
+		for slot, s := range paths[side] {
+			if len(s.elapsed) == 0 {
 				continue
 			}
-			fetch[slot] = append(fetch[slot], cmd[1])
-			if cmd[4] > 0 {
-				nonempty[slot] = append(nonempty[slot], cmd[1])
+			s.rounds.RoundTrip = summarize(s.elapsed)
+			writer, reader, nonempty := summarize(s.appendUS), summarize(s.fetch), summarize(s.nonempty)
+			if side == 0 {
+				r.ReturnPaths[slot] = returnPath{s.rounds, writer, reader, nonempty}
+			} else {
+				r.ControlPaths[slot] = controlPath{s.rounds, writer, reader, nonempty}
 			}
 		}
 	}
-	for slot, p := range paths {
-		p.RoundTrip = summarize(rounds[slot])
-		p.ServerFetch = summarize(fetch[slot])
-		p.NonemptyServerFetch = summarize(nonempty[slot])
-		paths[slot] = p
-	}
-	return paths
 }

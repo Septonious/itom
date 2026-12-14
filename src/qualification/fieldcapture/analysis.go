@@ -86,6 +86,7 @@ type report struct {
 	ReaderStress                                      bool `json:",omitempty"`
 	Adaptive                                          adaptiveCounts
 	ControlPaths                                      map[int]controlPath `json:",omitempty"`
+	ReturnPaths                                       map[int]returnPath  `json:",omitempty"`
 	AdaptiveTail                                      *adaptiveTail       `json:",omitempty"`
 	Phases                                            map[string]phase    `json:",omitempty"`
 	Phone, Server                                     summary
@@ -178,7 +179,7 @@ func analyze(p pair) report {
 		samples["outside_relay_and_setup"] = append(samples["outside_relay_and_setup"], end.ElapsedUS-(reply.AtUS-recv.AtUS))
 	}
 	r.AdaptiveTail = r.adaptiveOutliers(tokens)
-	r.ControlPaths = r.controlPaths(p[1], tokens)
+	r.describeControlPaths(p, tokens)
 	for k, v := range samples {
 		r.RTT[k] = summarize(v)
 	}
