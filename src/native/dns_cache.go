@@ -81,7 +81,7 @@ func replyForQuestion(raw []byte, q dnsmessage.Message, age time.Duration) ([]by
 	}
 	answer.ID = q.ID
 	answer.Questions = q.Questions
-	if answer.RCode == dnsmessage.RCodeNameError || len(answer.Answers) == 0 {
+	if dnsAnswer(&answer) == negativeAnswer {
 		for i := range answer.Authorities {
 			a := &answer.Authorities[i]
 			if body, ok := a.Body.(*dnsmessage.SOAResource); ok {
@@ -130,8 +130,11 @@ func (c *dnsReplyCache) put(key dnsQueryKey, raw []byte, now time.Time) {
 		return
 	}
 	ttl := uint32(dnsPositiveSeconds)
-	negative := answer.RCode == dnsmessage.RCodeNameError || len(answer.Answers) == 0
-	if negative {
+	kind := dnsAnswer(&answer)
+	if kind == rejected {
+		return
+	}
+	if kind == negativeAnswer {
 		soa := false
 		for i := range answer.Authorities {
 			a := &answer.Authorities[i]

@@ -69,6 +69,7 @@ type dnsResolver struct {
 	queries                                     map[dnsQueryKey]*dnsQueryPending
 	cacheHits, cacheMisses, sharedQueries       atomic.Uint64
 	primaryWins, backupWins                     atomic.Uint64
+	noData, aliasNoData, nameErrors             atomic.Uint64
 	rejections                                  [dnsRejectionCount]atomic.Uint64
 	failedA, failedAAAA, failedOther            atomic.Uint64
 	directTimeouts, directErrors, directRetries atomic.Uint64
@@ -176,30 +177,71 @@ func classifyDNSReply(query, reply []byte) (dnsAnswerKind, dnsRejection) {
 	default:
 		return rejected, dnsOtherError
 	}
-	if len(msg.Answers) == 0 {
-		return negativeAnswer, dnsAccepted
+	kind := dnsAnswer(&msg)
+	if kind == rejected {
+		return rejected, dnsIncompleteAnswer
+	}
+	return kind, dnsAccepted
+}
+
+// Distinguish a missing RRset from a broken alias chain. A recursive
+// resolver can return CNAMEs and no AAAA for an IPv4-only destination.
+// RFC 2308 negative evidence belongs to the final name, which can live
+// in a different zone. Never promote an unrelated answer or a referral.
+func dnsAnswer(msg *dnsmessage.Message) dnsAnswerKind {
+	if len(msg.Questions) != 1 {
+		return rejected
+	}
+	if msg.RCode == dnsmessage.RCodeNameError {
+		return negativeAnswer
+	}
+	if msg.RCode != dnsmessage.RCodeSuccess {
+		return rejected
 	}
 	q := msg.Questions[0]
 	name := q.Name.String()
-	for range 16 {
+	for hops := 0; hops < 16; hops++ {
 		next := ""
 		for _, answer := range msg.Answers {
 			if answer.Header.Class != q.Class || !strings.EqualFold(answer.Header.Name.String(), name) {
 				continue
 			}
 			if answer.Header.Type == q.Type || q.Type == dnsmessage.TypeALL {
-				return positiveAnswer, dnsAccepted
+				return positiveAnswer
 			}
 			if cname, ok := answer.Body.(*dnsmessage.CNAMEResource); ok {
+				if next != "" {
+					return rejected
+				}
 				next = cname.CNAME.String()
 			}
 		}
-		if next == "" {
-			return rejected, dnsIncompleteAnswer
+		if next != "" {
+			name = next
+			continue
 		}
-		name = next
+		// With no matching terminal RR, every answer must be a link in
+		// this chain. A loop never reaches this point.
+		if hops != len(msg.Answers) {
+			return rejected
+		}
+		for _, rr := range msg.Authorities {
+			if rr.Header.Class != q.Class || rr.Header.Type != dnsmessage.TypeSOA {
+				continue
+			}
+			zone := rr.Header.Name.String()
+			if zone == "." || strings.EqualFold(name, zone) || len(name) > len(zone) &&
+				name[len(name)-len(zone)-1] == '.' && strings.EqualFold(name[len(name)-len(zone):], zone) {
+				return negativeAnswer
+			}
+		}
+		// Preserve plain empty, non-cacheable responses without authority.
+		if hops == 0 && len(msg.Authorities) == 0 {
+			return negativeAnswer
+		}
+		return rejected
 	}
-	return rejected, dnsIncompleteAnswer
+	return rejected
 }
 
 func usableDNSReply(query, reply []byte) bool {
@@ -238,7 +280,8 @@ func (r *dnsResolver) exchangeOn(ctx context.Context, raw []byte, bearer context
 	if bearer.Err() != nil {
 		return nil, context.Canceled
 	}
-	if err != nil || !validDNSReply(packet, reply) {
+	var result dnsmessage.Message
+	if err != nil || !unpackMatchingReply(packet, reply, &result) {
 		if ctx.Err() == nil {
 			switch query.Questions[0].Type {
 			case dnsmessage.TypeA:
@@ -252,7 +295,16 @@ func (r *dnsResolver) exchangeOn(ctx context.Context, raw []byte, bearer context
 		return nil, errors.New("DNS_RESOLVER_FAILED")
 	}
 	copy(reply[:2], raw[:2])
-	reply = positiveCacheTTL(query, reply)
+	if result.RCode == dnsmessage.RCodeNameError {
+		r.nameErrors.Add(1)
+	} else if dnsAnswer(&result) == negativeAnswer {
+		r.noData.Add(1)
+		if len(result.Answers) > 0 {
+			r.aliasNoData.Add(1)
+		}
+	} else {
+		reply = positiveCacheTTL(query, reply)
+	}
 	if !query.CheckingDisabled {
 		r.rememberOn(reply, bearer)
 	}

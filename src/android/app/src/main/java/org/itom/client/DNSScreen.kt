@@ -63,6 +63,16 @@ internal fun LiveDNS(session: SessionSnapshot) {
             Reading("Backup wins", native.optLong("DNSBackupWins").toString()))
         Readings(Reading("Cache hits", native.optLong("DNSCacheHits").toString()),
             Reading("Mail retries", native.optLong("DNSFallbackAttempts").toString()))
-        if (failed > 0 || invalid > 0) SmallNote("$failed failed · $invalid rejected", color = Yellow)
+        val empty = native.optLong("DNSNoData")
+        val missing = native.optLong("DNSNameErrors")
+        if (empty > 0 || missing > 0) {
+            Readings(Reading("No record", empty.toString()), Reading("Name missing", missing.toString()))
+        }
+        if (failed > 0) {
+            val a = native.optLong("DNSFailedA")
+            val aaaa = native.optLong("DNSFailedAAAA")
+            SmallNote("Failed lookups $failed · A $a · AAAA $aaaa", color = Yellow)
+        }
+        if (invalid > 0) SmallNote("Rejected replies $invalid")
     }
 }

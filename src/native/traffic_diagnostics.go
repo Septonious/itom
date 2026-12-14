@@ -13,6 +13,7 @@ type trafficDiagnostics struct {
 }
 
 type trafficSnapshot struct {
+	DNSNoData, DNSAliasNoData, DNSNameErrors                                            uint64
 	DNSBadEnvelope, DNSServFail, DNSRefused, DNSOtherError, DNSIncompleteAnswer         uint64
 	DNSFailedA, DNSFailedAAAA, DNSFailedOther                                           uint64
 	DNSPrimaryWins, DNSBackupWins, DNSInvalidReplies, DNSLookupFailures                 uint64
@@ -62,6 +63,7 @@ func (c *Client) trafficSnapshot() trafficSnapshot {
 		s.DNSPrimaryWins, s.DNSBackupWins = c.resolver.primaryWins.Load(), c.resolver.backupWins.Load()
 		s.DNSDirectTimeouts, s.DNSDirectErrors, s.DNSDirectRetries = c.resolver.directTimeouts.Load(), c.resolver.directErrors.Load(), c.resolver.directRetries.Load()
 		r := c.resolver
+		s.DNSNoData, s.DNSAliasNoData, s.DNSNameErrors = r.noData.Load(), r.aliasNoData.Load(), r.nameErrors.Load()
 		s.DNSBadEnvelope = r.rejections[dnsBadEnvelope].Load()
 		s.DNSServFail = r.rejections[dnsServFail].Load()
 		s.DNSRefused = r.rejections[dnsRefused].Load()
