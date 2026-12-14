@@ -173,6 +173,7 @@ func run() (err error) {
 	frontend := flag.String("frontend", "direct", "direct or actual native TUN application path")
 	probeTimeout := flag.Duration("probe-timeout", 3*time.Second, "application echo deadline; 30s only in abrupt rate-collapse recovery model")
 	duration := flag.Duration("duration", 12*time.Second, "application send duration per phase")
+	rc6Retention := flag.Bool("rc6-retention", false, "seed the RC6 session-ready server reservations in the generated fixture")
 	recoveredVector := flag.String("recovered-client-bytes", "", "generated fixture only: exact per-account conservative crash debts")
 	fieldMix := flag.Bool("field-mix", false, "overlap TLS opens, fragmented ramp and six independent UDP flows")
 	packets := flag.Bool("packet-train", false, "add timed 40/20 pps native UDP echo trains")
@@ -410,6 +411,15 @@ func run() (err error) {
 		packetPort = uint16(sock.LocalAddr().(*net.UDPAddr).Port)
 		r.PacketTrain = make(map[string][]float64)
 	}
+	if *rc6Retention {
+		if *label != "candidate" || !*productionGrant || len(cfg.Accounts) != 15 {
+			return errors.New("RC6 retention requires a generated fifteen-account candidate")
+		}
+		serverProfile := servercfg.Profile{Server: cfg.Server, User: user, Accounts: cfg.Accounts}
+		if err = seedRecoveredAmounts(filepath.Join(*state, "server"), serverProfile, rc6Recovered[:], "s2c"); err != nil {
+			return err
+		}
+	}
 	serverDone := make(chan error, 1)
 	go func() {
 		serverDone <- serveFixture(ctx, cfg, filepath.Join(*state, "server"), listener.Addr().String(), echo.Addr().String(), packetTarget, *encryptedExit)
@@ -451,7 +461,11 @@ func run() (err error) {
 		if *label != "candidate" {
 			return errors.New("recovered debt fixture is candidate-only")
 		}
-		if err = seedRecoveredAmounts(filepath.Join(*state, "client"), profile, recoveredAmounts); err != nil {
+		clientDir := filepath.Join(*state, "client")
+		if *frontend != "direct" {
+			clientDir = filepath.Join(clientDir, "transport")
+		}
+		if err = seedRecoveredAmounts(clientDir, profile, recoveredAmounts, "c2s"); err != nil {
 			return err
 		}
 		for _, amount := range recoveredAmounts {
@@ -1019,17 +1033,29 @@ func targets(r result) map[string]bool {
 	return t
 }
 
+// Only anonymous byte counts from the server session_ready row. The
+// underlying old messages are unknown and are not fabricated here.
+var rc6Recovered = [...]uint64{
+	6967405, 3719915, 7177577, 5004490, 4603066, 5258672, 5256068, 5722236,
+	17783416, 83023, 101514, 353371, 2734, 1381, 0,
+}
+
 // Conservative crash debt can exceed the surviving message bytes. The generated
 // provider independently seeds retained controls/history; only production audited
 // recovery can release this old reservation. No running ledger is edited.
-func seedRecoveredAmounts(dir string, p servercfg.Profile, amounts []uint64) error {
+func seedRecoveredAmounts(dir string, p servercfg.Profile, amounts []uint64, direction string) error {
+	if len(amounts) != len(p.Accounts) || (direction != "s2c" && direction != "c2s") {
+		return errors.New("invalid generated retention fixture")
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	b := append(append([]byte("ITOM-mailstream-profile\x00"), p.Server[:]...), []byte("\x00"+p.User.ID)...)
+	// The RC2–RC7 harness targets the recovery-v1 layout. Seeding the
+	// previous namespace silently tests a clean store instead.
+	b := append(append([]byte("ITOM-mailstream-profile-recovery-v1\x00"), p.Server[:]...), []byte("\x00"+p.User.ID)...)
 	h := sha256.Sum256(b)
 	identity := "m1-" + hex.EncodeToString(h[:16])
-	path := filepath.Join(dir, "mailstream-"+identity+"-c2s.db")
+	path := filepath.Join(dir, "mailstream-"+identity+"-"+direction+".db")
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		return errors.New("fixture ledger must not already exist")
 	}
@@ -1043,7 +1069,7 @@ func seedRecoveredAmounts(dir string, p servercfg.Profile, amounts []uint64) err
 		if err != nil {
 			return err
 		}
-		if err = bucket.Put([]byte("binding"), []byte(identity+"/c2s")); err != nil {
+		if err = bucket.Put([]byte("binding"), []byte(identity+"/"+direction)); err != nil {
 			return err
 		}
 		for index, account := range p.Accounts {

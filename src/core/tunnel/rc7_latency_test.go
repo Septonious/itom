@@ -134,3 +134,90 @@ func TestRC7RejoinUsesRecentService(t *testing.T) {
 		t.Fatal("stale service prevented exploration")
 	}
 }
+
+func TestRC7ReplaysRC6StorageRollback(t *testing.T) {
+	a, m := storageFixture(t)
+	// session_ready and the following two controller ticks. Headroom alone
+	// appeared ample, but this line had >16 MiB of inherited reservations.
+	grant := a.grant("one")
+	inv := map[string]mailstream.MailAccountSnapshot{}
+	for i, l := range m.Lines {
+		if i == 8 {
+			l.RecoveredBytes = 17783416
+			l.BulkHeadroomBytes = 48801160
+			l.StoragePressure = true
+		}
+		l.Data, l.Writer, l.ControlWriter = true, true, true
+		inv[l.Account] = l
+		m.Lines[i] = l
+	}
+	if got := initialGrantPreference(a.accounts, m.Lines)[:8]; slices.Contains(got, "a09") || !slices.Contains(got, "a10") || !slices.Contains(got, "a11") {
+		t.Fatal(got)
+	}
+	spare := a.readySpares("one", grant, nil, inv)
+	if !slices.Equal(spare, a.accounts[9:]) {
+		t.Fatal("borrowed distressed line", spare)
+	}
+	// Existing controller must still treat pressure after admission as severe.
+	m.Lines[8].Allocated = true
+	if o := new(capacityObserver).observe(time.Now(), m, mailstream.Snapshot{}, 0, 0); o.Severe || o.Ready != 9 {
+		t.Fatal("unrelated pressure", o)
+	}
+	m.Lines[8].PeerStoragePressure = true
+	if o := new(capacityObserver).observe(time.Now(), m, mailstream.Snapshot{}, 0, 0); !o.Severe {
+		t.Fatal(o)
+	}
+	l := inv["a09"]
+	l.StoragePressure = false
+	inv["a09"] = l
+	if got := a.readySpares("one", grant, map[string]bool{"a10": true}, inv); got[0] != "a09" || slices.Contains(got, "a10") {
+		t.Fatal("recovered or occupied", got)
+	}
+}
+
+func TestRC7CoverBusyPublisherWithoutReplacingNextSample(t *testing.T) {
+	var sweep pinnedSweep
+	ids := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	var calls []string
+	start := func(id string) bool { calls = append(calls, id); return id != "b" && id != "e" }
+	for range 4 {
+		sweep.offer(ids, start)
+	}
+	if !slices.Equal(calls, []string{"a", "b", "c", "b", "d"}) {
+		t.Fatal(calls)
+	}
+	sweep.offer(ids, start)
+	sweep.offer([]string{"c", "f", "g"}, start)
+	if !slices.Equal(calls[5:], []string{"e", "f"}) {
+		t.Fatal("retired account retried", calls)
+	}
+	sweep.offer(nil, start)
+	if sweep != (pinnedSweep{}) {
+		t.Fatal("obsolete grant retained", sweep)
+	}
+}
+
+func TestRC7ProbePeakAndLongRunBound(t *testing.T) {
+	for n := 2; n <= 20; n++ {
+		ids := make([]string, n)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("a%02d", i)
+		}
+		var s pinnedSweep
+		successes := 0
+		for tick := range 160 {
+			calls := 0
+			s.offer(ids, func(id string) bool {
+				calls++
+				if (tick+int(id[2]))%3 == 0 {
+					return false
+				}
+				successes++
+				return true
+			})
+			if calls > (n+4)/5 || successes > (tick+1)*((n+7)/8) {
+				t.Fatalf("n=%d tick=%d calls=%d successes=%d", n, tick, calls, successes)
+			}
+		}
+	}
+}

@@ -23,7 +23,7 @@ def build(package, dest):
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
-def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False, packets=False, field_mix=False, field_tail=False, early_visible=False, tail_source=None, mobile_trial=None):
+def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False, packets=False, field_mix=False, field_tail=False, early_visible=False, tail_source=None, rc6_retention=False, mobile_trial=None):
     if mobile_trial is not None and (not diagnostic or profile != "mobile" or
                                      mobile_trial not in ("timed", "file", "drain")):
         raise ValueError("the mobile workload is diagnostic only")
@@ -71,6 +71,10 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                        "-active-grant", str(fixed_accounts or 8), "-account-probes", "-light-cycles", str(cycles),
                        "-duration", f"{seconds}s", "-streams", "8", "-download-first",
                        "-idle-probes", "24", "-post-probes", "24"]
+            if rc6_retention:
+                if tail_source != "rc6-lines" or fixed_accounts is not None:
+                    raise ValueError("RC6 reservations require the paired account replay")
+                command.append("-rc6-retention")
             if mobile_trial:
                 command.append("-cellular")
                 if mobile_trial == "timed":

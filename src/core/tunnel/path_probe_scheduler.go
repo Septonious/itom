@@ -107,11 +107,38 @@ func (p *probeClock) take() (pinned bool, next time.Duration) {
 	return pinned, step
 }
 
+// A busy publisher can decline the only opportunity in a short phase.
+// For single-line slots, give one declined admission a second chance at
+// the following pinned turn. Retire it on removal or another
+// refusal. Never retransmit a submitted probe or displace the next account.
+type pinnedSweep struct {
+	last, deferred string
+}
+
+func (s *pinnedSweep) offer(active []string, start func(string) bool) {
+	selected := nextProbeGroup(active, s.last)
+	previous := s.deferred
+	s.deferred = ""
+	if len(selected) == 0 {
+		s.last = ""
+		return
+	}
+	s.last = selected[len(selected)-1]
+	for _, account := range selected {
+		if !start(account) && len(active) >= 6 && len(active) <= 8 {
+			s.deferred = account
+		}
+	}
+	if previous != "" && len(active) >= 6 && len(active) <= 8 && previous != s.last && slices.Contains(active, previous) {
+		start(previous)
+	}
+}
+
 func (c *Client) runMailPathProbes(ctx context.Context) {
 	var clock probeClock
 	timer := time.NewTimer(mainProbeTick / 2)
 	defer timer.Stop()
-	last := ""
+	var sweep pinnedSweep
 	var storage [20]string
 	results := c.session.PathProbeResults()
 	for {
@@ -135,15 +162,13 @@ func (c *Client) runMailPathProbes(ctx context.Context) {
 			}
 			active := c.session.PathProbeAccounts(storage[:0])
 			slices.Sort(active)
-			selected := nextProbeGroup(active, last)
-			if len(selected) > 0 {
-				last = selected[len(selected)-1]
-			}
-			for _, account := range selected {
+			sweep.offer(active, func(account string) bool {
 				if err := c.session.StartPathProbe(account, now); err != nil {
 					c.notePathProbeSkip(account)
+					return false
 				}
-			}
+				return true
+			})
 		}
 	}
 }

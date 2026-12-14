@@ -74,8 +74,11 @@ def main():
     parser.add_argument("--field-tail", action="store_true", help="time-varying CONTROL service from a field capture")
     parser.add_argument("--tail-source", choices=["direct", "exit", "rc6", "rc6-lines", "rc6-adverse"],
                         help="select the RC5 or RC6 timing capture independently of the test route")
+    parser.add_argument("--rc6-retention", action="store_true", help="restore the initial RC6 server ledger in the generated profile")
     parser.add_argument("--early-visible", action="store_true", help="control visibility sensitivity with constant tag budget")
     args = parser.parse_args()
+    if args.rc6_retention and args.tail_source != "rc6-lines":
+        parser.error("--rc6-retention requires --tail-source rc6-lines")
     if args.tail_source and not args.field_tail:
         parser.error("--tail-source requires --field-tail")
     if args.early_visible and not args.field_tail:
@@ -96,7 +99,7 @@ def main():
         issues = run(provider, worker, args.out, 15, 'plus' if args.pressure else 'minus', 0, False, encrypted=args.field_mix != 'direct',
                      profile='rc3-home', diagnostic=True, account_ceiling=0 if args.dynamic else 8,
                      expected_revision=args.revision, trace_home=True, churn=args.pressure, packets=args.packets, field_mix=bool(args.field_mix),
-                     field_tail=args.field_tail, early_visible=args.early_visible, tail_source=args.tail_source)
+                     field_tail=args.field_tail, early_visible=args.early_visible, tail_source=args.tail_source, rc6_retention=args.rc6_retention)
     data = json.loads((args.out/'result.json').read_text())
     if (data.get('diagnostics') or {}).get('Revision') != args.revision:
         issues.append('unexpected revision')
@@ -142,6 +145,17 @@ def main():
                   dynamic=args.dynamic,
                   diagnostic_only=True, issues=issues, stage=data.get('stage'),
                   server=server_samples(args.out, data.get('Phases')))
+    if args.rc6_retention:
+        rows = [json.loads(line) for path in args.out.glob("candidate-server-trace.jsonl*")
+                for line in path.read_text().splitlines() if '"session_ready"' in line]
+        if len(rows) != 1:
+            issues.append("missing single session-ready record")
+        else:
+            lines = rows[0]["Mail"]["lines"]
+            report["recovered_bytes"] = [line["recovered_retention_bytes"] for line in lines]
+            report["startup_pressure"] = [line["account"] for line in lines if line["storage_pressure"]]
+            if len(lines) != 15 or report["startup_pressure"] != ["a09"] or report["recovered_bytes"][8] != 17783416:
+                issues.append("RC6 inherited pressure missing")
     report['latency_failures'] = latency_failures(report)
     output(args.out/'replay.json', report)
     print(identity, issues)

@@ -259,14 +259,7 @@ func (a *sessionAdmission) capacityTick(id string, s *mailstream.Session, mail m
 	for _, l := range mail.Lines {
 		inventory[l.Account] = l
 	}
-	spare := []string{}
-	for _, name := range a.accounts {
-		l, ok := inventory[name]
-		if !ok || !a.eligible(id, name) || used[name] || slices.Contains(grant, name) || !l.Ready || l.Failure != "" || l.BulkBlocked || l.PeerStoragePressure || l.PeerUnavailable || l.BulkHeadroomBytes < storageGrantMinimumHeadroom {
-			continue
-		}
-		spare = append(spare, name)
-	}
+	spare := a.readySpares(id, grant, used, inventory)
 	limit = min(limit, len(grant)+len(spare))
 	state.baseline, state.ceiling, state.spareCount = base, limit, len(spare)
 	var d accountpolicy.Decision
@@ -355,4 +348,27 @@ func diversifyReady(ids []string, base int, lines map[string]mailstream.MailAcco
 		ids[pos], ids[i] = ids[i], ids[pos]
 		pos++
 	}
+}
+
+// Expansion is optional. A locally pressured mailbox becomes peer pressure
+// as soon as the other endpoint sees its status. Borrowing it can therefore
+// trigger a rollback even during healthy delivery. Leave it available for
+// durable recovery and re-evaluate it from the next snapshot. Mandatory
+// repair and the two-account minimum remain separate from this filter.
+func (a *sessionAdmission) readySpares(id string, grant []string, used map[string]bool, inventory map[string]mailstream.MailAccountSnapshot) []string {
+	var spare []string
+	for _, name := range a.accounts {
+		l, ok := inventory[name]
+		if !ok || !a.eligible(id, name) || used[name] || slices.Contains(grant, name) {
+			continue
+		}
+		if !l.Ready || l.Failure != "" || l.PeerUnavailable || l.WriterRecovering || l.BulkBlocked || l.BulkHeadroomBytes < storageGrantMinimumHeadroom {
+			continue
+		}
+		if l.ControlBackpressure || l.StoragePressure || l.PeerStoragePressure {
+			continue
+		}
+		spare = append(spare, name)
+	}
+	return spare
 }

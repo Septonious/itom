@@ -43,6 +43,9 @@ jobs:
           - {trial: 22, args: '--field-mix direct --field-tail --tail-source rc6-lines'}
           - {trial: 23, args: '--field-mix direct --field-tail --tail-source rc6-lines', rc6: true}
           - {trial: 24, args: '--field-mix direct --field-tail --tail-source rc6-adverse'}
+          # Matching session-ready server reservations, including the pressured ninth line.
+          - {trial: 25, args: '--field-mix direct --field-tail --tail-source rc6-lines --rc6-retention'}
+          - {trial: 26, args: '--field-mix direct --field-tail --tail-source rc6-lines --rc6-retention', rc6: true}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
