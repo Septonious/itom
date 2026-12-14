@@ -230,23 +230,6 @@ func run() (err error) {
 		defer func() { pprof.StopCPUProfile(); f.Close() }()
 	}
 	r := result{Version: *label, Stage: "configuration", EncryptedExit: *encryptedExit}
-	// Capture the running fixture before session teardown purges its files.
-	snapshotTraces := func() {
-		for _, side := range []string{"server", "client"} {
-			for _, suffix := range []string{"", ".1", ".2", ".3", ".4", ".5", ".6"} {
-				traceDir := filepath.Join(*state, side)
-				if side == "client" && *frontend != "direct" {
-					traceDir = filepath.Join(traceDir, "transport")
-				}
-				// The live trace can exceed 2 MiB before the first
-				// rotation. Preserve complete slices up to TraceFileBytes.
-				body, e := os.ReadFile(filepath.Join(traceDir, "transport-trace.jsonl"+suffix))
-				if e == nil && len(body) <= 16<<20 {
-					_ = os.WriteFile(filepath.Join(filepath.Dir(*out), *label+"-"+side+"-trace.jsonl"+suffix), body, 0600)
-				}
-			}
-		}
-	}
 	defer func() {
 		if err != nil {
 			r.Error = err.Error()
@@ -269,7 +252,9 @@ func run() (err error) {
 			_ = json.NewDecoder(response.Body).Decode(&r.Provider)
 		}
 	}()
-	budget := time.Duration(*lightCycles)*75*time.Second + 2*(*duration)*time.Duration(*cycles) + 90*time.Second
+	// Captured replays request an extra observation window before load.
+	// Keep it out of the default run budget, including the final probe drain.
+	budget := time.Duration(*lightCycles)*75*time.Second + 2*(*duration)*time.Duration(*cycles) + 90*time.Second + *idleObserve
 	if *recoveredMiB > 0 || *recoveredVector != "" {
 		budget += 60*time.Second + 2*(*duration)
 	}
@@ -480,7 +465,16 @@ func run() (err error) {
 	}
 	r.ClientStartMS = time.Since(started).Milliseconds()
 	defer client.Close()
-	defer snapshotTraces()
+	// Snapshot after probe settlement and before either session purges its files.
+	defer func() {
+		captureErr := snapshotTraces(*state, filepath.Dir(*out), *label, *frontend)
+		if *idleObserve > 0 && r.Success {
+			if e := errors.Join(ctx.Err(), captureErr); e != nil {
+				r.Success, r.Stage, r.Targets = false, "trace_capture", nil
+				err = errors.Join(err, e)
+			}
+		}
+	}()
 	defer func() { r.Diagnostics = json.RawMessage(client.Diagnostics()) }()
 	ready := time.NewTimer(45 * time.Second)
 	defer ready.Stop()

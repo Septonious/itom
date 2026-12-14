@@ -109,7 +109,7 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
             if encrypted:
                 command.append("-encrypted-exit")
             result = subprocess.run(command, env=dict(os.environ, SSL_CERT_FILE=cfg["root"]),
-                                    stdout=log, stderr=log, timeout=2*seconds + 100 + 75*cycles)
+                                    stdout=log, stderr=log, timeout=2*seconds + 100 + 75*cycles + OBSERVED.get(tail_source, 0))
         finally:
             proc.terminate()
             try:
