@@ -468,6 +468,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	var feedbackUntil time.Time
 	join := -1
 	var burst controlTurn
+	var freshBulk bool
 	if ordinary {
 		if exclude == nil && !l.grantChanging && l.grantSession == packetID &&
 			l.peerSession == packetID && len(body) <= 4096+13+headerSize+16 {
@@ -505,6 +506,10 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		l.roundRobin++
 	} else {
 		start = l.startBulkTurn(time.Now())
+		// Once a turn has begun, finish the container on its writer. Never
+		// move already accepted bytes or interfere with the startup spread.
+		freshBulk = matched && sequence != 0 && l.bulkPackets == 0 && l.bulkStartupBytes <= 0 &&
+			l.adaptiveAccounts.Load() && !l.grantChanging
 	}
 	// Only the first reader is open on a cold client. Before Attach, return
 	// ACCEPT and the first READY_ACK to the requesting mailbox if possible.
@@ -587,7 +592,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		} else if order != nil {
 			index = order[n%count]
 		}
-		idlePass := n < scans-count
+		idlePass := priority && n < scans-count
 		emptyPass := emptyFirst && n<count
 		// The first copy has already been accepted. An optional hedge
 		// on a busy writer cannot preempt an in-flight APPEND. Preserve
@@ -606,7 +611,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 			a.mu.Unlock()
 			continue
 		}
-		if a.failed && !idlePass {
+		if a.failed && !idlePass && (priority || n < count) {
 			failed++
 		}
 		budget := prototypePhysicalBudget
@@ -640,6 +645,14 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		if !available || n < 0 && (!independent || !a.canJoinControlLocked(burst, sharing)) ||
 			n >= 0 && idlePass && (!independent || !a.preferredControlWriterLocked(emptyPass)) ||
 			nextFeedback && idlePass && !emptyPass && !a.feedbackNextLocked() {
+			a.mu.Unlock()
+			continue
+		}
+		// A full two-tag DATA publisher cannot start another APPEND. Give
+		// other granted writers one turn before queuing behind it. The
+		// second scan keeps ordinary admission when every writer is busy.
+		if freshBulk && n < count && a.writer.dataPublishing.Load() >= dataPipelineDepth {
+			scans = 2 * count
 			a.mu.Unlock()
 			continue
 		}
@@ -1484,7 +1497,7 @@ func (a *mailAccountState) run() {
 			operation = nil
 			continue
 		}
-		if inFlight >= 2 {
+		if inFlight >= dataPipelineDepth {
 			select {
 			case <-a.ctx.Done():
 				return
@@ -1746,12 +1759,17 @@ func (a *mailAccountState) run() {
 			a.link.note("append", a.config.ID, packet, generation, work.control)
 		}
 		appendStarted := time.Now()
-        actorControl:=work.control
-        if actorControl {
-            target.actorControlActive.Add(1)
-            a.actorControlStarts.Add(1)
-            if len(target.interactiveTags)>0 {a.actorControlOverlaps.Add(1)}
-        }
+		// Count the literal write as well as the tag wait. Keep the counter
+		// on this pipe so late completions cannot affect a replacement.
+		publishing := &target.dataPublishing
+		if work.control {
+			publishing = &target.actorControlActive
+			a.actorControlStarts.Add(1)
+			if len(target.interactiveTags) > 0 {
+				a.actorControlOverlaps.Add(1)
+			}
+		}
+		publishing.Add(1)
 		obs := a.fieldAppend(target, work.control, appendStarted, work.queuedAt, len(encoded))
 		cmd, startErr := target.startAppend(folder, encoded)
 		obs.row()
@@ -1765,7 +1783,7 @@ func (a *mailAccountState) run() {
 			lastBulkWrite = lastWrite
 		}
 		if startErr != nil {
-            if actorControl {target.actorControlActive.Add(-1)}
+			publishing.Add(-1)
 			if a.parking.Load() {
 				continue
 			}
@@ -1777,7 +1795,7 @@ func (a *mailAccountState) run() {
 			defer appendWait.Done()
 			result, err := cmd.Wait()
 			obs.finish(err)
-            if actorControl {target.actorControlActive.Add(-1)}
+			publishing.Add(-1)
 			if err == nil {
 				if segment == nil {
 					a.controlAppended(result, len(encoded))
@@ -2065,6 +2083,8 @@ func (l *IMAPLink) snapshot(live bool) MailSnapshot {
 	return s
 }
 
+const dataPipelineDepth = 2
+
 type mailPipe struct {
 	fieldOwner *mailAccountState
 	path                pathdiag.Connection
@@ -2079,7 +2099,8 @@ type mailPipe struct {
 	controlStarted      atomic.Int64
 	controlReleased     chan struct{} // coalesced wake-up for the sole publisher
 	interactiveTags     chan struct{}
- actorControlActive atomic.Int32
+	actorControlActive  atomic.Int32
+	dataPublishing      atomic.Int32
 	interactiveWait     sync.WaitGroup
 	fetchBatch          uint32 // immutable after attachment; zero preserves the eight-container default
 	client              *imapclient.Client

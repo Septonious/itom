@@ -33,7 +33,7 @@ type summary struct {
 
 func describe(rows stream) summary {
 	first, last := rows[0], rows[len(rows)-1]
-	r := summary{Windows: len(rows), FirstUS: first.ElapsedUS, LastUS: last.ElapsedUS, DroppedCommands: last.CommandDrops, DroppedProbes: last.ProbeDrops, Timing: map[string]distribution{}, DeliveredBytes: map[int64]uint64{}}
+	r := summary{Windows: len(rows), FirstUS: first.ElapsedUS, LastUS: last.ElapsedUS, DroppedCommands: last.CommandDrops, DroppedProbes: last.ProbeDrops, Timing: dataQueueTiming(rows), DeliveredBytes: map[int64]uint64{}}
 	var prev *window
 	ops := [8]string{"", "control_fetch", "data_fetch", "control_append", "data_append", "data_audit", "idle_notify", "idle_timer"}
 	samples := map[string][]int64{}

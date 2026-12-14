@@ -127,9 +127,24 @@ func TestPhaseKeepsCrossBoundaryTimeoutAndDecline(t *testing.T) {
 }
 
 func TestFieldBuildAndTransientGrantEvidence(t *testing.T) {
+	if supportedBuild("itom-2-0-rc100") || supportedBuild("") {
+		t.Fatal("unknown revision accepted")
+	}
+	for _, revision := range []string{"itom-2-0-rc9", "itom-2-0-rc10"} {
+		t.Run(revision, func(t *testing.T) {
+			if !supportedBuild(revision) {
+				t.Fatal("unsupported revision")
+			}
+			checkGrantEvidence(t, revision)
+		})
+	}
+}
+
+func checkGrantEvidence(t *testing.T, revision string) {
+	t.Helper()
 	phone, server := archive(t, false), archive(t, true)
 	const oldKey = "itom-2-0-rc8/" + sessionKey
-	const key = "itom-2-0-rc9/" + sessionKey
+	key := revision + "/" + sessionKey
 	upgrade := func(m map[string]stream) {
 		m[key] = m[oldKey]
 		delete(m, oldKey)

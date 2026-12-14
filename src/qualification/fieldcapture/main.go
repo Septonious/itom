@@ -29,6 +29,16 @@ type record struct {
 	Window          *window
 }
 
+const legacyFieldBuild = "itom-2-0-rc8"
+
+func supportedBuild(revision string) bool {
+	switch revision {
+	case legacyFieldBuild, "itom-2-0-rc9", "itom-2-0-rc10":
+		return true
+	}
+	return false
+}
+
 func readArchive(name string, server bool, groups map[string]stream) error {
 	z, err := zip.OpenReader(name)
 	if err != nil {
@@ -71,7 +81,7 @@ func scan(r io.Reader, server bool, groups map[string]stream) error {
 			continue
 		}
 		w := e.Window
-		if e.Server != server || (e.Revision != "itom-2-0-rc8" && e.Revision != "itom-2-0-rc9") || w == nil || w.Sequence == 0 || w.ElapsedUS <= 0 || w.ElapsedUS > 1<<55 || len(w.Commands) > 512 || len(w.Probes) > 128 {
+		if e.Server != server || !supportedBuild(e.Revision) || w == nil || w.Sequence == 0 || w.ElapsedUS <= 0 || w.ElapsedUS > 1<<55 || len(w.Commands) > 512 || len(w.Probes) > 128 {
 			return errors.New("wrong build, side or window")
 		}
 		if _, err := hex.DecodeString(w.Pair); len(w.Pair) != 24 || err != nil {
@@ -110,10 +120,10 @@ func match(phone, server map[string]stream) (pair, error) {
 	var paired pair
 	for k, rows := range phone {
 		paired = pair{rows, server[k]}
-		if strings.HasPrefix(k, "itom-2-0-rc9/") {
+		if !strings.HasPrefix(k, legacyFieldBuild+"/") {
 			for _, side := range paired {
 				if !slices.ContainsFunc(side, func(w *window) bool { return w.Grant != nil }) {
-					return pair{}, errors.New("missing RC9 grant evidence")
+					return pair{}, errors.New("missing account grant evidence")
 				}
 			}
 		}

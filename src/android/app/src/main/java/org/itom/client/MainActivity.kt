@@ -105,7 +105,7 @@ fun errorText(code: String) = when (code) {
     "VAULT_UNAVAILABLE" -> "Secure storage is unavailable. Your data is retained; retry after unlocking the device."
     "VAULT_WRITE_FAILED" -> "Saving could not be confirmed. Check available storage and tap Retry to reload."
     "VPN_PERMISSION_REQUIRED", "VPN_PERMISSION_REVOKED" -> "Allow ITOM to create a VPN connection."
-    "LOCKDOWN_REQUIRED" -> "In Android VPN settings enable Always-on VPN and Block connections without VPN for ITOM RC9."
+    "LOCKDOWN_REQUIRED" -> "In Android VPN settings enable Always-on VPN and Block connections without VPN for ITOM RC10."
     "NO_NETWORK", "UNDERLYING_DNS_MISSING" -> "No available network or DNS servers."
     "UNDERLYING_NETWORK_FAILED" -> "Android could not use the selected network. Check the connection and reconnect."
     "IMAP_MAILBOX_STATE_CHANGED" -> "The mail server changed mailbox state. ITOM is reconnecting."
