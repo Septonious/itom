@@ -92,9 +92,14 @@ exact mailbox identity. Verify identity before allocating resources. Reject
 stale callbacks after rotation. A completed write, a visible message, verified
 delivery and consumer progress are separate events. Retain the charge for an
 ambiguous write until reconciled. Preserve ownership across interruption.
-Require exact UID and UIDVALIDITY evidence before reuse. Keep automatic folder
-DELETE disabled. Never recover a missing or empty ledger by silently creating
-a replacement. Creation must be explicit, with private files in a trusted directory.
+Require exact UID and UIDVALIDITY evidence before reuse.
+Under the [RC13 lifetime requirement](stage2/rc13.md), the primary
+must retire verified session folders automatically after the session ends.
+Use the quiet maintenance lease, validate ownership, empty and recheck the
+exact mailbox, then verify its absence. Keep the persistent namespace and
+discovery folders. Never delete a folder during live delivery.
+Never recover a missing or empty ledger by silently creating a replacement.
+Creation must be explicit, with private files in a trusted directory.
 
 A useful accounting check from the handoff is 24,000 planned literal bytes.
 One interrupted run reported 218 verified, 1,954 written but unread and

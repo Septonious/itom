@@ -2,6 +2,12 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## RC13 session retirement
+
+Follow the [RC13 field procedure](rc13.md). Export both traces before disconnect. Keep the primary running and observe the next idle audit in manager option 10 or the service journal. Check the denominator, remaining names and quarantine state. Confirm the result independently in the provider inventory.
+Include normal stop, immediate reconnect, interrupted cleanup and a primary restart with abandoned mail. Keep shared discovery and ownership mailboxes intact. Never run a broad purge for a retirement test.
+Run the lifecycle tests with the race detector. Record trace-on and trace-off results separately and compare against a repeated connection in the same mode.
+
 ## RC12 forwarding and transfer comparisons
 
 Follow the [RC12 instructions](rc12.md). Record the primary mode with 19 → 4, independently of router configuration. Use the same profile and Speedtest destination twice in one session, then compare against a fresh connection. Export both sides before disconnecting.

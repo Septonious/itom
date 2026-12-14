@@ -4,6 +4,8 @@
 
 ## Decision register
 
+[RC13 session retirement, portrait UI and RC12 field comparison](../rc13.md) · Packaged 1aad3514 · Tests through b37774aa · All 160 session names removed on loopback · Standalone passed · One of four home and zero of six mobile trials passed · Field acceptance open.
+
 [RC12 forwarding modes and paired RC11 transfers](../rc12.md) · Packaged efb9e3db · Sender analysis 8ed12521 · Standalone 19/19. Home standard 0/4, low latency 0/4, mobile 0/6. Field acceptance remains open.
 
 [RC11 direct resolver policy and RC10 route comparison](../rc11.md) · Packaged e06f7810 · Offline importer 2d0cf37e · Standalone passed. Home standard 1/4, low latency 0/4, mobile 1/6. Field acceptance remains open.

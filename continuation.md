@@ -7,6 +7,14 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC13 session retirement and portrait UI · 14 December 2026
+
+Use the [RC13 matched field pair and test record](docs/stage2/rc13.md) at 1aad3514. The following two commits through b37774aa add tests only.
+The owner requires zero verified session mailboxes after disconnect. This supersedes the earlier blanket prohibition on folder deletion for this specific idle path. Preserve the shared CU/CD pair and namespace owner.
+Leave the primary running after disconnect. With server diagnostics enabled, confirm all accounts were audited and no session names remain in the session_cleanup log. Do not use full purge as a routine cleanup step.
+The RC12 field pair showed a shared endpoint stall on three sockets. The recording cannot establish why the earlier connection was faster.
+Standalone passed. Home, mobile, provider cleanup and phone performance acceptance remain open.
+
 ## Stage II · RC12 forwarding modes and same-session variation · 14 December 2026
 
 Use the [RC12 field pair and analysis](docs/stage2/rc12.md) at efb9e3db. Use 8ed12521 or later for per-phase sender evidence.
