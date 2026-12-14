@@ -581,6 +581,13 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	if emptyFirst {
 		scans += count
 	}
+	// Only bias fresh reservations, including exploration and optional
+	// joins. Retain the unrestricted final pass for availability. Existing
+	// feedback batches, DATA, pinned probes and recovery keep their routes.
+	var delayed [20]bool
+	if l.client && l.adaptiveAccounts.Load() && (ordinary || freshFeedback) {
+		delayed = l.delayedControlPaths(packetID, peerAllowed, time.Now())
+	}
 	firstScan := 0
 	if join >= 0 && join < count {
 		firstScan = -1
@@ -593,6 +600,9 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 			index = order[n%count]
 		}
 		idlePass := priority && n < scans-count
+		if idlePass && delayed[index] {
+			continue
+		}
 		emptyPass := emptyFirst && n<count
 		// The first copy has already been accepted. An optional hedge
 		// on a busy writer cannot preempt an in-flight APPEND. Preserve

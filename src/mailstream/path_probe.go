@@ -324,7 +324,7 @@ func (s *Session) handlePathProbe(f frame, seq uint64) {
 		delete(s.pathProbes, f.offset)
 		if account != "" && now.After(p.started) && now.Sub(p.started) < pathProbeTimeout {
 			if a := l.account(account); a != nil {
-				a.round.Store(&verifiedRound{id: s.cipher.id, at: now, elapsed: now.Sub(p.started)})
+				a.recordRound(s.cipher.id, now, now.Sub(p.started))
 			}
 		}
 		kind := "returned"

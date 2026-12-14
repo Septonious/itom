@@ -20,6 +20,7 @@ type verifiedRound struct {
 	id      SessionID
 	at      time.Time
 	elapsed time.Duration
+	prior   [2]roundSample
 }
 
 // Called under the account lock. A verified same-account round expires
