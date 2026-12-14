@@ -22,7 +22,7 @@ func TestRC7ProbeBudgetAndCoverage(t *testing.T) {
 		var elapsed time.Duration
 		for i := 0; i < 16; i++ {
 			pinned, delay := clock.take()
-			if pinned != (i%2 == 1) || delay != 125*time.Millisecond {
+			if pinned != (i%2 == 1) || delay != 250*time.Millisecond {
 				t.Fatal("colliding clocks", i, delay)
 			}
 			elapsed += delay
@@ -37,7 +37,7 @@ func TestRC7ProbeBudgetAndCoverage(t *testing.T) {
 				seen[id] = true
 			}
 		}
-		if len(seen) != n || adaptive != 8 || elapsed != 2*time.Second || n == 8 && attempts != 8 {
+		if len(seen) != n || adaptive != 8 || elapsed != 4*time.Second || n == 8 && attempts != 8 {
 			t.Fatalf("n=%d sampled=%d adaptive=%d pinned=%d time=%v", n, len(seen), adaptive, attempts, elapsed)
 		}
 	}

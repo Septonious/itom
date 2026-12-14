@@ -421,7 +421,7 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 		first, done := context.WithTimeout(life, 5*time.Second)
 		_, _ = client.samplePing(first)
 		done()
-		nextIngress=time.Now().Add(4*time.Second)
+		nextIngress=time.Now().Add(ingressProbeTick)
 		for {
 			select {
 			case <-life.Done():
@@ -435,7 +435,7 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 					probe, done := context.WithTimeout(life, 5*time.Second)
 					_, _ = client.samplePing(probe)
 					done()
-					nextIngress=time.Now().Add(4*time.Second)
+					nextIngress=time.Now().Add(ingressProbeTick)
 				}
 				if o.Diagnostics {
 					recordRuntime()

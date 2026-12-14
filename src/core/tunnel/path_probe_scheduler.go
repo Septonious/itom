@@ -8,9 +8,12 @@ import (
 	"itom.local/mailstream"
 )
 
-const mainProbeTick = 250 * time.Millisecond
-const accountGroupTick = 250 * time.Millisecond
-const accountWindow = 3 * time.Second
+const (
+	mainProbeTick    = 500 * time.Millisecond
+	accountGroupTick = mainProbeTick
+	accountWindow    = 12 * accountGroupTick
+	ingressProbeTick = 8 * time.Second
+)
 
 type accountRTTValue struct {
 	at time.Time
@@ -72,7 +75,7 @@ func (h *accountRTTHistory) snapshot(now time.Time) AccountPathRTT {
 	return r
 }
 
-// A sweep is at most eight pinned slots (2s), within the 3s diagnostic
+// A sweep is at most eight pinned slots (4s), within the 6s diagnostic
 // window. Each member is offered a slot even if an earlier one was busy.
 // A changing grant never leaves a saved index pointing outside the new set.
 func nextProbeGroup(accounts []string, last string) []string {

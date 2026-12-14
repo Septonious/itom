@@ -24,7 +24,7 @@ func TestRC33RotatingGroups(t *testing.T) {
 func TestRC33AccountWindow(t *testing.T) {
  now:=time.Now()
  var h accountRTTHistory
- h.record(mailstream.PathProbeResult{Token:1,Completed:now.Add(-4*time.Second),RTT:time.Millisecond})
+ h.record(mailstream.PathProbeResult{Token:1,Completed:now.Add(-7*time.Second),RTT:time.Millisecond})
  h.record(mailstream.PathProbeResult{Token:2,Completed:now.Add(-2*time.Second),RTT:50*time.Millisecond})
  h.record(mailstream.PathProbeResult{Token:4,Completed:now.Add(-time.Second),RTT:200*time.Millisecond})
  h.record(mailstream.PathProbeResult{Token:3,Completed:now,RTT:100*time.Millisecond})
@@ -33,5 +33,6 @@ func TestRC33AccountWindow(t *testing.T) {
  h.record(mailstream.PathProbeResult{Token:5,Completed:now,Err:context.DeadlineExceeded})
  r=h.snapshot(now)
  if r.LatestMS!=0 || r.Failures!=1 || r.MinMS!=50 {t.Fatal(r)}
- if r=h.snapshot(now.Add(4*time.Second));r.Samples!=0 || r.LatestMS!=0 {t.Fatal(r)}
+ if r=h.snapshot(now.Add(4*time.Second));r.Samples!=3 || r.LatestMS!=0 {t.Fatal("sweep gap",r)}
+ if r=h.snapshot(now.Add(7*time.Second));r.Samples!=0 || r.LatestMS!=0 {t.Fatal(r)}
 }

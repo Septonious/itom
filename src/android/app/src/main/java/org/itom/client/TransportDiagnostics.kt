@@ -124,7 +124,7 @@ internal fun TransportLine(line: JsonObject) {
             HorizontalDivider(color = Outline)
             Readings(Reading("Download", rate("DownBps")), Reading("Upload", rate("UpBps")))
             val count = path?.field("Samples") ?: "0"
-            Text("Mail RTT · 3 s · $count replies", style = MaterialTheme.typography.labelMedium)
+            Text("Mail RTT · 6 s · $count replies", style = MaterialTheme.typography.labelMedium)
             fun ms(key: String) = path?.field(key)?.toLongOrNull()?.takeIf { it > 0 }?.toString() ?: "—"
             Readings(Reading("Min · ms", ms("MinMS")), Reading("Median", ms("MedianMS")),
                 Reading("P95", ms("P95MS")), Reading("Max", ms("MaxMS")))

@@ -24,5 +24,5 @@ func TestRC34CaptureBoundsAndLifecycle(t *testing.T) {
  if err:=json.Unmarshal([]byte(c.EndPathProbeCapture()),&capture);err!=nil {t.Fatal(err)}
  if len(capture.Samples)!=1 || capture.Samples[0].Scope!=2 || capture.Samples[0].RTTUS!=100000 || capture.SkippedAdaptive!=1 || capture.SkippedPinned!=1 {t.Fatalf("invalid capture %+v",capture)}
  if c.pathCapture!=nil || c.EndPathProbeCapture()!="{}" {t.Fatal("capture did not stop")}
- if mainProbeTick!=250*time.Millisecond || accountGroupTick!=250*time.Millisecond {t.Fatal("unexpected cadence")}
+ if mainProbeTick!=500*time.Millisecond || accountGroupTick!=500*time.Millisecond || ingressProbeTick!=8*time.Second || accountWindow!=6*time.Second {t.Fatal("unexpected cadence")}
 }
