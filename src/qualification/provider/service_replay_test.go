@@ -14,6 +14,9 @@ func TestPairedReaderEnvelopes(t *testing.T) {
 			}
 		}
 		f := fieldTail{route: name, capture: capture}
+		if !f.bindGrant("a01,a02,a03,a04,a05,a06,a07,a08") {
+			t.Fatal("grant")
+		}
 		f.mark("download", start)
 		for _, side := range []bool{false, true} {
 			for _, at := range []time.Time{start.Add(-time.Nanosecond), start.Add(time.Minute)} {
@@ -37,6 +40,9 @@ func TestPairedReaderEnvelopes(t *testing.T) {
 func TestRC22AsymmetricStall(t *testing.T) {
 	start := time.Unix(300, 0)
 	f := fieldTail{route: "rc22-home", capture: observedRuns["rc22-home"]}
+	if !f.bindGrant("a01,a02,a03,a04,a05,a06,a07,a08") {
+		t.Fatal("grant")
+	}
 	f.mark("download", start)
 	for _, x := range []struct {
 		id            string
@@ -56,5 +62,17 @@ func TestRC22AsymmetricStall(t *testing.T) {
 	f.mark("post_load", start)
 	if f.observedService(start, "a02", false, false, 0) >= 100*time.Millisecond {
 		t.Fatal("persistent stall after recovery")
+	}
+}
+
+func TestObservedGrantMapping(t *testing.T) {
+	f := fieldTail{route: "rc22-home", capture: observedRuns["rc22-home"]}
+	if f.bindGrant("a01,a02,a03,a04,a05,a06,a07,a07") || !f.bindGrant("a01,a02,a03,a04,a05,a06,a09,a10") || f.bindGrant("a01,a02,a03,a04,a05,a06,a07,a08") {
+		t.Fatal("bad grant accepted")
+	}
+	start := time.Now()
+	f.mark("download", start)
+	if f.observedService(start, "a10", false, false, 0) != 136*time.Millisecond || f.observedService(start, "a08", false, false, 0) != 0 {
+		t.Fatal("diversified account escaped capture")
 	}
 }

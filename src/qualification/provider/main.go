@@ -713,6 +713,10 @@ func run() error {
 	mux.HandleFunc("/phase", func(w http.ResponseWriter, r *http.Request) {
 		now := time.Now()
 		if tail != nil {
+			if tail.capture != nil && !tail.bindGrant(r.URL.Query().Get("grant")) {
+				http.Error(w, "missing or changed eight-account grant", http.StatusBadRequest)
+				return
+			}
 			tail.mark(r.URL.Query().Get("name"), now)
 		}
 		clientNet.mu.Lock()

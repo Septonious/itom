@@ -605,11 +605,14 @@ func run() (err error) {
 	}
 	r.Stage = "idle"
 	mark := func() error {
-		response, e := (&http.Client{Timeout: 2 * time.Second}).Get(strings.TrimSuffix(p.Metrics, "/metrics") + "/phase?name=" + r.Stage)
+		response, e := (&http.Client{Timeout: 2 * time.Second}).Get(strings.TrimSuffix(p.Metrics, "/metrics") + "/phase?name=" + r.Stage + "&grant=" + strings.Join(r.Granted, ","))
 		if e != nil {
 			return e
 		}
 		response.Body.Close()
+		if response.StatusCode < 200 || response.StatusCode >= 300 {
+			return fmt.Errorf("provider phase rejected: %d", response.StatusCode)
+		}
 		return nil
 	}
 	if err = mark(); err != nil {

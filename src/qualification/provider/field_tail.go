@@ -57,6 +57,7 @@ var exitServer = envelope{
 }
 
 type fieldTail struct {
+	slots        atomic.Pointer[[8]string]
 	capture      *serviceCapture
 	fetchApplied [2]atomic.Uint64
 	rc6          atomic.Pointer[rc6Phase]
