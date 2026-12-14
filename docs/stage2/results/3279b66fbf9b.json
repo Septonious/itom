@@ -1,0 +1,1496 @@
+{
+  "candidate": "3279b66fbf9bd870fd038f4005de158d33f2a8de",
+  "report": "../rc15.md",
+  "diagnostic_only": true,
+  "release_qualified": false,
+  "go": "1.27.1",
+  "route": "direct",
+  "account_limit": 8,
+  "units": "ms unless specified",
+  "workflow_runs": {
+    "integrated": "https://github.com/Septonious/itom/actions/runs/49412398029",
+    "qualification": "https://github.com/Septonious/itom/actions/runs/49412397989",
+    "native": "https://github.com/Septonious/itom/actions/runs/49412397935",
+    "sensitivity": "https://github.com/Septonious/itom/actions/runs/49412397937"
+  },
+  "profiles": {
+    "one": {
+      "phone_bounds_s": [
+        4,
+        30,
+        32,
+        50,
+        52,
+        70,
+        71,
+        86
+      ],
+      "sha256": "fad4a1417cbaae4d80dbf785eb066ab3579233522696951de70b6fa5a5a97e16",
+      "reader_stress": false
+    },
+    "two": {
+      "phone_bounds_s": [
+        86,
+        103,
+        104,
+        118,
+        120,
+        134,
+        135,
+        161
+      ],
+      "sha256": "a741c53a1172c2952828edd3aced76c4f64709431d527e228d810b3596e47d48",
+      "reader_stress": false
+    },
+    "one-stress": {
+      "phone_bounds_s": [
+        4,
+        30,
+        32,
+        50,
+        52,
+        70,
+        71,
+        86
+      ],
+      "sha256": "820f95302535737dac98555e27441d210c61616c3d3a3269f2138e58c137692b",
+      "reader_stress": true
+    },
+    "two-stress": {
+      "phone_bounds_s": [
+        86,
+        103,
+        104,
+        118,
+        120,
+        134,
+        135,
+        161
+      ],
+      "sha256": "c599ea704872f4cbeb867271d6c4eb8365fedbd4eeb122318905b9f53140d018",
+      "reader_stress": true
+    }
+  },
+  "trials": {
+    "one-pre": {
+      "identity": {
+        "source": "901abcc93baa2499188e51400569cc1dbf161310",
+        "dirty": false,
+        "provider": "727219fc5ce528cbadd99f178143014a000373d79c645c01b2bf6efdfe405e31",
+        "worker": "d76ff817bcef954c466ea184a664291a5cd71799e50f335b7077bc25ab88214c",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "fad4a1417cbaae4d80dbf785eb066ab3579233522696951de70b6fa5a5a97e16"
+      },
+      "profile": "one",
+      "issues": [],
+      "latency_failures": [],
+      "path_counters": {
+        "path_probe_capture": "production_mail_exit_v1",
+        "path_probe_dropped": 0,
+        "path_probe_skipped_adaptive": 1,
+        "path_probe_skipped_pinned": 158
+      },
+      "application": {
+        "idle": {
+          "replies": 67,
+          "lost": 0,
+          "min": 98.283,
+          "median": 125.749,
+          "p95": 213.275,
+          "max": 236.131
+        },
+        "download": {
+          "replies": 70,
+          "lost": 0,
+          "min": 116.762,
+          "median": 149.4015,
+          "p95": 224.114,
+          "max": 366.059,
+          "mbps": 126.4918
+        },
+        "upload": {
+          "replies": 65,
+          "lost": 0,
+          "min": 111.667,
+          "median": 162.126,
+          "p95": 236.919,
+          "max": 352.82,
+          "mbps": 120.9207
+        },
+        "post_load": {
+          "replies": 24,
+          "lost": 0,
+          "min": 112.852,
+          "median": 134.986,
+          "p95": 230.28,
+          "max": 346.907
+        }
+      },
+      "adaptive": {
+        "idle": {
+          "replies": 105,
+          "lost": 0,
+          "min": 102.514,
+          "median": 142.888,
+          "p95": 260.555,
+          "max": 340.067
+        },
+        "download": {
+          "replies": 70,
+          "lost": 0,
+          "min": 103.295,
+          "median": 148.8035,
+          "p95": 254.997,
+          "max": 325.625
+        },
+        "upload": {
+          "replies": 64,
+          "lost": 0,
+          "min": 119.947,
+          "median": 157.265,
+          "p95": 258.384,
+          "max": 382.886
+        },
+        "post_load": {
+          "replies": 39,
+          "lost": 0,
+          "min": 116.02,
+          "median": 167.964,
+          "p95": 266.828,
+          "max": 432.728
+        }
+      }
+    },
+    "one-final": {
+      "identity": {
+        "source": "3279b66fbf9bd870fd038f4005de158d33f2a8de",
+        "dirty": false,
+        "provider": "5c5b91932a70ac9d6d1633323dfec27948037f87a1275b610d87c96a07dcb39c",
+        "worker": "70964fd599e25be5eae7688d2926cc7760ed197701cc72a84be90f5df2e11758",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "fad4a1417cbaae4d80dbf785eb066ab3579233522696951de70b6fa5a5a97e16"
+      },
+      "profile": "one",
+      "issues": [],
+      "latency_failures": [
+        "paths/upload/a05 median above 400 ms"
+      ],
+      "path_counters": {
+        "path_probe_capture": "production_mail_exit_v1",
+        "path_probe_dropped": 0,
+        "path_probe_skipped_adaptive": 0,
+        "path_probe_skipped_pinned": 82
+      },
+      "application": {
+        "idle": {
+          "replies": 62,
+          "lost": 0,
+          "min": 97.742,
+          "median": 143.5615,
+          "p95": 331.712,
+          "max": 379.184
+        },
+        "download": {
+          "replies": 71,
+          "lost": 0,
+          "min": 112.423,
+          "median": 151.333,
+          "p95": 206,
+          "max": 379.763,
+          "mbps": 125.2064
+        },
+        "upload": {
+          "replies": 65,
+          "lost": 0,
+          "min": 113.991,
+          "median": 151.166,
+          "p95": 368.237,
+          "max": 456.599,
+          "mbps": 117.2942
+        },
+        "post_load": {
+          "replies": 24,
+          "lost": 0,
+          "min": 117.512,
+          "median": 162.033,
+          "p95": 243.084,
+          "max": 250.871
+        }
+      },
+      "adaptive": {
+        "idle": {
+          "replies": 52,
+          "lost": 0,
+          "min": 97.788,
+          "median": 172.7805,
+          "p95": 371.856,
+          "max": 425.411
+        },
+        "download": {
+          "replies": 36,
+          "lost": 0,
+          "min": 112.731,
+          "median": 147.2195,
+          "p95": 215.325,
+          "max": 325.299
+        },
+        "upload": {
+          "replies": 32,
+          "lost": 0,
+          "min": 114.071,
+          "median": 153.295,
+          "p95": 231.477,
+          "max": 245.438
+        },
+        "post_load": {
+          "replies": 20,
+          "lost": 0,
+          "min": 128.007,
+          "median": 185.725,
+          "p95": 249.696,
+          "max": 252.275
+        }
+      },
+      "client_reports": 140,
+      "client_slow_slot_observations": 18,
+      "server_reports": 142,
+      "server_slow_slot_observations": 37
+    },
+    "one-15-repeat": {
+      "identity": {
+        "source": "3279b66fbf9bd870fd038f4005de158d33f2a8de",
+        "dirty": false,
+        "provider": "5c5b91932a70ac9d6d1633323dfec27948037f87a1275b610d87c96a07dcb39c",
+        "worker": "70964fd599e25be5eae7688d2926cc7760ed197701cc72a84be90f5df2e11758",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "fad4a1417cbaae4d80dbf785eb066ab3579233522696951de70b6fa5a5a97e16"
+      },
+      "profile": "one",
+      "issues": [],
+      "latency_failures": [],
+      "path_counters": {
+        "path_probe_capture": "production_mail_exit_v1",
+        "path_probe_dropped": 0,
+        "path_probe_skipped_adaptive": 0,
+        "path_probe_skipped_pinned": 83
+      },
+      "application": {
+        "idle": {
+          "replies": 63,
+          "lost": 0,
+          "min": 113.687,
+          "median": 147.651,
+          "p95": 310.321,
+          "max": 403.484
+        },
+        "download": {
+          "replies": 71,
+          "lost": 0,
+          "min": 117.316,
+          "median": 149.358,
+          "p95": 265.499,
+          "max": 361.556,
+          "mbps": 130.3352
+        },
+        "upload": {
+          "replies": 67,
+          "lost": 0,
+          "min": 118.207,
+          "median": 155.072,
+          "p95": 277.586,
+          "max": 414.589,
+          "mbps": 129.6235
+        },
+        "post_load": {
+          "replies": 24,
+          "lost": 0,
+          "min": 124.051,
+          "median": 156.126,
+          "p95": 226.475,
+          "max": 253.215
+        }
+      },
+      "adaptive": {
+        "idle": {
+          "replies": 53,
+          "lost": 0,
+          "min": 114.674,
+          "median": 188.286,
+          "p95": 332.77,
+          "max": 374.711
+        },
+        "download": {
+          "replies": 36,
+          "lost": 0,
+          "min": 111.229,
+          "median": 144.834,
+          "p95": 236.97,
+          "max": 339.65
+        },
+        "upload": {
+          "replies": 33,
+          "lost": 0,
+          "min": 131.609,
+          "median": 165.164,
+          "p95": 225.358,
+          "max": 513.494
+        },
+        "post_load": {
+          "replies": 21,
+          "lost": 0,
+          "min": 138.13,
+          "median": 190.126,
+          "p95": 245.464,
+          "max": 278.941
+        }
+      },
+      "client_reports": 140,
+      "client_slow_slot_observations": 18,
+      "server_reports": 141,
+      "server_slow_slot_observations": 36
+    },
+    "one-14-repeat": {
+      "identity": {
+        "source": "901abcc93baa2499188e51400569cc1dbf161310",
+        "dirty": false,
+        "provider": "727219fc5ce528cbadd99f178143014a000373d79c645c01b2bf6efdfe405e31",
+        "worker": "d76ff817bcef954c466ea184a664291a5cd71799e50f335b7077bc25ab88214c",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "fad4a1417cbaae4d80dbf785eb066ab3579233522696951de70b6fa5a5a97e16"
+      },
+      "profile": "one",
+      "issues": [],
+      "latency_failures": [
+        "paths/upload/a05 median above 400 ms"
+      ],
+      "path_counters": {
+        "path_probe_capture": "production_mail_exit_v1",
+        "path_probe_dropped": 0,
+        "path_probe_skipped_adaptive": 2,
+        "path_probe_skipped_pinned": 139
+      },
+      "application": {
+        "idle": {
+          "replies": 66,
+          "lost": 0,
+          "min": 107.308,
+          "median": 133.2805,
+          "p95": 225.236,
+          "max": 248.393
+        },
+        "download": {
+          "replies": 71,
+          "lost": 0,
+          "min": 110.772,
+          "median": 145.895,
+          "p95": 251.737,
+          "max": 309.808,
+          "mbps": 109.2222
+        },
+        "upload": {
+          "replies": 64,
+          "lost": 0,
+          "min": 111.81,
+          "median": 161.1115,
+          "p95": 291.242,
+          "max": 443.124,
+          "mbps": 123.1903
+        },
+        "post_load": {
+          "replies": 24,
+          "lost": 0,
+          "min": 113.97,
+          "median": 143.53,
+          "p95": 328.819,
+          "max": 409.626
+        }
+      },
+      "adaptive": {
+        "idle": {
+          "replies": 103,
+          "lost": 0,
+          "min": 102.256,
+          "median": 153.428,
+          "p95": 259.401,
+          "max": 330.757
+        },
+        "download": {
+          "replies": 71,
+          "lost": 0,
+          "min": 103.421,
+          "median": 146.125,
+          "p95": 242.072,
+          "max": 327.878
+        },
+        "upload": {
+          "replies": 65,
+          "lost": 0,
+          "min": 112.342,
+          "median": 161.302,
+          "p95": 284.797,
+          "max": 970.41
+        },
+        "post_load": {
+          "replies": 41,
+          "lost": 0,
+          "min": 121.524,
+          "median": 174.839,
+          "p95": 257.09,
+          "max": 381.806
+        }
+      }
+    },
+    "two-pre": {
+      "identity": {
+        "source": "901abcc93baa2499188e51400569cc1dbf161310",
+        "dirty": false,
+        "provider": "727219fc5ce528cbadd99f178143014a000373d79c645c01b2bf6efdfe405e31",
+        "worker": "d76ff817bcef954c466ea184a664291a5cd71799e50f335b7077bc25ab88214c",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "a741c53a1172c2952828edd3aced76c4f64709431d527e228d810b3596e47d48"
+      },
+      "profile": "two",
+      "issues": [],
+      "latency_failures": [],
+      "path_counters": {
+        "path_probe_capture": "production_mail_exit_v1",
+        "path_probe_dropped": 0,
+        "path_probe_skipped_adaptive": 0,
+        "path_probe_skipped_pinned": 124
+      },
+      "application": {
+        "idle": {
+          "replies": 43,
+          "lost": 0,
+          "min": 92.056,
+          "median": 127.014,
+          "p95": 251.933,
+          "max": 322.753
+        },
+        "download": {
+          "replies": 72,
+          "lost": 0,
+          "min": 114.481,
+          "median": 177.13,
+          "p95": 285.738,
+          "max": 457.644,
+          "mbps": 114.4562
+        },
+        "upload": {
+          "replies": 64,
+          "lost": 0,
+          "min": 113.79,
+          "median": 160.1685,
+          "p95": 254.87,
+          "max": 281.384,
+          "mbps": 119.8942
+        },
+        "post_load": {
+          "replies": 24,
+          "lost": 0,
+          "min": 115.991,
+          "median": 144.374,
+          "p95": 209.056,
+          "max": 210.828
+        }
+      },
+      "adaptive": {
+        "idle": {
+          "replies": 69,
+          "lost": 0,
+          "min": 99.386,
+          "median": 154.353,
+          "p95": 236.231,
+          "max": 326.768
+        },
+        "download": {
+          "replies": 72,
+          "lost": 0,
+          "min": 109.707,
+          "median": 168.4315,
+          "p95": 287.588,
+          "max": 475.262
+        },
+        "upload": {
+          "replies": 64,
+          "lost": 0,
+          "min": 124.312,
+          "median": 169.56,
+          "p95": 280.877,
+          "max": 328.905
+        },
+        "post_load": {
+          "replies": 40,
+          "lost": 0,
+          "min": 119.516,
+          "median": 189.6275,
+          "p95": 291.376,
+          "max": 503.746
+        }
+      }
+    },
+    "two-final": {
+      "identity": {
+        "source": "3279b66fbf9bd870fd038f4005de158d33f2a8de",
+        "dirty": false,
+        "provider": "5c5b91932a70ac9d6d1633323dfec27948037f87a1275b610d87c96a07dcb39c",
+        "worker": "70964fd599e25be5eae7688d2926cc7760ed197701cc72a84be90f5df2e11758",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "a741c53a1172c2952828edd3aced76c4f64709431d527e228d810b3596e47d48"
+      },
+      "profile": "two",
+      "issues": [],
+      "latency_failures": [],
+      "path_counters": {
+        "path_probe_capture": "production_mail_exit_v1",
+        "path_probe_dropped": 0,
+        "path_probe_skipped_adaptive": 0,
+        "path_probe_skipped_pinned": 74
+      },
+      "application": {
+        "idle": {
+          "replies": 41,
+          "lost": 0,
+          "min": 94.148,
+          "median": 144.145,
+          "p95": 344.867,
+          "max": 401.046
+        },
+        "download": {
+          "replies": 73,
+          "lost": 0,
+          "min": 111.925,
+          "median": 185.243,
+          "p95": 317.9,
+          "max": 496.917,
+          "mbps": 91.1723
+        },
+        "upload": {
+          "replies": 65,
+          "lost": 0,
+          "min": 117.022,
+          "median": 162.607,
+          "p95": 228.679,
+          "max": 249.206,
+          "mbps": 126.1783
+        },
+        "post_load": {
+          "replies": 24,
+          "lost": 0,
+          "min": 114.605,
+          "median": 168.1865,
+          "p95": 229.568,
+          "max": 233.264
+        }
+      },
+      "adaptive": {
+        "idle": {
+          "replies": 35,
+          "lost": 0,
+          "min": 99.967,
+          "median": 170.967,
+          "p95": 292.903,
+          "max": 367.719
+        },
+        "download": {
+          "replies": 37,
+          "lost": 0,
+          "min": 125.329,
+          "median": 181.856,
+          "p95": 353.502,
+          "max": 362.901
+        },
+        "upload": {
+          "replies": 33,
+          "lost": 0,
+          "min": 116.459,
+          "median": 156.78,
+          "p95": 259.353,
+          "max": 316.253
+        },
+        "post_load": {
+          "replies": 21,
+          "lost": 0,
+          "min": 119.537,
+          "median": 178.939,
+          "p95": 255.008,
+          "max": 260.776
+        }
+      },
+      "client_reports": 125,
+      "client_slow_slot_observations": 17,
+      "server_reports": 128,
+      "server_slow_slot_observations": 31
+    },
+    "two-15-repeat": {
+      "identity": {
+        "source": "3279b66fbf9bd870fd038f4005de158d33f2a8de",
+        "dirty": false,
+        "provider": "5c5b91932a70ac9d6d1633323dfec27948037f87a1275b610d87c96a07dcb39c",
+        "worker": "70964fd599e25be5eae7688d2926cc7760ed197701cc72a84be90f5df2e11758",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "a741c53a1172c2952828edd3aced76c4f64709431d527e228d810b3596e47d48"
+      },
+      "profile": "two",
+      "issues": [],
+      "latency_failures": [],
+      "path_counters": {
+        "path_probe_capture": "production_mail_exit_v1",
+        "path_probe_dropped": 0,
+        "path_probe_skipped_adaptive": 0,
+        "path_probe_skipped_pinned": 54
+      },
+      "application": {
+        "idle": {
+          "replies": 44,
+          "lost": 0,
+          "min": 99.409,
+          "median": 120.548,
+          "p95": 213.384,
+          "max": 217.913
+        },
+        "download": {
+          "replies": 71,
+          "lost": 0,
+          "min": 121.089,
+          "median": 180.026,
+          "p95": 321.471,
+          "max": 346.315,
+          "mbps": 121.9989
+        },
+        "upload": {
+          "replies": 65,
+          "lost": 0,
+          "min": 122.601,
+          "median": 155.939,
+          "p95": 236.566,
+          "max": 403.302,
+          "mbps": 124.6349
+        },
+        "post_load": {
+          "replies": 24,
+          "lost": 0,
+          "min": 138.961,
+          "median": 180.9415,
+          "p95": 221.397,
+          "max": 241.481
+        }
+      },
+      "adaptive": {
+        "idle": {
+          "replies": 35,
+          "lost": 0,
+          "min": 95.787,
+          "median": 160.14,
+          "p95": 240.424,
+          "max": 243.973
+        },
+        "download": {
+          "replies": 36,
+          "lost": 0,
+          "min": 101.99,
+          "median": 178.657,
+          "p95": 289.819,
+          "max": 299.838
+        },
+        "upload": {
+          "replies": 33,
+          "lost": 0,
+          "min": 128.351,
+          "median": 163.476,
+          "p95": 300.544,
+          "max": 333.133
+        },
+        "post_load": {
+          "replies": 21,
+          "lost": 0,
+          "min": 141.064,
+          "median": 195.694,
+          "p95": 236.775,
+          "max": 290.162
+        }
+      },
+      "client_reports": 125,
+      "client_slow_slot_observations": 10,
+      "server_reports": 124,
+      "server_slow_slot_observations": 24
+    },
+    "two-14-repeat": {
+      "identity": {
+        "source": "901abcc93baa2499188e51400569cc1dbf161310",
+        "dirty": false,
+        "provider": "727219fc5ce528cbadd99f178143014a000373d79c645c01b2bf6efdfe405e31",
+        "worker": "d76ff817bcef954c466ea184a664291a5cd71799e50f335b7077bc25ab88214c",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "a741c53a1172c2952828edd3aced76c4f64709431d527e228d810b3596e47d48"
+      },
+      "profile": "two",
+      "issues": [],
+      "latency_failures": [],
+      "path_counters": {
+        "path_probe_capture": "production_mail_exit_v1",
+        "path_probe_dropped": 0,
+        "path_probe_skipped_adaptive": 1,
+        "path_probe_skipped_pinned": 120
+      },
+      "application": {
+        "idle": {
+          "replies": 41,
+          "lost": 0,
+          "min": 98.239,
+          "median": 153.554,
+          "p95": 344.462,
+          "max": 400.843
+        },
+        "download": {
+          "replies": 71,
+          "lost": 0,
+          "min": 120.106,
+          "median": 171.507,
+          "p95": 278.333,
+          "max": 415.475,
+          "mbps": 105.245
+        },
+        "upload": {
+          "replies": 64,
+          "lost": 0,
+          "min": 118.161,
+          "median": 160.568,
+          "p95": 299.4,
+          "max": 458.273,
+          "mbps": 127.6748
+        },
+        "post_load": {
+          "replies": 24,
+          "lost": 0,
+          "min": 118.437,
+          "median": 153.9685,
+          "p95": 218.469,
+          "max": 262.328
+        }
+      },
+      "adaptive": {
+        "idle": {
+          "replies": 69,
+          "lost": 0,
+          "min": 94.213,
+          "median": 155.284,
+          "p95": 323.588,
+          "max": 421.896
+        },
+        "download": {
+          "replies": 71,
+          "lost": 0,
+          "min": 115.862,
+          "median": 182.557,
+          "p95": 297.144,
+          "max": 343.356
+        },
+        "upload": {
+          "replies": 65,
+          "lost": 0,
+          "min": 121.163,
+          "median": 159.92,
+          "p95": 259.244,
+          "max": 332.515
+        },
+        "post_load": {
+          "replies": 42,
+          "lost": 0,
+          "min": 120.516,
+          "median": 186.4045,
+          "p95": 245.918,
+          "max": 286.719
+        }
+      }
+    },
+    "one-14-stress": {
+      "identity": {
+        "source": "901abcc93baa2499188e51400569cc1dbf161310",
+        "dirty": false,
+        "provider": "727219fc5ce528cbadd99f178143014a000373d79c645c01b2bf6efdfe405e31",
+        "worker": "d76ff817bcef954c466ea184a664291a5cd71799e50f335b7077bc25ab88214c",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "820f95302535737dac98555e27441d210c61616c3d3a3269f2138e58c137692b"
+      },
+      "profile": "one-stress",
+      "issues": [],
+      "latency_failures": [],
+      "path_counters": {
+        "path_probe_capture": "production_mail_exit_v1",
+        "path_probe_dropped": 0,
+        "path_probe_skipped_adaptive": 1,
+        "path_probe_skipped_pinned": 152
+      },
+      "application": {
+        "idle": {
+          "replies": 66,
+          "lost": 0,
+          "min": 100.617,
+          "median": 133.884,
+          "p95": 206.154,
+          "max": 257.372
+        },
+        "download": {
+          "replies": 69,
+          "lost": 0,
+          "min": 120.235,
+          "median": 152.978,
+          "p95": 229.662,
+          "max": 432.83,
+          "mbps": 112.0305
+        },
+        "upload": {
+          "replies": 63,
+          "lost": 0,
+          "min": 113.787,
+          "median": 178.539,
+          "p95": 402.637,
+          "max": 492.925,
+          "mbps": 119.1089
+        },
+        "post_load": {
+          "replies": 24,
+          "lost": 0,
+          "min": 115.819,
+          "median": 157.358,
+          "p95": 207.584,
+          "max": 225.368
+        }
+      },
+      "adaptive": {
+        "idle": {
+          "replies": 105,
+          "lost": 0,
+          "min": 100.356,
+          "median": 172.17,
+          "p95": 299.274,
+          "max": 672.621
+        },
+        "download": {
+          "replies": 70,
+          "lost": 0,
+          "min": 111.421,
+          "median": 158.977,
+          "p95": 239.331,
+          "max": 427.283
+        },
+        "upload": {
+          "replies": 65,
+          "lost": 0,
+          "min": 119.347,
+          "median": 181.62,
+          "p95": 332.665,
+          "max": 513.591
+        },
+        "post_load": {
+          "replies": 40,
+          "lost": 0,
+          "min": 127.056,
+          "median": 175.2225,
+          "p95": 257.67,
+          "max": 501.215
+        }
+      }
+    },
+    "one-stress-final": {
+      "identity": {
+        "source": "3279b66fbf9bd870fd038f4005de158d33f2a8de",
+        "dirty": false,
+        "provider": "5c5b91932a70ac9d6d1633323dfec27948037f87a1275b610d87c96a07dcb39c",
+        "worker": "70964fd599e25be5eae7688d2926cc7760ed197701cc72a84be90f5df2e11758",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "820f95302535737dac98555e27441d210c61616c3d3a3269f2138e58c137692b"
+      },
+      "profile": "one-stress",
+      "issues": [],
+      "latency_failures": [
+        "paths/upload/a05 median above 400 ms"
+      ],
+      "path_counters": {
+        "path_probe_capture": "production_mail_exit_v1",
+        "path_probe_dropped": 0,
+        "path_probe_skipped_adaptive": 0,
+        "path_probe_skipped_pinned": 71
+      },
+      "application": {
+        "idle": {
+          "replies": 66,
+          "lost": 0,
+          "min": 103.494,
+          "median": 130.171,
+          "p95": 226.237,
+          "max": 265.711
+        },
+        "download": {
+          "replies": 70,
+          "lost": 0,
+          "min": 109.952,
+          "median": 157.279,
+          "p95": 210.746,
+          "max": 254.056,
+          "mbps": 124.0639
+        },
+        "upload": {
+          "replies": 65,
+          "lost": 0,
+          "min": 128.36,
+          "median": 161.925,
+          "p95": 291.483,
+          "max": 408.285,
+          "mbps": 122.6988
+        },
+        "post_load": {
+          "replies": 24,
+          "lost": 0,
+          "min": 114.444,
+          "median": 158.3465,
+          "p95": 246.876,
+          "max": 322.627
+        }
+      },
+      "adaptive": {
+        "idle": {
+          "replies": 53,
+          "lost": 0,
+          "min": 100.184,
+          "median": 149.378,
+          "p95": 295.555,
+          "max": 323.514
+        },
+        "download": {
+          "replies": 35,
+          "lost": 0,
+          "min": 117.209,
+          "median": 151.434,
+          "p95": 319.313,
+          "max": 367.025
+        },
+        "upload": {
+          "replies": 33,
+          "lost": 0,
+          "min": 122.669,
+          "median": 162.913,
+          "p95": 260.519,
+          "max": 322.674
+        },
+        "post_load": {
+          "replies": 20,
+          "lost": 0,
+          "min": 120.374,
+          "median": 191.352,
+          "p95": 311.59,
+          "max": 536.928
+        }
+      },
+      "client_reports": 141,
+      "client_slow_slot_observations": 34,
+      "server_reports": 140,
+      "server_slow_slot_observations": 70
+    },
+    "two-14-stress": {
+      "identity": {
+        "source": "901abcc93baa2499188e51400569cc1dbf161310",
+        "dirty": false,
+        "provider": "727219fc5ce528cbadd99f178143014a000373d79c645c01b2bf6efdfe405e31",
+        "worker": "d76ff817bcef954c466ea184a664291a5cd71799e50f335b7077bc25ab88214c",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "c599ea704872f4cbeb867271d6c4eb8365fedbd4eeb122318905b9f53140d018"
+      },
+      "profile": "two-stress",
+      "issues": [],
+      "latency_failures": [],
+      "path_counters": {
+        "path_probe_capture": "production_mail_exit_v1",
+        "path_probe_dropped": 0,
+        "path_probe_skipped_adaptive": 0,
+        "path_probe_skipped_pinned": 133
+      },
+      "application": {
+        "idle": {
+          "replies": 42,
+          "lost": 0,
+          "min": 104.369,
+          "median": 144.549,
+          "p95": 287.045,
+          "max": 356.262
+        },
+        "download": {
+          "replies": 73,
+          "lost": 0,
+          "min": 130.449,
+          "median": 200.174,
+          "p95": 354.512,
+          "max": 589.561,
+          "mbps": 96.7714
+        },
+        "upload": {
+          "replies": 65,
+          "lost": 0,
+          "min": 108.012,
+          "median": 172.581,
+          "p95": 283.701,
+          "max": 334.227,
+          "mbps": 122.1152
+        },
+        "post_load": {
+          "replies": 24,
+          "lost": 0,
+          "min": 130.912,
+          "median": 158.285,
+          "p95": 248.255,
+          "max": 276.113
+        }
+      },
+      "adaptive": {
+        "idle": {
+          "replies": 70,
+          "lost": 0,
+          "min": 94.107,
+          "median": 160.2485,
+          "p95": 345.664,
+          "max": 478.356
+        },
+        "download": {
+          "replies": 73,
+          "lost": 0,
+          "min": 112.006,
+          "median": 207.833,
+          "p95": 431.058,
+          "max": 459.64
+        },
+        "upload": {
+          "replies": 65,
+          "lost": 0,
+          "min": 114.473,
+          "median": 169.636,
+          "p95": 324.881,
+          "max": 458.912
+        },
+        "post_load": {
+          "replies": 42,
+          "lost": 0,
+          "min": 109.349,
+          "median": 199.6955,
+          "p95": 278.974,
+          "max": 416.399
+        }
+      }
+    },
+    "two-stress-final": {
+      "identity": {
+        "source": "3279b66fbf9bd870fd038f4005de158d33f2a8de",
+        "dirty": false,
+        "provider": "5c5b91932a70ac9d6d1633323dfec27948037f87a1275b610d87c96a07dcb39c",
+        "worker": "70964fd599e25be5eae7688d2926cc7760ed197701cc72a84be90f5df2e11758",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "c599ea704872f4cbeb867271d6c4eb8365fedbd4eeb122318905b9f53140d018"
+      },
+      "profile": "two-stress",
+      "issues": [],
+      "latency_failures": [],
+      "path_counters": {
+        "path_probe_capture": "production_mail_exit_v1",
+        "path_probe_dropped": 0,
+        "path_probe_skipped_adaptive": 0,
+        "path_probe_skipped_pinned": 67
+      },
+      "application": {
+        "idle": {
+          "replies": 43,
+          "lost": 0,
+          "min": 96.972,
+          "median": 137.42,
+          "p95": 226.249,
+          "max": 267.813
+        },
+        "download": {
+          "replies": 71,
+          "lost": 0,
+          "min": 124.192,
+          "median": 183.058,
+          "p95": 276.056,
+          "max": 343.266,
+          "mbps": 122.6418
+        },
+        "upload": {
+          "replies": 65,
+          "lost": 0,
+          "min": 115.478,
+          "median": 164.481,
+          "p95": 316.199,
+          "max": 396.009,
+          "mbps": 112.298
+        },
+        "post_load": {
+          "replies": 24,
+          "lost": 0,
+          "min": 149.531,
+          "median": 177.188,
+          "p95": 226.092,
+          "max": 235.606
+        }
+      },
+      "adaptive": {
+        "idle": {
+          "replies": 35,
+          "lost": 0,
+          "min": 102.802,
+          "median": 184.273,
+          "p95": 296.645,
+          "max": 385.602
+        },
+        "download": {
+          "replies": 36,
+          "lost": 0,
+          "min": 135.552,
+          "median": 175.8885,
+          "p95": 302.135,
+          "max": 319.074
+        },
+        "upload": {
+          "replies": 32,
+          "lost": 0,
+          "min": 119.405,
+          "median": 163.223,
+          "p95": 244.428,
+          "max": 375.612
+        },
+        "post_load": {
+          "replies": 22,
+          "lost": 0,
+          "min": 136.19,
+          "median": 198.286,
+          "p95": 258.628,
+          "max": 264.484
+        }
+      },
+      "client_reports": 123,
+      "client_slow_slot_observations": 22,
+      "server_reports": 125,
+      "server_slow_slot_observations": 47
+    },
+    "one-rc15": {
+      "identity": {
+        "source": "e4d7a4ec4b39a1edfa35c010bedee1df4cb33deb",
+        "dirty": false,
+        "provider": "45afd4f4f2399a2aee15b5addcb26880a44d122c9e553d46b5511e0dede3812d",
+        "worker": "5e2ba571213939cd4c02d990ad63a3cb3f587f5eb1608090094b916ca0da6072",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "fad4a1417cbaae4d80dbf785eb066ab3579233522696951de70b6fa5a5a97e16"
+      },
+      "profile": "one",
+      "issues": [],
+      "latency_failures": [
+        "paths/download/a02 missing RTT",
+        "paths/download/a10 missing RTT"
+      ],
+      "path_counters": {
+        "path_probe_capture": "production_mail_exit_v1",
+        "path_probe_dropped": 0,
+        "path_probe_skipped_adaptive": 0,
+        "path_probe_skipped_pinned": 81
+      },
+      "application": {
+        "idle": {
+          "replies": 66,
+          "lost": 0,
+          "min": 104.148,
+          "median": 133.7655,
+          "p95": 211.278,
+          "max": 257.5
+        },
+        "download": {
+          "replies": 70,
+          "lost": 0,
+          "min": 104.963,
+          "median": 148.416,
+          "p95": 210.955,
+          "max": 279.938,
+          "mbps": 122.9917
+        },
+        "upload": {
+          "replies": 65,
+          "lost": 0,
+          "min": 124.064,
+          "median": 158.261,
+          "p95": 302.437,
+          "max": 407.345,
+          "mbps": 119.6726
+        },
+        "post_load": {
+          "replies": 24,
+          "lost": 0,
+          "min": 114.047,
+          "median": 151.8485,
+          "p95": 206.4,
+          "max": 235.779
+        }
+      },
+      "adaptive": {
+        "idle": {
+          "replies": 53,
+          "lost": 0,
+          "min": 105.029,
+          "median": 162.839,
+          "p95": 246.661,
+          "max": 284.124
+        },
+        "download": {
+          "replies": 35,
+          "lost": 0,
+          "min": 97.358,
+          "median": 150.976,
+          "p95": 342.177,
+          "max": 473.116
+        },
+        "upload": {
+          "replies": 33,
+          "lost": 0,
+          "min": 116.103,
+          "median": 144.217,
+          "p95": 330.488,
+          "max": 334.463
+        },
+        "post_load": {
+          "replies": 20,
+          "lost": 0,
+          "min": 124.673,
+          "median": 172.368,
+          "p95": 225.543,
+          "max": 406.604
+        }
+      },
+      "client_reports": 142,
+      "client_slow_slot_observations": 14,
+      "server_reports": 141,
+      "server_slow_slot_observations": 33
+    },
+    "two-rc15": {
+      "identity": {
+        "source": "e4d7a4ec4b39a1edfa35c010bedee1df4cb33deb",
+        "dirty": false,
+        "provider": "45afd4f4f2399a2aee15b5addcb26880a44d122c9e553d46b5511e0dede3812d",
+        "worker": "5e2ba571213939cd4c02d990ad63a3cb3f587f5eb1608090094b916ca0da6072",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "a741c53a1172c2952828edd3aced76c4f64709431d527e228d810b3596e47d48"
+      },
+      "profile": "two",
+      "issues": [],
+      "latency_failures": [
+        "paths/upload/a02 missing RTT"
+      ],
+      "path_counters": {
+        "path_probe_capture": "production_mail_exit_v1",
+        "path_probe_dropped": 0,
+        "path_probe_skipped_adaptive": 0,
+        "path_probe_skipped_pinned": 67
+      },
+      "application": {
+        "idle": {
+          "replies": 43,
+          "lost": 0,
+          "min": 98.416,
+          "median": 134.429,
+          "p95": 250.072,
+          "max": 310.988
+        },
+        "download": {
+          "replies": 69,
+          "lost": 0,
+          "min": 115.471,
+          "median": 198.222,
+          "p95": 410.224,
+          "max": 467.781,
+          "mbps": 107.5951
+        },
+        "upload": {
+          "replies": 65,
+          "lost": 0,
+          "min": 106.339,
+          "median": 156.559,
+          "p95": 287.373,
+          "max": 378.871,
+          "mbps": 128.5563
+        },
+        "post_load": {
+          "replies": 24,
+          "lost": 0,
+          "min": 129.571,
+          "median": 173.7235,
+          "p95": 196.562,
+          "max": 209.719
+        }
+      },
+      "adaptive": {
+        "idle": {
+          "replies": 35,
+          "lost": 0,
+          "min": 99.253,
+          "median": 173.82,
+          "p95": 285.41,
+          "max": 297.33
+        },
+        "download": {
+          "replies": 35,
+          "lost": 0,
+          "min": 103.962,
+          "median": 188.535,
+          "p95": 258.764,
+          "max": 269.886
+        },
+        "upload": {
+          "replies": 33,
+          "lost": 0,
+          "min": 123.926,
+          "median": 169.566,
+          "p95": 292.891,
+          "max": 293.684
+        },
+        "post_load": {
+          "replies": 21,
+          "lost": 0,
+          "min": 122.782,
+          "median": 187.471,
+          "p95": 246.565,
+          "max": 328.183
+        }
+      },
+      "client_reports": 125,
+      "client_slow_slot_observations": 10,
+      "server_reports": 125,
+      "server_slow_slot_observations": 24
+    }
+  },
+  "clean_home": {
+    "columns": [
+      "phase",
+      "median",
+      "p95",
+      "Mbps"
+    ],
+    "rows": {
+      "native-home (1)": [
+        152090925792,
+        [
+          [
+            "idle",
+            70.6905,
+            90.916,
+            null
+          ],
+          [
+            "download",
+            75.282,
+            103.22,
+            223.68068013266534
+          ],
+          [
+            "upload",
+            76.486,
+            103.584,
+            231.8390107616821
+          ]
+        ]
+      ],
+      "native-home (3)": [
+        152090926257,
+        [
+          [
+            "idle",
+            72.5375,
+            98.178,
+            null
+          ],
+          [
+            "download",
+            77.827,
+            100.001,
+            219.44100979200715
+          ],
+          [
+            "upload",
+            74.986,
+            100.473,
+            229.0564242310297
+          ]
+        ]
+      ],
+      "native-home (2)": [
+        152090926258,
+        [
+          [
+            "idle",
+            68.13550000000001,
+            88.738,
+            null
+          ],
+          [
+            "download",
+            75.959,
+            112.701,
+            217.33189241818326
+          ],
+          [
+            "upload",
+            75.5635,
+            106.959,
+            221.03728130631154
+          ]
+        ]
+      ],
+      "native-home (4)": [
+        152090926344,
+        [
+          [
+            "idle",
+            71.5115,
+            102.706,
+            null
+          ],
+          [
+            "download",
+            78.125,
+            105.848,
+            235.06651608657185
+          ],
+          [
+            "upload",
+            79.335,
+            113.411,
+            218.66645050553782
+          ]
+        ]
+      ]
+    }
+  },
+  "artifacts": {
+    "apk_sha256": "2ab258b03918720f6db9dcce258f535c708f4763c7a1f8e7d6dfdd5f45bfef81",
+    "server_sha256": "7f7d69f631bb76e92c84da228134a650d443fa68cbfa6f036f0cdc44ae83a9dc",
+    "paired_archive": 16818062999
+  },
+  "offline_importer": "28eecea2c9d4fe812da8adf5032b504b871eb0ea",
+  "checks": {
+    "standalone_passed": 19,
+    "home_strict_passed": 0,
+    "home_latency_passed": 0,
+    "home_trials": 4,
+    "mobile_passed": 0,
+    "mobile_trials": 6,
+    "replay_passed": 24,
+    "replay_trials": 30,
+    "comparison_passed": 4,
+    "comparison_trials": 4,
+    "failed_replays": [
+      14,
+      19,
+      27,
+      28,
+      29,
+      30
+    ],
+    "integrated": true,
+    "launch": true,
+    "transport_regression": true
+  }
+}
