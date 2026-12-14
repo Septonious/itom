@@ -64,3 +64,44 @@ func TestSlowPublicationPacing(t *testing.T) {
 		t.Fatal("overrode an existing guard")
 	}
 }
+
+func TestSlowPublicationDuplex(t *testing.T) {
+	now := time.Unix(100, 0)
+	window := deliveryWindow{adaptive: true, last: now, rate: 380000, limit: 2 << 20,
+		saturatedBase: 425 * time.Millisecond, bulkRTT: 510 * time.Millisecond}
+	s := &Session{delivery: window}
+	want := window.publicationAllowanceAt(now)
+	if got := s.publicationLimit(now); got != want {
+		t.Fatalf("one-way %d, want %d", got, want)
+	}
+	s.duplexInput.Store(now.UnixNano())
+	if got := s.publicationLimit(now.Add(500 * time.Millisecond)); got != 128<<10 {
+		t.Fatalf("floor %d", got)
+	}
+	s.delivery.rate = 600000
+	if got := s.publicationLimit(now); got != 180000 {
+		t.Fatalf("rate budget %d", got)
+	}
+	for _, change := range []func(*deliveryWindow){
+		func(w *deliveryWindow) { w.rate = 0 },
+		func(w *deliveryWindow) { w.rate = 750000 },
+		func(w *deliveryWindow) { w.bulkRTT = 279 * time.Millisecond },
+		func(w *deliveryWindow) { w.adaptive = false },
+		func(w *deliveryWindow) { w.newBulkEpoch = true },
+		func(w *deliveryWindow) { w.last = now.Add(-10 * time.Second) },
+		func(w *deliveryWindow) { w.limit = 90000 },
+	} {
+		s.delivery = window
+		change(&s.delivery)
+		if got, want := s.publicationLimit(now), s.delivery.publicationAllowanceAt(now); got != want {
+			t.Errorf("unexpected duplex limit %d, want %d", got, want)
+		}
+	}
+	s.delivery = window
+	for _, age := range []time.Duration{-time.Millisecond, 501 * time.Millisecond} {
+		s.duplexInput.Store(now.Add(-age).UnixNano())
+		if got := s.publicationLimit(now); got != want {
+			t.Errorf("age %v: got %d, want %d", age, got, want)
+		}
+	}
+}

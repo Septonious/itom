@@ -55,6 +55,7 @@ type pendingPacket struct {
 type Session struct {
 	app applicationProgress
 	interactivePending int
+	duplexInput        atomic.Int64
 	interactiveBytes int
 	feedbackEnabled atomic.Bool
 	feedbackParallel atomic.Bool
@@ -547,7 +548,7 @@ func (s *Session) dispatchLoop() {
 				}
 				continue
 			}
-			if selected.kind == frameData && !selected.priority && selected.attempts == 0 && s.delivery.flight+len(selected.wire) > s.delivery.publicationAllowanceAt(time.Now()) {
+			if selected.kind == frameData && !selected.priority && selected.attempts == 0 && s.delivery.flight+len(selected.wire) > s.publicationLimit(time.Now()) {
 				s.delivery.limited = true
 				s.mu.Unlock()
 				continue
@@ -818,6 +819,11 @@ func (s *Session) receiveLoop() {
 			}
 			if f.kind == frameData && len(f.data) <= 4096 && !fromDNS && !acknowledged.needed(seq, duplicate, time.Now()) {
 				continue
+			}
+			// A 5 Mbps burst across four streams can arrive in 3125-byte
+			// chunks. Observe it without changing the bulk receipt threshold.
+			if f.kind == frameData && !fromDNS && !duplicate && len(f.data) >= 1024 {
+				s.duplexInput.Store(time.Now().UnixNano())
 			}
 			bulkReceipt := f.kind == frameData && len(f.data) > 4096
 			if bulkReceipt && !fromDNS {
@@ -1138,7 +1144,7 @@ func (s *Session) Snapshot() Snapshot {
 	snapshot := Snapshot{DNSFeedback:s.DNSFeedbackStats(),BulkDeliveredBytes: s.delivery.totalDelivered, InteractiveSampleAtMS: s.delivery.controlAt.UnixMilli(), BulkPacingRateBPS: int64(s.delivery.pacingRate(time.Now())), BulkPacingDeferrals: s.delivery.pacer.deferrals, InteractiveReceiptRTTMS: s.delivery.controlRTT.Milliseconds(), InteractiveReceiptMinRTTMS: s.delivery.controlBase.Milliseconds(), InteractiveQueueLimited: time.Now().Before(s.delivery.controlSlowUntil), BulkSaturatedMinRTTMS: s.delivery.saturatedBase.Milliseconds(), BulkDeliveryHorizonMS: s.delivery.horizon.Milliseconds(), BulkSmoothedRTTMS: s.delivery.bulkRTT.Milliseconds(), BulkReceiptRTTMS: s.delivery.base.Milliseconds(), BulkDeliveryRateBPS: int64(s.delivery.rate), BulkWindowLimited: s.delivery.limited && s.delivery.flight+maxPayload > s.delivery.allowanceAt(time.Now()), OpenRefusals: s.openRefusals.Load(), OpenWaits: s.openWaits.Load(), Streams: len(s.streams), PendingPackets: len(s.pending), PendingBytes: s.pendingBytes,
 		DeliveryRTTMS: s.rtt.Milliseconds(), Closed: s.err != nil, BulkOutstanding: s.bulkOutstanding,
 		ReceiveBuffered: s.receiveBuffered.Load(), ReceiptBackpressure: s.receiptRetries.Load(), Retransmissions: s.retransmissions,
-		DeliveryFlight: s.delivery.flight, DeliveryWindow: s.delivery.publicationAllowanceAt(time.Now())}
+		DeliveryFlight: s.delivery.flight, DeliveryWindow: s.publicationLimit(time.Now())}
 	now := time.Now()
 	if c:=s.delivery.rc35;c!=nil {
   snapshot.RC35ProviderTailReceipts=c.providerTailReceipts
