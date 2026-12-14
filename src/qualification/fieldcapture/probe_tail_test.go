@@ -39,3 +39,38 @@ func TestAdaptiveTailUsesCausalBounds(t *testing.T) {
 		t.Fatal("inconsistent clock interval accepted")
 	}
 }
+
+func TestControlPathsSeparateReturnsFromOutboundStalls(t *testing.T) {
+	p := pair{stream{&window{}}, stream{&window{Commands: [][9]int64{
+		{0, 5000, 3, 1, 0}, {0, 85000, 3, 1, 1}, {0, 999000, 3, 1, -1}, {0, 1, 3, 2, 1}, {0, 100, 4, 1, 0},
+	}}}}
+	for i, us := range []int64{140000, 150000, 500000, 500001, 600000, 700000, 800000} {
+		token := uint64(i + 1)
+		start := int64(i) * 1000000
+		outbound := us - 70000
+		if i == 4 {
+			outbound = 70000
+		}
+		pin := 0
+		if i == 5 {
+			pin = 4
+		}
+		p[0][0].Probes = append(p[0][0].Probes, probe{Kind: "admitted", Slot: pin, Token: token, AtUS: start}, probe{Kind: "returned", Slot: 4, Token: token, AtUS: start + us, ElapsedUS: us})
+		if i == 6 {
+			continue
+		}
+		at := start + outbound
+		for _, kind := range []string{"received", "challenge", "reply"} {
+			p[1][0].Probes = append(p[1][0].Probes, probe{Kind: kind, Slot: 3, Token: token, AtUS: at})
+		}
+	}
+	r := analyze(p)
+	a := r.ControlPaths[3]
+	if r.Adaptive != (adaptiveCounts{6, 1, 1, 3}) || len(r.ControlPaths) != 1 || a.Adaptive != (adaptiveCounts{5, 1, 1, 2}) || a.RoundTrip.N != 5 || a.OutboundDominantOver500MS != 1 || a.ReturnDominantOver500MS != 1 || a.ServerFetch.N != 2 || a.NonemptyServerFetch.MedianMS != 85 {
+		t.Fatal(r.Adaptive, r.ControlPaths)
+	}
+	byPhase := phases(p[0], [8]int64{0, 1000000, 1000000, 4100000, 4100000, 6000000, 6000000, 7000000})
+	if byPhase["download"].Adaptive != (adaptiveCounts{4, 0, 1, 2}) || byPhase["upload"].Adaptive.Returned != 0 {
+		t.Fatal(byPhase)
+	}
+}

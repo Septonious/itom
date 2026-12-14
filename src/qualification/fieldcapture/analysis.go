@@ -83,8 +83,10 @@ func describe(rows stream) summary {
 }
 
 type report struct {
-	AdaptiveTail                                      *adaptiveTail    `json:",omitempty"`
-	Phases                                            map[string]phase `json:",omitempty"`
+	Adaptive                                          adaptiveCounts
+	ControlPaths                                      map[int]controlPath `json:",omitempty"`
+	AdaptiveTail                                      *adaptiveTail       `json:",omitempty"`
+	Phases                                            map[string]phase    `json:",omitempty"`
 	Phone, Server                                     summary
 	Admitted, Timeouts, Late, WithoutOutcome, Matched int
 	Declined                                          map[string]int
@@ -151,6 +153,9 @@ func analyze(p pair) report {
 			}
 			continue
 		}
+		if start.Slot == 0 {
+			r.Adaptive.observe(end.ElapsedUS)
+		}
 		key := pathName(start.Slot)
 		samples[key] = append(samples[key], end.ElapsedUS)
 		recv, reply, ok := matchedRelay(t)
@@ -172,6 +177,7 @@ func analyze(p pair) report {
 		samples["outside_relay_and_setup"] = append(samples["outside_relay_and_setup"], end.ElapsedUS-(reply.AtUS-recv.AtUS))
 	}
 	r.AdaptiveTail = r.adaptiveOutliers(tokens)
+	r.ControlPaths = r.controlPaths(p[1], tokens)
 	for k, v := range samples {
 		r.RTT[k] = summarize(v)
 	}
@@ -181,6 +187,7 @@ func analyze(p pair) report {
 // Assign a reply to the phase where the offer began. A late reply in a
 // different window cannot improve the next phase or disappear at the boundary.
 type phase struct {
+	Adaptive                                 adaptiveCounts
 	Sender                                   *senderEvidence `json:",omitempty"`
 	StartUS, EndUS                           int64
 	Declined                                 map[string]int
@@ -222,6 +229,9 @@ func phases(phone stream, times [8]int64) map[string]phase {
 				case "late":
 					a.Late++
 				case "returned":
+					if e.Slot == 0 {
+						a.Adaptive.observe(r.ElapsedUS)
+					}
 					k := pathName(e.Slot)
 					samples[k] = append(samples[k], r.ElapsedUS)
 				default:
