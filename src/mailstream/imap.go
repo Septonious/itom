@@ -2285,6 +2285,18 @@ func (p *mailPipe) startAppend(folder string, body []byte) (*imapclient.AppendCo
 	}
 	return cmd, nil
 }
+
+// A verified empty DATA tail can use the existing maximum repair wait.
+// IDLE still wakes immediately on a notification. A new segment or actual
+// mail restores the shorter interval for a missed final EXISTS.
+func dataAuditInterval(service time.Duration, quiet bool) time.Duration {
+	const maximum = 100 * time.Millisecond
+	if quiet {
+		return maximum
+	}
+	return min(maximum, max(25*time.Millisecond, 4*service))
+}
+
 func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 	if p.uidControl.Load() {
 		return p.receiveControl(ctx, out)
@@ -2297,6 +2309,7 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 			return err
 		}
 	}
+	quiet := false
 	for {
 		select {
 		case <-p.pauseRead:
@@ -2325,6 +2338,7 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 			return ErrProtocol
 		}
 		if p.rotate != nil && p.after == segmentAppends {
+			quiet = false
 			if messages != segmentAppends {
 				return ErrProtocol
 			}
@@ -2337,6 +2351,7 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 			continue
 		}
 		if messages > p.after {
+			quiet = false
 			p.phase.Store(1)
 			batch := p.fetchBatch
 			if batch == 0 {
@@ -2437,7 +2452,7 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 			}
 			idleDone := make(chan error, 1)
 			go func() { idleDone <- idle.Wait() }()
-			repair := time.NewTimer(min(100*time.Millisecond, max(25*time.Millisecond, 4*p.service)))
+			repair := time.NewTimer(dataAuditInterval(p.service, quiet))
 			refresh := false
 			// An EXISTS arriving between the check above and IDLE must not
 			// sleep until another message. The bounded wake edge is retained.
@@ -2497,6 +2512,7 @@ func (p *mailPipe) receive(ctx context.Context, out chan<- []byte) error {
 					return ErrProtocol
 				}
 				p.confirmed = *status.NumMessages
+				quiet = p.confirmed == p.after
 				p.service = (3*p.service + time.Since(begin)) / 4
 			}
 		} else {
