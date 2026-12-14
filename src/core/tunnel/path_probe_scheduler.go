@@ -111,29 +111,48 @@ func (p *probeClock) take() (pinned bool, next time.Duration) {
 }
 
 // A busy publisher can decline the only opportunity in a short phase.
-// For single-line slots, give one declined admission a second chance at
-// the following pinned turn. Retire it on removal or another
-// refusal. Never retransmit a submitted probe or displace the next account.
+// For a single-account turn, recheck local admission twice inside the
+// same slot. Never carry work to the next tick or repeat a submitted probe.
 type pinnedSweep struct {
 	last, deferred string
+	started        time.Time
+	rechecks       int
 }
 
-func (s *pinnedSweep) offer(active []string, start func(string) bool) {
+func (s *pinnedSweep) offer(now time.Time, active []string, start func(string) bool) {
 	selected := nextProbeGroup(active, s.last)
-	previous := s.deferred
-	s.deferred = ""
+	*s = pinnedSweep{}
 	if len(selected) == 0 {
-		s.last = ""
 		return
 	}
 	s.last = selected[len(selected)-1]
 	for _, account := range selected {
-		if !start(account) && len(active) >= 6 && len(active) <= 8 {
-			s.deferred = account
+		if !start(account) && len(selected) == 1 && len(active) <= 8 {
+			s.deferred, s.started = account, now
 		}
 	}
-	if previous != "" && len(active) >= 6 && len(active) <= 8 && previous != s.last && slices.Contains(active, previous) {
-		start(previous)
+}
+
+// Return zero to leave the timer disarmed. Keep a quiet margin before
+// the next adaptive tick, including after a long scheduling pause.
+func (s *pinnedSweep) nextCheck(now time.Time) time.Duration {
+	if s.deferred == "" || s.rechecks >= 2 || now.Before(s.started) {
+		return 0
+	}
+	at := 60 * time.Millisecond
+	if s.rechecks == 1 {
+		at = 150 * time.Millisecond
+	}
+	return max(0, at-now.Sub(s.started))
+}
+
+func (s *pinnedSweep) recheck(now time.Time, start func(string) bool) {
+	if s.deferred == "" || s.rechecks >= 2 || now.Before(s.started) || now.Sub(s.started) >= 200*time.Millisecond {
+		return
+	}
+	s.rechecks++
+	if start(s.deferred) {
+		s.deferred = ""
 	}
 }
 
@@ -142,6 +161,22 @@ func (c *Client) runMailPathProbes(ctx context.Context) {
 	timer := time.NewTimer(mainProbeTick / 2)
 	defer timer.Stop()
 	var sweep pinnedSweep
+	check := time.NewTimer(time.Hour)
+	check.Stop()
+	defer check.Stop()
+	armCheck := func() {
+		if d := sweep.nextCheck(time.Now()); d > 0 {
+			check.Reset(d)
+		}
+	}
+	start := func(account string) bool {
+		// Admission revalidates the session, committed grant and spare tag.
+		if err := c.session.StartPathProbe(account, time.Now()); err != nil {
+			c.notePathProbeSkip(account)
+			return false
+		}
+		return true
+	}
 	var storage [20]string
 	results := c.session.PathProbeResults()
 	for {
@@ -152,7 +187,11 @@ func (c *Client) runMailPathProbes(ctx context.Context) {
 			return
 		case r := <-results:
 			c.recordPathRTT(r)
+		case <-check.C:
+			sweep.recheck(time.Now(), start)
+			armCheck()
 		case <-timer.C:
+			check.Stop()
 			now := time.Now()
 			pinned, delay := clock.take()
 			timer.Reset(delay)
@@ -165,13 +204,8 @@ func (c *Client) runMailPathProbes(ctx context.Context) {
 			}
 			active := c.session.PathProbeAccounts(storage[:0])
 			slices.Sort(active)
-			sweep.offer(active, func(account string) bool {
-				if err := c.session.StartPathProbe(account, now); err != nil {
-					c.notePathProbeSkip(account)
-					return false
-				}
-				return true
-			})
+			sweep.offer(now, active, start)
+			armCheck()
 		}
 	}
 }

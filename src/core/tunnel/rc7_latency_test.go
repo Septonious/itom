@@ -178,20 +178,25 @@ func TestRC7ReplaysRC6StorageRollback(t *testing.T) {
 func TestRC7CoverBusyPublisherWithoutReplacingNextSample(t *testing.T) {
 	var sweep pinnedSweep
 	ids := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	now := time.Now()
 	var calls []string
 	start := func(id string) bool { calls = append(calls, id); return id != "b" && id != "e" }
-	for range 4 {
-		sweep.offer(ids, start)
+	for i := range 4 {
+		at := now.Add(time.Duration(i) * accountGroupTick)
+		sweep.offer(at, ids, start)
+		if d := sweep.nextCheck(at); d > 0 {
+			sweep.recheck(at.Add(d), start)
+		}
 	}
-	if !slices.Equal(calls, []string{"a", "b", "c", "b", "d"}) {
+	if !slices.Equal(calls, []string{"a", "b", "b", "c", "d"}) {
 		t.Fatal(calls)
 	}
-	sweep.offer(ids, start)
-	sweep.offer([]string{"c", "f", "g"}, start)
+	sweep.offer(now, ids, start)
+	sweep.offer(now.Add(accountGroupTick), []string{"c", "f", "g"}, start)
 	if !slices.Equal(calls[5:], []string{"e", "f"}) {
 		t.Fatal("retired account retried", calls)
 	}
-	sweep.offer(nil, start)
+	sweep.offer(now, nil, start)
 	if sweep != (pinnedSweep{}) {
 		t.Fatal("obsolete grant retained", sweep)
 	}
@@ -207,7 +212,7 @@ func TestRC7ProbePeakAndLongRunBound(t *testing.T) {
 		successes := 0
 		for tick := range 160 {
 			calls := 0
-			s.offer(ids, func(id string) bool {
+			s.offer(time.Now(), ids, func(id string) bool {
 				calls++
 				if (tick+int(id[2]))%3 == 0 {
 					return false
@@ -219,5 +224,40 @@ func TestRC7ProbePeakAndLongRunBound(t *testing.T) {
 				t.Fatalf("n=%d tick=%d calls=%d successes=%d", n, tick, calls, successes)
 			}
 		}
+	}
+}
+
+func TestProbeAdmissionRechecksStayInSlot(t *testing.T) {
+	now := time.Now()
+	ids := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	for _, ready := range []int{1, 2, 3, 4} {
+		var s pinnedSweep
+		calls := 0
+		start := func(id string) bool {
+			if id != "a" {
+				t.Fatal(id)
+			}
+			calls++
+			return calls >= ready
+		}
+		s.offer(now, ids, start)
+		at := now
+		for i := 0; i < 4; i++ {
+			d := s.nextCheck(at)
+			if d == 0 {
+				break
+			}
+			at = at.Add(d)
+			s.recheck(at, start)
+		}
+		if calls != min(ready, 3) || at.Sub(now) > 150*time.Millisecond || s.nextCheck(at) != 0 {
+			t.Fatal(ready, calls, at.Sub(now))
+		}
+	}
+	var s pinnedSweep
+	s.offer(now, ids, func(string) bool { return false })
+	s.recheck(now.Add(time.Second), func(string) bool { t.Fatal("late burst"); return true })
+	if s.nextCheck(now.Add(time.Second)) != 0 {
+		t.Fatal("rescheduled old slot")
 	}
 }
