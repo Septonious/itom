@@ -8,7 +8,7 @@ from xml.etree import ElementTree
 
 
 integrated = os.getenv("FIELD_INTEGRATED") == "1"
-package = "org.itom.client.rc10" if integrated else "org.itom.client.field"
+package = "org.itom.client.rc11" if integrated else "org.itom.client.field"
 
 
 def adb(*args):
@@ -81,6 +81,7 @@ if integrated:
     find("text", "Direct DNS")
     find("text", "31.131.251.83")
     find("text", "77.88.8.8")
+    find("text", "Both resolvers race. Positive answers are cached for 1,000 seconds.")
     capture("dns")
     find("text", "IMAP fallback", scroll=True)
     find("text", "DNS stays outside IMAP and the exit server. If both resolvers fail, the lookup fails.", scroll=True)
@@ -98,7 +99,7 @@ if integrated:
     find("text", "Logs and tracing")
     find("text", "Export diagnostics")
     capture("diagnostics")
-    find("text", "Engine itom-2-0-rc10 · ARM64", scroll=True)
+    find("text", "Engine itom-2-0-rc11 · ARM64", scroll=True)
     tap("Home")
     find("content-desc", "Select a profile")
     capture("home")

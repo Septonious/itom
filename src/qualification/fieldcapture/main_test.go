@@ -130,7 +130,7 @@ func TestFieldBuildAndTransientGrantEvidence(t *testing.T) {
 	if supportedBuild("itom-2-0-rc100") || supportedBuild("") {
 		t.Fatal("unknown revision accepted")
 	}
-	for _, revision := range []string{"itom-2-0-rc9", "itom-2-0-rc10"} {
+	for _, revision := range []string{"itom-2-0-rc9", "itom-2-0-rc10", "itom-2-0-rc11"} {
 		t.Run(revision, func(t *testing.T) {
 			if !supportedBuild(revision) {
 				t.Fatal("unsupported revision")
