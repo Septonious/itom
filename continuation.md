@@ -7,6 +7,17 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC7 controlled IMAP retest · 14 December 2026
+
+Continue from [2fc9068f](https://github.com/Septonious/itom/commit/2fc9068ffbf837d871091ba593abcd3730d416c6) or its evidence commit.
+Read the [analysis and field instructions](docs/stage2/rc7.md) and [trial register](docs/stage2/rc7-register.md).
+RC6 on direct Wi-Fi showed elevated idle RTT. The reproduced gain depends on faster
+ready mailboxes. Staggering probes alone did not remove the idle delay.
+Restore the original startup reservation sizes for the next comparison.
+Keep the normal and adverse cases separate. The shared suite passed, strict home
+passed 2/12 and the latency alternative passed 0/12. The second account under upload,
+crossed tail, pinned timeout and mobile misses remain open. No field acceptance yet.
+
 ## Stage II · RC6 controlled IMAP field test · 14 December 2026
 
 Use the [RC6 results](docs/stage2/rc6.md), [native register](docs/stage2/rc6-register.md)

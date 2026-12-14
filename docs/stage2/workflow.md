@@ -2,6 +2,15 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## RC7 field retest
+
+Start with the [RC6 trace analysis and RC7 comparison](rc7.md) and [trial register](rc7-register.md).
+Preserve the separate rotating-rank, fixed-line, adverse and startup-retention trials.
+Compare the ordinary TLS echo with adaptive and same-account measurements, including
+the first echo after dial. Report minimum, median, p95 and maximum with losses and
+skipped admissions. Repeat slow-link cancellations and unbounded drain separately.
+Keep unresolved medians over 400 ms visible even when the session survives.
+
 ## After the RC5 field stalls
 
 Read the [evidence and reproduction guide](rc6-investigation.md) and [per-trial misses](rc6-results.md).
