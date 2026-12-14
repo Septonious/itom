@@ -116,7 +116,7 @@ func (w *deliveryWindow) deliveryHorizon(now time.Time) time.Duration {
 // inherited 750ms trigger. Require two time-separated CONTROL samples AND
 // measured full DATA round inflation. This is not an absolute bearer gate.
 func (w *deliveryWindow) relativeHorizon() time.Duration {
-	return max(500*time.Millisecond, min(time.Second, max(w.base, w.saturatedBase)+100*time.Millisecond))
+	return min(time.Second, w.queueHorizon())
 }
 func (w *deliveryWindow) relativeFlightCeiling(now time.Time) int {
 	if !now.Before(w.queueGuardUntil) || w.rate <= 0 {
@@ -126,7 +126,7 @@ func (w *deliveryWindow) relativeFlightCeiling(now time.Time) int {
 }
 func (w *deliveryWindow) observeSharedQueue(sample time.Duration, now time.Time) {
 	w.observeQueueRecovery(sample, now)
-	if !w.adaptive || w.saturatedBase == 0 || w.controlBase == 0 || w.rate < 1_500_000 || w.bulkFlight < initialDeliveryWindow*2 {
+	if !w.adaptive || w.saturatedBase == 0 || w.controlBase == 0 || w.rate < sharedQueueMinRate || w.bulkFlight < initialDeliveryWindow*2 {
 		w.queueEvidenceAt = time.Time{}
 		return
 	}

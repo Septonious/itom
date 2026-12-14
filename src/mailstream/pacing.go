@@ -90,8 +90,13 @@ func (p *bulkPacer) ready(n int, rate float64, now time.Time) bool {
 	}
 	// A 256 KiB quantum occupies a 5 Mbps link for at least 419 ms
 	// before MIME encoding. Allow a full framed record to make progress.
+	const record = maxPayload + 1024
 	if rate < 1_900_000 {
-		plain = max(n, maxPayload+1024)
+		plain = max(n, record)
+	} else if p.guarded && rate < 6_000_000 {
+		// During guarded delivery, halve long bursts without paying for
+		// one APPEND per full record. Faster paths keep the normal batch.
+		plain = 2 * record
 	}
 	quantum := max(plain, min(4*plain, int(rate*0.008)))
 	interval := time.Duration(float64(p.bytes) / rate * float64(time.Second))
@@ -128,8 +133,7 @@ func (p *bulkPacer) admitted(n int) {
 // both independently observed paths are inflating. Leave the existing guard,
 // full-flight bound and measured healthy upload gain unchanged.
 func (w *deliveryWindow) discoveryGain(now time.Time, gain float64) float64 {
-	if gain <= 1 || w.rate < 2_500_000 || !w.freshControl(now) ||
-		w.bulkSampleAt.IsZero() || now.Before(w.bulkSampleAt) || now.Sub(w.bulkSampleAt) > 750*time.Millisecond {
+	if gain <= 1 || w.rate < 2_500_000 || !w.freshControl(now) || !w.freshBulk(now) {
 		return gain
 	}
 	baseline := max(w.base, w.saturatedBase)
