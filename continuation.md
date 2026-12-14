@@ -7,7 +7,20 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
-## Stage II · RC5 stall reproduced, RC6 on hold
+## Stage II · RC6 controlled IMAP field test · 14 December 2026
+
+Use the [RC6 results](docs/stage2/rc6.md), [native register](docs/stage2/rc6-register.md)
+and [field guide](docs/stage2/rc6-field.md). The APK and binary are pinned to
+[fda57290](https://github.com/Septonious/itom/commit/fda57290cc5cc3b32ac2a79809324272614f5509).
+Continue from [7d994c47](https://github.com/Septonious/itom/commit/7d994c47ed525cf15700ceb53dde123d1a33d927)
+or the newer documentation commit. The difference is qualification code only.
+The shared offline suite passed. Both Android build and launch jobs passed.
+The complete home gates remain open. Collect paired field traces before promotion.
+Keep the 400 ms veto per phase and per account, including the first 64-byte echo
+after TLS setup. Investigate service timing, short-write delay, 5 Mbps drain and
+the isolated home tail without relaxing the existing gates. Stage III stays deferred.
+
+## Earlier Stage II decision · RC5 stall reproduced and RC6 held at feb3ff96
 
 Continue from [feb3ff96](https://github.com/Septonious/itom/commit/feb3ff96acf31e5558aefc396453ab889c66414e).
 Read the [mechanism and comparison](docs/stage2/rc6-investigation.md),
