@@ -107,6 +107,7 @@ def main():
     report.pop('failed_checks')
     if args.pressure:
         times = data.get("churn_ms") or []
+        report["opening_samples_ms"] = times
         report["opening_waves"] = distribution(times)
         if len(times) != 32 or report["opening_waves"]["lost"]:
             issues.append("incomplete TLS opening waves")

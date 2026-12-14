@@ -123,7 +123,7 @@ def main():
         print(report["path_counters"])
         for policy, misses in report["failed_checks"].items():
             print(policy, len(misses), "failures", misses[:10])
-        return int(all(report["failed_checks"].values()))
+        return int(bool(report["latency_failures"]) or all(report["failed_checks"].values()))
 
 
 if __name__ == "__main__":

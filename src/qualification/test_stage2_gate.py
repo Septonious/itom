@@ -98,3 +98,18 @@ class Usability(unittest.TestCase):
         report["udp"] = {"download": distribution([401])}
         report["paths"] = {"idle/a01": distribution([410])}
         self.assertEqual(len(latency_failures(report)), 6)
+
+    def test_first_echo_is_independent_of_path_probes(self):
+        from latency_floor import latency_failures
+        from stage2_screen import distribution
+        healthy = distribution([80, 90])
+        report = dict(application={k: healthy for k in ("idle", "download", "upload", "post_load")},
+                      paths={"opening_waves/adaptive": healthy})
+        self.assertEqual(latency_failures(report), [])
+        for profile in ("rc4-pressure", "rc5-mix", "rc5-tail"):
+            report["profile"] = profile
+            self.assertEqual(latency_failures(report), ["opening_waves missing RTT"])
+        for samples, expected in (([399, 401], []), ([397, 406, 490], ["opening_waves median above 400 ms"]),
+                                  ([0, 100], ["opening_waves incomplete"])):
+            report["opening_waves"] = distribution(samples)
+            self.assertEqual(latency_failures(report), expected)
