@@ -46,6 +46,11 @@ jobs:
           # Matching session-ready server reservations, including the pressured ninth line.
           - {trial: 25, args: '--field-mix direct --field-tail --tail-source rc6-lines --rc6-retention'}
           - {trial: 26, args: '--field-mix direct --field-tail --tail-source rc6-lines --rc6-retention', rc6: true}
+          # Paired reader and control APPEND measurements on the negotiated grant.
+          - {trial: 27, args: '--field-mix direct --field-tail --tail-source rc16-a'}
+          - {trial: 28, args: '--field-mix direct --field-tail --tail-source rc16-b'}
+          - {trial: 29, args: '--field-mix direct --field-tail --tail-source rc22-home'}
+          - {trial: 30, args: '--field-mix direct --field-tail --tail-source rc22-cell'}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
