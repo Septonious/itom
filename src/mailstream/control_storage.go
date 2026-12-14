@@ -43,6 +43,8 @@ type retentionMaintenance struct {
 	failure                                        string
 	proofDeferred, proofRejected uint64
 	proofExpectedValidity, proofReceivedValidity uint32
+	deletedFolders, unverifiedFolders uint64
+	remainingFolders int
 	emptiedFolders, controlMessages                uint64
 }
 

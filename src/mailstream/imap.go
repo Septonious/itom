@@ -1855,6 +1855,10 @@ type MailAccountSnapshot struct {
 	ControlIncomingBytes       int        `json:"control_incoming_retained_bytes"`
 	ControlOutstanding         int        `json:"control_outstanding"`
 	ControlCollected           uint64     `json:"control_messages_collected"`
+	IdleAuditComplete          bool `json:"idle_audit_complete"`
+	RemainingSessionFolders    int `json:"remaining_session_folders"`
+	SessionFoldersDeleted      uint64 `json:"session_folders_deleted"`
+	UnverifiedFolders          uint64 `json:"unverified_session_folders"`
 	AbandonedEmptied           uint64     `json:"abandoned_folders_emptied"`
 	StorageRecoveryDeferred    bool       `json:"storage_recovery_deferred"`
 	StoragePressure            bool       `json:"storage_pressure"`
@@ -2024,6 +2028,12 @@ func (l *IMAPLink) snapshot(live bool) MailSnapshot {
 		line.ControlOutgoingBytes = a.maintenance.controlBytes
 		line.ControlIncomingBytes = a.maintenance.incomingBytes
 		line.ControlCollected = a.maintenance.controlMessages
+		line.IdleAuditComplete = !a.maintenance.lastIdle.IsZero()
+		if line.IdleAuditComplete {
+			line.RemainingSessionFolders = a.maintenance.remainingFolders
+		}
+		line.SessionFoldersDeleted = a.maintenance.deletedFolders
+		line.UnverifiedFolders = a.maintenance.unverifiedFolders
 		line.AbandonedEmptied = a.maintenance.emptiedFolders
 		line.StorageRecoveryDeferred = !a.maintenance.recoveryReady && !a.maintenance.recovered && !a.historyRequiredLocked()
 		line.StoragePressure = a.storagePressureLocked()

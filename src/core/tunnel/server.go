@@ -297,6 +297,7 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 	joined := make(chan struct{})
 	go func() {
 		defer close(joined)
+		var lastCleanup cleanupSummary
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -314,6 +315,9 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 					mail = link.TraceSnapshot()
 				} else {
 					mail = link.Snapshot()
+				}
+				if s == nil && log != nil && !trace.disabled {
+					lastCleanup.observe(mail, log)
 				}
 				if current.Load() != nil {
 					if admission.observeStorage(p.User.ID, mail, time.Now()) && log != nil {

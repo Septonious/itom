@@ -26,8 +26,11 @@ func (l *IMAPLink) bindFolderNamespace(ctx context.Context, p *mailPipe, serverC
 func (l *IMAPLink) bindSessionNamespace(ctx context.Context, p *mailPipe, id SessionID) error {
 	alias := folderSession(id)
 	name := l.folderPrefix() + "-SU-" + alias + "-0"
-	proof := []byte("From: transport@itom.invalid\r\nTo: transport@itom.invalid\r\nSubject: ITOM session namespace\r\n\r\n" + l.legacyFolderPrefix() + "/" + hex.EncodeToString(id[:]) + "\r\n")
+	proof := l.sessionProof(id)
 	return bindOwner(ctx, p, name, l.folderPrefix()+"-*-"+alias+"-*", proof, true)
+}
+func (l *IMAPLink) sessionProof(id SessionID) []byte {
+	return []byte("From: transport@itom.invalid\r\nTo: transport@itom.invalid\r\nSubject: ITOM session namespace\r\n\r\n" + l.legacyFolderPrefix() + "/" + hex.EncodeToString(id[:]) + "\r\n")
 }
 func bindOwner(ctx context.Context, p *mailPipe, name, pattern string, proof []byte, create bool) error {
 	deadline := time.Now().Add(3 * time.Second)
@@ -85,34 +88,11 @@ func bindOwner(ctx context.Context, p *mailPipe, name, pattern string, proof []b
 				return errFolderOwner
 			}
 			if selected.NumMessages == 1 {
-				section := &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Size: 1025}}
-				cmd := p.client.Fetch(imap.SeqSetNum(1), &imap.FetchOptions{UID: true, RFC822Size: true, BodySection: []*imap.FetchItemBodySection{section}})
-				var body []byte
-				var size int64 = -1
-				var count int
-				for row := cmd.Next(); row != nil; row = cmd.Next() {
-					count++
-					for item := row.Next(); item != nil; item = row.Next() {
-						switch d := item.(type) {
-						case imapclient.FetchItemDataRFC822Size:
-							size = d.Size
-						case imapclient.FetchItemDataBodySection:
-							if body != nil || d.Literal == nil || d.Literal.Size() > 1024 || !d.MatchCommand(section) {
-								p.close()
-								return errFolderOwner
-							}
-							body, e = io.ReadAll(io.LimitReader(d.Literal, 1025))
-							if e != nil || len(body) > 1024 {
-								p.close()
-								return errFolderOwner
-							}
-						}
-					}
-				}
-				if e := cmd.Close(); e != nil {
+				body, e := p.readOwnerProof()
+				if e != nil {
 					return e
 				}
-				if count != 1 || int64(len(body)) != size || !bytes.Equal(body, proof) {
+				if !bytes.Equal(body, proof) {
 					return errFolderOwner
 				}
 				return nil
@@ -127,6 +107,41 @@ func bindOwner(ctx context.Context, p *mailPipe, name, pattern string, proof []b
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+func (p *mailPipe) readOwnerProof() ([]byte, error) {
+	var e error
+	section := &imap.FetchItemBodySection{Peek: true, Partial: &imap.SectionPartial{Size: 1025}}
+	cmd := p.client.Fetch(imap.SeqSetNum(1), &imap.FetchOptions{UID: true, RFC822Size: true, BodySection: []*imap.FetchItemBodySection{section}})
+	var body []byte
+	var size int64 = -1
+	var count int
+	for row := cmd.Next(); row != nil; row = cmd.Next() {
+		count++
+		for item := row.Next(); item != nil; item = row.Next() {
+			switch d := item.(type) {
+			case imapclient.FetchItemDataRFC822Size:
+				size = d.Size
+			case imapclient.FetchItemDataBodySection:
+				if body != nil || d.Literal == nil || d.Literal.Size() > 1024 || !d.MatchCommand(section) {
+					p.close()
+					return nil, errFolderOwner
+				}
+				body, e = io.ReadAll(io.LimitReader(d.Literal, 1025))
+				if e != nil || len(body) > 1024 {
+					p.close()
+					return nil, errFolderOwner
+				}
+			}
+		}
+	}
+	if e := cmd.Close(); e != nil {
+		return nil, e
+	}
+	if count != 1 || int64(len(body)) != size {
+		return nil, errFolderOwner
+	}
+	return body, nil
 }
 
 // Both endpoints reserve a short session alias against the full 128-bit ID.

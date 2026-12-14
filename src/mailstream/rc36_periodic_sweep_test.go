@@ -53,6 +53,9 @@ func TestRC36PeriodicIdleSweepMakesProgress(t *testing.T) {
 	}
 	create("unrelated-personal", true)
 	old1 := l.segmentFolder(SessionID{1}, true, 0)
+	if err := l.reserveFolderSession(SessionID{1}); err != nil {
+		t.Fatal(err)
+	}
 	create(old1, true)
 	sweep := func() {
 		t.Helper()
@@ -68,15 +71,18 @@ func TestRC36PeriodicIdleSweepMakesProgress(t *testing.T) {
 		t.Fatal("idle inventory never completed; cursor reset or starved")
 	}
 	sweep()
-	if n := count(old1); n != 0 {
-		t.Fatalf("first idle sweep left %d messages", n)
+	if rows, err := probe.client.List("", old1, nil).Collect(); err != nil || len(rows) != 0 {
+		t.Fatal("proved session folder was not removed", err)
 	}
 	old2 := l.segmentFolder(SessionID{2}, false, 0)
+	if err := l.reserveFolderSession(SessionID{2}); err != nil {
+		t.Fatal(err)
+	}
 	create(old2, true)
 	a.maintenance.lastIdle = time.Now().Add(-31 * time.Second)
 	sweep()
-	if n := count(old2); n != 0 {
-		t.Fatalf("second idle sweep left %d messages", n)
+	if rows, err := probe.client.List("", old2, nil).Collect(); err != nil || len(rows) != 0 {
+		t.Fatal("proved session folder was not removed", err)
 	}
 	if count("unrelated-personal") != 1 || count(l.ownerFolder()) != 1 {
 		t.Fatal("idle sweep touched unrelated mail or namespace proof")

@@ -68,7 +68,10 @@ func (s *cleanupRoleSession) Expunge(w *imapserver.ExpungeWriter, uids *imap.UID
 }
 func (s *cleanupRoleSession) Delete(folder string) error {
 	s.mutation()
-	return errors.New("folder deletion is forbidden")
+	if s.client || bootstrapControlFolder(folder) || folder == "personal-keep" {
+		return errors.New("unexpected folder deletion")
+	}
+	return s.Session.Delete(folder)
 }
 
 // Cut the phone's underlying sockets without Session.Close, Link.Close, a final
@@ -163,7 +166,14 @@ func TestServerCleansOwnedMailAfterAbruptClientPowerLoss(t *testing.T) {
 			}
 			folders, e := p.client.List("", server.folderPrefix()+"-*", nil).Collect()
 			empty := e == nil
+			if len(folders) != 2 {
+				empty = false
+			}
 			for _, f := range folders {
+				if !bootstrapControlFolder(f.Mailbox) {
+					empty = false
+					break
+				}
 				s, e := p.client.Status(f.Mailbox, &imap.StatusOptions{NumMessages: true}).Wait()
 				if e != nil || s.NumMessages == nil || *s.NumMessages != 0 {
 					empty = false
@@ -176,7 +186,7 @@ func TestServerCleansOwnedMailAfterAbruptClientPowerLoss(t *testing.T) {
 			}
 		}
 		return true
-	}, "server did not empty owned partial DATA/control with phone offline")
+	}, "server did not retire all session folders and drain control with phone offline")
 	if clientMutations.Load() != 0 || serverMutations.Load() <= before {
 		t.Fatal("cleanup depended on phone or never ran on server", clientMutations.Load(), serverMutations.Load(), before)
 	}

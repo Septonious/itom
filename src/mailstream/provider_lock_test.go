@@ -19,6 +19,7 @@ import (
 )
 
 type deletionLockFixture struct {
+	allowIdle    bool
 	accounts     sync.Map
 	release      chan struct{}
 	deletes      atomic.Int64
@@ -43,6 +44,9 @@ func (s *deletionLockSession) wait() {
 }
 func (s *deletionLockSession) Delete(name string) error {
 	s.owner.deletes.Add(1)
+	if s.owner.allowIdle {
+		return s.Session.Delete(name)
+	}
 	s.owner.accounts.Store(s.user, true)
 	<-s.owner.release
 	return s.Session.Delete(name)

@@ -349,12 +349,15 @@ func (a *mailAccountState) maintenanceStep(ctx context.Context, p *mailPipe, idl
 			return "", e
 		}
 		folders = append(folders, legacy...)
-		var owned []string
+		var owned, markers []string
 		for _, f := range folders {
-			if l.obsoleteFolder(f.Mailbox, id) {
+			if idle && l.sessionMarker(f.Mailbox) {
+				markers = append(markers, f.Mailbox)
+			} else if l.obsoleteFolder(f.Mailbox, id) {
 				owned = append(owned, f.Mailbox)
 			}
 		}
+		owned = append(owned, markers...)
 		if len(owned) > 16384 {
 			return "", ErrCapacity
 		}
@@ -366,6 +369,10 @@ func (a *mailAccountState) maintenanceStep(ctx context.Context, p *mailPipe, idl
 			return "", ErrProtocol
 		}
 		a.mu.Lock()
+		if ctx.Err() != nil || m.epoch != id {
+			a.mu.Unlock()
+			return "", context.Canceled
+		}
 		m.folders = owned
 		m.folderIndex = 0
 		m.inventoried = true
@@ -456,7 +463,7 @@ func (a *mailAccountState) maintenanceStep(ctx context.Context, p *mailPipe, idl
 		return l.controlFolder(true), e
 	}
 	if historical && retry != "" && retry != l.controlFolder(false) && retry != l.controlFolder(true) && l.obsoleteFolder(retry, id) {
-		_, _, _, e := p.collectPrefix(c, retry, uidWatermark{}, true, pageMessages)
+		_, e := a.collectHistorical(ctx, p, retry, idle, pageMessages)
 		return retry, e
 	}
 	if retry != "" {
@@ -470,14 +477,13 @@ func (a *mailAccountState) maintenanceStep(ctx context.Context, p *mailPipe, idl
 	}
 	a.mu.Unlock()
 	if folder != "" {
-		_, _, complete, e := p.collectPrefix(c, folder, uidWatermark{}, true, pageMessages)
+		complete, e := a.collectHistorical(ctx, p, folder, idle, pageMessages)
 		if e != nil {
 			return folder, e
 		}
 		a.mu.Lock()
-		if complete {
+		if complete && m.epoch == id && m.folderIndex == i && i < len(m.folders) && m.folders[i] == folder {
 			m.folderIndex++
-			m.emptiedFolders++
 		}
 		a.mu.Unlock()
 
@@ -485,8 +491,26 @@ func (a *mailAccountState) maintenanceStep(ctx context.Context, p *mailPipe, idl
 	}
 
 	if idle {
+		if !c.canRetire() {
+			return "", nil
+		}
+		c.folder("")
+		c.stage("retirement_inventory")
+		rows, err := p.client.List("", l.folderPrefix()+"-*", nil).Collect()
+		if err != nil {
+			return "", err
+		}
+		remaining := 0
+		for _, row := range rows {
+			if _, ok := l.compactSession(row.Mailbox); ok {
+				remaining++
+			}
+		}
 		a.mu.Lock()
-		m.lastIdle = time.Now()
+		if m.epoch == (SessionID{}) && ctx.Err() == nil {
+			m.lastIdle = time.Now()
+			m.remainingFolders = remaining
+		}
 		a.mu.Unlock()
 	}
 	return "", nil
@@ -587,18 +611,33 @@ func (l *IMAPLink) idleMaintenance(a *mailAccountState) {
 		return
 	}
 	defer p.close()
-	stop := p.limit(collectionTimeout)
-	folder, e := a.maintenanceStep(ctx, p, true)
-	timely := stop()
-	if e == nil && timely {
+	// A handshake cancels an already-open connection too. A single lease
+	// amortizes TLS/LOGIN without allowing one busy account to monopolize it.
+	interrupt := context.AfterFunc(ctx, func() { p.conn.NetConn().Close() })
+	defer interrupt()
+	c.folder(c.retryFolder(a))
+	c.stage("maintenance_owner")
+	e = bindOwner(ctx, p, l.ownerFolder(), "", l.ownerProof(), false)
+	for turn := 0; e == nil && turn < 8; turn++ {
+		var folder string
+		folder, e = a.maintenanceStep(ctx, p, true)
+		if e != nil || ctx.Err() != nil {
+			break
+		}
 		c.completed(a, folder)
 		a.mu.Lock()
 		continuing := a.historyRequiredLocked() && !a.maintenance.recoveryReady
+		done := !a.maintenance.lastIdle.IsZero()
 		a.mu.Unlock()
 		c.preferRecovery(a, continuing && folder != "")
-		return
+		if done || !c.canRetire() {
+			return
+		}
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < collectionTimeout/2 {
+			return
+		}
 	}
-	if a.ctx.Err() != nil || errors.Is(ctx.Err(), context.Canceled) {
+	if e == nil || a.ctx.Err() != nil || errors.Is(ctx.Err(), context.Canceled) || errors.Is(e, context.Canceled) {
 		return
 	}
 	a.mu.Lock()

@@ -52,7 +52,7 @@ func TestAutomaticControlAndAbandonedSessionCleanup(t *testing.T) {
 func testRetentionLifecycle(t *testing.T, clientDebt, serverDebt int, deferHistory bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	fixture := &deletionLockFixture{release: make(chan struct{})}
+	fixture := &deletionLockFixture{release: make(chan struct{}), allowIdle: true}
 	accounts, _ := applicationMailServerWrapped(t, true, false, func(s imapserver.Session) imapserver.Session { return &deletionLockSession{Session: s, owner: fixture} })
 	t.Cleanup(func() { close(fixture.release) })
 	state := t.TempDir()
@@ -98,6 +98,9 @@ func testRetentionLifecycle(t *testing.T, clientDebt, serverDebt int, deferHisto
 		if e = serverStore.put(retentionKey(a), serverDebt); e != nil {
 			t.Fatal(e)
 		}
+	}
+	if e = serverStore.bindFolderSession(folderSession(SessionID{1}), SessionID{1}); e != nil {
+		t.Fatal(e)
 	}
 	if e = serverStore.close(); e != nil {
 		t.Fatal(e)
@@ -223,8 +226,10 @@ func testRetentionLifecycle(t *testing.T, clientDebt, serverDebt int, deferHisto
 	session = nil
 	client = nil
 	tr.CloseIdleConnections()
-	// Empty folders remain: DELETE can account-lock the field provider. Idle
-	// control-tail collection must still work without any manual provider purge.
+	// No provider metadata deletion until the live transfer has ended.
+	if fixture.deletes.Load() != 0 {
+		t.Fatal("DELETE during live session")
+	}
 	waitRetention(t, ctx, func() bool {
 		server.mu.Lock()
 		idle := server.attached == (SessionID{})
@@ -242,11 +247,19 @@ func testRetentionLifecycle(t *testing.T, clientDebt, serverDebt int, deferHisto
 		}, "idle control tail was not automatically emptied")
 	}
 	waitRetention(t, ctx, func() bool {
-		s, err := probe.client.Status(oldName, &imap.StatusOptions{NumMessages: true}).Wait()
-		return err == nil && s.NumMessages != nil && *s.NumMessages == 0
-	}, "deferred historical DATA did not drain automatically while idle")
-	if fixture.deletes.Load() != 0 || fixture.uidExpunges.Load() != 0 {
-		t.Fatal("cleanup used an account-locking provider command")
+		folders, err := probe.client.List("", server.folderPrefix()+"-*", nil).Collect()
+		if err != nil || len(folders) != 2 {
+			return false
+		}
+		for _, row := range folders {
+			if !bootstrapControlFolder(row.Mailbox) {
+				return false
+			}
+		}
+		return true
+	}, "session folders did not disappear while idle")
+	if fixture.deletes.Load() == 0 || fixture.uidExpunges.Load() != 0 {
+		t.Fatal("missing idle DELETE or unexpected UID EXPUNGE")
 	}
 	client, e = NewStoredIMAPLink(ctx, "retention-life", accounts, true, state)
 	if e != nil {
@@ -259,7 +272,7 @@ func testRetentionLifecycle(t *testing.T, clientDebt, serverDebt int, deferHisto
 	if _, e = session.Ping(ctx); e != nil {
 		t.Fatal("post-cleanup round trip", e)
 	}
-	t.Logf("full-ledger recovery; HTTPS=180; maximum observed control messages=%d; partial DATA and idle control emptied; DELETE never attempted; unrelated mail preserved; reconnect succeeded", maximum)
+	t.Logf("full-ledger recovery; HTTPS=180; maximum observed control messages=%d; idle control emptied and session names removed; unrelated mail preserved; reconnect succeeded", maximum)
 }
 
 // The first EXPUNGE deletes the messages but loses its successful outcome.
