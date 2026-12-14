@@ -8,6 +8,8 @@
 
 | Tested source | Evidence | Offline decision | Standalone promotion | Production integration | Field acceptance |
 |---|---|---|---|---|---|
+| [97f8c976](https://github.com/Septonious/itom/commit/97f8c9762ed06356170e2c2d264d265d82911d7d) | [CI](https://github.com/Septonious/itom/actions/runs/49320437498) · [Active readers](../reader-rebuild.md#current-development-checkpoint) · [Paired replays](../reader-register.md) | CI 19/19, unchanged engine | Open | Native home strict 0/4, alternative 0/4. Paired Actions diagnostics 1/4. | Open, no new field pair |
+| [55ecda15](https://github.com/Septonious/itom/commit/55ecda150e0e0faf5edd6a8906816735440a9d69) | [CI](https://github.com/Septonious/itom/actions/runs/49311300588) · [Local timeout](55ecda150e0e-local.md) · [Rebuild](../reader-rebuild.md) · [Trials](../reader-register.md) | CI 19/19, local 18/19, isolated regression passed | Open, independent misses | Android integration and smoke passed. Home strict 1/4, alternative 0/4. | Open, no new field pair |
 | [2fc9068f](https://github.com/Septonious/itom/commit/2fc9068ffbf837d871091ba593abcd3730d416c6) | [CI](https://github.com/Septonious/itom/actions/runs/49193012282) · [Report](2fc9068ffbf8.md) · [Manifest](2fc9068ffbf8.json) · [RC7](../rc7.md) · [Trials](../rc7-register.md) | PASS 19/19 shared, independent demand not rerun | Open | Both RC7 Android jobs passed. Home strict 2/12, latency 0/12. Replay 17/20 and mobile 1/6 on usability checks. | RC6 direct Wi-Fi missed, RC7 controlled retest only |
 | [fda57290](https://github.com/Septonious/itom/commit/fda57290cc5cc3b32ac2a79809324272614f5509) | [CI](https://github.com/Septonious/itom/actions/runs/49187085095) · [Report](fda57290cc5c.md) · [Manifest](fda57290cc5c.json) · [RC6](../rc6.md) · [Native trials](../rc6-register.md) | PASS 19/19 shared, independent demand not rerun | Open | RC6 build passed both Android jobs. Home strict 0/12 and latency 1/12 on packaged revision. | Controlled test only, awaiting paired captures |
 | [feb3ff96](https://github.com/Septonious/itom/commit/feb3ff96acf31e5558aefc396453ab889c66414e) | [CI](https://github.com/Septonious/itom/actions/runs/49179468854) · [Report](feb3ff96acf3.md) · [Manifest](feb3ff96acf3.json) · [Investigation](../rc6-investigation.md) · [Trials](../rc6-results.md) | PASS 19/19 shared, separate demand 147/420 misses on identical engine | Open | Native strict 0/12 and latency 0/12, both smoke jobs passed | RC5 missed twice, RC6 held |
@@ -79,6 +81,12 @@
 | `8733238f` and `e87a5e7c` | [CP14 and independent recheck](../independent-requalification.md) | Original suites passed with additional audit gaps | Historical | Unassessed | Unassessed |
 
 ## Latest decision
+
+Keep the [integrated IMAP comparison](../reader-rebuild.md) in development.
+The [paired register](../reader-register.md) includes losses and absent coverage.
+The shared engine suite, independent workloads, native home checks and human field acceptance have distinct verdicts.
+
+## Earlier ledger decision
 
 Retain [the reservation and evidence checks](../ledger-replay.md) in standalone Stage II. The paired ledgers agreed on 4,096 updates. Independent demand, burst and allocation failures remain. Preserve the existing gates and test loss of the decision owner next.
 

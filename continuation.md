@@ -7,7 +7,17 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
-## Stage II · RC7 controlled IMAP retest · 14 December 2026
+## Stage II · Paired IMAP transport rebuild · 14 December 2026
+
+Continue on the development branch. Read the [rebuild and experiments](docs/stage2/reader-rebuild.md)
+and [per-trial register](docs/stage2/reader-register.md) first.
+Use 97f8c976 for the active reader and 55ecda15 for the preceding comparison.
+The fixture, coverage and CI changes through e16735dd are included. RC7 remains the previous
+field build. These development checkpoints share its version string.
+All four ordinary home trials exceeded 200 Mbps in both directions. No full home policy passed.
+The service replays and independent demand studies still show failures. Keep promotion and field acceptance open.
+
+## Previous Stage II · RC7 controlled IMAP retest · 14 December 2026
 
 Continue from [2fc9068f](https://github.com/Septonious/itom/commit/2fc9068ffbf837d871091ba593abcd3730d416c6) or its evidence commit.
 Read the [analysis and field instructions](docs/stage2/rc7.md) and [trial register](docs/stage2/rc7-register.md).

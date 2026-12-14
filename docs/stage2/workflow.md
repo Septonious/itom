@@ -2,7 +2,17 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
-## RC7 field retest
+## Paired transport and provider evidence
+
+Start with the [rebuild](reader-rebuild.md) and [trial register](reader-register.md).
+Preserve both the original home gate and the separate observed-service diagnostics.
+Run rc16-a, rc16-b, rc22-home and rc22-cell with the actual negotiated eight slots.
+Keep the ordinal mapping fixed across phases. Record missing paths, attempts, late
+replies, application and pinned clocks and both sides of the reader workload.
+Distinguish a direct, controlled service replay from independent demand and from field testing.
+For comparisons on a CPU-limited worker, serialize network workloads and standalone tests.
+
+## Previous RC7 field retest
 
 Start with the [RC6 trace analysis and RC7 comparison](rc7.md) and [trial register](rc7-register.md).
 Preserve the separate rotating-rank, fixed-line, adverse and startup-retention trials.
