@@ -83,6 +83,7 @@ func describe(rows stream) summary {
 }
 
 type report struct {
+	AdaptiveTail                                      *adaptiveTail    `json:",omitempty"`
 	Phases                                            map[string]phase `json:",omitempty"`
 	Phone, Server                                     summary
 	Admitted, Timeouts, Late, WithoutOutcome, Matched int
@@ -152,10 +153,11 @@ func analyze(p pair) report {
 		}
 		key := pathName(start.Slot)
 		samples[key] = append(samples[key], end.ElapsedUS)
-		recv, challenge, reply := t["received"], t["challenge"], t["reply"]
-		if recv.Kind == "" || challenge.Kind == "" || reply.Kind == "" || reply.AtUS < challenge.AtUS || challenge.AtUS < recv.AtUS {
+		recv, reply, ok := matchedRelay(t)
+		if !ok {
 			continue
 		}
+		challenge := t["challenge"]
 		// Only authenticated causal ordering bounds the difference between two
 		// monotonic origins. Neither wall clocks nor symmetric paths are assumed.
 		low, high := reply.AtUS-end.AtUS, recv.AtUS-start.AtUS
@@ -169,6 +171,7 @@ func analyze(p pair) report {
 		samples["relay_challenge"] = append(samples["relay_challenge"], reply.AtUS-challenge.AtUS)
 		samples["outside_relay_and_setup"] = append(samples["outside_relay_and_setup"], end.ElapsedUS-(reply.AtUS-recv.AtUS))
 	}
+	r.AdaptiveTail = r.adaptiveOutliers(tokens)
 	for k, v := range samples {
 		r.RTT[k] = summarize(v)
 	}
