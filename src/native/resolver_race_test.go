@@ -3,7 +3,6 @@ package mobile
 import (
 	"context"
 	"encoding/binary"
-	"errors"
 	"io"
 	"net"
 	"sync"
@@ -95,14 +94,14 @@ func TestBothDirectResolversRaceAndFirstValidAnswerNeverUsesIMAP(t *testing.T) {
 					t.Fatal("usable direct resolver lost race", err)
 				}
 			}
-			if r.imap.Load() {
+			if r.fallbackActive.Load() != 0 {
 				t.Fatal("a healthy direct answer latched IMAP")
 			}
 		})
 	}
 }
 
-func TestBoth250msTimeoutsLatchIMAPUntilANewVPNSession(t *testing.T) {
+func TestBoth250msTimeoutsUseFallbackOnlyForOneQuery(t *testing.T) {
 	if directDNSTimeout != 250*time.Millisecond {
 		t.Fatal("user DNS timeout changed")
 	}
@@ -130,28 +129,21 @@ func TestBoth250msTimeoutsLatchIMAPUntilANewVPNSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range 3 {
-		query, _ := dnsQuestion("example.test")
-		if _, err := r.exchange(context.Background(), query); err != nil {
-			t.Fatal("session fallback failed", err)
-		}
-	}
-	if directCalls.Load() != 2 || imapCalls.Load() != 3 {
-		t.Fatal("latched session probed direct DNS again", directCalls.Load(), imapCalls.Load())
-	}
-	// New native clients are created only at a new VPN generation. Reconnecting
-	// IMAP lines/network handovers do not replace this resolver or reset its latch.
-	fresh, err := newDNSResolver(settings, func(context.Context, string, string) (net.Conn, error) {
-		directCalls.Add(1)
-		return nil, errors.New("fresh attempt")
-	}, func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("no mail") })
-	if err != nil {
-		t.Fatal(err)
-	}
 	query, _ := dnsQuestion("example.test")
-	fresh.exchange(context.Background(), query)
-	if directCalls.Load() != 4 {
-		t.Fatal("new VPN generation did not retry both direct resolvers")
+	if _, err := r.exchange(t.Context(), query); err != nil {
+		t.Fatal("opt-in fallback failed", err)
+	}
+	if directCalls.Load() != 2 || imapCalls.Load() != 1 || r.fallbackActive.Load() != 0 || r.fallbackAttempts.Load() != 1 {
+		t.Fatal("incorrect fallback accounting")
+	}
+	live := udpResolver(t, func(q []byte) []byte { return dnsReply(t, q) })
+	r.direct = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		directCalls.Add(1)
+		return (&net.Dialer{}).DialContext(ctx, network, live)
+	}
+	next, _ := dnsQuestion("another.test")
+	if _, err := r.exchange(t.Context(), next); err != nil || directCalls.Load() != 4 || imapCalls.Load() != 1 {
+		t.Fatal("next lookup did not race both direct resolvers", err, directCalls.Load(), imapCalls.Load())
 	}
 }
 
@@ -166,7 +158,7 @@ func TestDisabledFallbackOrCallerCancellationCannotLatchIMAP(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		query, _ := dnsQuestion("example.test")
-		if _, err := r.exchange(ctx, query); err == nil || r.imap.Load() {
+		if _, err := r.exchange(ctx, query); err == nil || r.fallbackActive.Load() != 0 {
 			t.Fatal("canceled call enabled session fallback", err)
 		}
 	}
@@ -188,7 +180,7 @@ func TestDisabledFallbackKeepsFailuresOffMailAndRetriesDirectNextQuery(t *testin
 			t.Fatal("blackholed resolvers succeeded")
 		}
 	}
-	if calls.Load() != 4 || r.imap.Load() {
+	if calls.Load() != 4 || r.fallbackActive.Load() != 0 {
 		t.Fatal("disabled fallback changed session DNS routing", calls.Load())
 	}
 }

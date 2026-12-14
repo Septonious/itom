@@ -77,11 +77,11 @@ func TestCachedDNSBurstPreservesTTLIDsAndAvoidsNetworkAndStorageWrites(t *testin
 		t.Fatal("cache bypassed domain blocking")
 	}
 	c.host = pressureDNSHost{}
-	r.imap.Store(true)
-	if _, err = c.answer(query); err != nil || !r.imap.Load() || direct.Load() != 0 || tunnel.Load() != 0 {
-		t.Fatal("cache reset the VPN-scoped fallback latch")
+	r.fallbackActive.Store(1)
+	if _, err = c.answer(query); err != nil || r.fallbackActive.Load() != 1 || direct.Load() != 0 || tunnel.Load() != 0 {
+		t.Fatal("cache disturbed another fallback")
 	}
-	r.imap.Store(false)
+	r.fallbackActive.Store(0)
 	r.cache[name] = dnsCacheEntry{ips: r.cache[name].ips, until: time.Now().Add(-time.Second)}
 	reply, err = c.answer(query)
 	var expired dnsmessage.Message

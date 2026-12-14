@@ -104,7 +104,7 @@ func (c *Client) answer(raw []byte) ([]byte, error) {
 		response.RCode = dnsmessage.RCodeNameError
 		return response.Pack()
 	}
-	if q.Type == dnsmessage.TypeAAAA {
+	if q.Type == dnsmessage.TypeAAAA && c.resolver == nil {
 		return response.Pack()
 	}
 	if c.resolver == nil {
@@ -124,6 +124,11 @@ func (c *Client) answer(raw []byte) ([]byte, error) {
 		response.RCode = dnsmessage.RCodeServerFailure
 		return response.Pack()
 	}
+	// Resolve and cache AAAA directly as well. This TUN has no IPv6 route,
+	// so don't hand out an IPv6 destination that bypasses IPv4 policy.
+	if q.Type == dnsmessage.TypeAAAA && q.Class == dnsmessage.ClassINET {
+		return response.Pack()
+	}
 	if q.Type == dnsmessage.TypeA && q.Class == dnsmessage.ClassINET {
 		addresses, ttl := dnsAddresses(reply)
 		if len(addresses) == 0 {
@@ -138,7 +143,7 @@ func (c *Client) fakeAAnswer(response dnsmessage.Message, q dnsmessage.Question,
 	if err != nil {
 		return nil, err
 	}
-	response.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Type: q.Type, Class: q.Class, TTL: uint32(min(ttl.Seconds(), 60))}, Body: &dnsmessage.AResource{A: ip.As4()}}}
+	response.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Type: q.Type, Class: q.Class, TTL: uint32(min(ttl.Seconds(), dnsPositiveSeconds))}, Body: &dnsmessage.AResource{A: ip.As4()}}}
 	return response.Pack()
 }
 

@@ -151,8 +151,19 @@ func TestDNSReplyCacheEvictsColdEntryWithoutFlushingHotNames(t *testing.T) {
 	}
 	q.Additionals = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("."), Type: dnsmessage.TypeOPT, Class: 1232}, Body: &dnsmessage.OPTResource{}}}
 	raw, _ = q.Pack()
+	if _, key, ok := cacheQuestion(raw); !ok || key == cold || key.udpSize != 1232 {
+		t.Fatal("EDNS size not isolated from ordinary questions")
+	}
+	q.Additionals[0].Header.TTL = 1 << 15
+	raw, _ = q.Pack()
 	if _, _, cacheable := cacheQuestion(raw); cacheable {
-		t.Fatal("EDNS options/datagram size entered ordinary question cache")
+		t.Fatal("DNSSEC entered ordinary cache")
+	}
+	q.Additionals[0].Header.TTL = 0
+	q.Additionals[0].Body = &dnsmessage.OPTResource{Options: []dnsmessage.Option{{Code: 10, Data: []byte{1, 2}}}}
+	raw, _ = q.Pack()
+	if _, _, cacheable := cacheQuestion(raw); cacheable {
+		t.Fatal("client specific EDNS options cached")
 	}
 }
 

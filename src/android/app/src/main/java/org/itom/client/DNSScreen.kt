@@ -15,7 +15,7 @@ import org.itom.domain.*
         InfoCard(Modifier.fillMaxWidth()) {
             UiLabel("Direct DNS", style = MaterialTheme.typography.titleMedium)
             DNSNote(if (value.backup.isBlank()) "Only the primary resolver is used."
-                else "Both resolvers run in parallel. The first valid answer wins.")
+                else "Both resolvers race. Positive answers are cached for 1,000 seconds.")
             OutlinedTextField(value.primary, { value = value.copy(primary = it.trim()); error = null },
                 label = { UiLabel("Primary resolver") }, singleLine = true, enabled = editable, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value.backup, { value = value.copy(backup = it.trim()); error = null },
@@ -23,7 +23,7 @@ import org.itom.domain.*
         }
         InfoCard(Modifier.fillMaxWidth()) {
             OptionRow("IMAP fallback", value.itomFallback, { value = value.copy(itomFallback = it); error = null }, enabled = editable)
-            DNSNote(if (value.itomFallback) "If both resolvers fail, DNS switches to IMAP for the rest of this connection."
+            DNSNote(if (value.itomFallback) "If both fail, retry this lookup through IMAP. The next lookup starts direct."
                 else "DNS stays outside IMAP and the exit server. If both resolvers fail, the lookup fails.")
         }
         LiveDNS(session)
@@ -61,6 +61,8 @@ internal fun LiveDNS(session: SessionSnapshot) {
         Text("DNS · $mode", style = MaterialTheme.typography.titleSmall, color = if (fallback) Yellow else Ink)
         Readings(Reading("Primary wins", native.optLong("DNSPrimaryWins").toString()),
             Reading("Backup wins", native.optLong("DNSBackupWins").toString()))
+        Readings(Reading("Cache hits", native.optLong("DNSCacheHits").toString()),
+            Reading("Mail retries", native.optLong("DNSFallbackAttempts").toString()))
         if (failed > 0 || invalid > 0) SmallNote("$failed failed · $invalid rejected", color = Yellow)
     }
 }

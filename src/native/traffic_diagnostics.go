@@ -15,6 +15,7 @@ type trafficDiagnostics struct {
 type trafficSnapshot struct {
 	DNSPrimaryWins, DNSBackupWins, DNSInvalidReplies, DNSLookupFailures                 uint64
 	DNSDirectTimeouts, DNSDirectErrors, DNSDirectRetries                                uint64
+	DNSFallbackAttempts                                                                 uint64
 	DNSFallbackAllowed                                                                  bool
 	UDPVPN, UDPDirect, UDPFailures, UDPRefused                                          uint64
 	UDPWorkers                                                                          int
@@ -54,7 +55,8 @@ func (c *Client) trafficSnapshot() trafficSnapshot {
 	}
 	if c.resolver != nil {
 		s.DNSFallbackAllowed = c.resolver.settings.ITOMFallback
-		s.DNSIMAPFallback = s.DNSFallbackAllowed && c.resolver.imap.Load()
+		s.DNSIMAPFallback = s.DNSFallbackAllowed && c.resolver.fallbackActive.Load() > 0
+		s.DNSFallbackAttempts = c.resolver.fallbackAttempts.Load()
 		s.DNSPrimaryWins, s.DNSBackupWins = c.resolver.primaryWins.Load(), c.resolver.backupWins.Load()
 		s.DNSDirectTimeouts, s.DNSDirectErrors, s.DNSDirectRetries = c.resolver.directTimeouts.Load(), c.resolver.directErrors.Load(), c.resolver.directRetries.Load()
 		s.DNSInvalidReplies, s.DNSLookupFailures = c.resolver.invalidReplies.Load(), c.resolver.failures.Load()

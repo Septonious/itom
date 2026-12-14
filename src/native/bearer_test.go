@@ -66,7 +66,7 @@ func TestBearerHandoffRotatesAddressesAndInflightQuestions(t *testing.T) {
 	if _, ok := r.cached("during.test"); !ok {
 		t.Fatal("new owner lost answer")
 	}
-	if len(r.queries) != 0 || len(r.answers.entries) != 1 || r.cacheMisses.Load() != 3 || r.imap.Load() {
+	if len(r.queries) != 0 || len(r.answers.entries) != 1 || r.cacheMisses.Load() != 3 || r.fallbackActive.Load() != 0 {
 		t.Fatal("pending, cache or fallback changed", len(r.queries), len(r.answers.entries), r.cacheMisses.Load())
 	}
 	for range 100 {
@@ -94,12 +94,10 @@ func TestBearerHandoffCannotTriggerUnrequestedFallback(t *testing.T) {
 	go func() { _, err := r.exchange(t.Context(), raw); done <- err }()
 	waitDNSCount(t, &entered, 2)
 	r.changeNetwork()
-	if err := <-done; err == nil || r.imap.Load() {
+	if err := <-done; err == nil || r.fallbackActive.Load() != 0 {
 		t.Fatal("handoff latched fallback")
 	}
-	r.imap.Store(true)
-	r.changeNetwork()
-	if !r.imap.Load() {
-		t.Fatal("existing explicit session latch lost")
+	if r.fallbackAttempts.Load() != 0 {
+		t.Fatal("canceled bearer attempted mail fallback")
 	}
 }

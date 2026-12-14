@@ -95,7 +95,7 @@ func TestDirectOnlyNeverUsesOldFallbackState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.imap.Store(true)
+	r.fallbackActive.Store(1)
 	q, _ := dnsQuestion("offline.test")
 	if _, err = r.exchange(t.Context(), q); err == nil {
 		t.Fatal("expected lookup failure")

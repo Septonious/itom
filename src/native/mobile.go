@@ -32,8 +32,6 @@ import (
 // Host callbacks may execute concurrently and must not touch Android UI state.
 type Host interface {
 	Protect(fd int) bool
-	DNS() string
-	Lookup(host string) string
 	Route(host string) string
 	// Startup receives bounded phase/count snapshots before New returns. False
 	// means the user canceled or replaced this VPN attempt.
@@ -41,7 +39,6 @@ type Host interface {
 }
 type config struct {
 	Profile     servercfg.Profile
-	DNS         []string
 	Socks       socks.Endpoint
 	Diagnostics bool
 	SampleAccountRTT bool
@@ -117,14 +114,6 @@ func newClient(raw, dir string, host Host, distribution tunnel.Distribution) (*C
 		cfg.Profile.Kind = "itom-imap-probe"
 	}
 	cfg.Profile.DNS = nil // RC4 uses IMAP only. Application DNS is independent.
-	if len(cfg.DNS) == 0 {
-		return nil, errors.New("UNDERLYING_DNS_MISSING")
-	}
-	for _, ip := range cfg.DNS {
-		if _, e := netip.ParseAddr(ip); e != nil {
-			return nil, errors.New("UNDERLYING_DNS_INVALID")
-		}
-	}
 	var policy *routepolicy.Policy
 	if len(cfg.RoutingPolicy) != 0 || cfg.RoutingDataDir != "" {
 		var err error
@@ -149,38 +138,7 @@ func newClient(raw, dir string, host Host, distribution tunnel.Distribution) (*C
 	if cfg.AllowUDP {
 		c.udpSlots = make(chan struct{}, 32)
 	}
-	// Bound platform lookups because getAllByName cannot be canceled by Go.
-	lookupSlots := make(chan struct{}, 8)
-	c.dialer = &netroute.Dialer{Socket: net.Dialer{Timeout: 20 * time.Second, Control: control}, Lookup: func(call context.Context, name string) ([]netip.Addr, error) {
-		select {
-		case lookupSlots <- struct{}{}:
-		case <-call.Done():
-			return nil, call.Err()
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		result := make(chan string, 1)
-		go func() { defer func() { <-lookupSlots }(); result <- host.Lookup(name) }()
-		var raw string
-		select {
-		case raw = <-result:
-		case <-call.Done():
-			return nil, call.Err()
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		var ips []string
-		if json.Unmarshal([]byte(raw), &ips) != nil || len(ips) > 64 {
-			return nil, errors.New("UNDERLYING_DNS_INVALID")
-		}
-		out := make([]netip.Addr, 0, len(ips))
-		for _, s := range ips {
-			if ip, err := netip.ParseAddr(s); err == nil {
-				out = append(out, ip)
-			}
-		}
-		return out, nil
-	}}
+	c.dialer = &netroute.Dialer{Socket: net.Dialer{Timeout: 20 * time.Second, Control: control}}
 	settings := defaultDNSSettings()
 	if cfg.DNSResolver != nil {
 		settings = *cfg.DNSResolver
@@ -210,6 +168,7 @@ func newClient(raw, dir string, host Host, distribution tunnel.Distribution) (*C
 		cancel()
 		return nil, resolverErr
 	}
+	c.dialer.Lookup = c.resolver.mailLookup
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		cancel()
 		return nil, e

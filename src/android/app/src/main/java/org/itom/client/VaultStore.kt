@@ -68,7 +68,7 @@ class VaultStore(private val context: Context) {
         }
     } }
     /** Captured atomically with the selected revision; secrets never enter an Intent. */
-    suspend fun runtime(profileId: String, revision: Long, dns: List<String>): RuntimeConfig = withContext(Dispatchers.IO) { lock.withLock {
+    suspend fun runtime(profileId: String, revision: Long): RuntimeConfig = withContext(Dispatchers.IO) { lock.withLock {
         val v = document ?: throw DomainError("VAULT_UNAVAILABLE")
         demand(v.revision == revision, "CONFIG_CHANGED")
         val p = v.profiles.singleOrNull { it.profileId == profileId } ?: throw DomainError("PROFILE_MISSING")
@@ -101,7 +101,7 @@ class VaultStore(private val context: Context) {
             .put("participants", resources.participants).put("bootstrap_account", resources.bootstrapAccount))
         val socks = org.json.JSONObject().put("Port", v.settings.socks.port).put("Authentication", v.settings.socks.authentication)
             .put("Username", v.socksCredential?.username ?: "").put("Password", v.socksCredential?.password ?: "")
-        RuntimeConfig(p, v.settings, org.json.JSONObject().put("Profile", profile).put("DNS", org.json.JSONArray(dns)).put("Socks", socks)
+        RuntimeConfig(p, v.settings, org.json.JSONObject().put("Profile", profile).put("Socks", socks)
             .put("AllowUDP", v.settings.networks.allowUDP)
             .put("DNSResolver", org.json.JSONObject(Codec.json.encodeToString(DNSSettings.serializer(), v.settings.dnsResolver)))
             .put("Diagnostics", v.settings.diagnosticsEnabled)

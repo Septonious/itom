@@ -12,13 +12,11 @@ import (
 	"itom.local/core/tunnel"
 )
 
-type startupHost struct{ lookups atomic.Int32 }
+type startupHost struct{ sockets atomic.Int32 }
 
-func (*startupHost) Protect(int) bool       { return false }
-func (*startupHost) DNS() string            { return `["192.0.2.53"]` }
-func (h *startupHost) Lookup(string) string { h.lookups.Add(1); return `[]` }
-func (*startupHost) Route(string) string    { return "PROXY" }
-func (*startupHost) Startup(string) bool    { return true }
+func (h *startupHost) Protect(int) bool  { h.sockets.Add(1); return false }
+func (*startupHost) Route(string) string { return "PROXY" }
+func (*startupHost) Startup(string) bool { return true }
 
 type retainedStartupHost struct {
 	startupHost
@@ -54,7 +52,7 @@ func TestImmediateFailureFlushesFinalStartupPhaseBeforeFirstHeartbeat(t *testing
 // profile discriminator. The public API fixture previously constructed a CLI
 // profile directly and therefore missed this boundary entirely.
 func androidRuntimeFixture() string {
-	return `{"Profile":{"schema":1,"kind":"itom-android","server":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"provider":"rambler","user":{"uid":"12345678","name":"field","enabled":true,"key":"` + strings.Repeat("17", 32) + `","up":"itom-field-up","down":"itom-field-down"},"accounts":[{"id":"account1","imap":{"host":"fixture.invalid","dial_ip":"","port":993,"tls":"tls","username":"fixture","password":"fixture-only"}},{"id":"account2","imap":{"host":"fixture.invalid","port":993,"tls":"tls","username":"fixture2","password":"fixture-only"}},{"id":"account3","imap":{"host":"fixture.invalid","port":993,"tls":"tls","username":"fixture3","password":"fixture-only"}}],"transport":{"layout":"auto","data_shards":1,"account_sessions":10,"endpoint_connections":128,"login_parallelism":4,"participants":1}},"DNS":["192.0.2.53"],"Socks":{"Port":1080,"Authentication":false},"Diagnostics":true}`
+	return `{"Profile":{"schema":1,"kind":"itom-android","server":[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"provider":"rambler","user":{"uid":"12345678","name":"field","enabled":true,"key":"` + strings.Repeat("17", 32) + `","up":"itom-field-up","down":"itom-field-down"},"accounts":[{"id":"account1","imap":{"host":"fixture.invalid","dial_ip":"","port":993,"tls":"tls","username":"fixture","password":"fixture-only"}},{"id":"account2","imap":{"host":"fixture.invalid","port":993,"tls":"tls","username":"fixture2","password":"fixture-only"}},{"id":"account3","imap":{"host":"fixture.invalid","port":993,"tls":"tls","username":"fixture3","password":"fixture-only"}}],"transport":{"layout":"auto","data_shards":1,"account_sessions":10,"endpoint_connections":128,"login_parallelism":4,"participants":1}},"Socks":{"Port":1080,"Authentication":false},"Diagnostics":true}`
 }
 
 func TestAndroidRuntimeProfileReachesProtectedNetworkStartup(t *testing.T) {
@@ -71,19 +69,19 @@ func TestAndroidRuntimeProfileReachesProtectedNetworkStartup(t *testing.T) {
 			client, err := New(string(encoded), t.TempDir(), host)
 			if client != nil {
 				client.Close()
-				t.Fatal("empty platform lookup must not start a client")
+				t.Fatal("denied socket protection must not start a client")
 			}
 			if err == nil {
-				t.Fatal("empty platform lookup must fail")
+				t.Fatal("denied socket protection must fail")
 			}
 			if kind == "unrecognized-profile" {
-				if host.lookups.Load() != 0 {
+				if host.sockets.Load() != 0 {
 					t.Fatal("unknown profile reached the network")
 				}
 				if err.Error() != "MAILSTREAM_STARTUP_PROFILE" {
 					t.Fatalf("missing safe profile failure phase: %v", err)
 				}
-			} else if host.lookups.Load() == 0 {
+			} else if host.sockets.Load() == 0 {
 				t.Fatalf("valid Android runtime was rejected before protected network startup: %v", err)
 			} else if err.Error() != "MAILSTREAM_STARTUP_IMAP" {
 				t.Fatalf("missing safe network startup phase: %v", err)
@@ -100,10 +98,10 @@ type cancelStartupHost struct {
 	reports          atomic.Int32
 }
 
-func (h *cancelStartupHost) Lookup(string) string {
+func (h *cancelStartupHost) Protect(int) bool {
 	h.enteredOnce.Do(func() { close(h.entered) })
 	<-h.release
-	return `[]`
+	return false
 }
 func (h *cancelStartupHost) Startup(raw string) bool {
 	if h.reports.Add(1) > 1 {
@@ -113,7 +111,7 @@ func (h *cancelStartupHost) Startup(raw string) bool {
 	return true
 }
 
-func TestUserCanCancelWhileNativeStartupWaitsForPlatformDNS(t *testing.T) {
+func TestUserCanCancelWhileNativeStartupWaitsForProtectedDNS(t *testing.T) {
 	host := &cancelStartupHost{entered: make(chan struct{}), release: make(chan struct{})}
 	defer host.once.Do(func() { close(host.release) })
 	directory := t.TempDir()
@@ -130,7 +128,7 @@ func TestUserCanCancelWhileNativeStartupWaitsForPlatformDNS(t *testing.T) {
 	select {
 	case <-host.entered:
 	case <-timer.C:
-		t.Fatal("startup never reached platform DNS")
+		t.Fatal("startup never reached protected DNS")
 	}
 	select {
 	case err := <-done:
@@ -156,7 +154,7 @@ func TestModernProfileRejectsInvalidAccountCeilingBeforeNetwork(t *testing.T) {
 		c.Close()
 		t.Fatal("invalid profile started")
 	}
-	if err == nil || host.lookups.Load() != 0 {
+	if err == nil || host.sockets.Load() != 0 {
 		t.Fatalf("invalid cap reached provider: %v", err)
 	}
 }

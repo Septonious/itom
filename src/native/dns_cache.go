@@ -18,6 +18,8 @@ type dnsQueryKey struct {
 	name       string
 	typ        dnsmessage.Type
 	rd, cd, ad bool
+	directOnly bool
+	udpSize    dnsmessage.Class
 }
 
 type dnsQueryPending struct {
@@ -43,7 +45,7 @@ type dnsReplyCache struct {
 
 func cacheQuestion(raw []byte) (dnsmessage.Message, dnsQueryKey, bool) {
 	var q dnsmessage.Message
-	if len(raw) > maxDNSBytes || q.Unpack(raw) != nil || q.Response || q.OpCode != 0 || len(q.Questions) != 1 || len(q.Answers) != 0 || len(q.Authorities) != 0 || len(q.Additionals) != 0 {
+	if len(raw) > maxDNSBytes || q.Unpack(raw) != nil || q.Response || q.OpCode != 0 || len(q.Questions) != 1 || len(q.Answers) != 0 || len(q.Authorities) != 0 || len(q.Additionals) > 1 {
 		return q, dnsQueryKey{}, false
 	}
 	a := q.Questions[0]
@@ -52,9 +54,15 @@ func cacheQuestion(raw []byte) (dnsmessage.Message, dnsQueryKey, bool) {
 	default:
 		return q, dnsQueryKey{}, false
 	}
-	// EDNS/DNSSEC and non-IN questions retain the original complete exchange;
-	// their flags, options and advertised datagram size are not conflated.
-	return q, dnsQueryKey{strings.ToLower(a.Name.String()), a.Type, q.RecursionDesired, q.CheckingDisabled, q.AuthenticData}, a.Class == dnsmessage.ClassINET
+	key := dnsQueryKey{name: strings.ToLower(a.Name.String()), typ: a.Type, rd: q.RecursionDesired, cd: q.CheckingDisabled, ad: q.AuthenticData}
+	if len(q.Additionals) == 1 {
+		opt := q.Additionals[0]
+		if !plainOPT(opt) {
+			return q, dnsQueryKey{}, false
+		}
+		key.udpSize = opt.Header.Class
+	}
+	return q, key, a.Class == dnsmessage.ClassINET
 }
 
 func replyForQuestion(raw []byte, q dnsmessage.Message, age time.Duration) ([]byte, error) {
@@ -121,7 +129,7 @@ func (c *dnsReplyCache) put(key dnsQueryKey, raw []byte, now time.Time) {
 	if answer.Unpack(raw) != nil || answer.Truncated || (answer.RCode != dnsmessage.RCodeSuccess && answer.RCode != dnsmessage.RCodeNameError) {
 		return
 	}
-	ttl := uint32(3600)
+	ttl := uint32(dnsPositiveSeconds)
 	negative := answer.RCode == dnsmessage.RCodeNameError || len(answer.Answers) == 0
 	if negative {
 		soa := false
@@ -142,7 +150,10 @@ func (c *dnsReplyCache) put(key dnsQueryKey, raw []byte, now time.Time) {
 	for _, section := range [][]dnsmessage.Resource{answer.Answers, answer.Authorities, answer.Additionals} {
 		for _, a := range section {
 			if a.Header.Type == dnsmessage.TypeOPT {
-				return
+				if key.udpSize == 0 || !plainOPT(a) {
+					return
+				}
+				continue
 			}
 			if _, opaque := a.Body.(*dnsmessage.UnknownResource); opaque {
 				return
@@ -178,10 +189,16 @@ func (c *dnsReplyCache) put(key dnsQueryKey, raw []byte, now time.Time) {
 // owner releases its sockets; other live callers retry together rather than
 // inheriting that caller's cancellation. No extra background worker is created.
 func (r *dnsResolver) resolve(ctx context.Context, raw []byte) ([]byte, error) {
+	return r.resolveMode(ctx, raw, r.settings.ITOMFallback)
+}
+
+func (r *dnsResolver) resolveMode(ctx context.Context, raw []byte, allowMail bool) ([]byte, error) {
 	deadline := time.Now().Add(5 * time.Second)
 	q, key, cacheable := cacheQuestion(raw)
+	// Keep startup independent from an optional application fallback owner.
+	key.directOnly = !allowMail && r.settings.ITOMFallback
 	if !cacheable {
-		return r.exchange(ctx, raw)
+		return r.exchangeOn(ctx, raw, r.currentBearer(), allowMail)
 	}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -225,7 +242,7 @@ func (r *dnsResolver) resolve(ctx context.Context, raw []byte) ([]byte, error) {
 				if err != nil {
 					// Preserve the original exchange if any record layout or
 					// packet-size limit prevents safe rebinding to this caller.
-					return r.exchange(ctx, raw)
+					return r.exchangeOn(ctx, raw, r.currentBearer(), allowMail)
 				}
 				return reply, err
 			}
@@ -237,7 +254,7 @@ func (r *dnsResolver) resolve(ctx context.Context, raw []byte) ([]byte, error) {
 		r.queries[key] = pending
 		r.cacheMisses.Add(1)
 		r.mu.Unlock()
-		reply, err := r.exchangeOn(ctx, raw, bearer)
+		reply, err := r.exchangeOn(ctx, raw, bearer, allowMail)
 		r.mu.Lock()
 		// An owner from a lost bearer must never overwrite or delete the
 		// newer owner's entry, including when both questions are identical.

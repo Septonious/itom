@@ -108,16 +108,16 @@ class ItomVpnService : VpnService() {
             if (backend.snapshot.value.phase == Phase.OFF) withContext(Dispatchers.Main) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
         }
     }
-    // Network callbacks can deliver link properties after capabilities.
-    private suspend fun awaitInitialDns(stopped: AtomicBoolean, read: () -> List<String>): List<String> {
+    // Wait for a usable physical network. Its advertised DNS servers do not
+    // determine readiness because the app uses explicit resolver addresses.
+    private suspend fun awaitNetwork(stopped: AtomicBoolean, read: () -> Network?) {
         val deadline = SystemClock.elapsedRealtime() + 3000
         while (!stopped.get()) {
-            val current = read()
-            if (current.isNotEmpty()) return current
+            if (read() != null) return
             if (SystemClock.elapsedRealtime() >= deadline) break
             delay(100)
         }
-        throw DomainError("UNDERLYING_DNS_MISSING")
+        throw DomainError("NO_NETWORK")
     }
 
     private suspend fun runSession(g: Long, profileId: String, revision: Long) {
@@ -151,9 +151,8 @@ class ItomVpnService : VpnService() {
             org.itom.client.clearTraceHistory(noBackupFilesDir)
             val manager = getSystemService(ConnectivityManager::class.java)
             connectivity = manager
-            val underlying = ConcurrentHashMap<Network, List<String>>()
+            val underlying = ConcurrentHashMap.newKeySet<Network>()
             val capabilities = ConcurrentHashMap<Network, NetworkCapabilities>()
-            val links = ConcurrentHashMap<Network, LinkProperties>()
             fun remember(network: Network) {
                 val caps = capabilities[network]
                 if (caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
@@ -161,8 +160,7 @@ class ItomVpnService : VpnService() {
                     underlying.remove(network)
                     return
                 }
-                val servers = links[network]?.dnsServers?.mapNotNull { it.hostAddress }?.filter { it.isNotBlank() }.orEmpty()
-                if (servers.isEmpty()) underlying.remove(network) else underlying[network] = servers
+                underlying.add(network)
             }
             val defaultUnderlying = AtomicReference<Network?>(manager.activeNetwork)
             // Seed only the default transport synchronously. registerNetworkCallback
@@ -170,7 +168,6 @@ class ItomVpnService : VpnService() {
             // enumerating allNetworks is deprecated and races VPN establishment.
             manager.activeNetwork?.let { network ->
                 manager.getNetworkCapabilities(network)?.let { capabilities[network] = it }
-                manager.getLinkProperties(network)?.let { links[network] = it }
                 remember(network)
             }
             val selectedUnderlying = AtomicReference<Network?>(null)
@@ -191,7 +188,7 @@ class ItomVpnService : VpnService() {
             }
             fun selectedNetwork(): Network? = synchronized(networkSelectionLock) {
                 if (stoppedByNetworkPolicy.get() || backend.snapshot.value.generation != g) return@synchronized null
-                val networks = underlying.keys.toList()
+                val networks = underlying.toList()
                 val candidates = networks.mapNotNull { network ->
                     capabilities[network]?.let { caps -> NetworkCandidate(network.networkHandle,
                         requireNotNull(kindOf(caps)), caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
@@ -231,8 +228,8 @@ class ItomVpnService : VpnService() {
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) { callbacks.call("UNDERLYING_NETWORK_FAILED", Unit) { networkEvent("available", network) } }
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { callbacks.call("UNDERLYING_NETWORK_FAILED", Unit) { capabilityEvent("capabilities", network, caps); capabilities[network] = caps; remember(network); selectedNetwork(); Unit } }
-                override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) { callbacks.call("UNDERLYING_NETWORK_FAILED", Unit) { networkEvent("link_properties", network); links[network] = properties; remember(network); selectedNetwork(); Unit } }
-                override fun onLost(network: Network) { callbacks.call("UNDERLYING_NETWORK_FAILED", Unit) { networkEvent("lost", network); underlying.remove(network); capabilities.remove(network); links.remove(network); selectedNetwork(); Unit } }
+                override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) { callbacks.call("UNDERLYING_NETWORK_FAILED", Unit) { networkEvent("link_properties", network); remember(network); selectedNetwork(); Unit } }
+                override fun onLost(network: Network) { callbacks.call("UNDERLYING_NETWORK_FAILED", Unit) { networkEvent("lost", network); underlying.remove(network); capabilities.remove(network); selectedNetwork(); Unit } }
             }
             val request = NetworkRequest.Builder()
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -257,11 +254,8 @@ class ItomVpnService : VpnService() {
             policyWatcher = CoroutineScope(currentCoroutineContext()).launch {
                 backend.vault.state.map { it.settings.networks }.distinctUntilChanged().collect { callbacks.call("UNDERLYING_NETWORK_FAILED", Unit) { selectedNetwork(); Unit } }
             }
-            fun underlyingDNS(): List<String> {
-                return selectedNetwork()?.let { underlying[it] } ?: emptyList()
-            }
-            val dns = awaitInitialDns(stoppedByNetworkPolicy, ::underlyingDNS)
-            val config = backend.vault.runtime(profileId, revision, dns)
+            awaitNetwork(stoppedByNetworkPolicy, ::selectedNetwork)
+            val config = backend.vault.runtime(profileId, revision)
             diagnosticsEnabled = config.settings.diagnosticsEnabled
             val routingData = NativeRouting.prepare(this@ItomVpnService)
             val runtimeJson = JSONObject(config.json).put("RoutingPolicy", NativeRouting.json(config.settings.routing))
@@ -274,13 +268,6 @@ class ItomVpnService : VpnService() {
                     if (diagnosticsEnabled && backend.snapshot.value.generation == g) backend.diagnosticState.value = snapshot
                     backend.recordStartup(g, snapshot)
                     true
-                }
-                override fun dns(): String = callbacks.call("UNDERLYING_NETWORK_FAILED", "[]") { org.json.JSONArray(underlyingDNS()).toString() }
-                override fun lookup(host: String): String {
-                    return try {
-                        val network = selectedNetwork() ?: return "[]"
-                        org.json.JSONArray(network.getAllByName(host).mapNotNull { it.hostAddress }).toString()
-                    } catch (_: Exception) { "[]" }
                 }
                 override fun protect(fd: Long): Boolean {
                     return try {

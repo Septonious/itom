@@ -70,7 +70,8 @@ type dnsResolver struct {
 	cacheHits, cacheMisses, sharedQueries             atomic.Uint64
 	primaryWins, backupWins, invalidReplies, failures atomic.Uint64
 	directTimeouts, directErrors, directRetries       atomic.Uint64
-	imap                                              atomic.Bool // scoped to one native/VPN session; never reset on line reconnect
+	fallbackActive                                    atomic.Int32
+	fallbackAttempts                                  atomic.Uint64
 }
 
 func newDNSResolver(s dnsSettings, direct, tunnel dnsDial) (*dnsResolver, error) {
@@ -85,8 +86,7 @@ func newDNSResolver(s dnsSettings, direct, tunnel dnsDial) (*dnsResolver, error)
 }
 
 // Invalidate both TTL caches and detach all pending owners before the new
-// network can use this resolver. Keep lifetime counters and the optional
-// session-scoped fallback latch. Fake-IP identity is owned separately.
+// network can use this resolver. Lifetime counters and fake-IP identity survive.
 func (r *dnsResolver) changeNetwork() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -179,10 +179,10 @@ func usableDNSReply(query, reply []byte) bool {
 }
 
 func (r *dnsResolver) exchange(ctx context.Context, raw []byte) ([]byte, error) {
-	return r.exchangeOn(ctx, raw, r.currentBearer())
+	return r.exchangeOn(ctx, raw, r.currentBearer(), r.settings.ITOMFallback)
 }
 
-func (r *dnsResolver) exchangeOn(ctx context.Context, raw []byte, bearer context.Context) ([]byte, error) {
+func (r *dnsResolver) exchangeOn(ctx context.Context, raw []byte, bearer context.Context, allowMail bool) ([]byte, error) {
 	if bearer.Err() != nil {
 		return nil, context.Canceled
 	}
@@ -198,22 +198,14 @@ func (r *dnsResolver) exchangeOn(ctx context.Context, raw []byte, bearer context
 	if _, err := rand.Read(packet[:2]); err != nil {
 		return nil, err
 	}
-	var reply []byte
-	var err error
-	if r.settings.ITOMFallback && r.imap.Load() {
+	// Every cache miss begins directly. A failing query never switches the
+	// next question to mail, including across simultaneous lookups.
+	reply, err := r.directRace(ctx, packet, allowMail)
+	if err != nil && allowMail && r.settings.ITOMFallback && ctx.Err() == nil && bearer.Err() == nil {
+		r.fallbackAttempts.Add(1)
+		r.fallbackActive.Add(1)
 		reply, err = r.imapQuery(ctx, packet)
-	} else {
-		reply, err = r.directRace(ctx, packet)
-		if err != nil && r.settings.ITOMFallback && ctx.Err() == nil {
-			r.mu.Lock()
-			if bearer.Err() != nil || ctx.Err() != nil {
-				r.mu.Unlock()
-				return nil, context.Canceled
-			}
-			r.imap.Store(true)
-			r.mu.Unlock()
-			reply, err = r.imapQuery(ctx, packet)
-		}
+		r.fallbackActive.Add(-1)
 	}
 	if bearer.Err() != nil {
 		return nil, context.Canceled
@@ -225,14 +217,21 @@ func (r *dnsResolver) exchangeOn(ctx context.Context, raw []byte, bearer context
 		return nil, errors.New("DNS_RESOLVER_FAILED")
 	}
 	copy(reply[:2], raw[:2])
+	reply = positiveCacheTTL(query, reply)
 	if !query.CheckingDisabled {
 		r.rememberOn(reply, bearer)
 	}
 	return reply, nil
 }
 
-func (r *dnsResolver) directRace(ctx context.Context, raw []byte) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, directDNSTimeout)
+func (r *dnsResolver) directRace(ctx context.Context, raw []byte, allowMail bool) ([]byte, error) {
+	// Keep the existing 125 ms primary retry and 250 ms opt-in fallback.
+	// Direct-only lookups can still use a late response on the same sockets.
+	budget := directDNSTimeout
+	if !allowMail {
+		budget = 650 * time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	type result struct {
 		primary bool
 		body    []byte
@@ -334,6 +333,10 @@ func dnsSocketExchange(ctx context.Context, dial dnsDial, network, address strin
 	return socketQuery(ctx, dial, network, address, raw, nil)
 }
 
+func minTimeForRetry(end time.Time) time.Time {
+	return time.Now().Add(min(directDNSTimeout/2, time.Until(end)/2))
+}
+
 func socketQuery(ctx context.Context, dial dnsDial, network, address string, raw []byte, retry *atomic.Uint64) ([]byte, error) {
 	conn, err := dial(ctx, network, address)
 	if err != nil {
@@ -350,11 +353,10 @@ func socketQuery(ctx context.Context, dial dnsDial, network, address string, raw
 			return nil, err
 		}
 		body := make([]byte, maxDNSBytes+1)
-		// If neither resolver has won by halfway through the direct
-		// budget, allow one repeat on the primary socket. Keep the same
-		// protected socket, query ID and absolute 250 ms deadline.
+		// Allow one early repeat on the primary socket. Keep the same
+		// protected socket, query ID and absolute deadline.
 		end, ok := ctx.Deadline()
-		half := end.Add(-directDNSTimeout / 2)
+		half := minTimeForRetry(end)
 		if retry != nil && ok && time.Now().Before(half) && conn.SetReadDeadline(half) == nil {
 			n, err := conn.Read(body)
 			var timeout net.Error
@@ -391,8 +393,12 @@ func socketQuery(ctx context.Context, dial dnsDial, network, address string, raw
 }
 
 func dnsAddresses(raw []byte) ([]netip.Addr, time.Duration) {
+	return addressesForType(raw, dnsmessage.TypeA)
+}
+
+func addressesForType(raw []byte, typ dnsmessage.Type) ([]netip.Addr, time.Duration) {
 	var m dnsmessage.Message
-	if m.Unpack(raw) != nil || len(m.Questions) != 1 || m.RCode != dnsmessage.RCodeSuccess || m.Truncated || m.Questions[0].Type != dnsmessage.TypeA || m.Questions[0].Class != dnsmessage.ClassINET {
+	if m.Unpack(raw) != nil || len(m.Questions) != 1 || m.RCode != dnsmessage.RCodeSuccess || m.Truncated || m.Questions[0].Type != typ || m.Questions[0].Class != dnsmessage.ClassINET {
 		return nil, 0
 	}
 	name := strings.ToLower(m.Questions[0].Name.String())
@@ -408,10 +414,18 @@ func dnsAddresses(raw []byte) ([]netip.Addr, time.Duration) {
 		if !changed {
 			var ips []netip.Addr
 			for _, a := range m.Answers {
-				if address, ok := a.Body.(*dnsmessage.AResource); ok && a.Header.Class == dnsmessage.ClassINET && strings.ToLower(a.Header.Name.String()) == name && len(ips) < 16 {
-					ips = append(ips, netip.AddrFrom4(address.A))
-					ttl = min(ttl, a.Header.TTL)
+				if a.Header.Type != typ || a.Header.Class != dnsmessage.ClassINET || strings.ToLower(a.Header.Name.String()) != name || len(ips) >= 16 {
+					continue
 				}
+				switch address := a.Body.(type) {
+				case *dnsmessage.AResource:
+					ips = append(ips, netip.AddrFrom4(address.A))
+				case *dnsmessage.AAAAResource:
+					ips = append(ips, netip.AddrFrom16(address.AAAA))
+				default:
+					continue
+				}
+				ttl = min(ttl, a.Header.TTL)
 			}
 			return ips, time.Duration(ttl) * time.Second
 		}
