@@ -7,6 +7,13 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC11 direct DNS and paired Wi-Fi captures · 14 December 2026
+
+Use the [RC11 downloads, installation and measurements](docs/stage2/rc11.md) at e06f7810. Offline analysis at 2d0cf37e adds directional bounds for adaptive outliers.
+RC10 with Podkop reached 158/155 Mbps, while ordinary Wi-Fi reached 97.4/122. Thirteen of fifteen ordinary adaptive outliers over 400 ms spent more than half of the total time after the primary replied.
+Keep the eight-account test limit. Compare matched slots and CONTROL reader stalls. DNS timeouts preceded the download.
+Home and mobile acceptance remain open.
+
 ## Stage II · RC10 direct DNS and writer selection · 14 December 2026
 
 Use the [RC10 matched downloads, installation and results](docs/stage2/rc10.md) at 685773e9.

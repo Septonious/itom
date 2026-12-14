@@ -2,6 +2,11 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## RC11 resolver verification and delay attribution
+
+Follow the [RC11 procedure](rc11.md). Check the configured pair, opt-in state, cache hits, direct wins, lookup failures and mail retries separately. Record the router route independently of the primary's routing policy. Direct DNS requires no external configuration beyond the app settings.
+Use the paired offline importer at 2d0cf37e or later to compare the adaptive RTT distribution with `AdaptiveTail`. The latter classifies individual delays above 400 ms only when the clock interval supports it. Keep the existing median, throughput and recovery decisions separate. Report the two active slot sets before interpreting a route comparison.
+
 ## RC10 direct DNS and DATA admission
 
 Use the [RC10 collection procedure and sensitivity results](rc10.md). Keep the RC9 account checks below.

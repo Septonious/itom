@@ -4,6 +4,8 @@
 
 ## Decision register
 
+[RC11 direct resolver policy and RC10 route comparison](../rc11.md) · Packaged e06f7810 · Offline importer 2d0cf37e · Standalone passed. Home standard 1/4, low latency 0/4, mobile 1/6. Field acceptance remains open.
+
 [RC10 direct DNS, paired RC9 Wi-Fi measurements and writer stalls](../rc10.md) · Packaged 685773e9 · Both home policies open.
 
 [RC9 per-user budget, field data and fixed-eight replays](../rc9.md) · Packaged 2de02514 · Eight-account retest in RC10 report.
