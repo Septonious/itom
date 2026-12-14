@@ -2,6 +2,12 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## RC9 active grant verification
+
+Follow the [RC9 collection procedure and comparison](rc9.md). Keep spare accounts enabled.
+For a fixed-eight test check grant evidence on both peers, including the peak union through replacement. Preserve the stable slot requirement for a timing CSV. Count missing observations separately.
+Use an RC client and an RC primary together. The standard ITOM pair removes the test-only budget. Keep the two-account floor and explicit lower profile limits.
+
 ## RC8 paired field collection
 
 Use the [field guide](rc8.md) to export both archives before disconnecting.

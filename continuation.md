@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC9 eight-account field measurement · 14 December 2026
+
+Use the [RC9 pair and test procedure](docs/stage2/rc9.md) from clean 2de02514.
+The RC8 direct Wi-Fi test reached 14 active accounts. Retain the spare inventory but keep testing packages at eight per user, including replacement. Standard ITOM pairs use normal profile limits.
+Both home gates remain open despite four aggregate rate passes. Mobile coverage regressed. Capture the phone and primary before disconnect, compare peak widths and timing, and isolate the slow reader and flight limits before extending the pacing change.
+
 ## Stage II · RC8 instrumented field pair · 14 December 2026
 
 [RC8 downloads, measurements and reproduction](docs/stage2/rc8.md) are ready for a controlled retest.

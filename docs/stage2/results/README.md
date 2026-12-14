@@ -4,12 +4,15 @@
 
 ## Decision register
 
+[RC9 per-user budget, field data and fixed-eight replays](../rc9.md) · Packaged 2de02514 · Retest pending.
+
 [RC8 paired instrumentation and replay](../rc8.md) · Packaged 2edb3922 · Importer 28c2525b · Field acceptance open.
 
 [Current Stage II scope and next steps](../progress.md) · [Earlier interim review](../interim-review.md)
 
 | Tested source | Evidence | Offline decision | Standalone promotion | Production integration | Field acceptance |
 |---|---|---|---|---|---|
+| [2de02514](https://github.com/Septonious/itom/commit/2de02514baad5377d38746062f72e299a44be49e) | [CI](https://github.com/Septonious/itom/actions/runs/49356060700) · [Field guide and results](../rc9.md) | Shared 19/19 | Open, independent demand not rerun | Home rates 4/4, full policies 0/4 each, mobile 0/6 | RC8 expanded to 14. RC9 capped retest pending. |
 | [4484815c](https://github.com/Septonious/itom/commit/4484815c5f0a20b59cbe9eaa5026e6756376a479) | [Correction](../queue-horizon.md) · [Rotations](../queue-variation.md) | See [verified checks](../queue-horizon.md) | Open, engine unchanged | Mobile repeats and remaining failures documented separately | Open |
 | [323014ae](https://github.com/Septonious/itom/commit/323014aeee9e919276539e309853f66f904782bf) | [Sender](../queue-study.md) · [CI](../queue-ci.md) · [Repeats](../queue-followup.md) | Shared 19/19, 386 local mailstream test events passed | Open, independent misses | Strict 0/4, alternative 1/4. Fast mobile regression reproduced. | Open |
 | [97f8c976](https://github.com/Septonious/itom/commit/97f8c9762ed06356170e2c2d264d265d82911d7d) | [CI](https://github.com/Septonious/itom/actions/runs/49320437498) · [Active readers](../reader-rebuild.md#current-development-checkpoint) · [Paired replays](../reader-register.md) | CI 19/19, unchanged engine | Open | Native home strict 0/4, alternative 0/4. Paired Actions diagnostics 1/4. | Open, no new field pair |
