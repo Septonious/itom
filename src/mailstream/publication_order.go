@@ -1,6 +1,9 @@
 package mailstream
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // One orderer for small records and the first reservation in a receipt
 // batch. Keep DATA striping, pinned challenges and admission separate.
@@ -19,14 +22,18 @@ type verifiedRound struct {
 	elapsed time.Duration
 }
 
-// Use an existing authenticated same-account round as a short-lived
-// penalty only. An exit delay is not an IMAP capacity measurement.
-func (a *mailAccountState) roundPenalty(now time.Time) time.Duration {
+// Called under the account lock. A verified same-account round expires
+// on generation change or after five seconds, whichever comes first.
+func (a *mailAccountState) recentRound(now time.Time) time.Duration {
 	r := a.round.Load()
 	if r == nil || r.id != a.id || now.Before(r.at) || now.Sub(r.at) > 5*time.Second {
 		return 0
 	}
-	return min(150*time.Millisecond, max(0, r.elapsed-300*time.Millisecond)/2)
+	return r.elapsed
+}
+
+func (a *mailAccountState) roundPenalty(now time.Time) time.Duration {
+	return min(150*time.Millisecond, max(0, a.recentRound(now)-300*time.Millisecond)/2)
 }
 
 func (l *IMAPLink) idleInteractiveOrder(start int, turn uint64, allowed [20]bool, excluded *mailAccountState, ranked *[20]int) []int {
@@ -54,6 +61,7 @@ func (l *IMAPLink) publicationOrder(class publicationClass, start int, turn uint
 		return nil
 	}
 	var storage [20]interactiveRoute
+	var rounds [20]time.Duration
 	routes := storage[:len(l.accounts)]
 	measured, slow := 0, 0
 	var sum time.Duration
@@ -83,6 +91,8 @@ func (l *IMAPLink) publicationOrder(class publicationClass, start int, turn uint
 			routes[n].cost = a.publicationCost(class, p, now, service)
 			if class == receiptBurst {
 				routes[n].cost += a.roundPenalty(now)
+			} else if class == idleRecord && l.client && l.adaptiveAccounts.Load() {
+				rounds[n] = a.recentRound(now)
 			}
 		}
 		a.mu.Unlock()
@@ -93,6 +103,9 @@ func (l *IMAPLink) publicationOrder(class publicationClass, start int, turn uint
 	quantum := 10 * time.Millisecond
 	if class == idleRecord {
 		quantum = 5 * time.Millisecond
+		if l.client && l.adaptiveAccounts.Load() {
+			biasQuietWriters(routes, rounds[:len(routes)])
+		}
 	}
 	if class == receiptBurst {
 		// Rotate across all usable writers. Demote only clear outliers, and
@@ -145,4 +158,34 @@ func nextControlCost(now time.Time, service time.Duration, start int64, queued i
 		return 3 * service
 	}
 	return service + max(service/10, service-elapsed) + time.Duration(queued/12)*service
+}
+
+// Pinned RTT includes the return path and any common exit cost. Use only a
+// bounded relative correction to the local APPEND score. Require at least
+// four peers for comparison. Missing data, busy writers and exploration
+// keep their ordinary treatment. No extra probes or hot-path allocations.
+func biasQuietWriters(routes []interactiveRoute, rounds []time.Duration) {
+	var values [20]time.Duration
+	n := 0
+	for _, r := range rounds {
+		if r > 0 {
+			values[n] = r
+			n++
+		}
+	}
+	if n < 5 {
+		return
+	}
+	slices.Sort(values[:n])
+	center := (values[(n-1)/2] + values[n/2]) / 2
+	const bound = 15 * time.Millisecond
+	for i, r := range rounds {
+		if r <= 0 {
+			continue
+		}
+		delta := r - center
+		if delta > bound || delta < -bound {
+			routes[i].cost = max(0, routes[i].cost+max(-bound, min(bound, delta/3)))
+		}
+	}
 }

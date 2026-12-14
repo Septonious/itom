@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import org.itom.client.SessionBackend
+import org.itom.client.startupLines
 import org.itom.client.VaultStore
 import org.itom.domain.*
 import android.util.AtomicFile
@@ -53,12 +54,12 @@ class NativeBackend(private val context: Context, val vault: VaultStore) : Sessi
     @Volatile var service: ItomVpnService? = null
     override fun start(profile: ServerProfile, revision: Long) {
         if (VpnService.prepare(context) != null) {
-            machine.reject(profile.profileId, revision, profile.totalLines, "VPN_PERMISSION_REQUIRED"); return
+            machine.reject(profile.profileId, revision, profile.startupLines, "VPN_PERMISSION_REQUIRED"); return
         }
-        val generation = machine.begin(profile.profileId, revision, profile.totalLines)
+        val generation = machine.begin(profile.profileId, revision, profile.startupLines)
         clearDiagnostics(generation)
         recordStartup(generation, JSONObject().put("StartupStage", "PROFILE").put("SelectedLines", 0)
-            .put("TotalLines", profile.totalLines).put("ElapsedMS", 0).toString())
+            .put("TotalLines", profile.startupLines).put("ElapsedMS", 0).toString())
         try {
             context.startForegroundService(Intent(context, ItomVpnService::class.java)
                 .putExtra("generation", generation).putExtra("profile", profile.profileId).putExtra("revision", revision))

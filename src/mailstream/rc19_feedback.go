@@ -68,7 +68,7 @@ func (w *deliveryWindow) observeHomeRate(sample time.Duration, now time.Time) {
 		max(sample, w.bulkRTT) <= w.saturatedBase+75*time.Millisecond
 	normal := w.controlRTT <= w.controlBase+max(45*time.Millisecond, w.controlBase/2)
 	healthy := sample > 0 && controlFresh && w.bulkRTT > 0 && w.bulkRTT <= baseline+150*time.Millisecond &&
-		((normal || stable) && w.rate >= p.ceiling*.85 || normal && room)
+		((normal || stable) && w.rate >= p.ceiling*.85 || normal && room || w.steadyHomeSample(sample, now))
 	if !healthy {
 		p.healthyAt = time.Time{}
 		return

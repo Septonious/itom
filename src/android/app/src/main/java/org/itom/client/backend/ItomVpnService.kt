@@ -270,7 +270,7 @@ class ItomVpnService : VpnService() {
                 override fun startup(snapshot: String): Boolean = callbacks.call("UNDERLYING_NETWORK_FAILED", false) {
                     if (!sessionJob.isActive) return@call false
                     val now = SystemClock.elapsedRealtime()
-                    backend.machine.sample(g, Metrics(totalLines = config.profile.totalLines), snapshot, now)
+                    backend.machine.sample(g, Metrics(totalLines = config.profile.startupLines), snapshot, now)
                     if (diagnosticsEnabled && backend.snapshot.value.generation == g) backend.diagnosticState.value = snapshot
                     backend.recordStartup(g, snapshot)
                     true

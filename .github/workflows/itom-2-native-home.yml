@@ -58,7 +58,7 @@ jobs:
             9|10) options+=(--seconds 60 --mode plus) ;;
             11|12) options+=(--holdout) ;;
           esac
-          python3 src/qualification/stage2_screen.py "$RUNNER_TEMP/native-home" --expected-revision itom-2-0-rc8 "${options[@]}"
+          python3 src/qualification/stage2_screen.py "$RUNNER_TEMP/native-home" --expected-revision itom-2-0-rc9 "${options[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -138,7 +138,7 @@ jobs:
       - name: Exercise cellular TUN and verify HTTPS recovery
         env:
           GOPROXY: 'off'
-        run: python3 src/qualification/mobile_screen.py "$RUNNER_TEMP/phone" --revision itom-2-0-rc8 ${{ matrix.args }}
+        run: python3 src/qualification/mobile_screen.py "$RUNNER_TEMP/phone" --revision itom-2-0-rc9 ${{ matrix.args }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

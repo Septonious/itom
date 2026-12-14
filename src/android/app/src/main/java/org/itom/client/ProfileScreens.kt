@@ -56,7 +56,7 @@ import java.io.ByteArrayOutputStream
                     if (expanded == profile.profileId) {
                         HorizontalDivider(color = Outline)
                         SmallNote("Server ID: ${profile.serverId}")
-                        SmallNote("Maximum allocated accounts: ${profile.effectiveMaximumAllocatedAccounts}")
+                        SmallNote("Account limit · ${packageAccounts(profile.effectiveMaximumAllocatedAccounts)}")
                         SmallNote(if (profile.profileId in config.incompleteProfileIds) "Remove this profile and import a complete invitation." else "The key is protected by Android Keystore.")
                         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(enabled = !busy, onClick = { removing = profile }, modifier = Modifier.heightIn(min = 48.dp)) { UiLabel("Remove", color = Red) }

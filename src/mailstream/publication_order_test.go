@@ -61,3 +61,52 @@ func TestReceiptOrderPreservesOrdinaryRotation(t *testing.T) {
 		}
 	}
 }
+
+func TestQuietWriterBiasIsLimitedToFreshComparableRounds(t *testing.T) {
+	id := SessionID{4}
+	now := time.Now()
+	l := &IMAPLink{client: true}
+	l.adaptiveAccounts.Store(true)
+	var allowed [20]bool
+	var ranked [20]int
+	for i, ms := range []int{185, 179, 161, 190, 154, 149, 211, 172} {
+		a := &mailAccountState{id: id, ready: true, link: l, controlWriter: &mailPipe{interactiveTags: make(chan struct{}, 2)}}
+		a.controlServiceAt.Store(now.Add(-time.Second).UnixNano())
+		a.controlServiceMean.Store(int64(65 * time.Millisecond))
+		a.round.Store(&verifiedRound{id: id, at: now, elapsed: time.Duration(ms) * time.Millisecond})
+		l.accounts = append(l.accounts, a)
+		allowed[i] = true
+	}
+	order := func(class publicationClass, at time.Time) []int {
+		return l.publicationOrder(class, 0, 1, allowed, nil, &ranked, at)
+	}
+	// The two fast lanes fall in the same 5 ms bucket. Preserve rotation.
+	if o := order(idleRecord, now); o[0] != 4 || o[1] != 5 || o[7] != 6 {
+		t.Fatal("ignored recent round", o)
+	}
+	if n := testing.AllocsPerRun(100, func() { order(idleRecord, now) }); n != 0 {
+		t.Fatal(n)
+	}
+	for _, class := range []publicationClass{loadedRecord, receiptBurst} {
+		if o := order(class, now); o[0] != 0 {
+			t.Fatal("changed loaded rotation", o)
+		}
+	}
+	l.client = false
+	if o := order(idleRecord, now); o[0] != 0 {
+		t.Fatal("server order changed", o)
+	}
+	l.client = true
+	if o := order(idleRecord, now.Add(6*time.Second)); o[0] != 0 {
+		t.Fatal("stale", o)
+	}
+	if o := order(idleRecord, now.Add(-time.Millisecond)); o[0] != 0 {
+		t.Fatal("future", o)
+	}
+	for _, a := range l.accounts[:4] {
+		a.id = SessionID{2}
+	}
+	if o := order(idleRecord, now); o[0] != 0 {
+		t.Fatal("mixed generation or too few peers", o)
+	}
+}

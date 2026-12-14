@@ -136,9 +136,10 @@ class ProfileEditorViewModel : ViewModel() {
                 item(key = "general") {
                     InfoCard(Modifier.fillMaxWidth()) {
                         UiLabel("Profile", style = MaterialTheme.typography.titleMedium)
-                        val maximum = draft.accounts.count { it.enabled }
+                        val enabledAccounts = draft.accounts.count { it.enabled }
+                        val maximum = packageAccounts(enabledAccounts)
                         val minimum = 2
-                        val selected = if (draft.maximumAllocatedAccounts == 0) maximum else draft.maximumAllocatedAccounts
+                        val selected = draft.maximumAllocatedAccounts.takeIf { it > 0 }?.coerceAtMost(maximum) ?: maximum
                         UiLabel("Maximum allocated accounts", style = MaterialTheme.typography.bodyMedium)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedButton(onClick = { editor.change { it.copy(maximumAllocatedAccounts = selected - 1) } },
@@ -147,9 +148,13 @@ class ProfileEditorViewModel : ViewModel() {
                             OutlinedButton(onClick = { editor.change { it.copy(maximumAllocatedAccounts = selected + 1) } },
                                 enabled = !state.saving && selected < maximum) { UiLabel("+") }
                         }
-                        SmallNote(if (maximum < 2) "At least two enabled accounts are required to connect." else "Negotiated with the server on each new session. Allowed: ${minimum}–${maximum}.")
+                        SmallNote(when {
+                            maximum < minimum -> "Enable at least two accounts."
+                            maximum < enabledAccounts -> "RC limit · $maximum active of $enabledAccounts enabled"
+                            else -> "Active accounts · $minimum–$maximum"
+                        })
                         TextButton(onClick = { editor.change { it.copy(maximumAllocatedAccounts = 0) } },
-                            enabled = !state.saving && draft.maximumAllocatedAccounts != 0) { UiLabel("Use profile maximum") }
+                            enabled = !state.saving && draft.maximumAllocatedAccounts != 0) { UiLabel("Automatic limit") }
                     }
                 }
                 item(key = "server") {
