@@ -58,20 +58,22 @@ type dnsCacheEntry struct {
 	until time.Time
 }
 type dnsResolver struct {
-	bearer                                            context.Context
-	endBearer                                         context.CancelFunc
-	settings                                          dnsSettings
-	direct                                            dnsDial // must protect and bind every UDP/TCP socket before connect
-	tunnel                                            dnsDial // used ONLY when explicitly configured
-	mu                                                sync.Mutex
-	cache                                             map[string]dnsCacheEntry
-	answers                                           dnsReplyCache
-	queries                                           map[dnsQueryKey]*dnsQueryPending
-	cacheHits, cacheMisses, sharedQueries             atomic.Uint64
-	primaryWins, backupWins, invalidReplies, failures atomic.Uint64
-	directTimeouts, directErrors, directRetries       atomic.Uint64
-	fallbackActive                                    atomic.Int32
-	fallbackAttempts                                  atomic.Uint64
+	bearer                                      context.Context
+	endBearer                                   context.CancelFunc
+	settings                                    dnsSettings
+	direct                                      dnsDial // must protect and bind every UDP/TCP socket before connect
+	tunnel                                      dnsDial // used ONLY when explicitly configured
+	mu                                          sync.Mutex
+	cache                                       map[string]dnsCacheEntry
+	answers                                     dnsReplyCache
+	queries                                     map[dnsQueryKey]*dnsQueryPending
+	cacheHits, cacheMisses, sharedQueries       atomic.Uint64
+	primaryWins, backupWins                     atomic.Uint64
+	rejections                                  [dnsRejectionCount]atomic.Uint64
+	failedA, failedAAAA, failedOther            atomic.Uint64
+	directTimeouts, directErrors, directRetries atomic.Uint64
+	fallbackActive                              atomic.Int32
+	fallbackAttempts                            atomic.Uint64
 }
 
 func newDNSResolver(s dnsSettings, direct, tunnel dnsDial) (*dnsResolver, error) {
@@ -112,7 +114,12 @@ func dnsQuestion(host string) ([]byte, error) {
 }
 
 func validDNSReply(query, reply []byte) bool {
-	var q, a dnsmessage.Message
+	var msg dnsmessage.Message
+	return unpackMatchingReply(query, reply, &msg)
+}
+
+func unpackMatchingReply(query, reply []byte, a *dnsmessage.Message) bool {
+	var q dnsmessage.Message
 	if len(reply) > maxDNSBytes || q.Unpack(query) != nil || a.Unpack(reply) != nil || !a.Response || a.ID != q.ID || a.OpCode != q.OpCode || len(a.Questions) != 1 || len(q.Questions) != 1 {
 		return false
 	}
@@ -127,29 +134,50 @@ const (
 	positiveAnswer
 )
 
+// A rejected direct reply is distinct from a failed lookup. The other
+// resolver can still win, and a single lookup can reject two replies.
+type dnsRejection uint8
+
+const (
+	dnsAccepted dnsRejection = iota
+	dnsBadEnvelope
+	dnsServFail
+	dnsRefused
+	dnsOtherError
+	dnsIncompleteAnswer
+	dnsRejectionCount
+)
+
+func replyKind(query, reply []byte) dnsAnswerKind {
+	kind, _ := classifyDNSReply(query, reply)
+	return kind
+}
+
 // A negative response can be legitimate. Prefer a matching positive answer
 // within the same direct deadline. Never let a transient error win a race.
-func replyKind(query, reply []byte) dnsAnswerKind {
-	if !validDNSReply(query, reply) {
-		return rejected
-	}
+func classifyDNSReply(query, reply []byte) (dnsAnswerKind, dnsRejection) {
 	var msg dnsmessage.Message
-	if msg.Unpack(reply) != nil || msg.Truncated {
-		return rejected
+	if !unpackMatchingReply(query, reply, &msg) || msg.Truncated {
+		return rejected, dnsBadEnvelope
 	}
 	for _, extra := range msg.Additionals {
 		if extra.Header.Type == dnsmessage.TypeOPT && extra.Header.TTL>>24 != 0 {
-			return rejected
+			return rejected, dnsOtherError
 		}
 	}
-	if msg.RCode == dnsmessage.RCodeNameError {
-		return negativeAnswer
-	}
-	if msg.RCode != dnsmessage.RCodeSuccess {
-		return rejected
+	switch msg.RCode {
+	case dnsmessage.RCodeNameError:
+		return negativeAnswer, dnsAccepted
+	case dnsmessage.RCodeServerFailure:
+		return rejected, dnsServFail
+	case dnsmessage.RCodeRefused:
+		return rejected, dnsRefused
+	case dnsmessage.RCodeSuccess:
+	default:
+		return rejected, dnsOtherError
 	}
 	if len(msg.Answers) == 0 {
-		return negativeAnswer
+		return negativeAnswer, dnsAccepted
 	}
 	q := msg.Questions[0]
 	name := q.Name.String()
@@ -160,18 +188,18 @@ func replyKind(query, reply []byte) dnsAnswerKind {
 				continue
 			}
 			if answer.Header.Type == q.Type || q.Type == dnsmessage.TypeALL {
-				return positiveAnswer
+				return positiveAnswer, dnsAccepted
 			}
 			if cname, ok := answer.Body.(*dnsmessage.CNAMEResource); ok {
 				next = cname.CNAME.String()
 			}
 		}
 		if next == "" {
-			return rejected
+			return rejected, dnsIncompleteAnswer
 		}
 		name = next
 	}
-	return rejected
+	return rejected, dnsIncompleteAnswer
 }
 
 func usableDNSReply(query, reply []byte) bool {
@@ -212,7 +240,14 @@ func (r *dnsResolver) exchangeOn(ctx context.Context, raw []byte, bearer context
 	}
 	if err != nil || !validDNSReply(packet, reply) {
 		if ctx.Err() == nil {
-			r.failures.Add(1)
+			switch query.Questions[0].Type {
+			case dnsmessage.TypeA:
+				r.failedA.Add(1)
+			case dnsmessage.TypeAAAA:
+				r.failedAAAA.Add(1)
+			default:
+				r.failedOther.Add(1)
+			}
 		}
 		return nil, errors.New("DNS_RESOLVER_FAILED")
 	}
@@ -287,7 +322,8 @@ func (r *dnsResolver) directRace(ctx context.Context, raw []byte, allowMail bool
 				}
 				continue
 			}
-			switch replyKind(raw, v.body) {
+			kind, reason := classifyDNSReply(raw, v.body)
+			switch kind {
 			case positiveAnswer:
 				return accept(v)
 			case negativeAnswer:
@@ -295,7 +331,7 @@ func (r *dnsResolver) directRace(ctx context.Context, raw []byte, allowMail bool
 					negative = v
 				}
 			default:
-				r.invalidReplies.Add(1)
+				r.rejections[reason].Add(1)
 			}
 		}
 	}

@@ -129,3 +129,61 @@ func TestValidNegativePreservedWhenNeitherResolverHasAnAddress(t *testing.T) {
 		t.Fatal("lost the negative response", err)
 	}
 }
+
+func TestDNSFailureBreakdown(t *testing.T) {
+	// Two rejected replies per failed lookup. Neither side should win or use mail.
+	badReply := func(primary bool) string {
+		return udpResolver(t, func(raw []byte) []byte {
+			var a dnsmessage.Message
+			if a.Unpack(dnsReply(t, raw)) != nil {
+				t.Error("test reply")
+				return nil
+			}
+			switch a.Questions[0].Type {
+			case dnsmessage.TypeA:
+				if primary {
+					a.RCode = dnsmessage.RCodeServerFailure
+				} else {
+					a.RCode = dnsmessage.RCodeRefused
+				}
+			case dnsmessage.TypeAAAA:
+				if primary {
+					a.ID++
+				} // Backup has an A record only.
+			default:
+				a.RCode = dnsmessage.RCodeFormatError
+			}
+			b, err := a.Pack()
+			if err != nil {
+				t.Error(err)
+			}
+			return b
+		})
+	}
+	primary, backup := badReply(true), badReply(false)
+	r, err := newDNSResolver(defaultDNSSettings(), func(ctx context.Context, network, target string) (net.Conn, error) {
+		dst := backup
+		if target == net.JoinHostPort(primaryDNS, "53") {
+			dst = primary
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, dst)
+	}, forbiddenTunnel(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.endBearer()
+	for _, typ := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA, dnsmessage.TypeTXT} {
+		q := dnsmessage.Message{Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("example.test."), Type: typ, Class: dnsmessage.ClassINET}}}
+		raw, err := q.Pack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.exchange(context.Background(), raw); err == nil {
+			t.Fatalf("invalid reply accepted for %v", typ)
+		}
+	}
+	s := (&Client{resolver: r}).trafficSnapshot()
+	if s.DNSLookupFailures != 3 || s.DNSFailedA != 1 || s.DNSFailedAAAA != 1 || s.DNSFailedOther != 1 || s.DNSInvalidReplies != 6 || s.DNSBadEnvelope != 1 || s.DNSServFail != 1 || s.DNSRefused != 1 || s.DNSIncompleteAnswer != 1 || s.DNSOtherError != 2 || s.DNSFallbackAttempts != 0 || s.DNSPrimaryWins+s.DNSBackupWins != 0 {
+		t.Fatalf("unexpected DNS accounting %+v", s)
+	}
+}

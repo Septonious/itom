@@ -13,6 +13,8 @@ type trafficDiagnostics struct {
 }
 
 type trafficSnapshot struct {
+	DNSBadEnvelope, DNSServFail, DNSRefused, DNSOtherError, DNSIncompleteAnswer         uint64
+	DNSFailedA, DNSFailedAAAA, DNSFailedOther                                           uint64
 	DNSPrimaryWins, DNSBackupWins, DNSInvalidReplies, DNSLookupFailures                 uint64
 	DNSDirectTimeouts, DNSDirectErrors, DNSDirectRetries                                uint64
 	DNSFallbackAttempts                                                                 uint64
@@ -59,7 +61,15 @@ func (c *Client) trafficSnapshot() trafficSnapshot {
 		s.DNSFallbackAttempts = c.resolver.fallbackAttempts.Load()
 		s.DNSPrimaryWins, s.DNSBackupWins = c.resolver.primaryWins.Load(), c.resolver.backupWins.Load()
 		s.DNSDirectTimeouts, s.DNSDirectErrors, s.DNSDirectRetries = c.resolver.directTimeouts.Load(), c.resolver.directErrors.Load(), c.resolver.directRetries.Load()
-		s.DNSInvalidReplies, s.DNSLookupFailures = c.resolver.invalidReplies.Load(), c.resolver.failures.Load()
+		r := c.resolver
+		s.DNSBadEnvelope = r.rejections[dnsBadEnvelope].Load()
+		s.DNSServFail = r.rejections[dnsServFail].Load()
+		s.DNSRefused = r.rejections[dnsRefused].Load()
+		s.DNSOtherError = r.rejections[dnsOtherError].Load()
+		s.DNSIncompleteAnswer = r.rejections[dnsIncompleteAnswer].Load()
+		s.DNSInvalidReplies = s.DNSBadEnvelope + s.DNSServFail + s.DNSRefused + s.DNSOtherError + s.DNSIncompleteAnswer
+		s.DNSFailedA, s.DNSFailedAAAA, s.DNSFailedOther = r.failedA.Load(), r.failedAAAA.Load(), r.failedOther.Load()
+		s.DNSLookupFailures = s.DNSFailedA + s.DNSFailedAAAA + s.DNSFailedOther
 		s.DNSCacheHits, s.DNSCacheMisses, s.DNSSharedQueries = c.resolver.cacheHits.Load(), c.resolver.cacheMisses.Load(), c.resolver.sharedQueries.Load()
 		c.resolver.mu.Lock()
 		s.DNSAddressCacheEntries, s.DNSReplyCacheEntries = len(c.resolver.cache), len(c.resolver.answers.entries)

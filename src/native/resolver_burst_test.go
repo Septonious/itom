@@ -57,7 +57,7 @@ func TestDirectBurstSurvivesFirstDatagramLoss(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if r.directRetries.Load() != 10 || r.failures.Load() != 0 || lost.Load() != 0 || dials.Load() != 70 || sends.Load() != 45 || r.fallbackActive.Load() != 0 {
+	if r.directRetries.Load() != 10 || (&Client{resolver: r}).trafficSnapshot().DNSLookupFailures != 0 || lost.Load() != 0 || dials.Load() != 70 || sends.Load() != 45 || r.fallbackActive.Load() != 0 {
 		t.Fatalf("lost=%d sockets=%d primary_datagrams=%d", lost.Load(), dials.Load(), sends.Load())
 	}
 }
