@@ -214,10 +214,10 @@ func run(args []string) error {
 		if e != nil {
 			return e
 		}
-		// RC11 has one IMAP data plane. Never start a second carrier from
+		// RC12 has one IMAP data plane. Never start a second carrier from
 		// an old profile or allow a DNS-only profile to appear ready.
 		if len(cfg.Accounts) < 2 {
-			return errors.New("RC11 requires IMAP accounts")
+			return errors.New("RC12 requires IMAP accounts")
 		}
 		cfg.DNS = nil
 		if e = manager.VerifyCapacityState(*state); e != nil {
