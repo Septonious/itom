@@ -51,8 +51,8 @@ if [[ -n ${LAYOUT_APK:-} ]]; then
     adb install "$LAYOUT_APK"
     adb shell am start -W -n org.itom.client.layout/org.itom.client.MainActivity
 elif [[ ${FIELD_INTEGRATED:-0} == 1 ]]; then
-    adb install pair/itom-2.0-rc14-arm64.apk
-    adb shell am start -W -n org.itom.client.rc14/org.itom.client.MainActivity
+    adb install pair/itom-2.0-rc15-arm64.apk
+    adb shell am start -W -n org.itom.client.rc15/org.itom.client.MainActivity
 else
     adb install pair/itom-2.0.0-field1-arm64-v8a.apk
     adb shell am start -W -n org.itom.client.field/org.itom.preview.MainActivity
