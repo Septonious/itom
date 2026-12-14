@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"itom.local/core/mailbox"
+	"itom.local/core/netroute"
 	"itom.local/core/servercfg"
 	"itom.local/core/socks"
 	"itom.local/core/wire"
@@ -176,12 +177,20 @@ func profileAccounts(p servercfg.Profile, d Dial, roots *tls.Config) ([]mailstre
 		return nil, nil, servercfg.ErrConfig
 	}
 	var accounts []mailstream.MailAccount
+	pools := make(map[string]*netroute.MailPool)
 	for _, a := range p.Accounts {
 		if a.Mail.TLS != "tls" {
 			clear(key)
 			return nil, nil, errors.New("MAILSTREAM_TLS_REQUIRED")
 		}
 		account := mailstream.MailAccount{ServerCreatesControls: true, ID: a.ID, Host: a.Mail.Host, DialIP: a.Mail.DialIP, Port: a.Mail.Port, Username: a.Mail.Username, Password: a.Mail.Password, Dialer: d}
+		if account.DialIP == "" && net.ParseIP(account.Host) == nil {
+			host := net.JoinHostPort(account.Host, strconv.Itoa(account.Port))
+			if pools[host] == nil {
+				pools[host] = new(netroute.MailPool)
+			}
+			account.Dialer = pools[host].ForAccount(d, len(accounts))
+		}
 		if roots != nil {
 			account.Roots = roots.RootCAs
 		}

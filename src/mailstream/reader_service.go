@@ -5,7 +5,23 @@ import "time"
 // One counter per control reader, owned by receiveControl. Pace empty
 // completions, never a successful page. Charge command wall time once.
 // A slow service already limits the request rate without extra sleeping.
-type readerCadence struct{ empty int }
+type readerCadence struct {
+	empty      int
+	lastReport time.Time
+}
+
+type mailReadObserver interface {
+	ObserveMailRead(string, time.Time, time.Duration)
+}
+
+// Report only the local reader's measured command time. No additional queries.
+func (r *readerCadence) report(p *mailPipe, now time.Time) {
+	if p.observer == nil || now.Sub(r.lastReport) < time.Second {
+		return
+	}
+	r.lastReport = now
+	p.observer.ObserveMailRead(p.path.Peer, now, time.Duration(p.latency.Load()))
+}
 
 func (r *readerCadence) afterEmpty(command, floor time.Duration) time.Duration {
 	r.empty = min(r.empty+1, 16)

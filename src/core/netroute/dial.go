@@ -18,6 +18,10 @@ type Dialer struct {
 var ErrProtect = errors.New("VPN_PROTECT_FAILED")
 
 func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return d.dialContext(ctx, network, address, nil)
+}
+
+func (d *Dialer) dialContext(ctx context.Context, network, address string, lane *mailLane) (net.Conn, error) {
 	if d.Socket.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, d.Socket.Timeout)
@@ -54,6 +58,12 @@ func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.
 	if len(primary) == 0 {
 		return nil, &net.DNSError{Err: "no addresses", Name: host, IsNotFound: true}
 	}
+	if lane != nil {
+		turn := lane.turn.Add(1) - 1
+		now := time.Now()
+		lane.pool.order(primary, turn, now)
+		lane.pool.order(fallback, turn, now)
+	}
 	if d.Socket.FallbackDelay < 0 {
 		primary = append(primary, fallback...)
 		fallback = nil
@@ -67,8 +77,12 @@ func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.
 	results := make(chan result)
 	run := func(ips []netip.Addr) {
 		var r result
-		for _, ip := range ips {
-			r.conn, r.err = d.Socket.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		for i, ip := range ips {
+			if lane != nil {
+				r.conn, r.err = lane.dial(ctx, network, port, ip, len(ips)-i)
+			} else {
+				r.conn, r.err = d.Socket.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			}
 			if r.err == nil || ctx.Err() != nil {
 				break
 			}

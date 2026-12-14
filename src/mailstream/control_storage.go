@@ -411,6 +411,7 @@ func (p *mailPipe) receiveControl(ctx context.Context, out chan<- []byte) error 
 			// The empty FETCH is itself a direct IMAP command sample.
 			// A separate periodic NOOP delays the receive critical path.
 			p.observeEmptyControlFetch(fetchStarted)
+			cadence.report(p, time.Now())
 			p.emptyControlFetches.Add(1)
 			delay := time.Millisecond
 			if p.controlPollDelay != nil {

@@ -2080,6 +2080,7 @@ type mailPipe struct {
 	rotate              func(context.Context) error
 	onPacket            func([]byte)
 	onControlConsumed   func(imap.UID, uint32, int)
+	observer            mailReadObserver
 	controlPollDelay    func() time.Duration
 	controlPollMS       atomic.Int64
 	emptyControlFetches atomic.Uint64
@@ -2161,6 +2162,9 @@ func openMailPipeAttempt(attempt, ctx context.Context, a MailAccount) (*mailPipe
 	p.path.LoginUS = time.Since(loginStarted).Microseconds()
 	p.path.LoginIncludesGreeting = true
 	p.initialTCP = pathdiag.ReadTCP(raw)
+	if a.DialIP == "" {
+		p.observer, _ = d.(mailReadObserver)
+	}
 	if !stopDialIO() {
 		p.close()
 		return nil, ErrClosed
