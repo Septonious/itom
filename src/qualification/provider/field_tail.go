@@ -65,7 +65,7 @@ type fieldTail struct {
 }
 
 func (f *fieldTail) mark(phase string, now time.Time) {
-	if f.route == "rc6" {
+	if f.route == "rc6" || f.route == "rc6-lines" || f.route == "rc6-adverse" {
 		index := 0
 		switch phase {
 		case "idle":
@@ -101,7 +101,7 @@ func (f *fieldTail) service(now time.Time, user string, server bool, tag time.Du
 	if f == nil {
 		return 0
 	}
-	if f.route == "rc6" {
+	if f.route == "rc6" || f.route == "rc6-lines" || f.route == "rc6-adverse" {
 		return f.rc6Delay(now, user, server, tag)
 	}
 	start := f.start.Load()

@@ -39,6 +39,10 @@ jobs:
           # Same RC6 occupancy, visibility immediately before the tag or halfway through.
           - {trial: 20, args: '--field-mix direct --field-tail --tail-source rc6'}
           - {trial: 21, args: '--field-mix direct --field-tail --tail-source rc6 --early-visible'}
+          # Keep paired per-account costs. Bracket extrapolation beyond the two observed standby bins.
+          - {trial: 22, args: '--field-mix direct --field-tail --tail-source rc6-lines'}
+          - {trial: 23, args: '--field-mix direct --field-tail --tail-source rc6-lines', rc6: true}
+          - {trial: 24, args: '--field-mix direct --field-tail --tail-source rc6-adverse'}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -80,23 +84,32 @@ jobs:
             src
             engine
           persist-credentials: false
-      - name: Run the identical field workload on archived RC5
-        if: matrix.rc5
+      - uses: actions/checkout@v4
+        if: matrix.rc6
+        with:
+          path: archived
+          ref: fda57290cc5cc3b32ac2a79809324272614f5509
+          sparse-checkout: |
+            src
+            engine
+          persist-credentials: false
+      - name: Run the identical field workload on archived RC5 or RC6
+        if: matrix.rc5 || matrix.rc6
         run: cp -R src/qualification/. archived/src/qualification/
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.1'
           cache: false
       - name: Fetch pinned dependencies
-        working-directory: ${{ (matrix.archived || matrix.rc5) && 'archived/src/qualification' || 'src/qualification' }}
+        working-directory: ${{ (matrix.archived || matrix.rc5 || matrix.rc6) && 'archived/src/qualification' || 'src/qualification' }}
         run: go mod download
       - name: Exercise fast commands with delayed APPEND service
         env:
           GOPROXY: 'off'
-        working-directory: ${{ (matrix.archived || matrix.rc5) && 'archived' || '.' }}
+        working-directory: ${{ (matrix.archived || matrix.rc5 || matrix.rc6) && 'archived' || '.' }}
         # Archived failures are comparison evidence. Keep candidate failures blocking.
-        continue-on-error: ${{ matrix.rc5 == true }}
-        run: python3 src/qualification/replay_home.py "$RUNNER_TEMP/replay" --revision ${{ matrix.archived && 'itom-2-0-rc4' || matrix.rc5 && 'itom-2-0-rc5' || 'itom-2-0-rc6' }} ${{ matrix.args }}
+        continue-on-error: ${{ matrix.rc5 == true || matrix.rc6 == true }}
+        run: python3 src/qualification/replay_home.py "$RUNNER_TEMP/replay" --revision ${{ matrix.archived && 'itom-2-0-rc4' || matrix.rc5 && 'itom-2-0-rc5' || matrix.rc6 && 'itom-2-0-rc6' || 'itom-2-0-rc7' }} ${{ matrix.args }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

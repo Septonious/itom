@@ -45,8 +45,8 @@ jobs:
         working-directory: src/core
         run: |
           mkdir -p ../../dist
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -mod=readonly -trimpath -ldflags='-s -w' -o ../../dist/itom-2.0-rc6-linux-amd64.bin ./cmd/itom
-          ../../dist/itom-2.0-rc6-linux-amd64.bin version | grep -F 'itom-2-0-rc6'
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -mod=readonly -trimpath -ldflags='-s -w' -o ../../dist/itom-2.0-rc7-linux-amd64.bin ./cmd/itom
+          ../../dist/itom-2.0-rc7-linux-amd64.bin version | grep -F 'itom-2-0-rc7'
       - name: Check staged bootstrap with a single initial reader
         run: |
           (cd src/mailstream && go test -mod=readonly -count=1 -run '^TestBootstrapReply' .)
@@ -147,17 +147,17 @@ jobs:
       - name: Verify field pair
         run: |
           set -euo pipefail
-          apk=dist/itom-2.0-rc6-arm64.apk
+          apk=dist/itom-2.0-rc7-arm64.apk
           cp src/android/app/build/outputs/apk/debug/app-debug.apk "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" > dist/SIGNATURE.txt
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > dist/package-info.txt
-          grep -F "name='org.itom.client.rc6'" dist/package-info.txt
-          grep -F "versionName='2.0.0-rc6'" dist/package-info.txt
+          grep -F "name='org.itom.client.rc7'" dist/package-info.txt
+          grep -F "versionName='2.0.0-rc7'" dist/package-info.txt
           if grep -Fq 'application-debuggable' dist/package-info.txt; then exit 1; fi
           unzip -tq "$apk"
           test "$(unzip -Z1 "$apk" | awk -F/ '/^lib\// {print $2}' | sort -u)" = arm64-v8a
-          unzip -p "$apk" lib/arm64-v8a/libgojni.so > "$RUNNER_TEMP/rc6-native.so"
-          grep -aFq 'itom-2-0-rc6' "$RUNNER_TEMP/rc6-native.so"
+          unzip -p "$apk" lib/arm64-v8a/libgojni.so > "$RUNNER_TEMP/rc7-native.so"
+          grep -aFq 'itom-2-0-rc7' "$RUNNER_TEMP/rc7-native.so"
           for file in src/android/app/src/main/assets/routing-data/*; do
             unzip -p "$apk" "assets/routing-data/${file##*/}" | cmp "$file" -
           done
@@ -169,7 +169,7 @@ jobs:
           du -h *
       - uses: actions/upload-artifact@v4
         with:
-          name: itom-rc6-arm64-amd64
+          name: itom-rc7-arm64-amd64
           path: dist/
           if-no-files-found: error
       - name: Split large downloads for clients with a 32 MiB transfer limit
@@ -187,13 +187,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: steps.volumes.outputs.split == 'yes'
         with:
-          name: itom-rc6-part-a
+          name: itom-rc7-part-a
           path: part-a/
           compression-level: 0
       - uses: actions/upload-artifact@v4
         if: steps.volumes.outputs.split == 'yes'
         with:
-          name: itom-rc6-part-b
+          name: itom-rc7-part-b
           path: part-b/
           compression-level: 0
       - name: Verify connected diagnostics on an isolated offline emulator
@@ -218,7 +218,7 @@ jobs:
           sparse-checkout: scripts/stage2
       - uses: actions/download-artifact@v4
         with:
-          name: itom-rc6-arm64-amd64
+          name: itom-rc7-arm64-amd64
           path: pair
       - name: Exercise packaged ARM64 client on Android 15 with ARM translation
         env:

@@ -106,3 +106,31 @@ func TestRC6ServiceByPhase(t *testing.T) {
 		t.Fatal("residual after stop")
 	}
 }
+
+func TestRC6CohortKeepsSlotAndBracketsStandby(t *testing.T) {
+	t0 := time.Now()
+	for _, tc := range []struct {
+		route   string
+		penalty int
+	}{{"rc6-lines", 0}, {"rc6-adverse", 100}} {
+		f := &fieldTail{route: tc.route}
+		f.mark("download", t0)
+		for _, sample := range []struct {
+			bin           int
+			who           string
+			phone, server int
+		}{
+			{3, "a01", 105, 111}, {3, "a09", 71 + tc.penalty, 66 + tc.penalty}, {4, "a10", 63 + tc.penalty, 61 + tc.penalty},
+		} {
+			at := t0.Add(time.Duration(sample.bin) * 2 * time.Second)
+			if phone, server := f.service(at, sample.who, false, 0).Milliseconds()+6, f.service(at, sample.who, true, 0).Milliseconds()+2; int(phone) != sample.phone || int(server) != sample.server {
+				t.Fatalf("%v got %d %d", sample, phone, server)
+			}
+		}
+		for _, user := range []string{"", "a00", "a11", "a20", "a/2"} {
+			if f.service(t0, user, true, 0) != 0 {
+				t.Fatal("assigned unobserved timing", user)
+			}
+		}
+	}
+}

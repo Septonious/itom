@@ -118,8 +118,16 @@ func (f *fieldTail) rc6Delay(now time.Time, user string, server bool, tag time.D
 	if server {
 		side, link = 1, 2*time.Millisecond
 	}
+	var total int
+	if f.route == "rc6" {
+		total = int(rc6Service[phase.index][side][bin][fieldRank(user, bin)])
+	} else {
+		total = f.lineMillis(phase.index, side, bin, user)
+		if total == 0 {
+			return 0
+		}
+	}
 	f.applied[side].Add(1)
-	total := rc6Service[phase.index][side][bin][fieldRank(user, bin)]
 	return max(time.Millisecond, time.Duration(total)*time.Millisecond-tag-link)
 }
 

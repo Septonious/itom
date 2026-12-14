@@ -294,22 +294,65 @@ func (a *sessionAdmission) controllerBaselines() {
 	a.grants = a.planAuthenticatedAccounts()
 }
 
-// Healthy available accounts follow configured order. Storage and health
-// eligibility override it; unready but not failed accounts are fallback.
+// Keep the planner in charge of grant size, eligibility and exclusivity.
+// This only changes admission preferences before the first active set.
 func initialGrantPreference(accounts []string, lines []mailstream.MailAccountSnapshot) []string {
-	lookup := map[string]mailstream.MailAccountSnapshot{}
-	for _, l := range lines {
-		lookup[l.Account] = l
+	return grantPreferenceAt(accounts, lines, time.Now())
+}
+
+func grantPreferenceAt(accounts []string, lines []mailstream.MailAccountSnapshot, now time.Time) []string {
+	lookup := make(map[string]mailstream.MailAccountSnapshot, len(lines))
+	for _, line := range lines {
+		lookup[line.Account] = line
 	}
-	out := []string{}
-	for _, ready := range []bool{true, false} {
-		for _, id := range accounts {
-			l, ok := lookup[id]
-			if !ok || l.Ready != ready || l.Failure != "" || l.BulkBlocked || l.PeerStoragePressure || l.BulkHeadroomBytes < storageGrantMinimumHeadroom {
-				continue
-			}
-			out = append(out, id)
+	ready := make([]string, 0, len(accounts))
+	var cold []string
+	for _, id := range accounts {
+		l, ok := lookup[id]
+		if !ok || l.Failure != "" || l.BulkBlocked || l.PeerStoragePressure || l.PeerUnavailable || l.BulkHeadroomBytes < storageGrantMinimumHeadroom {
+			continue
 		}
+		if !l.Ready || l.WriterRecovering {
+			cold = append(cold, id)
+			continue
+		}
+		ready = append(ready, id)
 	}
-	return out
+	diversifyReady(ready, accountpolicy.Baseline(len(accounts), 0, 0), lookup, now)
+	return append(ready, cold...)
+}
+
+// A prefix-only grant never measures the rest of the pool without a
+// capacity trial. Sample at most a quarter of the initial entitlement
+// from other standing readers. This adds no sockets or probe traffic.
+// Preserve bootstrap order and small grants. Cold readers cannot displace
+// a ready one. After admission the existing transaction and rollback rules
+// apply unchanged.
+func diversifyReady(ids []string, base int, lines map[string]mailstream.MailAccountSnapshot, now time.Time) {
+	slots := min(base/4, len(ids)-base)
+	if slots <= 0 {
+		return
+	}
+	// A reconnect may have recent service evidence. Do not trade a proven
+	// fast writer for a known slower one. Never rank by UID or address.
+	service := func(id string) int64 {
+		l := lines[id]
+		age := now.UnixMilli() - l.ControlPublicationAtMS
+		if l.ControlAppended < 4 || l.ControlPublicationMeanUS <= 0 || l.ControlPublicationAtMS <= 0 || age < 0 || age > 30000 {
+			return 0
+		}
+		return l.ControlPublicationMeanUS + l.ControlPublicationJitterUS
+	}
+	pos := base - slots
+	for i := base; i < len(ids) && pos < base; i++ {
+		extra := lines[ids[i]]
+		if extra.StoragePressure || extra.ControlBackpressure {
+			continue
+		}
+		if old, other := service(ids[pos]), service(ids[i]); old > 0 && other > 0 && other >= old {
+			continue
+		}
+		ids[pos], ids[i] = ids[i], ids[pos]
+		pos++
+	}
 }

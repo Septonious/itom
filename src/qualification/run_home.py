@@ -49,7 +49,7 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
             if not field_tail:
                 raise ValueError("early visibility requires field-tail")
             args.append("-early-visible")
-        if tail_source is not None and (not field_tail or tail_source not in ("direct", "exit", "rc6")):
+        if tail_source is not None and (not field_tail or tail_source not in ("direct", "exit", "rc6", "rc6-lines", "rc6-adverse")):
             raise ValueError("tail source requires a known field-tail capture")
         if field_tail:
             if not field_mix or not churn or not trace_home:
