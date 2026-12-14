@@ -17,3 +17,19 @@ func (w *deliveryWindow) steadyHomeSample(sample time.Duration, now time.Time) b
 	floor := w.homeProbe.ceiling * .75
 	return w.rate >= floor && w.rateSampleMax >= floor && float64(w.acked) >= floor*elapsed.Seconds()
 }
+
+// A pacer can hold back queued packets before the flight limit is reached.
+// On the initial 128 Mbps step, accept modest control jitter only when both
+// current rate clocks fill the cap and DATA latency stays within its baseline.
+// This cannot authorize a larger flight or the accelerated step on its own.
+func (w *deliveryWindow) pacedHomeSample(sample time.Duration, now time.Time) bool {
+	elapsed := now.Sub(w.start)
+	if w.pacer.guarded || elapsed < 250*time.Millisecond || elapsed > 500*time.Millisecond ||
+		!w.bulkSampleAt.Equal(now) || w.controlAt.Before(w.start) || w.controlRTT <= 0 ||
+		w.controlRTT > min(200*time.Millisecond, w.controlBase+75*time.Millisecond) ||
+		max(sample, w.bulkRTT) > w.saturatedBase {
+		return false
+	}
+	const floor = rc5HomePacingCeiling * .90
+	return w.rate >= floor && w.rateSampleMax >= floor && float64(w.acked) >= floor*elapsed.Seconds()
+}

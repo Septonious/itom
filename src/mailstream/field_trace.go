@@ -34,6 +34,9 @@ type FieldProbe struct {
 }
 
 type FieldDelivery struct {
+	// Effective publication budget can be below the estimator allowance.
+	PublicationBytes                                                     int
+	GuardActivations, GuardRecoveries, CeilingRaises, CeilingCuts        uint64
 	Pending, Flight, BulkFlight, Allowance                               int
 	Delivered, Retransmits, PaceDeferrals                                uint64
 	RateBPS, PaceBPS, BaseUS, BulkUS, ControlUS, ControlMinUS, HorizonUS int64
@@ -107,7 +110,11 @@ func (s *Session) SampleFieldTrace() *FieldWindow {
 	}
 	if s.mu.TryLock() {
 		d := &s.delivery
-		w.Delivery = &FieldDelivery{Pending: s.pendingBytes, Flight: d.flight, BulkFlight: d.bulkFlight, Allowance: d.allowanceAt(now),
+		w.Delivery = &FieldDelivery{
+			PublicationBytes: d.publicationAllowanceAt(now),
+			GuardActivations: d.relativeGuardActivations, GuardRecoveries: d.queueGuardRecoveries,
+			CeilingRaises: d.homeProbe.raises, CeilingCuts: d.homeProbe.cuts,
+			Pending: s.pendingBytes, Flight: d.flight, BulkFlight: d.bulkFlight, Allowance: d.allowanceAt(now),
 			Delivered: d.totalDelivered, Retransmits: s.retransmissions, PaceDeferrals: d.pacer.deferrals,
 			RateBPS: int64(d.rate), PaceBPS: int64(d.pacingRate(now)), BaseUS: d.base.Microseconds(), BulkUS: d.bulkRTT.Microseconds(),
 			ControlUS: d.controlRTT.Microseconds(), ControlMinUS: d.controlBase.Microseconds(), HorizonUS: d.horizon.Microseconds(),

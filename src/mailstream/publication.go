@@ -50,6 +50,15 @@ func (w *deliveryWindow) publicationAllowanceAt(now time.Time) int {
 	if pressure && w.rate >= sharedQueueMinRate && w.bulkRTT > baseline+queueMargin {
 		horizon := w.queueHorizon()
 		limit = min(limit, max(initialDeliveryWindow, int(w.rate*horizon.Seconds())))
+	} else if fresh && w.rate >= 8_000_000 && !w.homeBudgetActive() &&
+		w.saturatedBase <= 300*time.Millisecond && w.bulkRTT > baseline+queueMargin/2 &&
+		w.controlRTT > w.controlBase+max(45*time.Millisecond, w.controlBase/3) {
+		// During ramp-up the measured rate can be just below the home
+		// threshold while the model permits more than a second in flight.
+		// Trim only the next publication when both delay clocks are rising.
+		// Preserve one full round plus more headroom than the home cap.
+		horizon := baseline + 150*time.Millisecond
+		limit = min(limit, max(initialDeliveryWindow, int(w.rate*horizon.Seconds())))
 	}
 
 	// The initial 512 KiB alone can queue over a second at 3 Mbps. Retain
