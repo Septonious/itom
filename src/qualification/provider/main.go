@@ -396,6 +396,11 @@ func (s *session) Delete(folder string) error { s.count("DELETE"); return s.Sess
 func (s *session) Fetch(w *imapserver.FetchWriter, set imap.NumSet, o *imap.FetchOptions) error {
 	defer s.accountWork(false)()
 	s.count("FETCH")
+	if s.tail != nil && s.tail.capture != nil && s.tail.control(s.selectedFolder) && o != nil && len(o.BodySection) > 0 {
+		// The captures do not reveal which commands waited inside the
+		// provider. Apply the envelope to CONTROL reads only, before visibility.
+		time.Sleep(s.tail.observedService(time.Now(), s.user, s.serverSide, false, 0))
+	}
 	if o != nil && len(o.BodySection) > 0 && !isControlFolder(s.selectedFolder) {
 		if seq, ok := set.(imap.SeqSet); ok {
 			var rows uint64
@@ -547,7 +552,7 @@ func run() error {
 	unavailableControlAccounts := flag.Int("unavailable-control-accounts", 0, "first N accounts refuse control lookup while healthy accounts continue")
 	mutationRowCost := flag.Duration("mutation-row-cost", 0, "per UID STORE service time; independent of APPEND and NOOP")
 	earlyVisible := flag.Bool("early-visible", false, "shift half of CONTROL service after publication in a field-tail diagnostic")
-	tailRoute := flag.String("field-tail", "", "CONTROL service envelope (direct, exit, rc6, rc6-lines, rc6-adverse)")
+	tailRoute := flag.String("field-tail", "", "CONTROL service envelope (direct, exit, rc6, rc6-lines, rc6-adverse, rc16-a, rc16-b, rc22-home, rc22-cell)")
 	appendService := flag.Duration("append-service", 0, "all APPEND per-command provider cost before mailbox visibility, with independent bounded jitter")
 	appendTagDelay := flag.Duration("append-tag-delay",0,"additional tagged-response delay after mailbox commit; independent diagnostic stress")
 	rejectSelected := flag.Bool("reject-selected-status", false, "reject selected STATUS after EXPUNGE, while SELECT and other account operations work")
@@ -622,10 +627,10 @@ func run() error {
 	}
 	var tail *fieldTail
 	if *tailRoute != "" {
-		if *tailRoute != "direct" && *tailRoute != "exit" && *tailRoute != "rc6" && *tailRoute != "rc6-lines" && *tailRoute != "rc6-adverse" {
+		if *tailRoute != "direct" && *tailRoute != "exit" && *tailRoute != "rc6" && *tailRoute != "rc6-lines" && *tailRoute != "rc6-adverse" && observedRuns[*tailRoute] == nil {
 			return fmt.Errorf("unknown field tail %q", *tailRoute)
 		}
-		tail = &fieldTail{route: *tailRoute, earlyVisible: *earlyVisible}
+		tail = &fieldTail{capture: observedRuns[*tailRoute], route: *tailRoute, earlyVisible: *earlyVisible}
 	}
 	var uploadReaderPort atomic.Int32
 	caps := imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapIdle: {}, imap.CapUIDPlus: {}, imap.CapUnselect: {}}
@@ -677,6 +682,9 @@ func run() error {
 	} else if *clientLatencyProfile != "historical" {
 		panic("invalid client IMAP latency profile")
 	}
+	if *tailRoute == "rc22-cell" {
+		clientNet.rtts = []time.Duration{31 * time.Millisecond}
+	}
 	if *mobileTails {
 		clientNet.rtts = []time.Duration{30*time.Millisecond,50*time.Millisecond,180*time.Millisecond,70*time.Millisecond,35*time.Millisecond,250*time.Millisecond,80*time.Millisecond,45*time.Millisecond}
 	}
@@ -721,6 +729,8 @@ func run() error {
 		if tail != nil {
 			stats.commands["TAIL_PHONE"] = tail.applied[0].Load()
 			stats.commands["TAIL_SERVER"] = tail.applied[1].Load()
+			stats.commands["FETCH_PHONE"] = tail.fetchApplied[0].Load()
+			stats.commands["FETCH_SERVER"] = tail.fetchApplied[1].Load()
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"live": stats.live, "peak": stats.peak, "commands": stats.commands, "successful_logins": stats.logins, "appended_body_bytes": stats.appendBytes, "append_visibility_us_sum":stats.appendVisibilityUS,"append_tagged_us_sum":stats.appendTaggedUS,"append_service_samples":stats.appendServiceSamples, "append_sizes": stats.appendSizes, "append_by_class":stats.appendByClass, "connection_rejections": stats.failures, "client_wire_bytes": clientNet.bytes.Load(), "server_wire_bytes": serverNet.bytes.Load(), "client_peak_queued_bytes": clientNet.peak.Load(), "server_peak_queued_bytes": serverNet.peak.Load()})
 	})

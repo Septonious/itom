@@ -10,6 +10,8 @@ import time
 
 from home_gate import REVISION, check, ramp_summary
 
+OBSERVED = {"rc16-a": 40, "rc16-b": 58, "rc22-home": 26, "rc22-cell": 38}
+
 HERE = Path(__file__).resolve().parent
 
 
@@ -49,12 +51,19 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
             if not field_tail:
                 raise ValueError("early visibility requires field-tail")
             args.append("-early-visible")
-        if tail_source is not None and (not field_tail or tail_source not in ("direct", "exit", "rc6", "rc6-lines", "rc6-adverse")):
+        if tail_source is not None and (not field_tail or tail_source not in ("direct", "exit", "rc6", "rc6-lines", "rc6-adverse", *OBSERVED)):
             raise ValueError("tail source requires a known field-tail capture")
         if field_tail:
             if not field_mix or not churn or not trace_home:
                 raise ValueError("tail requires mixed pressure replay")
             args.extend(["-field-tail", tail_source or ("exit" if encrypted else "direct")])
+        if tail_source in OBSERVED:
+            if not diagnostic or account_ceiling != 8 or fixed_accounts is not None:
+                raise ValueError("observed reader replay requires eight-account diagnostic")
+            if tail_source == "rc22-cell":
+                # Sensitivity limits, independent of observed application goodput.
+                args[args.index("-client-upload-mbps")+1] = "40"
+                args[args.index("-client-download-mbps")+1] = "40"
         if service:
             args.extend(["-append-service", "6ms", "-download-fetch-delay", "15ms",
                          "-upload-fetch-delay", "20ms"])
@@ -71,6 +80,10 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                        "-active-grant", str(fixed_accounts or 8), "-account-probes", "-light-cycles", str(cycles),
                        "-duration", f"{seconds}s", "-streams", "8", "-download-first",
                        "-idle-probes", "24", "-post-probes", "24"]
+            if tail_source in OBSERVED:
+                command.extend(["-idle-observe", f"{OBSERVED[tail_source]}s"])
+                if tail_source == "rc22-cell":
+                    command.append("-cellular")
             if rc6_retention:
                 if tail_source != "rc6-lines" or fixed_accounts is not None:
                     raise ValueError("RC6 reservations require the paired account replay")

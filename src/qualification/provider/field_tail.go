@@ -57,6 +57,8 @@ var exitServer = envelope{
 }
 
 type fieldTail struct {
+	capture      *serviceCapture
+	fetchApplied [2]atomic.Uint64
 	rc6          atomic.Pointer[rc6Phase]
 	earlyVisible bool
 	route        string
@@ -65,7 +67,7 @@ type fieldTail struct {
 }
 
 func (f *fieldTail) mark(phase string, now time.Time) {
-	if f.route == "rc6" || f.route == "rc6-lines" || f.route == "rc6-adverse" {
+	if f.capture != nil || f.route == "rc6" || f.route == "rc6-lines" || f.route == "rc6-adverse" {
 		index := 0
 		switch phase {
 		case "idle":
@@ -137,6 +139,9 @@ func (f *fieldTail) control(folder string) bool {
 func (f *fieldTail) serviceForControl(now time.Time, control bool, user string, server bool, tag time.Duration) time.Duration {
 	if f == nil || !control {
 		return 0
+	}
+	if f.capture != nil {
+		return f.observedService(now, user, server, true, tag)
 	}
 	return f.service(now, user, server, tag)
 }
