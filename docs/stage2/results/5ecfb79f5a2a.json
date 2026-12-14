@@ -1,0 +1,1358 @@
+{
+  "build": "5ecfb79f5a2a1514cabf3dd824b25772df5c7d48",
+  "importer": "310204f82867ff81a96e8ac0c7b0c7b4887800bb",
+  "baseline": "0807865af2b5e9889611cb31dd6d2d64c848e07f",
+  "scope": "Direct diagnostic. Two tests in one RC15 session. No field acceptance.",
+  "field": {
+    "adaptive": {
+      "Returned": 334,
+      "Below150MS": 101,
+      "At150MS": 0,
+      "Over500MS": 1,
+      "N": 334,
+      "MinMS": 123.542,
+      "MedianMS": 160.6025,
+      "P95MS": 246.634,
+      "MaxMS": 1117.327
+    },
+    "samples": {
+      "Matched": 601,
+      "Admitted": 601,
+      "Timeouts": 0,
+      "Late": 0,
+      "WithoutOutcome": 0
+    },
+    "speedtest_units": [
+      "download Mbps",
+      "upload Mbps",
+      "idle ms",
+      "download ms",
+      "upload ms",
+      "jitter ms"
+    ],
+    "speedtest": [
+      [
+        134,
+        146,
+        157,
+        214,
+        200,
+        11
+      ],
+      [
+        110,
+        154,
+        169,
+        209,
+        184,
+        13
+      ]
+    ],
+    "timing_seconds": {
+      "one": [
+        4.0,
+        40.0,
+        40.0,
+        56.0,
+        58.0,
+        70.0,
+        71.0,
+        86.0
+      ],
+      "two": [
+        86.0,
+        114.0,
+        114.0,
+        132.0,
+        132.0,
+        143.0,
+        144.0,
+        167.0
+      ]
+    },
+    "adaptive_by_phase": {
+      "one_idle": {
+        "n": 72,
+        "median": 149.284,
+        "p95": 200.605,
+        "maximum": 428.097
+      },
+      "one_download": {
+        "n": 32,
+        "median": 167.575,
+        "p95": 351.55,
+        "maximum": 378.328
+      },
+      "one_upload": {
+        "n": 24,
+        "median": 164.628,
+        "p95": 281.055,
+        "maximum": 1117.327
+      },
+      "one_post_load": {
+        "n": 30,
+        "median": 152.244,
+        "p95": 220.674,
+        "maximum": 280.625
+      },
+      "two_idle": {
+        "n": 56,
+        "median": 159.972,
+        "p95": 225.062,
+        "maximum": 305.631
+      },
+      "two_download": {
+        "n": 36,
+        "median": 177.84,
+        "p95": 252.212,
+        "maximum": 256.859
+      },
+      "two_upload": {
+        "n": 21,
+        "median": 171.695,
+        "p95": 242.054,
+        "maximum": 347.395
+      },
+      "two_post_load": {
+        "n": 46,
+        "median": 160.726,
+        "p95": 181.044,
+        "maximum": 246.634
+      }
+    },
+    "peer_order": "Anonymized A through D in ascending numeric order, successful server DATA APPEND at least 256 KiB. Columns are count, median ms, p95 ms, count at or above 200 ms.",
+    "peers": {
+      "run1": {
+        "A": [
+          219,
+          63.6,
+          83.4,
+          0
+        ],
+        "B": [
+          211,
+          65.4,
+          97.3,
+          0
+        ],
+        "C": [
+          205,
+          73.7,
+          98.4,
+          0
+        ],
+        "D": [
+          175,
+          110.1,
+          348.4,
+          32
+        ]
+      },
+      "run2": {
+        "A": [
+          185,
+          67.4,
+          91.2,
+          0
+        ],
+        "B": [
+          195,
+          65.7,
+          107.0,
+          0
+        ],
+        "C": [
+          204,
+          77.3,
+          122.7,
+          1
+        ],
+        "D": [
+          116,
+          263.8,
+          542.5,
+          85
+        ]
+      }
+    }
+  },
+  "checks": {
+    "transport_go": 98,
+    "race_executions": 38,
+    "core_go": 30,
+    "native_go": 36,
+    "qualification_go": 24,
+    "qualification_python": 24,
+    "qualification_vet": true,
+    "updated_importer_go": 26,
+    "updated_importer_python": 24,
+    "updated_importer_vet": true,
+    "standalone": {
+      "run": 49418234308,
+      "passed": 19
+    },
+    "native": {
+      "run": 49418234551,
+      "transport_regression": true,
+      "passed_standard": 0,
+      "passed_low_latency": 0,
+      "home_trials": 4,
+      "mobile_accepted": 0,
+      "mobile_trials": 6,
+      "drain_upload_verified": false,
+      "home": [
+        [
+          "native-home (2)",
+          [
+            {
+              "median": 70.24000000000001,
+              "p95": 99.685
+            },
+            {
+              "median": 75.731,
+              "p95": 108.717,
+              "mbps": 232.01571023681072,
+              "minimum_10s_mbps": 251.65823999999998
+            },
+            {
+              "median": 75.542,
+              "p95": 111.691,
+              "mbps": 209.55861248409533,
+              "minimum_10s_mbps": 240.56954879999998
+            }
+          ]
+        ],
+        [
+          "native-home (3)",
+          [
+            {
+              "median": 71.62899999999999,
+              "p95": 96.486
+            },
+            {
+              "median": 77.64150000000001,
+              "p95": 100.475,
+              "mbps": 229.2178983372772,
+              "minimum_10s_mbps": 248.6697984
+            },
+            {
+              "median": 76.128,
+              "p95": 101.843,
+              "mbps": 222.5687798167677,
+              "minimum_10s_mbps": 244.84249599999998
+            }
+          ]
+        ],
+        [
+          "native-home (1)",
+          [
+            {
+              "median": 68.97,
+              "p95": 102.482
+            },
+            {
+              "median": 76.7495,
+              "p95": 103.663,
+              "mbps": 216.28649004966965,
+              "minimum_10s_mbps": 247.3590784
+            },
+            {
+              "median": 76.355,
+              "p95": 119.491,
+              "mbps": 220.46756852062276,
+              "minimum_10s_mbps": 255.2758272
+            }
+          ]
+        ],
+        [
+          "native-home (4)",
+          [
+            {
+              "median": 69.838,
+              "p95": 97.95
+            },
+            {
+              "median": 76.06,
+              "p95": 104.274,
+              "mbps": 220.38912539857358,
+              "minimum_10s_mbps": 250.609664
+            },
+            {
+              "median": 77.503,
+              "p95": 103.007,
+              "mbps": 232.33210637638828,
+              "minimum_10s_mbps": 251.42231040000001
+            }
+          ]
+        ]
+      ]
+    },
+    "sensitivity": {
+      "run": 49418234319,
+      "comparison_completed": 4,
+      "replays": 30,
+      "failed_400ms_cases": [
+        6,
+        14,
+        19,
+        22,
+        24,
+        25,
+        27,
+        28,
+        30
+      ]
+    },
+    "integrated": {
+      "run": 49418234420,
+      "apk_sha256": "cf1e940a8f4ab31f6bcaa057ccc74546375c9552146cc29b8924ecd21ae81894",
+      "linux_sha256": "e6c8774c73b97414f671d0f76c90d075372f77b00039f274fc93d26c7985c50f",
+      "artifacts": [
+        {
+          "name": "itom-rc16-arm64-amd64",
+          "id": 16821139241
+        },
+        {
+          "name": "itom-rc16-linux-amd64",
+          "id": 16820174648
+        },
+        {
+          "name": "itom-rc16-android-arm64",
+          "id": 16820129687
+        }
+      ],
+      "connected_diagnostics": true,
+      "android_15_arm_translation": true
+    }
+  },
+  "replays": {
+    "one-final": {
+      "identity": {
+        "source": "5ecfb79f5a2a1514cabf3dd824b25772df5c7d48",
+        "dirty": false,
+        "provider": "c5efe1381a3cd09d7b332c8de6c1e3df5089fabaad0ad4008e2a6612e4793251",
+        "worker": "188db831c0f5e1755fddad551c4d5cfd927938b9e7060cf45bdf56599e718a02",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "2a159729ff17203fbd80e95d33b64847efe1bfd10a953ec99448427477f22fc6"
+      },
+      "issues": [],
+      "latency_failures": [],
+      "tail_samples": {
+        "TAIL_PHONE": 2199,
+        "TAIL_SERVER": 2313,
+        "FETCH_PHONE": 25498,
+        "FETCH_SERVER": 26008
+      },
+      "application": {
+        "idle": {
+          "attempts": 93,
+          "replies": 93,
+          "median": 130.816,
+          "p95": 214.393,
+          "max": 247.563
+        },
+        "download": {
+          "attempts": 71,
+          "replies": 71,
+          "median": 145.358,
+          "p95": 265.789,
+          "max": 426.259,
+          "mbps": 125.67483971619369,
+          "verified_bytes": 282359808,
+          "minimum_10s_mbps": 138.35960319999998
+        },
+        "upload": {
+          "attempts": 66,
+          "replies": 66,
+          "median": 165.515,
+          "p95": 290.774,
+          "max": 438.972,
+          "mbps": 119.46971854891173,
+          "verified_bytes": 250544128,
+          "minimum_10s_mbps": 133.0642944
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "median": 154.495,
+          "p95": 219.126,
+          "max": 224.985
+        }
+      },
+      "adaptive": {
+        "idle/adaptive": {
+          "attempts": 74,
+          "replies": 74,
+          "lost": 0,
+          "late": 19,
+          "min": 91.069,
+          "median": 165.748,
+          "p95": 261.841,
+          "p99": 293.102,
+          "max": 293.102
+        },
+        "download/adaptive": {
+          "attempts": 35,
+          "replies": 35,
+          "lost": 0,
+          "late": 6,
+          "min": 100.818,
+          "median": 133.528,
+          "p95": 269.145,
+          "p99": 284.185,
+          "max": 284.185
+        },
+        "upload/adaptive": {
+          "attempts": 34,
+          "replies": 34,
+          "lost": 0,
+          "late": 10,
+          "min": 90.97,
+          "median": 146.249,
+          "p95": 279.816,
+          "p99": 294.775,
+          "max": 294.775
+        },
+        "post_load/adaptive": {
+          "attempts": 21,
+          "replies": 21,
+          "lost": 0,
+          "late": 9,
+          "min": 112.727,
+          "median": 191.907,
+          "p95": 237.078,
+          "p99": 273.654,
+          "max": 273.654
+        }
+      }
+    },
+    "one-pre": {
+      "identity": {
+        "source": "0807865af2b5e9889611cb31dd6d2d64c848e07f",
+        "dirty": false,
+        "provider": "f6e9589096add50ae391ba9751c56d82d606f8d7bb272957b78cac4ede9bc54a",
+        "worker": "879cd8188baa595870b95206c38a6eec4b10df093d859a0320c9c40661ad2d73",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "2a159729ff17203fbd80e95d33b64847efe1bfd10a953ec99448427477f22fc6"
+      },
+      "issues": [],
+      "latency_failures": [],
+      "tail_samples": {
+        "TAIL_PHONE": 2204,
+        "TAIL_SERVER": 2381,
+        "FETCH_PHONE": 25527,
+        "FETCH_SERVER": 25779
+      },
+      "application": {
+        "idle": {
+          "attempts": 94,
+          "replies": 94,
+          "median": 126.12100000000001,
+          "p95": 204.488,
+          "max": 247.258
+        },
+        "download": {
+          "attempts": 71,
+          "replies": 71,
+          "median": 140.234,
+          "p95": 244.239,
+          "max": 314.797,
+          "mbps": 125.38351316730919,
+          "verified_bytes": 279345152,
+          "minimum_10s_mbps": 142.6587648
+        },
+        "upload": {
+          "attempts": 66,
+          "replies": 66,
+          "median": 171.7695,
+          "p95": 275.473,
+          "max": 382.778,
+          "mbps": 130.7696449918193,
+          "verified_bytes": 270204928,
+          "minimum_10s_mbps": 140.3518976
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "median": 129.93599999999998,
+          "p95": 206.518,
+          "max": 234.924
+        }
+      },
+      "adaptive": {
+        "idle/adaptive": {
+          "attempts": 72,
+          "replies": 72,
+          "lost": 0,
+          "late": 11,
+          "min": 90.563,
+          "median": 131.4445,
+          "p95": 241.03,
+          "p99": 275.043,
+          "max": 275.043
+        },
+        "download/adaptive": {
+          "attempts": 36,
+          "replies": 36,
+          "lost": 0,
+          "late": 6,
+          "min": 104.934,
+          "median": 142.14749999999998,
+          "p95": 252.322,
+          "p99": 308.88,
+          "max": 308.88
+        },
+        "upload/adaptive": {
+          "attempts": 33,
+          "replies": 33,
+          "lost": 0,
+          "late": 11,
+          "min": 105.772,
+          "median": 148.396,
+          "p95": 278.309,
+          "p99": 282.48,
+          "max": 282.48
+        },
+        "post_load/adaptive": {
+          "attempts": 20,
+          "replies": 20,
+          "lost": 0,
+          "late": 10,
+          "min": 108.885,
+          "median": 197.2815,
+          "p95": 267.851,
+          "p99": 284.338,
+          "max": 284.338
+        }
+      }
+    },
+    "one-tag-old": {
+      "identity": {
+        "source": "2d09736513723324137eae2067beaf16a6cf3732",
+        "dirty": false,
+        "provider": "e53a78ae737305b5c04631dcd50123f3a7fff3ac8fde519af0a21ef98fb18db1",
+        "worker": "676603240afb555c88105e5974b9fae67a2d637427bf6c1a31733a801dea196b",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "39bc43782a8af133d637c0ca0c18d1290f6975abe1a86a23a661a6744b9d7d43"
+      },
+      "issues": [],
+      "latency_failures": [
+        "paths/download/a09 missing RTT"
+      ],
+      "tail_samples": {
+        "TAIL_PHONE": 2210,
+        "TAIL_SERVER": 2330,
+        "FETCH_PHONE": 24770,
+        "FETCH_SERVER": 25278,
+        "DATA_TAG_PHONE": 531,
+        "DATA_TAG_SERVER": 857
+      },
+      "application": {
+        "idle": {
+          "attempts": 91,
+          "replies": 91,
+          "median": 137.6,
+          "p95": 234.315,
+          "max": 290.704
+        },
+        "download": {
+          "attempts": 70,
+          "replies": 70,
+          "median": 145.2305,
+          "p95": 248.208,
+          "max": 286.584,
+          "mbps": 123.29029264842654,
+          "verified_bytes": 272594944,
+          "minimum_10s_mbps": 133.1167232
+        },
+        "upload": {
+          "attempts": 66,
+          "replies": 66,
+          "median": 150.79250000000002,
+          "p95": 262.754,
+          "max": 293.642,
+          "mbps": 121.17800334365197,
+          "verified_bytes": 251854848,
+          "minimum_10s_mbps": 134.0342272
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "median": 137.94299999999998,
+          "p95": 203,
+          "max": 223.634
+        }
+      },
+      "adaptive": {
+        "idle/adaptive": {
+          "attempts": 72,
+          "replies": 72,
+          "lost": 0,
+          "late": 20,
+          "min": 95.779,
+          "median": 159.593,
+          "p95": 270.989,
+          "p99": 425.993,
+          "max": 425.993
+        },
+        "download/adaptive": {
+          "attempts": 35,
+          "replies": 35,
+          "lost": 0,
+          "late": 4,
+          "min": 106.246,
+          "median": 134.218,
+          "p95": 212.968,
+          "p99": 272.245,
+          "max": 272.245
+        },
+        "upload/adaptive": {
+          "attempts": 34,
+          "replies": 34,
+          "lost": 0,
+          "late": 10,
+          "min": 99.223,
+          "median": 146.5125,
+          "p95": 262.09,
+          "p99": 270.454,
+          "max": 270.454
+        },
+        "post_load/adaptive": {
+          "attempts": 20,
+          "replies": 20,
+          "lost": 0,
+          "late": 8,
+          "min": 119.898,
+          "median": 191.43900000000002,
+          "p95": 247.775,
+          "p99": 264.584,
+          "max": 264.584
+        }
+      }
+    },
+    "one-tag-stress": {
+      "identity": {
+        "source": "310204f82867ff81a96e8ac0c7b0c7b4887800bb",
+        "dirty": false,
+        "provider": "011f0fbb1cbdd376bddfbd24073b9f5f186aef17a0b062321eaa3810c800bf6c",
+        "worker": "839587692cf6dc64004de224acffa8c5dc03845930ee4c9801ece92e18ef2ae9",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "39bc43782a8af133d637c0ca0c18d1290f6975abe1a86a23a661a6744b9d7d43"
+      },
+      "issues": [],
+      "latency_failures": [],
+      "tail_samples": {
+        "TAIL_PHONE": 2171,
+        "TAIL_SERVER": 2352,
+        "FETCH_PHONE": 25440,
+        "FETCH_SERVER": 26064,
+        "DATA_TAG_PHONE": 509,
+        "DATA_TAG_SERVER": 834
+      },
+      "application": {
+        "idle": {
+          "attempts": 92,
+          "replies": 92,
+          "median": 123.66300000000001,
+          "p95": 230.91,
+          "max": 362.413
+        },
+        "download": {
+          "attempts": 72,
+          "replies": 72,
+          "median": 141.3635,
+          "p95": 244.693,
+          "max": 362.838,
+          "mbps": 119.26322339775894,
+          "verified_bytes": 270235648,
+          "minimum_10s_mbps": 132.0157184
+        },
+        "upload": {
+          "attempts": 65,
+          "replies": 65,
+          "median": 157.819,
+          "p95": 251.788,
+          "max": 364.69,
+          "mbps": 117.78160307867202,
+          "verified_bytes": 240844800,
+          "minimum_10s_mbps": 122.8931072
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "median": 132.11450000000002,
+          "p95": 209.923,
+          "max": 219.98
+        }
+      },
+      "adaptive": {
+        "idle/adaptive": {
+          "attempts": 73,
+          "replies": 73,
+          "lost": 0,
+          "late": 19,
+          "min": 95.204,
+          "median": 139.308,
+          "p95": 263.654,
+          "p99": 314.586,
+          "max": 314.586
+        },
+        "download/adaptive": {
+          "attempts": 36,
+          "replies": 36,
+          "lost": 0,
+          "late": 6,
+          "min": 103.092,
+          "median": 143.235,
+          "p95": 247.189,
+          "p99": 296.246,
+          "max": 296.246
+        },
+        "upload/adaptive": {
+          "attempts": 33,
+          "replies": 33,
+          "lost": 0,
+          "late": 13,
+          "min": 107.717,
+          "median": 165.545,
+          "p95": 271.501,
+          "p99": 300.156,
+          "max": 300.156
+        },
+        "post_load/adaptive": {
+          "attempts": 20,
+          "replies": 20,
+          "lost": 0,
+          "late": 8,
+          "min": 112.201,
+          "median": 190.3525,
+          "p95": 232.008,
+          "p99": 244.415,
+          "max": 244.415
+        }
+      }
+    },
+    "two-compare-old": {
+      "identity": {
+        "source": "2d09736513723324137eae2067beaf16a6cf3732",
+        "dirty": false,
+        "provider": "e53a78ae737305b5c04631dcd50123f3a7fff3ac8fde519af0a21ef98fb18db1",
+        "worker": "676603240afb555c88105e5974b9fae67a2d637427bf6c1a31733a801dea196b",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "4522a729fdafbeb59e488d65dd65cf82324f0ccc09c1708e1d67e34310444b21"
+      },
+      "issues": [],
+      "latency_failures": [],
+      "tail_samples": {
+        "TAIL_PHONE": 1928,
+        "TAIL_SERVER": 2032,
+        "FETCH_PHONE": 23207,
+        "FETCH_SERVER": 22579,
+        "DATA_TAG_PHONE": 481,
+        "DATA_TAG_SERVER": 761
+      },
+      "application": {
+        "idle": {
+          "attempts": 70,
+          "replies": 70,
+          "median": 144.531,
+          "p95": 246.761,
+          "max": 288.499
+        },
+        "download": {
+          "attempts": 71,
+          "replies": 71,
+          "median": 146.489,
+          "p95": 291.975,
+          "max": 436.969,
+          "mbps": 114.95947068843296,
+          "verified_bytes": 255227904,
+          "minimum_10s_mbps": 138.9887488
+        },
+        "upload": {
+          "attempts": 65,
+          "replies": 65,
+          "median": 176.171,
+          "p95": 275.106,
+          "max": 373.202,
+          "mbps": 118.79763105806505,
+          "verified_bytes": 241893376,
+          "minimum_10s_mbps": 123.41739520000002
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "median": 177.1935,
+          "p95": 244.074,
+          "max": 249.683
+        }
+      },
+      "adaptive": {
+        "idle/adaptive": {
+          "attempts": 57,
+          "replies": 57,
+          "lost": 0,
+          "late": 19,
+          "min": 103.079,
+          "median": 175.23,
+          "p95": 280.126,
+          "p99": 322.484,
+          "max": 322.484
+        },
+        "download/adaptive": {
+          "attempts": 36,
+          "replies": 36,
+          "lost": 0,
+          "late": 4,
+          "min": 100.292,
+          "median": 140.017,
+          "p95": 274.803,
+          "p99": 329.08,
+          "max": 329.08
+        },
+        "upload/adaptive": {
+          "attempts": 32,
+          "replies": 32,
+          "lost": 0,
+          "late": 11,
+          "min": 112.346,
+          "median": 154.1815,
+          "p95": 277.878,
+          "p99": 283.711,
+          "max": 283.711
+        },
+        "post_load/adaptive": {
+          "attempts": 21,
+          "replies": 21,
+          "lost": 0,
+          "late": 14,
+          "min": 112.117,
+          "median": 213.866,
+          "p95": 289.958,
+          "p99": 293.505,
+          "max": 293.505
+        }
+      }
+    },
+    "two-compare-stress": {
+      "identity": {
+        "source": "310204f82867ff81a96e8ac0c7b0c7b4887800bb",
+        "dirty": false,
+        "provider": "011f0fbb1cbdd376bddfbd24073b9f5f186aef17a0b062321eaa3810c800bf6c",
+        "worker": "839587692cf6dc64004de224acffa8c5dc03845930ee4c9801ece92e18ef2ae9",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "4522a729fdafbeb59e488d65dd65cf82324f0ccc09c1708e1d67e34310444b21"
+      },
+      "issues": [],
+      "latency_failures": [
+        "paths/download/a02 missing RTT"
+      ],
+      "tail_samples": {
+        "TAIL_PHONE": 2037,
+        "TAIL_SERVER": 2034,
+        "FETCH_PHONE": 23189,
+        "FETCH_SERVER": 23294,
+        "DATA_TAG_PHONE": 484,
+        "DATA_TAG_SERVER": 837
+      },
+      "application": {
+        "idle": {
+          "attempts": 70,
+          "replies": 70,
+          "median": 136.77050000000003,
+          "p95": 241.798,
+          "max": 350.978
+        },
+        "download": {
+          "attempts": 71,
+          "replies": 71,
+          "median": 144.94,
+          "p95": 296.599,
+          "max": 389.169,
+          "mbps": 122.96125560060773,
+          "verified_bytes": 272398336,
+          "minimum_10s_mbps": 133.69344
+        },
+        "upload": {
+          "attempts": 65,
+          "replies": 65,
+          "median": 170.78,
+          "p95": 283.642,
+          "max": 307.37,
+          "mbps": 119.56697540090144,
+          "verified_bytes": 244776960,
+          "minimum_10s_mbps": 126.56312319999999
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "median": 152.3705,
+          "p95": 220.236,
+          "max": 224.833
+        }
+      },
+      "adaptive": {
+        "idle/adaptive": {
+          "attempts": 57,
+          "replies": 57,
+          "lost": 0,
+          "late": 16,
+          "min": 100.612,
+          "median": 166.553,
+          "p95": 269.979,
+          "p99": 424.006,
+          "max": 424.006
+        },
+        "download/adaptive": {
+          "attempts": 35,
+          "replies": 35,
+          "lost": 0,
+          "late": 7,
+          "min": 105.15,
+          "median": 152.774,
+          "p95": 401.315,
+          "p99": 490.99,
+          "max": 490.99
+        },
+        "upload/adaptive": {
+          "attempts": 32,
+          "replies": 32,
+          "lost": 0,
+          "late": 13,
+          "min": 110.729,
+          "median": 160.179,
+          "p95": 276.945,
+          "p99": 289.742,
+          "max": 289.742
+        },
+        "post_load/adaptive": {
+          "attempts": 20,
+          "replies": 20,
+          "lost": 0,
+          "late": 6,
+          "min": 126.027,
+          "median": 178.684,
+          "p95": 227.927,
+          "p99": 253.072,
+          "max": 253.072
+        }
+      }
+    },
+    "two-final": {
+      "identity": {
+        "source": "5ecfb79f5a2a1514cabf3dd824b25772df5c7d48",
+        "dirty": false,
+        "provider": "c5efe1381a3cd09d7b332c8de6c1e3df5089fabaad0ad4008e2a6612e4793251",
+        "worker": "188db831c0f5e1755fddad551c4d5cfd927938b9e7060cf45bdf56599e718a02",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "6c89a355ea59149a9be7efcb452bc55d3e511fe9910cb4b0fbf048f0cda54a11"
+      },
+      "issues": [],
+      "latency_failures": [],
+      "tail_samples": {
+        "TAIL_PHONE": 1977,
+        "TAIL_SERVER": 2020,
+        "FETCH_PHONE": 22899,
+        "FETCH_SERVER": 22604
+      },
+      "application": {
+        "idle": {
+          "attempts": 69,
+          "replies": 69,
+          "median": 151.037,
+          "p95": 236.787,
+          "max": 348.306
+        },
+        "download": {
+          "attempts": 70,
+          "replies": 70,
+          "median": 142.43,
+          "p95": 241.866,
+          "max": 323.285,
+          "mbps": 127.0420113199878,
+          "verified_bytes": 281507840,
+          "minimum_10s_mbps": 140.6664704
+        },
+        "upload": {
+          "attempts": 66,
+          "replies": 66,
+          "median": 169.84,
+          "p95": 270.782,
+          "max": 293.12,
+          "mbps": 121.59375946054196,
+          "verified_bytes": 252248064,
+          "minimum_10s_mbps": 130.2593536
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "median": 174.58749999999998,
+          "p95": 221.914,
+          "max": 231.714
+        }
+      },
+      "adaptive": {
+        "idle/adaptive": {
+          "attempts": 57,
+          "replies": 57,
+          "lost": 0,
+          "late": 15,
+          "min": 98.714,
+          "median": 165.201,
+          "p95": 281.967,
+          "p99": 333.447,
+          "max": 333.447
+        },
+        "download/adaptive": {
+          "attempts": 35,
+          "replies": 35,
+          "lost": 0,
+          "late": 5,
+          "min": 99.875,
+          "median": 143.472,
+          "p95": 263.068,
+          "p99": 362.821,
+          "max": 362.821
+        },
+        "upload/adaptive": {
+          "attempts": 34,
+          "replies": 34,
+          "lost": 0,
+          "late": 8,
+          "min": 116.375,
+          "median": 171.56349999999998,
+          "p95": 294.074,
+          "p99": 323.408,
+          "max": 323.408
+        },
+        "post_load/adaptive": {
+          "attempts": 21,
+          "replies": 21,
+          "lost": 0,
+          "late": 10,
+          "min": 112.578,
+          "median": 199.834,
+          "p95": 272.854,
+          "p99": 283.647,
+          "max": 283.647
+        }
+      }
+    },
+    "two-pre": {
+      "identity": {
+        "source": "0807865af2b5e9889611cb31dd6d2d64c848e07f",
+        "dirty": false,
+        "provider": "f6e9589096add50ae391ba9751c56d82d606f8d7bb272957b78cac4ede9bc54a",
+        "worker": "879cd8188baa595870b95206c38a6eec4b10df093d859a0320c9c40661ad2d73",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "6c89a355ea59149a9be7efcb452bc55d3e511fe9910cb4b0fbf048f0cda54a11"
+      },
+      "issues": [],
+      "latency_failures": [
+        "paths/download/a09 missing RTT"
+      ],
+      "tail_samples": {
+        "TAIL_PHONE": 2015,
+        "TAIL_SERVER": 2042,
+        "FETCH_PHONE": 23155,
+        "FETCH_SERVER": 22809
+      },
+      "application": {
+        "idle": {
+          "attempts": 71,
+          "replies": 71,
+          "median": 140.684,
+          "p95": 227.777,
+          "max": 274.413
+        },
+        "download": {
+          "attempts": 69,
+          "replies": 69,
+          "median": 149.671,
+          "p95": 289.161,
+          "max": 498.404,
+          "mbps": 131.77849339083684,
+          "verified_bytes": 289699840,
+          "minimum_10s_mbps": 143.3403392
+        },
+        "upload": {
+          "attempts": 65,
+          "replies": 65,
+          "median": 181.336,
+          "p95": 296.835,
+          "max": 344.907,
+          "mbps": 115.90949826494155,
+          "verified_bytes": 237305856,
+          "minimum_10s_mbps": 116.65408
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "median": 169.09449999999998,
+          "p95": 225.739,
+          "max": 225.869
+        }
+      },
+      "adaptive": {
+        "idle/adaptive": {
+          "attempts": 56,
+          "replies": 56,
+          "lost": 0,
+          "late": 13,
+          "min": 107.383,
+          "median": 166.8755,
+          "p95": 253.434,
+          "p99": 275.892,
+          "max": 275.892
+        },
+        "download/adaptive": {
+          "attempts": 36,
+          "replies": 36,
+          "lost": 0,
+          "late": 5,
+          "min": 110.241,
+          "median": 148.5405,
+          "p95": 367.403,
+          "p99": 377.799,
+          "max": 377.799
+        },
+        "upload/adaptive": {
+          "attempts": 33,
+          "replies": 33,
+          "lost": 0,
+          "late": 12,
+          "min": 102.971,
+          "median": 160.406,
+          "p95": 284.435,
+          "p99": 309.692,
+          "max": 309.692
+        },
+        "post_load/adaptive": {
+          "attempts": 19,
+          "replies": 19,
+          "lost": 0,
+          "late": 10,
+          "min": 112.938,
+          "median": 200.414,
+          "p95": 271.813,
+          "p99": 271.813,
+          "max": 271.813
+        }
+      }
+    },
+    "two-tag-old": {
+      "identity": {
+        "source": "2d09736513723324137eae2067beaf16a6cf3732",
+        "dirty": false,
+        "provider": "e53a78ae737305b5c04631dcd50123f3a7fff3ac8fde519af0a21ef98fb18db1",
+        "worker": "676603240afb555c88105e5974b9fae67a2d637427bf6c1a31733a801dea196b",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "b80ea39c9ef0da07ebeb41b13b3ed2aafd8f82c625d5298884397bba1d271a61"
+      },
+      "issues": [],
+      "latency_failures": [
+        "paths/download/a09 missing RTT"
+      ],
+      "tail_samples": {
+        "TAIL_PHONE": 2034,
+        "TAIL_SERVER": 2110,
+        "FETCH_PHONE": 23775,
+        "FETCH_SERVER": 23558,
+        "DATA_TAG_PHONE": 500,
+        "DATA_TAG_SERVER": 739
+      },
+      "application": {
+        "idle": {
+          "attempts": 71,
+          "replies": 71,
+          "median": 138.103,
+          "p95": 215.503,
+          "max": 260.867
+        },
+        "download": {
+          "attempts": 71,
+          "replies": 71,
+          "median": 144.901,
+          "p95": 261.664,
+          "max": 318.145,
+          "mbps": 110.43414821098455,
+          "verified_bytes": 247560192,
+          "minimum_10s_mbps": 120.6386688
+        },
+        "upload": {
+          "attempts": 65,
+          "replies": 65,
+          "median": 171.83,
+          "p95": 286.434,
+          "max": 299.912,
+          "mbps": 123.79541728490443,
+          "verified_bytes": 253820928,
+          "minimum_10s_mbps": 132.775936
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "median": 167.758,
+          "p95": 248.107,
+          "max": 249.076
+        }
+      },
+      "adaptive": {
+        "idle/adaptive": {
+          "attempts": 56,
+          "replies": 56,
+          "lost": 0,
+          "late": 12,
+          "min": 101.114,
+          "median": 153.85899999999998,
+          "p95": 248.055,
+          "p99": 269.278,
+          "max": 269.278
+        },
+        "download/adaptive": {
+          "attempts": 36,
+          "replies": 36,
+          "lost": 0,
+          "late": 1,
+          "min": 112.386,
+          "median": 139.74900000000002,
+          "p95": 196.112,
+          "p99": 224.452,
+          "max": 224.452
+        },
+        "upload/adaptive": {
+          "attempts": 33,
+          "replies": 33,
+          "lost": 0,
+          "late": 10,
+          "min": 118.196,
+          "median": 169.441,
+          "p95": 277.333,
+          "p99": 277.66,
+          "max": 277.66
+        },
+        "post_load/adaptive": {
+          "attempts": 21,
+          "replies": 21,
+          "lost": 0,
+          "late": 4,
+          "min": 118.34,
+          "median": 174.078,
+          "p95": 266.713,
+          "p99": 295.07,
+          "max": 295.07
+        }
+      }
+    },
+    "two-tag-stress": {
+      "identity": {
+        "source": "310204f82867ff81a96e8ac0c7b0c7b4887800bb",
+        "dirty": false,
+        "provider": "011f0fbb1cbdd376bddfbd24073b9f5f186aef17a0b062321eaa3810c800bf6c",
+        "worker": "839587692cf6dc64004de224acffa8c5dc03845930ee4c9801ece92e18ef2ae9",
+        "gomaxprocs": "2",
+        "field_profile_sha256": "b80ea39c9ef0da07ebeb41b13b3ed2aafd8f82c625d5298884397bba1d271a61"
+      },
+      "issues": [],
+      "latency_failures": [],
+      "tail_samples": {
+        "TAIL_PHONE": 2017,
+        "TAIL_SERVER": 2049,
+        "FETCH_PHONE": 23379,
+        "FETCH_SERVER": 22922,
+        "DATA_TAG_PHONE": 493,
+        "DATA_TAG_SERVER": 738
+      },
+      "application": {
+        "idle": {
+          "attempts": 68,
+          "replies": 68,
+          "median": 148.90800000000002,
+          "p95": 251.068,
+          "max": 284.897
+        },
+        "download": {
+          "attempts": 69,
+          "replies": 69,
+          "median": 135.099,
+          "p95": 361.639,
+          "max": 648.755,
+          "mbps": 108.35063404286254,
+          "verified_bytes": 239958016,
+          "minimum_10s_mbps": 121.73967359999999
+        },
+        "upload": {
+          "attempts": 66,
+          "replies": 66,
+          "median": 173.065,
+          "p95": 248.58,
+          "max": 298.716,
+          "mbps": 121.23274979012719,
+          "verified_bytes": 251527168,
+          "minimum_10s_mbps": 125.61940480000001
+        },
+        "post_load": {
+          "attempts": 24,
+          "replies": 24,
+          "median": 158.164,
+          "p95": 227.497,
+          "max": 229.07
+        }
+      },
+      "adaptive": {
+        "idle/adaptive": {
+          "attempts": 56,
+          "replies": 56,
+          "lost": 0,
+          "late": 9,
+          "min": 107.491,
+          "median": 152.045,
+          "p95": 245.483,
+          "p99": 268.227,
+          "max": 268.227
+        },
+        "download/adaptive": {
+          "attempts": 35,
+          "replies": 35,
+          "lost": 0,
+          "late": 4,
+          "min": 120.376,
+          "median": 145.101,
+          "p95": 220.033,
+          "p99": 238.791,
+          "max": 238.791
+        },
+        "upload/adaptive": {
+          "attempts": 33,
+          "replies": 33,
+          "lost": 0,
+          "late": 9,
+          "min": 97.814,
+          "median": 164.884,
+          "p95": 261.266,
+          "p99": 266.427,
+          "max": 266.427
+        },
+        "post_load/adaptive": {
+          "attempts": 21,
+          "replies": 21,
+          "lost": 0,
+          "late": 5,
+          "min": 117.668,
+          "median": 184.074,
+          "p95": 256.989,
+          "p99": 275.536,
+          "max": 275.536
+        }
+      }
+    }
+  },
+  "profile_keys": {
+    "pre": "RC15 standard",
+    "final": "RC16 standard",
+    "tag-old": "RC15 + importer on temporary checkout",
+    "tag-stress": "RC16 + importer",
+    "compare": "tag stress with peer D server write floors replaced in 91 supported download bins by slot. See field note."
+  },
+  "offline_baseline_tree": "dd7d8cfa0f69464eb192a5220d1e5a999e81a406"
+}

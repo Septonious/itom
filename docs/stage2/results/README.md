@@ -4,6 +4,8 @@
 
 ## Decision register
 
+[RC16 Direct Wi-Fi and per-connection delays](../rc16.md) · [Manifest](5ecfb79f5a2a.json) · Packaged 5ecfb79f · Offline importer 310204f8 · Standalone 19/19 · Home standard 0/4, low latency 0/4, mobile 0/6 · The four RC16 standard and tag trials met the median targets in three idle, four download and zero upload phases. Sustained field speed remains open.
+
 [RC15 Direct Wi-Fi and reader feedback](../rc15.md) · [Manifest](3279b66fbf9b.json) · Packaged 3279b66f · Offline importer 28eecea2 · Standalone 19/19 · Home standard 0/4, low latency 0/4, mobile 0/6 · Direct replay median targets passed 6/6 idle, 1/6 download and 0/6 upload. Field acceptance remains open.
 
 [RC14 direct latency, scheduling and DNS](../rc14.md) · [Manifest](a3e059b5e5a2.json) · Packaged a3e059b5 · Offline importer fa8522d2 · Standalone 19/19 · Home standard 0/4, low latency 0/4, mobile 2/6 · Trace-driven uploads missed 150 ms. Field acceptance remains open.

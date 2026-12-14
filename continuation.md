@@ -7,6 +7,10 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC16 delayed reads and DATA writes · 14 December 2026
+
+Use the [RC16 field pair and evidence](docs/stage2/rc16.md) from 5ecfb79f. The offline importer at 310204f8 adds optional large DATA tag delays. RC15 had repeat bulk slowdowns on one peer and two large RTT excursions on another. Keep the 500 ms polling periods, eight-account testing ceiling and Direct controls. Verify per-connection DATA skips, fallback admissions and sustained rates across reconnects. Neither speed nor latency is accepted.
+
 ## Stage II · RC15 two-way reader feedback · 14 December 2026
 
 Use the [matched RC15 pair and test evidence](docs/stage2/rc15.md) from 3279b66f. The earlier build e4d7a4ec missed account coverage. The offline importer at 28eecea2 compares both directions. Adaptive and pinned periods are each 500 ms. Verify reader reports, slow slots, pinned coverage and DATA writer delays on the next Direct run. All six local idle medians met the target. Five downloads and all uploads missed. Field acceptance remains open.
