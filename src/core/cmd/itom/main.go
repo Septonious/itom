@@ -214,10 +214,10 @@ func run(args []string) error {
 		if e != nil {
 			return e
 		}
-		// RC5 has one IMAP data plane. Never start a second carrier from
+		// RC6 has one IMAP data plane. Never start a second carrier from
 		// an old profile or allow a DNS-only profile to appear ready.
 		if len(cfg.Accounts) < 2 {
-			return errors.New("RC5 requires IMAP accounts")
+			return errors.New("RC6 requires IMAP accounts")
 		}
 		cfg.DNS = nil
 		if e = manager.VerifyCapacityState(*state); e != nil {

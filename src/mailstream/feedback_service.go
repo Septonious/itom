@@ -2,10 +2,12 @@ package mailstream
 
 import "time"
 
+const maxSlowFeedback = 64 * time.Millisecond
+
 // A 6 ms empty FETCH can coexist with a 110 ms CONTROL APPEND. In that case
 // rotating every 12 ms demands more than eight serial writers even before
 // OPEN, small DATA and maintenance. Allocate roughly half the publication
-// opportunities to feedback, capped at 32 ms. No active probes or extra
+// opportunities to feedback, or a third for very slow service. No active probes or extra
 // messages. Called under link.mu with this admission's exact grant mask.
 func (l *IMAPLink) slowFeedbackInterval(allowed [20]bool, now time.Time) time.Duration {
 	var sum time.Duration
@@ -27,6 +29,12 @@ func (l *IMAPLink) slowFeedbackInterval(allowed [20]bool, now time.Time) time.Du
 	}
 	if samples < 2 || slow*2 <= samples || samples*2 < eligible {
 		return 0
+	}
+	// At 160 ms with eight serialized publishers, rotating feedback
+	// every 32 ms consumes 31 of 50 turns/s. Leave room for short
+	// records, especially when several publishers have long tails.
+	if sum >= time.Duration(samples)*125*time.Millisecond {
+		return min(maxSlowFeedback, 3*sum/time.Duration(samples*eligible))
 	}
 	return min(32*time.Millisecond, 2*sum/time.Duration(samples*eligible))
 }

@@ -33,6 +33,7 @@ func internalTarget(target string) bool {
 func (s *Session) addPendingLocked(seq uint64, p *pendingPacket, stream *Stream) {
 	if p.priority && p.kind == frameData {
 		s.interactivePending++
+		s.interactiveBytes += len(p.wire)
 	}
 	if stream != nil && !stream.internal && (p.kind == frameData || p.kind == frameOpen) {
 		p.appQueued = time.Now()
@@ -48,6 +49,7 @@ func (s *Session) addPendingLocked(seq uint64, p *pendingPacket, stream *Stream)
 func (s *Session) removePendingLocked(seq uint64, p *pendingPacket, receipt bool) {
 	if p.priority && p.kind == frameData {
 		s.interactivePending--
+		s.interactiveBytes -= len(p.wire)
 	}
 	if receipt && !p.appQueued.IsZero() && p.attempts > 0 {
 		s.app.acked++
@@ -99,4 +101,18 @@ func (s *Session) ApplicationProgress() ApplicationProgress {
 		}
 	}
 	return out
+}
+
+// Six 15 Hz flows fill 64 outstanding records in 711 ms, even at only
+// 4.5 kB/s. A delayed receipt then blocks all six streams. Let tiny writes
+// borrow up to 64 unused ordinary slots inside the ordinary pending limits.
+// Keep the original encrypted-byte ceiling and the independent final reserve
+// for RESET, WINDOW and reclamation. Caller holds Session.mu.
+func (s *Session) interactiveRoomLocked(payload, wire int) bool {
+	if s.interactivePending < controlReserve {
+		return true
+	}
+	return s.delivery.adaptive && payload <= 256 && s.interactivePending < 2*controlReserve &&
+		s.interactiveBytes+wire <= interactiveReserveBytes &&
+		len(s.pending) < maxPendingPackets && s.pendingBytes+wire <= maxPendingBytes
 }

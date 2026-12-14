@@ -14,7 +14,7 @@ func (a *mailAccountState) feedbackWait(first mailWork, now time.Time) time.Dura
 	}
 	// One shared deadline across routing, writer contention and preemption.
 	if !first.feedbackUntil.IsZero() {
-		return max(0, min(32*time.Millisecond, first.feedbackUntil.Sub(now)))
+		return max(0, min(maxSlowFeedback, first.feedbackUntil.Sub(now)))
 	}
 	at, service := a.controlServiceAt.Load(), time.Duration(a.controlServiceMean.Load())
 	if service < 50*time.Millisecond || at <= 0 || !rc35Fresh(time.Unix(0, at), now, 3*time.Second) {

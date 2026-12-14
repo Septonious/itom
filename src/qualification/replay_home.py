@@ -146,7 +146,8 @@ def main():
     print(identity, issues)
     for name, row in {**report['application'], **report['paths']}.items():
         print(name, *(row.get(k) for k in ('attempts', 'lost', 'min', 'median', 'p95', 'max', 'mbps')))
-    return int(bool(issues))
+    print("400 ms screen", report["latency_failures"])
+    return int(bool(issues or report["latency_failures"]))
 
 
 if __name__ == '__main__':

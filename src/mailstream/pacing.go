@@ -39,6 +39,12 @@ func (w *deliveryWindow) pacingRate(now time.Time) float64 {
 	if now.Before(w.controlSlowUntil) && (w.controlRTT >= 2*time.Second || w.bulkRTT > max(w.base, w.saturatedBase)+250*time.Millisecond) {
 		return w.homePacingCeiling(w.rate)
 	}
+	// Do not release a complete slow flight on one compressed ACK train.
+	// Keep discovery headroom while the rate is still climbing, without
+	// overriding an active shared-queue guard.
+	if !w.pacer.guarded && w.rate < 1_500_000 && w.saturatedBase >= 400*time.Millisecond {
+		return max(435_000, w.rate*1.28)
+	}
 	if !w.pacer.guarded {
 		// Once multiple MIME containers fit in a measured flight, a burst
 		// of compressed receipts must not release the whole flight at once.
@@ -77,6 +83,11 @@ func (p *bulkPacer) ready(n int, rate float64, now time.Time) bool {
 	plain := maxBulkMailPlain
 	if p.guarded || rate < 2_500_000 {
 		plain = maxMailPlain
+	}
+	// A 256 KiB quantum occupies a 5 Mbps link for at least 419 ms
+	// before MIME encoding. Allow a full framed record to make progress.
+	if rate < 1_900_000 {
+		plain = max(n, maxPayload+1024)
 	}
 	quantum := max(plain, min(4*plain, int(rate*0.008)))
 	interval := time.Duration(float64(p.bytes) / rate * float64(time.Second))

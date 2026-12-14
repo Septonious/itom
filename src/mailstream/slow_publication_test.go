@@ -39,3 +39,28 @@ func TestSlowPublicationRequiresDeliveryEvidence(t *testing.T) {
 		t.Fatalf("carried limit into fresh epoch: %d", got)
 	}
 }
+
+func TestSlowPublicationPacing(t *testing.T) {
+	now := time.Unix(100, 0)
+	w := deliveryWindow{adaptive: true, last: now, rate: 380000, saturatedBase: 425 * time.Millisecond, bulkRTT: 510 * time.Millisecond}
+	rate := w.pacingRate(now)
+	if rate != w.rate*1.28 {
+		t.Fatal(rate)
+	}
+	const full = maxPayload + headerSize + 16
+	if !w.pacer.ready(full, rate, now) {
+		t.Fatal("no progress on framed record")
+	}
+	w.pacer.admitted(full)
+	if w.pacer.ready(full, rate, now.Add(time.Millisecond)) {
+		t.Fatal("compressed receipt released two full records")
+	}
+	if !w.pacer.ready(full, rate, now.Add(150*time.Millisecond)) {
+		t.Fatal("timed publication stalled")
+	}
+	w.pacer.guarded = true
+	w.controlSlowUntil = now.Add(time.Second)
+	if w.pacingRate(now) > w.rate {
+		t.Fatal("overrode an existing guard")
+	}
+}

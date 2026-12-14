@@ -55,6 +55,7 @@ type pendingPacket struct {
 type Session struct {
 	app applicationProgress
 	interactivePending int
+	interactiveBytes int
 	feedbackEnabled atomic.Bool
 	feedbackParallel atomic.Bool
 	feedbackParallelOffered atomic.Uint64
@@ -286,7 +287,7 @@ func (s *Session) enqueue(ctx context.Context, f frame, priority, wait bool) err
 		}
 		room := len(s.pending) < limit && s.pendingBytes+len(plain)+headerSize+16 <= byteLimit
 		if room && priority && f.kind == frameData {
-			room = s.interactivePending < controlReserve
+			room = s.interactiveRoomLocked(len(f.data), len(plain)+headerSize+16)
 		}
 		if room {
 			wire, seq, err := s.cipher.seal(plain)

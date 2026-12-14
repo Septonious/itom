@@ -682,8 +682,14 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 			if independent {
 				work.target = a.controlWriter
 				work.queuedAt = time.Now()
-				if ordinary && exclude == nil && n >= 0 && emptyPass {
+				// An urgent record can preempt an open feedback batch.
+				// Let simultaneous siblings share that same literal. Never
+				// move the original receipt deadline later.
+				if ordinary && exclude == nil && (n >= 0 && emptyPass || work.joinFeedback) {
 					work.burstUntil = a.burstCutoff(work.queuedAt)
+					if work.joinFeedback && feedbackUntil.Before(work.burstUntil) {
+						work.burstUntil = feedbackUntil
+					}
 				}
 				q = a.interactive
 				if separateFeedback {
