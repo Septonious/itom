@@ -144,7 +144,7 @@ provider folders, credentials or profiles. Unexpected crashes preserve debt.
 Install the signed APK in place and update both endpoints; RC7 uses a fresh
 control namespace. The existing profile and signing identity are retained.
 
-DNS races 31.131.251.83 and 185.22.234.229 over UDP/TCP 53 for 250 ms. Optional
+DNS races 31.131.251.83 and 77.88.8.8 over UDP/TCP 53 for 250 ms. Optional
 IMAP fallback begins only after both fail and stays active until user VPN restart.
 No DoH/DoT or app theme/settings changes are introduced.
 

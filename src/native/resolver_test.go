@@ -63,7 +63,7 @@ func forbiddenTunnel(t *testing.T) dnsDial {
 }
 func TestDNSDefaultsFailoverValidationAndCachedAddresses(t *testing.T) {
 	s := defaultDNSSettings()
-	if s.Primary != "31.131.251.83" || s.Backup != "185.22.234.229" {
+	if s.Primary != "31.131.251.83" || s.Backup != "77.88.8.8" {
 		t.Fatal("final user defaults changed", s)
 	}
 	for _, bad := range []dnsSettings{{Primary: "resolver.example"}, {Primary: s.Primary, Backup: s.Primary}, {Primary: s.Primary, ITOMFallback: true}} {

@@ -6,7 +6,7 @@ import org.junit.Test
 
 class DNSSettingsTest {
     @Test fun finalDefaultsAndExistingSettingsUseDirectDNS() {
-        val expected = DNSSettings(primary = "31.131.251.83", backup = "185.22.234.229")
+        val expected = DNSSettings(primary = "31.131.251.83", backup = "77.88.8.8")
         assertEquals(expected, AppSettings().dnsResolver)
         assertFalse(expected.itomFallback)
         for (version in listOf(3, 4, 5)) {
@@ -15,6 +15,27 @@ class DNSSettingsTest {
             assertEquals("configured", old.traffic.dns)
             assertFalse(old.traffic.automaticDirectFallback)
         }
+    }
+
+    @Test fun savedDefaultPairChangesOnceWithoutOverridingCustomSettings() {
+        val old = DNSSettings(backup = "185.22.234.229", itomFallback = true)
+        val current = DNSSettings(itomFallback = true)
+        val custom = old.copy(primary = "192.0.2.90")
+        val single = old.copy(backup = "", itomFallback = false)
+        val defaults = old.copy(itomFallback = false)
+        for ((saved, expected) in listOf(defaults to DNSSettings(), old to current, custom to custom, single to single)) {
+            val settings = AppSettings(schemaVersion = 5, dnsResolver = saved)
+            val raw = Codec.json.encodeToString(AppSettings.serializer(), settings)
+            val migrated = Codec.settings(raw)
+            assertEquals(6, migrated.schemaVersion)
+            assertEquals(expected, migrated.dnsResolver)
+            val decoded = Codec.decodeVault("""{"version":2,"settings":$raw}""")
+            assertTrue(decoded.migrated)
+            assertEquals(migrated, decoded.document.settings)
+            assertFalse(Codec.decodeVault(Codec.encode(decoded.document)).migrated)
+        }
+        val manual = VaultDocument(settings = AppSettings(dnsResolver = old))
+        assertEquals(old, Codec.vault(Codec.encode(manual)).settings.dnsResolver)
     }
 
     @Test fun customResolversAndIMAPFallbackSurviveVaultRoundtrip() {

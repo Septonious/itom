@@ -88,14 +88,16 @@ data class TrafficPolicy(val tcp: Boolean = true, val dns: String = "configured"
 @Serializable
 data class DNSSettings(
     val primary: String = "31.131.251.83",
-    val backup: String = "185.22.234.229",
+    val backup: String = "77.88.8.8",
     @SerialName("itom_fallback") val itomFallback: Boolean = false,
 )
 @Serializable
 data class RttThresholds(@SerialName("green_max") val greenMax: Int = 399, @SerialName("yellow_max") val yellowMax: Int = 799)
+const val SETTINGS_SCHEMA = 6
+
 @Serializable
 data class AppSettings(
-    @SerialName("schema_version") val schemaVersion: Int = 5, val traffic: TrafficPolicy = TrafficPolicy(),
+    @SerialName("schema_version") val schemaVersion: Int = SETTINGS_SCHEMA, val traffic: TrafficPolicy = TrafficPolicy(),
     val routing: RoutingPolicy = RoutingPolicy(), @SerialName("app_routing") val appRouting: AppPolicy = AppPolicy(),
     @SerialName("rtt_color_thresholds_ms") val rttThresholds: RttThresholds = RttThresholds(),
     @SerialName("diagnostics_enabled") val diagnosticsEnabled: Boolean = true,

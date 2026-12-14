@@ -80,7 +80,7 @@ if integrated:
     tap("DNS")
     find("text", "Direct DNS")
     find("text", "31.131.251.83")
-    find("text", "185.22.234.229")
+    find("text", "77.88.8.8")
     capture("dns")
     find("text", "IMAP fallback", scroll=True)
     find("text", "DNS stays outside IMAP and the exit server. If both resolvers fail, the lookup fails.", scroll=True)

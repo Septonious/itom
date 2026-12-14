@@ -18,7 +18,7 @@ import (
 )
 
 const primaryDNS = "31.131.251.83"
-const backupDNS = "185.22.234.229"
+const backupDNS = "77.88.8.8"
 const maxDNSBytes = 4096
 const directDNSTimeout = 250 * time.Millisecond
 

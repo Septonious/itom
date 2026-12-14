@@ -63,7 +63,7 @@ func TestDirectRaceRejectsFastInvalidAndPrefersMatchingPositive(t *testing.T) {
 				case "udp 31.131.251.83:53":
 					seen.Or(1)
 					dest = bad
-				case "udp 185.22.234.229:53":
+				case "udp 77.88.8.8:53":
 					seen.Or(2)
 					dest = good
 				default:

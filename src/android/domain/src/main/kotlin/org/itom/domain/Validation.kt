@@ -59,7 +59,7 @@ object Validation {
         }
     }
     fun settings(s: AppSettings) {
-        demand(s.schemaVersion == 5, "SETTINGS_VERSION")
+        demand(s.schemaVersion == SETTINGS_SCHEMA, "SETTINGS_VERSION")
         demand(s.networks.wifi || s.networks.mobile, "NETWORK_SELECTION_EMPTY")
         demand(s.socks.port in 1024..65535, "SOCKS_PORT")
         demand(s.traffic == TrafficPolicy(), "UNSUPPORTED_TRAFFIC_POLICY")

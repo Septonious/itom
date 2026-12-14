@@ -37,7 +37,7 @@ func bindFixtureResolvers(t *testing.T, c *Client) {
 		return b
 	})
 	c.resolver.direct = func(ctx context.Context, network, target string) (net.Conn, error) {
-		if network != "udp" || (target != "31.131.251.83:53" && target != "185.22.234.229:53") {
+		if network != "udp" || (target != "31.131.251.83:53" && target != "77.88.8.8:53") {
 			return nil, errors.New("unexpected DNS destination")
 		}
 		return direct(ctx, network, address)

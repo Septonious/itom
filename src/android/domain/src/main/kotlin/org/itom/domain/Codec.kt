@@ -202,26 +202,32 @@ object Codec {
     }
     internal fun upgradeVaultSettings(root: JsonObject): JsonObject {
         val settings = root["settings"]?.jsonObject ?: return root
-        var adapted = settings
-        var version = adapted["schema_version"]?.jsonPrimitive?.int ?: 3
-        if (version == 3) {
-            adapted = JsonObject(adapted + ("schema_version" to JsonPrimitive(4)))
-            version = 4
-        }
-        if (version == 4) {
-            adapted = JsonObject(adapted + mapOf(
-                "schema_version" to JsonPrimitive(5),
-                "rtt_color_thresholds_ms" to json.encodeToJsonElement(RttThresholds()),
-                "diagnostics_enabled" to JsonPrimitive(false),
-            ))
-        }
-        adapted = upgradeDNSTraffic(adapted)
+        val adapted = upgradeSettings(settings)
         return if (adapted == settings) root else JsonObject(root + ("settings" to adapted))
     }
-    private fun upgradeDNSTraffic(settings: JsonObject): JsonObject {
-        val traffic = settings["traffic"]?.jsonObject ?: return settings
-        if (traffic["dns"]?.jsonPrimitive?.content != "server-tcp") return settings
-        return JsonObject(settings + ("traffic" to JsonObject(traffic + ("dns" to JsonPrimitive("configured")))))
+
+    // Both vaults and imported settings store explicit defaults. Migrate the
+    // old pair once, so a later manual choice of the same IPs still sticks.
+    private fun upgradeSettings(settings: JsonObject): JsonObject {
+        val version = settings["schema_version"]?.jsonPrimitive?.int ?: 3
+        val updated = settings.toMutableMap()
+        if (version in 3..4) {
+            updated["rtt_color_thresholds_ms"] = json.encodeToJsonElement(RttThresholds())
+            updated["diagnostics_enabled"] = JsonPrimitive(false)
+        }
+        if (version in 3..5) {
+            updated["schema_version"] = JsonPrimitive(SETTINGS_SCHEMA)
+            val dns = settings["dns_resolver"]?.jsonObject
+            if (dns != null && dns["primary"] == JsonPrimitive("31.131.251.83") &&
+                dns["backup"] == JsonPrimitive("185.22.234.229")) {
+                updated["dns_resolver"] = JsonObject(dns + ("backup" to JsonPrimitive(DNSSettings().backup)))
+            }
+        }
+        val traffic = settings["traffic"]?.jsonObject
+        if (traffic != null && traffic["dns"]?.jsonPrimitive?.content == "server-tcp") {
+            updated["traffic"] = JsonObject(traffic + ("dns" to JsonPrimitive("configured")))
+        }
+        return JsonObject(updated)
     }
     fun vault(text: String): VaultDocument = decodeVault(text).document
     fun settings(text: String): AppSettings {
@@ -229,21 +235,11 @@ object Codec {
         val result = try {
             val root = json.parseToJsonElement(text).jsonObject
             val version = root["schema_version"]?.jsonPrimitive?.int ?: throw DomainError("SETTINGS_VERSION")
-            var migrated = if (version == 2) {
+            val migrated = if (version == 2) {
                 demand("app_routing" !in root, "INVALID_V2_SETTINGS")
                 JsonObject(root + ("schema_version" to JsonPrimitive(3)) + ("app_routing" to json.encodeToJsonElement(AppPolicy())))
             } else root
-            if (migrated["schema_version"]?.jsonPrimitive?.int == 3) {
-                migrated = JsonObject(migrated + ("schema_version" to JsonPrimitive(4)))
-            }
-            if (migrated["schema_version"]?.jsonPrimitive?.int == 4) {
-                migrated = JsonObject(migrated + mapOf(
-                    "schema_version" to JsonPrimitive(5),
-                    "rtt_color_thresholds_ms" to json.encodeToJsonElement(RttThresholds()),
-                    "diagnostics_enabled" to JsonPrimitive(false),
-                ))
-            }
-            json.decodeFromJsonElement<AppSettings>(upgradeDNSTraffic(migrated))
+            json.decodeFromJsonElement<AppSettings>(upgradeSettings(migrated))
         } catch (e: DomainError) { throw e } catch (_: Exception) { throw DomainError("SETTINGS_FORMAT") }
         Validation.settings(result); return result
     }

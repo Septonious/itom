@@ -198,7 +198,7 @@ class DomainTest {
         val s = AppSettings(routing = policy(block = listOf("example.com")))
         val old = Codec.json.encodeToJsonElement(s).jsonObject.toMutableMap().apply { put("schema_version", JsonPrimitive(2)); remove("app_routing") }
         val migrated = Codec.settings(JsonObject(old).toString())
-        assertEquals(s.routing, migrated.routing); assertEquals(AppPolicy(), migrated.appRouting); assertEquals(5, migrated.schemaVersion); assertFalse(migrated.diagnosticsEnabled); assertEquals(RttThresholds(), migrated.rttThresholds)
+        assertEquals(s.routing, migrated.routing); assertEquals(AppPolicy(), migrated.appRouting); assertEquals(SETTINGS_SCHEMA, migrated.schemaVersion); assertFalse(migrated.diagnosticsEnabled); assertEquals(RttThresholds(), migrated.rttThresholds)
     }
     @Test fun schema4MigrationDisablesDiagnosticsAndUsesNewRttBands() {
         val old = Codec.json.encodeToJsonElement(AppSettings()).jsonObject.toMutableMap().apply {
@@ -207,7 +207,7 @@ class DomainTest {
             remove("diagnostics_enabled")
         }
         val migrated = Codec.settings(JsonObject(old).toString())
-        assertEquals(5, migrated.schemaVersion)
+        assertEquals(SETTINGS_SCHEMA, migrated.schemaVersion)
         assertFalse(migrated.diagnosticsEnabled)
         assertEquals(RttThresholds(399, 799), migrated.rttThresholds)
     }

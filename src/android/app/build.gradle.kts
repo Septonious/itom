@@ -12,7 +12,7 @@ android {
         versionCode = 20029; versionName = "2.0.0-rc9"
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "UI_BASELINE", "\"ui9-integrated\"")
-        buildConfigField("int", "CONFIG_SCHEMA", "5")
+        buildConfigField("int", "CONFIG_SCHEMA", "6")
     }
     signingConfigs {
         if (itomSigningStore != null) {
