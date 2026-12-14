@@ -8,6 +8,7 @@ import "time"
 type readerCadence struct {
 	empty      int
 	lastReport time.Time
+	lastPage   time.Time
 }
 
 type mailReadObserver interface {
@@ -23,7 +24,12 @@ func (r *readerCadence) report(p *mailPipe, now time.Time) {
 	p.observer.ObserveMailRead(p.path.Peer, now, time.Duration(p.latency.Load()))
 }
 
-func (r *readerCadence) afterEmpty(command, floor time.Duration) time.Duration {
+func (r *readerCadence) progress(now time.Time) {
+	r.empty = 0
+	r.lastPage = now
+}
+
+func (r *readerCadence) afterEmpty(start time.Time, command, floor time.Duration) time.Duration {
 	// Preserve RC22's short active loop for the start of a burst. Only
 	// sustained empty reads pay the full quiet-period delay.
 	r.empty = min(r.empty+1, 16)
@@ -35,7 +41,13 @@ func (r *readerCadence) afterEmpty(command, floor time.Duration) time.Duration {
 	case r.empty < 16:
 		return max(floor, 12*time.Millisecond-command)
 	default:
-		return max(floor, 20*time.Millisecond-command)
+		// Cap the extra wait only on a reader that delivered a page in
+		// the preceding second. Empty calls cannot renew the shorter period.
+		period := 20 * time.Millisecond
+		if age := start.Sub(r.lastPage); !r.lastPage.IsZero() && age >= 0 && age < time.Second {
+			period = 13 * time.Millisecond
+		}
+		return max(floor, period-command)
 	}
 }
 

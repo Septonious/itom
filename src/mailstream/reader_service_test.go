@@ -12,7 +12,7 @@ func TestReaderCadencePressureAndWake(t *testing.T) {
 		var elapsed time.Duration
 		n := 0
 		for elapsed < time.Second*30 {
-			delay := r.afterEmpty(command, time.Millisecond)
+			delay := r.afterEmpty(time.Time{}, command, time.Millisecond)
 			if delay < time.Millisecond || delay > 20*time.Millisecond || ms >= 31 && delay != time.Millisecond {
 				t.Fatal(ms, delay)
 			}
@@ -24,10 +24,10 @@ func TestReaderCadencePressureAndWake(t *testing.T) {
 		}
 		t.Logf("service=%dms old-empty=%d paced-empty=%d over 30 seconds", ms, (30000+ms)/(ms+1), n)
 		r.empty = 0
-		if d := r.afterEmpty(command, time.Millisecond); d > 6*time.Millisecond {
+		if d := r.afterEmpty(time.Time{}, command, time.Millisecond); d > 6*time.Millisecond {
 			t.Fatal("slow restart", d)
 		}
-		if d := r.afterEmpty(command, 40*time.Millisecond); d != 40*time.Millisecond {
+		if d := r.afterEmpty(time.Time{}, command, 40*time.Millisecond); d != 40*time.Millisecond {
 			t.Fatal("standby promoted")
 		}
 	}
@@ -84,7 +84,7 @@ func TestReaderPressureFeedback(t *testing.T) {
 						n++
 						delay := time.Millisecond
 						if paced {
-							delay = r.afterEmpty(service, delay)
+							delay = r.afterEmpty(time.Time{}, service, delay)
 						}
 						next += service + delay
 					}
@@ -100,16 +100,42 @@ func TestReaderPressureFeedback(t *testing.T) {
 	}
 	var r readerCadence
 	for range 200 {
-		if r.afterEmpty(135*time.Millisecond, time.Millisecond) != time.Millisecond {
+		if r.afterEmpty(time.Time{}, 135*time.Millisecond, time.Millisecond) != time.Millisecond {
 			t.Fatal("amplified fixed stall")
 		}
 	}
 	for range 32 {
 		r.empty = 0
 		for range 3 {
-			if r.afterEmpty(2*time.Millisecond, time.Millisecond) != time.Millisecond {
+			if r.afterEmpty(time.Time{}, 2*time.Millisecond, time.Millisecond) != time.Millisecond {
 				t.Fatal("delayed active burst")
 			}
+		}
+	}
+}
+
+func TestReaderActivityExpiresWithoutProgress(t *testing.T) {
+	const ms = time.Millisecond
+	page := time.Unix(100, 0)
+	r := readerCadence{empty: 16}
+	r.progress(page)
+	if r.empty != 0 || r.afterEmpty(page, 2*ms, ms) != ms {
+		t.Fatal("first read after progress delayed")
+	}
+	for i := 1; i < 16; i++ {
+		r.afterEmpty(page.Add(time.Duration(i)*20*ms), 2*ms, ms)
+	}
+	for _, tc := range []struct{ offset, command, floor, want time.Duration }{
+		{500 * ms, 2 * ms, ms, 11 * ms},
+		{600 * ms, 7 * ms, ms, 6 * ms},
+		{700 * ms, 35 * ms, ms, ms},
+		{800 * ms, 2 * ms, 40 * ms, 40 * ms},
+		{999 * ms, 2 * ms, ms, 11 * ms},
+		{time.Second, 2 * ms, ms, 18 * ms},
+		{-ms, 2 * ms, ms, 18 * ms},
+	} {
+		if got := r.afterEmpty(page.Add(tc.offset), tc.command, tc.floor); got != tc.want {
+			t.Fatalf("time %v command %v floor %v got %v want %v", tc.offset, tc.command, tc.floor, got, tc.want)
 		}
 	}
 }

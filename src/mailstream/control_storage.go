@@ -406,7 +406,7 @@ func (p *mailPipe) receiveControl(ctx context.Context, out chan<- []byte) error 
 			return ErrClosed
 		}
 		if p.after != before {
-			cadence.empty = 0
+			cadence.progress(time.Now())
 		} else {
 			// The empty FETCH is itself a direct IMAP command sample.
 			// A separate periodic NOOP delays the receive critical path.
@@ -417,7 +417,7 @@ func (p *mailPipe) receiveControl(ctx context.Context, out chan<- []byte) error 
 			if p.controlPollDelay != nil {
 				delay = p.controlPollDelay()
 			}
-			delay = cadence.afterEmpty(time.Since(fetchStarted), delay)
+			delay = cadence.afterEmpty(fetchStarted, time.Since(fetchStarted), delay)
 			p.controlPollMS.Store(delay.Milliseconds())
 			if timer == nil {
 				timer = time.NewTimer(delay)
