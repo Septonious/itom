@@ -153,6 +153,8 @@ def main():
         report["tail_samples"] = {k: commands.get(k, 0) for k in ("TAIL_PHONE", "TAIL_SERVER")}
         if args.tail_source in OBSERVED:
             report["tail_samples"].update({k: commands.get(k, 0) for k in ("FETCH_PHONE", "FETCH_SERVER")})
+        if profile_bytes and profile_bytes.startswith(b"rc16-250ms,"):
+            report["tail_samples"].update({k: commands.get(k, 0) for k in ("DATA_TAG_PHONE", "DATA_TAG_SERVER")})
         if not all(report["tail_samples"].values()):
             issues.append("missing asymmetric service samples")
     report.update(identity=identity, early_visible=args.early_visible, profile=args.tail_source if args.tail_source in OBSERVED else "rc6-home" if (args.tail_source or "").startswith("rc6") else "rc5-tail" if args.field_tail else "rc5-mix" if args.field_mix else "rc4-pressure" if args.pressure else "rc3-home",

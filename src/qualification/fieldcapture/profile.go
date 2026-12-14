@@ -41,6 +41,7 @@ func (a report) profile(p pair, bounds string) (*fieldprofile.Matrix, error) {
 		selected |= 1 << (n - 1)
 	}
 	m := new(fieldprofile.Matrix)
+	var dataSeen [2]bool
 	for phase := range m {
 		start, end := times[2*phase], times[2*phase+1]
 		ticks := (end - start) / step
@@ -56,9 +57,9 @@ func (a report) profile(p pair, bounds string) (*fieldprofile.Matrix, error) {
 			if left < rows[0].ElapsedUS-step || right > rows[len(rows)-1].ElapsedUS {
 				return nil, fmt.Errorf("phase %d outside side %d capture", phase, side)
 			}
-			type values [2][8][]int64
+			type values [3][8][]int64
 			bins := make([]values, ticks)
-			var used [2]int
+			var used [3]int
 			var sweep bool
 			for _, w := range rows {
 				if side == 0 {
@@ -83,7 +84,10 @@ func (a report) profile(p pair, bounds string) (*fieldprofile.Matrix, error) {
 						continue
 					}
 					op := 0
-					if c[3] == 3 {
+					if a.DataStress && c[3] == 4 && c[5] >= fieldprofile.LargeDataBytes {
+						op = 2
+						dataSeen[side] = true
+					} else if c[3] == 3 {
 						op = 1
 					} else if c[3] != 1 || (!a.ReaderStress && c[4] != 0) {
 						continue
@@ -102,7 +106,7 @@ func (a report) profile(p pair, bounds string) (*fieldprofile.Matrix, error) {
 			}
 			for _, b := range bins {
 				var dst fieldprofile.Bin
-				for op, t := range []*[8]uint16{&dst.Fetch, &dst.Append} {
+				for op, t := range []*[8]uint16{&dst.Fetch, &dst.Append, &dst.Data} {
 					for i, v := range b[op] {
 						if len(v) == 0 {
 							continue
@@ -121,6 +125,9 @@ func (a report) profile(p pair, bounds string) (*fieldprofile.Matrix, error) {
 				m[phase][side] = append(m[phase][side], dst)
 			}
 		}
+	}
+	if a.DataStress && (!dataSeen[0] || !dataSeen[1]) {
+		return nil, errors.New("need large DATA APPEND observations on both sides")
 	}
 	return m, nil
 }

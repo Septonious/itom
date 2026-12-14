@@ -59,3 +59,51 @@ func TestFieldProfileCadenceAndGrant(t *testing.T) {
 		}
 	}
 }
+
+func TestDataStressTagBudget(t *testing.T) {
+	var m fieldprofile.Matrix
+	for i := range m {
+		for side := range m[i] {
+			m[i][side] = make([]fieldprofile.Bin, 2)
+		}
+	}
+	var legacy, extended bytes.Buffer
+	if err := m.Write(&legacy); err != nil || !bytes.HasPrefix(legacy.Bytes(), []byte("rc8-250ms,")) {
+		t.Fatal(err)
+	}
+	m[1][1][0].Data[6] = 432
+	m[1][0][0].Data[6] = 402
+	if err := m.Write(&extended); err != nil || !bytes.HasPrefix(extended.Bytes(), []byte("rc16-250ms,")) {
+		t.Fatal(err)
+	}
+	if _, err := fieldprofile.Read(bytes.NewReader(bytes.Replace(extended.Bytes(), []byte("rc16-"), []byte("rc8-"), 1))); err == nil {
+		t.Fatal("mixed timing rows")
+	}
+	c, err := fieldprofile.Read(&extended)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := fieldTail{capture: c, route: "rc8-home"}
+	start := time.Unix(100, 0)
+	f.mark("download", start)
+	const ms = time.Millisecond
+	const size = fieldprofile.LargeDataBytes
+	delay := func(user string, server bool, bytes int64, at, visible time.Duration) time.Duration {
+		return f.dataTagDelay(start.Add(at), user, server, bytes, visible, 6*ms)
+	}
+	if delay("a09", true, size, 0, 80*ms) != 6*ms {
+		t.Fatal("unbound grant")
+	}
+	if !f.bindGrant("a01,a02,a03,a04,a05,a06,a09,a10") {
+		t.Fatal("grant")
+	}
+	if delay("a09", true, size, 249*ms, 80*ms) != 350*ms || delay("a09", false, size, 0, 80*ms) != 316*ms {
+		t.Fatal("wrong occupancy budget")
+	}
+	if delay("a09", true, size, 250*ms, 80*ms) != 6*ms || delay("a09", true, size-1, 0, 80*ms) != 6*ms || delay("a10", true, size, 0, 80*ms) != 6*ms || delay("a09", true, size, 0, 450*ms) != 6*ms {
+		t.Fatal("changed ordinary tag")
+	}
+	if f.dataApplied[0].Load() != 1 || f.dataApplied[1].Load() != 2 {
+		t.Fatal("bad sample count")
+	}
+}

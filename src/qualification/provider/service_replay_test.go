@@ -13,7 +13,7 @@ func TestPairedReaderEnvelopes(t *testing.T) {
 				t.Fatal(name, i)
 			}
 		}
-		f := fieldTail{route: name, capture: capture}
+		f := fieldTail{route: name, capture: capture.matrix()}
 		if !f.bindGrant("a01,a02,a03,a04,a05,a06,a07,a08") {
 			t.Fatal("grant")
 		}
@@ -39,7 +39,7 @@ func TestPairedReaderEnvelopes(t *testing.T) {
 
 func TestRC22AsymmetricStall(t *testing.T) {
 	start := time.Unix(300, 0)
-	f := fieldTail{route: "rc22-home", capture: observedRuns["rc22-home"]}
+	f := fieldTail{route: "rc22-home", capture: observedRuns["rc22-home"].matrix()}
 	if !f.bindGrant("a01,a02,a03,a04,a05,a06,a07,a08") {
 		t.Fatal("grant")
 	}
@@ -66,7 +66,7 @@ func TestRC22AsymmetricStall(t *testing.T) {
 }
 
 func TestObservedGrantMapping(t *testing.T) {
-	f := fieldTail{route: "rc22-home", capture: observedRuns["rc22-home"]}
+	f := fieldTail{route: "rc22-home", capture: observedRuns["rc22-home"].matrix()}
 	if f.bindGrant("a01,a02,a03,a04,a05,a06,a07,a07") || !f.bindGrant("a01,a02,a03,a04,a05,a06,a09,a10") || f.bindGrant("a01,a02,a03,a04,a05,a06,a07,a08") {
 		t.Fatal("bad grant accepted")
 	}

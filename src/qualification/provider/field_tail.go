@@ -3,6 +3,8 @@ package main
 import (
 	"sync/atomic"
 	"time"
+
+	"itom.local/qualification/internal/fieldprofile"
 )
 
 // Rounded two-second histograms of the last CONTROL APPEND on the
@@ -58,7 +60,8 @@ var exitServer = envelope{
 
 type fieldTail struct {
 	slots        atomic.Pointer[[8]string]
-	capture      *serviceCapture
+	capture      *fieldprofile.Matrix
+	dataApplied  [2]atomic.Uint64
 	fetchApplied [2]atomic.Uint64
 	rc6          atomic.Pointer[rc6Phase]
 	earlyVisible bool

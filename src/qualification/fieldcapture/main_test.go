@@ -191,3 +191,40 @@ func checkGrantEvidence(t *testing.T, revision string) {
 		t.Fatal("transient ninth lane accepted")
 	}
 }
+
+func TestDataStressSelectsOnlyLargeSuccessfulAppends(t *testing.T) {
+	p, err := match(archive(t, false), archive(t, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const bounds = "0,0.5,0.5,1,1,1.5,1.5,2"
+	a := analyze(p)
+	a.DataStress = true
+	for side := range p {
+		if _, err := a.profile(p, bounds); err == nil {
+			t.Fatal("missing paired DATA accepted")
+		}
+		w := p[side][0]
+		for _, c := range [][9]int64{
+			{0, 402000, 9, 4, 1, 262144}, {0, 432000, 9, 4, 1, 328950},
+			{0, 900000, 9, 4, 1, 262143}, {0, 900000, 9, 4, -1, 328950},
+			{0, 900000, 9, 2, 1, 328950}, {0, 900000, 11, 4, 1, 328950},
+		} {
+			w.Commands = append(w.Commands, c)
+		}
+	}
+	m, err := a.profile(p, bounds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, side := range m[0] {
+		if side[0].Data != ([8]uint16{6: 417}) || side[0].Fetch[6] != 14 || side[0].Append[6] != 54 || side[1].Data != ([8]uint16{}) {
+			t.Fatal(side)
+		}
+	}
+	a.DataStress = false
+	old, err := a.profile(p, bounds)
+	if err != nil || old[0][0][0].Data != ([8]uint16{}) {
+		t.Fatal("default profile changed", err)
+	}
+}

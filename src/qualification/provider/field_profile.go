@@ -17,7 +17,7 @@ func (f *fieldTail) interval() time.Duration {
 	return 2 * time.Second
 }
 
-func loadFieldProfile(path string) (*serviceCapture, error) {
+func loadFieldProfile(path string) (*fieldprofile.Matrix, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -30,17 +30,21 @@ func loadFieldProfile(path string) (*serviceCapture, error) {
 	if !info.Mode().IsRegular() || info.Size() > 1<<20 {
 		return nil, errors.New("invalid timing profile")
 	}
-	m, err := fieldprofile.Read(file)
-	if err != nil {
-		return nil, err
+	return fieldprofile.Read(file)
+}
+
+// Frozen two-class fixtures have no observations for DATA tags.
+func (c *serviceCapture) matrix() *fieldprofile.Matrix {
+	if c == nil {
+		return nil
 	}
-	out := new(serviceCapture)
-	for p, sides := range m {
+	out := new(fieldprofile.Matrix)
+	for p, sides := range c {
 		for side, bins := range sides {
-			for _, bin := range bins {
-				out[p][side] = append(out[p][side], serviceBin{bin.Fetch, bin.Append})
+			for _, b := range bins {
+				out[p][side] = append(out[p][side], fieldprofile.Bin{Fetch: b.fetch, Append: b.append})
 			}
 		}
 	}
-	return out, nil
+	return out
 }

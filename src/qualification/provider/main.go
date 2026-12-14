@@ -206,6 +206,9 @@ func (s *session) Append(folder string, r imap.LiteralReader, o *imap.AppendOpti
 		// Mail is committed and available to readers before the tagged
 		// APPEND response. This separate stress arm models command-slot
 		// occupancy, not a second pre-visibility delivery delay.
+		if !control && s.tail != nil && s.tail.capture != nil {
+			after = s.tail.dataTagDelay(started, s.user, s.serverSide, size, visible, after)
+		}
 		if after > 0 { time.Sleep(after) }
 		tagged:=time.Since(started)
 		bucket := "over_64k"
@@ -639,7 +642,7 @@ func run() error {
 		if *tailRoute != "direct" && *tailRoute != "exit" && *tailRoute != "rc6" && *tailRoute != "rc6-lines" && *tailRoute != "rc6-adverse" && observedRuns[*tailRoute] == nil {
 			return fmt.Errorf("unknown field tail %q", *tailRoute)
 		}
-		tail = &fieldTail{capture: observedRuns[*tailRoute], route: *tailRoute, earlyVisible: *earlyVisible}
+		tail = &fieldTail{capture: observedRuns[*tailRoute].matrix(), route: *tailRoute, earlyVisible: *earlyVisible}
 	}
 	var uploadReaderPort atomic.Int32
 	caps := imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapIdle: {}, imap.CapUIDPlus: {}, imap.CapUnselect: {}}
@@ -744,6 +747,10 @@ func run() error {
 			stats.commands["TAIL_SERVER"] = tail.applied[1].Load()
 			stats.commands["FETCH_PHONE"] = tail.fetchApplied[0].Load()
 			stats.commands["FETCH_SERVER"] = tail.fetchApplied[1].Load()
+			if tail.dataApplied[0].Load()+tail.dataApplied[1].Load() != 0 {
+				stats.commands["DATA_TAG_PHONE"] = tail.dataApplied[0].Load()
+				stats.commands["DATA_TAG_SERVER"] = tail.dataApplied[1].Load()
+			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"live": stats.live, "peak": stats.peak, "commands": stats.commands, "successful_logins": stats.logins, "appended_body_bytes": stats.appendBytes, "append_visibility_us_sum":stats.appendVisibilityUS,"append_tagged_us_sum":stats.appendTaggedUS,"append_service_samples":stats.appendServiceSamples, "append_sizes": stats.appendSizes, "append_by_class":stats.appendByClass, "connection_rejections": stats.failures, "client_wire_bytes": clientNet.bytes.Load(), "server_wire_bytes": serverNet.bytes.Load(), "client_peak_queued_bytes": clientNet.peak.Load(), "server_peak_queued_bytes": serverNet.peak.Load()})
 	})
