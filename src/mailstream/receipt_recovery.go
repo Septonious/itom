@@ -2,12 +2,16 @@ package mailstream
 
 import "time"
 
-// An isolated delayed receipt currently holds the control brake for two
-// seconds. Reopen discovery earlier only on independent evidence from the
-// existing DATA and control clocks. Owned by Session.mu, per bulk epoch.
+// An isolated delayed receipt holds the control brake for two seconds.
+// Allow one bounded rate trial within the hold after independent DATA and
+// control observations agree. Owned by Session.mu, per bulk epoch.
+const receiptProbeGain = 1.05
+
 type receiptRecovery struct {
 	held, progress, healthy time.Time
 	deferrals               uint64
+	probeCap                float64
+	spent                   bool
 }
 
 func (w *deliveryWindow) holdControl(sample time.Duration, now time.Time) {
@@ -18,8 +22,8 @@ func (w *deliveryWindow) holdControl(sample time.Duration, now time.Time) {
 	if sample >= 2*time.Second {
 		w.severeUntil = w.controlSlowUntil
 	}
-	if w.adaptive && !now.Before(w.severeUntil) && !now.Before(w.queueGuardUntil) &&
-		w.bulkFlight > 0 && w.saturatedBase > 0 && w.rate > 0 {
+	if w.adaptive && w.pacer.guarded && !now.Before(w.severeUntil) && !now.Before(w.queueGuardUntil) &&
+		w.bulkFlight > 0 && w.saturatedBase > 0 && w.rate > 0 && w.rate < slowDeliveryCeiling {
 		w.recovery = receiptRecovery{held: now, deferrals: w.pacer.deferrals}
 	}
 }
@@ -41,7 +45,7 @@ func (w *deliveryWindow) noteRecoveryInterval(rate float64, sample time.Duration
 	if !limited || w.start.Before(r.held) || now.Sub(w.start) > 750*time.Millisecond ||
 		!marked || w.acked < maxPayload || w.rateSampleMax <= 0 || rate < .75*w.rate ||
 		!w.recoveredData(sample) {
-		r.progress, r.healthy = time.Time{}, time.Time{}
+		r.progress, r.healthy, r.probeCap = time.Time{}, time.Time{}, 0
 		return
 	}
 	r.progress = now
@@ -65,17 +69,21 @@ func (w *deliveryWindow) recoverControl(sample time.Duration, now time.Time) {
 		now.Sub(r.progress) > 750*time.Millisecond || !w.recoveredData(w.bulkRTT) ||
 		w.controlBase <= 0 || sample <= 0 || sample >= 400*time.Millisecond ||
 		sample > w.controlBase+max(45*time.Millisecond, w.controlBase/3) {
-		r.healthy = time.Time{}
+		r.healthy, r.probeCap = time.Time{}, 0
+		return
+	}
+	if r.spent {
 		return
 	}
 	if r.healthy.IsZero() || now.Before(r.healthy) || now.Sub(r.healthy) > 750*time.Millisecond {
 		r.healthy = now
 		return
 	}
-	if now.Sub(r.healthy) >= 150*time.Millisecond && now.Sub(r.held) >= 500*time.Millisecond {
-		// No credit grant, pacer reset, extra probe or synthetic rate sample.
-		w.controlSlowUntil = now
-		w.receiptRecoveries++
-		*r = receiptRecovery{}
+	if w.rate > 0 && w.rate < slowDeliveryCeiling && now.Sub(r.healthy) >= 150*time.Millisecond && now.Sub(r.held) >= 500*time.Millisecond {
+		// Permit just one measured gain inside the original hold. Do
+		// not reopen the flight window or compound gains on every ACK.
+		r.probeCap = min(slowDeliveryCeiling, receiptProbeGain*w.rate)
+		r.spent = true
+		w.receiptRecoveryProbes++
 	}
 }

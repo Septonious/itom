@@ -54,6 +54,8 @@ func (w *deliveryWindow) needsBulkEpoch(now time.Time) bool {
 		(w.last.IsZero() || now.Sub(w.last) > max(time.Second, 4*w.base))
 }
 
+const slowDeliveryCeiling = 1_700_000
+
 // Session dispatch must enforce the new-epoch limit before sending anything.
 // allowanceAt remains a view of the existing epoch for estimator arithmetic.
 func (w *deliveryWindow) publicationAllowanceAt(now time.Time) int {
@@ -69,7 +71,7 @@ func (w *deliveryWindow) publicationAllowanceAt(now time.Time) int {
 	// byte-weighted slow sample and current delay before trimming new DATA.
 	// Keep four full records plus framing, and leave the measured window
 	// intact so a faster receipt clock can reopen it immediately.
-	if w.adaptive && w.rc35 == nil && !w.newBulkEpoch && w.rate > 0 && w.rate < 1_700_000 &&
+	if w.adaptive && w.rc35 == nil && !w.newBulkEpoch && w.rate > 0 && w.rate < slowDeliveryCeiling &&
 		w.saturatedBase >= 400*time.Millisecond && w.bulkRTT >= 380*time.Millisecond {
 		const floor = 4*maxPayload + 1024
 		return min(limit, max(floor, int(w.rate*0.65)))

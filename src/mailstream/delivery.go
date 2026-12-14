@@ -14,7 +14,7 @@ type deliveryMark struct {
 type deliveryWindow struct {
 	recovery receiptRecovery
 	severeUntil time.Time
-	receiptRecoveries uint64
+	receiptRecoveryProbes uint64
 	rc35 *rc35DeliveryController // isolated experimental controller, session-mutex-owned
 	resume resumeHint
 	resumeAtTime time.Time
@@ -262,7 +262,7 @@ func (w *deliveryWindow) delivered(n int, sample time.Duration, now time.Time, b
 	if sample > 0 {
 		w.bulkSampleAt = now
 		if !w.recovery.progress.IsZero() && !w.recoveredData(sample) {
-			w.recovery.progress, w.recovery.healthy = time.Time{}, time.Time{}
+			w.recovery.progress, w.recovery.healthy, w.recovery.probeCap = time.Time{}, time.Time{}, 0
 		}
 		if w.bulkRTT == 0 {
 			w.bulkRTT = sample

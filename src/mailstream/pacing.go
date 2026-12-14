@@ -65,6 +65,10 @@ func (w *deliveryWindow) pacingRate(now time.Time) float64 {
 		}
 		return w.homePacingCeiling(w.rate * w.discoveryGain(now, 1.30))
 	}
+	if now.Before(w.controlSlowUntil) && !now.Before(w.queueGuardUntil) && w.recovery.probeCap > w.rate &&
+		w.freshControl(now) && !now.Before(w.recovery.progress) && now.Sub(w.recovery.progress) <= 750*time.Millisecond {
+		return min(w.recovery.probeCap, w.rate*receiptProbeGain)
+	}
 	gain := 1.25
 	if now.Before(w.controlSlowUntil) || now.Before(w.queueGuardUntil) {
 		gain = 1

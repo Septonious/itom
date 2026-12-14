@@ -1100,7 +1100,7 @@ type Snapshot struct {
 	BulkDeliveredBytes            uint64 `json:"bulk_delivered_bytes"`
 	InteractiveSampleAtMS         int64  `json:"interactive_sample_at_ms,omitempty"`
 	BulkPacingRateBPS             int64  `json:"bulk_pacing_bytes_per_second"`
-	ReceiptRecoveries             uint64 `json:"receipt_recoveries"`
+	ReceiptRecoveryProbes         uint64 `json:"receipt_recovery_probes"`
 	BulkPacingDeferrals           uint64 `json:"bulk_pacing_deferrals"`
 	InteractiveReceiptRTTMS       int64  `json:"interactive_receipt_rtt_ms"`
 	InteractiveReceiptMinRTTMS    int64  `json:"interactive_receipt_min_rtt_ms"`
@@ -1158,7 +1158,7 @@ func (s *Session) Snapshot() Snapshot {
   snapshot.RC35DiscoveryDuplexBlocks=c.discoveryDuplexBlocks
   snapshot.RC35FastStartupHints=c.fastStartupHints
  }
- snapshot.ReceiptRecoveries = s.delivery.receiptRecoveries
+ snapshot.ReceiptRecoveryProbes = s.delivery.receiptRecoveryProbes
  snapshot.RelativeQueueGuardActive = now.Before(s.delivery.queueGuardUntil)
 	if !s.delivery.queueEvidenceAt.IsZero() {
 		snapshot.RelativeQueueEvidenceAtMS = s.delivery.queueEvidenceAt.UnixMilli()

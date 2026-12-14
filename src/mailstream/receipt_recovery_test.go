@@ -113,11 +113,19 @@ func TestControlBrakeRecovery(t *testing.T) {
 			before := w.limit
 			w.observeInteractive(164*ms, second)
 			want := name == "paced" || name == "window"
-			if (w.receiptRecoveries == 1) != want || second.Before(w.controlSlowUntil) == want || w.limit != before || !w.pacer.guarded {
-				t.Fatalf("want release=%v count=%d rate=%g bulk=%v recovery=%+v", want, w.receiptRecoveries, w.rate, w.bulkRTT, w.recovery)
+			if (w.receiptRecoveryProbes == 1) != want || !second.Before(w.controlSlowUntil) || w.limit != before || !w.pacer.guarded {
+				t.Fatalf("want probe=%v count=%d rate=%g bulk=%v recovery=%+v", want, w.receiptRecoveryProbes, w.rate, w.bulkRTT, w.recovery)
 			}
-			if want && (w.pacingRate(second) <= w.rate || w.pacingRate(second) > 1.25*w.rate) {
+			if want && (w.pacingRate(second) <= w.rate || w.pacingRate(second) > 1.05*w.rate) {
 				t.Fatal("discovery gain", w.pacingRate(second))
+			}
+			if want {
+				w.observeInteractive(420*ms, second.Add(50*ms))
+				w.observeInteractive(150*ms, second.Add(150*ms))
+				w.observeInteractive(150*ms, second.Add(350*ms))
+				if got := w.pacingRate(second.Add(350 * ms)); got != w.rate || w.receiptRecoveryProbes != 1 {
+					t.Fatal("restarted a revoked trial", got)
+				}
 			}
 		})
 	}
