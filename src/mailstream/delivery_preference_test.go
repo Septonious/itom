@@ -42,10 +42,14 @@ func TestInteractiveDelayedReaderFallback(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				queue := a.interactive
 				if feedback {
-					<-a.feedbackQueue
-				} else {
-					<-a.interactive
+					queue = a.feedbackQueue
+				}
+				select {
+				case <-queue:
+				default:
+					t.Fatal("wrong control queue")
 				}
 				a.controlQueued--
 				return a
@@ -60,6 +64,9 @@ func TestInteractiveDelayedReaderFallback(t *testing.T) {
 			}
 			if send(81) != l.accounts[2] {
 				t.Fatal("preference prevented fallback")
+			}
+			if l.accounts[2].delayedControlSkips.Load() == 0 || l.accounts[2].delayedControlFallbacks.Load() != 1 {
+				t.Fatal("missing scan or fallback evidence")
 			}
 		}
 	}

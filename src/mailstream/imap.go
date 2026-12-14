@@ -131,6 +131,7 @@ type mailAccountState struct {
  actorControlStarts,actorControlOverlaps atomic.Uint64
 	controlServiceMean, controlServiceJitter, controlServiceAt atomic.Int64
 	controlReconnects                                          atomic.Uint64
+	delayedControlSkips, delayedControlFallbacks                atomic.Uint64
 	retired                                                    atomic.Uint64
 	segments                                                   map[segmentKey]*segmentRecord
 	remoteSegments                                             map[segmentKey]*segmentRecord
@@ -601,6 +602,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		}
 		idlePass := priority && n < scans-count
 		if idlePass && delayed[index] {
+			l.accounts[index].delayedControlSkips.Add(1)
 			continue
 		}
 		emptyPass := emptyFirst && n<count
@@ -696,6 +698,9 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		}
 		select {
 		case q <- work:
+			if delayed[index] {
+				a.delayedControlFallbacks.Add(1)
+			}
 			a.queuedBytes += work.charge
 			if priority {
 				a.controlQueued++
@@ -1899,6 +1904,8 @@ type MailAccountSnapshot struct {
 	InteractiveTagUS           int64      `json:"interactive_tag_wait_last_us"`
 	InteractiveAppendUS        int64      `json:"interactive_append_last_us"`
 	ControlReconnects          uint64     `json:"control_reconnects"`
+	DelayedControlSkips        uint64     `json:"delayed_control_scan_skips,omitempty"`
+	DelayedControlFallbacks    uint64     `json:"delayed_control_fallbacks,omitempty"`
 	ControlPublicationMeanUS   int64      `json:"control_publication_mean_us"`
 	ControlPublicationJitterUS int64      `json:"control_publication_jitter_us"`
 	ControlPollMS              int64      `json:"control_poll_ms"`
@@ -2065,6 +2072,8 @@ func (l *IMAPLink) snapshot(live bool) MailSnapshot {
 		}
 		line.PeerUnavailable = unavailable[i]
 		line.ControlReconnects = a.controlReconnects.Load()
+		line.DelayedControlSkips = a.delayedControlSkips.Load()
+		line.DelayedControlFallbacks = a.delayedControlFallbacks.Load()
 		line.ControlPublicationAtMS = a.controlServiceAt.Load() / int64(time.Millisecond)
 		line.ControlPublicationMeanUS = a.controlServiceMean.Load() / 1000
 		line.ControlPublicationJitterUS = a.controlServiceJitter.Load() / 1000
