@@ -11,7 +11,16 @@ const (
 // Leave room for one full round of mail delivery. A slow FETCH is part
 // of the baseline. Trimming to the control minimum starves slow readers.
 func (w *deliveryWindow) queueHorizon() time.Duration {
-	return max(300*time.Millisecond, max(w.base, w.saturatedBase)+queueMargin)
+	// Both minimum clocks must leave room below the 200 ms target.
+	// Allow two legs of that spare time, up to the old 500 ms floor.
+	// This limits self-throttling from short delivery windows as
+	// propagation varies. A slow minimum on either side keeps the
+	// tighter guard. The independent application credit still applies.
+	floor := 300 * time.Millisecond
+	if base := max(w.base, w.controlBase); w.base > 0 && w.controlBase > 0 && base < 200*time.Millisecond {
+		floor += min(200*time.Millisecond, 2*(200*time.Millisecond-base))
+	}
+	return max(floor, max(w.base, w.saturatedBase)+queueMargin)
 }
 
 // Session dispatch must enforce the new-epoch limit before sending anything.

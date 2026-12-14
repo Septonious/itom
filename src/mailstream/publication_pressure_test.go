@@ -125,3 +125,17 @@ func TestGuardedPacingBurstCapacity(t *testing.T) {
 		}
 	}
 }
+
+func TestQueueHorizonNeedsTwoMeasuredMinima(t *testing.T) {
+	const ms = time.Millisecond
+	for _, tc := range []struct{ bulk, control, full, want int }{
+		{0, 70, 200, 300}, {90, 0, 200, 300}, {90, 70, 200, 500}, {70, 90, 200, 500},
+		{100, 100, 200, 500}, {150, 90, 200, 400}, {90, 150, 200, 400},
+		{190, 190, 300, 350}, {200, 100, 215, 300}, {100, 200, 215, 300}, {250, 250, 475, 525},
+	} {
+		w := deliveryWindow{base: time.Duration(tc.bulk) * ms, controlBase: time.Duration(tc.control) * ms, saturatedBase: time.Duration(tc.full) * ms}
+		if got := w.queueHorizon(); got != time.Duration(tc.want)*ms {
+			t.Errorf("%+v got %v", tc, got)
+		}
+	}
+}
