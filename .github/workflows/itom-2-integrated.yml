@@ -151,6 +151,8 @@ jobs:
           cp src/android/app/build/outputs/apk/debug/app-debug.apk "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" > dist/SIGNATURE.txt
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > dist/package-info.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/itom-manifest.txt"
+          grep -E 'android:screenOrientation.*\(type 0x10\)0x1$' "$RUNNER_TEMP/itom-manifest.txt"
           grep -F "name='org.itom.client.rc12'" dist/package-info.txt
           grep -F "versionName='2.0.0-rc12'" dist/package-info.txt
           if grep -Fq 'application-debuggable' dist/package-info.txt; then exit 1; fi

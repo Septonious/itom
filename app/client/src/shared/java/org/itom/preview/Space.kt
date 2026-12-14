@@ -55,7 +55,10 @@ private fun target(s:LinkState)=when(s){
 @Composable internal fun OrbitScene(main:LinkState,dns:LinkState,showDns:Boolean,motion:Boolean,phase:MutableFloatState,atmospherePhase:MutableFloatState,modifier:Modifier=Modifier) {
     val (light,error)=planetLight(main,motion)
     val (dnsLight,dnsError)=planetLight(dns,motion)
-    val spin=orbitSpinning(main,dns,showDns,motion)
+    val starting = main == LinkState.Starting
+    // Keep the expensive cloud paths still during connection setup. The
+    // separate orbit layer follows the display clock without redrawing them.
+    val spin = !starting && orbitSpinning(main, dns, showDns, motion)
     LaunchedEffect(spin,showDns) {
         if(spin) {
             var last=0L
@@ -92,20 +95,20 @@ private fun target(s:LinkState)=when(s){
                 if(r<=0f)return@onDrawBehind
                 val lit=light.value
                 val failed=error.value
-                val starting = main == LinkState.Starting
-                val orbitTint = if (starting) Color(0xFF72CAFE) else lerp(lerp(Color(0xFFBBC7C6),Color(0xFF56DB91),lit),Color(0xFFFF626A),failed)
-                drawCircle(orbitTint.copy(alpha=.34f),orbit,c,style=Stroke(1.1.dp.toPx()))
-                drawCircle(orbitTint.copy(alpha=.12f),orbit*.96f,c,style=Stroke(.7.dp.toPx()))
+                val orbitTint = if (starting) ConnectingMint else lerp(lerp(Color(0xFFBBC7C6),Color(0xFF56DB91),lit),Color(0xFFFF626A),failed)
+                drawCircle(orbitTint.copy(alpha=if (starting) .16f else .34f),orbit,c,style=Stroke(1.1.dp.toPx()))
+                if (!starting) drawCircle(orbitTint.copy(alpha=.12f),orbit*.96f,c,style=Stroke(.7.dp.toPx()))
                 drawCircle(Brush.radialGradient(listOf(orbitTint.copy(alpha=.12f*lit),Color.Transparent),c,r*1.50f),r*1.50f,c)
-                // Reuse the atmospheric clock. Reduced motion keeps a static arc.
                 if (starting) {
-                    val angle = if (motion) atmospherePhase.floatValue * (60f * 180f / PI.toFloat()) else 0f
-                    drawArc(orbitTint, angle - 90f, 85f, false, c - Offset(orbit, orbit),
-                        Size(2 * orbit, 2 * orbit), style = Stroke(2.4.dp.toPx(), cap = StrokeCap.Round))
+                    drawCircle(Brush.radialGradient(
+                        .59f to Color.Transparent, .68f to ConnectingMint.copy(alpha = .07f),
+                        1f to Color.Transparent, center = c, radius = orbit
+                    ), orbit, c)
                 }
                 gasGiant(c,r,if (starting) 0f else lit,failed,atmospherePhase.floatValue,geometry)
             }
         })
+        if (starting) ConnectingOrbit(orbitFraction, motion)
         if(showDns && moonRadius>0.dp) {
             Canvas(Modifier.size(moonRadius*2.8f).graphicsLayer {
                 val angle=phase.floatValue
@@ -116,6 +119,43 @@ private fun target(s:LinkState)=when(s){
             }
         }
     }
+}
+
+private val ConnectingMint = Color(0xFF27E6A1)
+
+@Composable
+private fun ConnectingOrbit(orbitFraction: Float, motion: Boolean) {
+    val rotation = if (motion) {
+        rememberInfiniteTransition(label = "Connecting").animateFloat(
+            initialValue = 0f, targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(1850, easing = LinearEasing)),
+            label = "Orbit"
+        )
+    } else null
+    Box(Modifier.fillMaxSize().graphicsLayer {
+        rotationZ = (rotation?.value ?: 0f) - 48f
+    }.drawWithCache {
+        val c = Offset(size.width / 2f, size.height / 2f)
+        val radius = size.minDimension * orbitFraction
+        val tip = c + Offset(radius, 0f)
+        val head = Color(0xFFC1FFE6)
+        val haloRadius = (radius * .12f).coerceIn(5.dp.toPx(), 15.dp.toPx())
+        val halo = Brush.radialGradient(
+            listOf(ConnectingMint.copy(alpha = .52f), Color.Transparent), tip, haloRadius
+        )
+        val trail = Brush.sweepGradient(
+            0f to Color.Transparent, .49f to Color.Transparent,
+            .80f to ConnectingMint.copy(alpha = .44f), .97f to ConnectingMint,
+            1f to head, center = c
+        )
+        val stroke = Stroke(1.7.dp.toPx())
+        val core = 2.8.dp.toPx()
+        onDrawBehind {
+            drawCircle(trail, radius, c, style = stroke)
+            drawCircle(halo, haloRadius, tip)
+            drawCircle(head, core, tip)
+        }
+    })
 }
 
 private class GasGeometry(c:Offset,r:Float) {
