@@ -88,6 +88,19 @@ type Client struct {
 
 // New starts provider connections and SOCKS but does not take ownership of TUN.
 func New(raw, dir string, host Host) (*Client, error) {
+	return newClient(raw, dir, host, tunnel.EngineBuild)
+}
+
+// NewForPackage receives the compile-time application ID from the VPN service.
+func NewForPackage(raw, dir string, host Host, applicationID string) (*Client, error) {
+	distribution := tunnel.FieldBuild
+	if applicationID == "org.itom.client" {
+		distribution = tunnel.StandardBuild
+	}
+	return newClient(raw, dir, host, distribution)
+}
+
+func newClient(raw, dir string, host Host, distribution tunnel.Distribution) (*Client, error) {
 	cancelActiveDNSDiagnostic()
 	if host == nil || len(raw) > 1<<20 {
 		return nil, errors.New("NATIVE_CONFIG")
@@ -207,7 +220,7 @@ func New(raw, dir string, host Host) (*Client, error) {
 		cancel()
 		return nil, e
 	}
-	initial, e := tunnel.StartClientWithOptions(ctx, cfg.Profile, filepath.Join(dir, "transport"), tunnel.NetworkDial(c.dialer), tunnel.ClientOptions{DNSProtector:host, Diagnostics: cfg.Diagnostics, SampleAccountRTT: cfg.SampleAccountRTT, Progress: progress, FrontendDiagnostics: func() any { return c.trafficSnapshot() }})
+	initial, e := tunnel.StartClientWithOptions(ctx, cfg.Profile, filepath.Join(dir, "transport"), tunnel.NetworkDial(c.dialer), tunnel.ClientOptions{Distribution: distribution, DNSProtector:host, Diagnostics: cfg.Diagnostics, SampleAccountRTT: cfg.SampleAccountRTT, Progress: progress, FrontendDiagnostics: func() any { return c.trafficSnapshot() }})
 	if e != nil {
 		c.Close()
 		return nil, e
@@ -215,7 +228,7 @@ func New(raw, dir string, host Host) (*Client, error) {
 	c.swapPool(initial)
 	c.expectedLines = initial.Stats().TotalLines
 	c.startTransport = func(life context.Context, _ []string) (transportPool, error) {
-		fresh, err := tunnel.StartClientWithOptions(life, cfg.Profile, filepath.Join(dir, "transport"), tunnel.NetworkDial(c.dialer), tunnel.ClientOptions{DNSProtector:host, Diagnostics: cfg.Diagnostics, SampleAccountRTT: cfg.SampleAccountRTT, FrontendDiagnostics: func() any { return c.trafficSnapshot() }})
+		fresh, err := tunnel.StartClientWithOptions(life, cfg.Profile, filepath.Join(dir, "transport"), tunnel.NetworkDial(c.dialer), tunnel.ClientOptions{Distribution: distribution, DNSProtector:host, Diagnostics: cfg.Diagnostics, SampleAccountRTT: cfg.SampleAccountRTT, FrontendDiagnostics: func() any { return c.trafficSnapshot() }})
 		if err != nil { return nil, err }; return fresh, nil
 	}
 	sc := socks.DefaultConfig()

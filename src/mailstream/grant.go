@@ -67,6 +67,9 @@ func (l *IMAPLink) installInitialGrant(ctx context.Context, id SessionID, ids []
 		default:
 		}
 	}
+	// Wake staged actors only after marking the spare inventory dormant.
+	// The separate bootstrap timeout still permits discovery on a bad first lane.
+	l.releaseBootstrap()
 	results := make(chan error, len(l.accounts))
 	n := 0
 	for _, a := range l.accounts {

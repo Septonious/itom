@@ -363,7 +363,7 @@ func serveProfile(ctx context.Context, p servercfg.Profile, trace *traceWriter, 
 		}
 	}()
 	defer func() { stop(); <-capacityDone }()
-	return mailstream.ServeWithOptions(ctx, link, identity, key, dial, mailstream.ServerOptions{DNS: p.DNS, AdaptiveAccounts: true, Admit: func() (func(), error) {
+	return mailstream.ServeWithOptions(ctx, link, identity, key, dial, mailstream.ServerOptions{DNS: p.DNS, AdaptiveAccounts: true, AdaptiveAccountLimit: EngineBuild.accountLimit(TransportRevision), Admit: func() (func(), error) {
 		return admission.acquirePreferred(p.User.ID, initialGrantPreference(admission.accounts, link.Snapshot().Lines))
 	}, AccountCeiling: func(ceiling int) { admission.setCeiling(p.User.ID, ceiling) }, AccountScope: func(ceiling int, ids []string) { admission.setScope(p.User.ID, ceiling, ids) }, Disconnected: func(s *mailstream.Session) {
 		if feedback!=nil {feedback.UnbindFeedbackSession(p.User.ID,s)}

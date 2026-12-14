@@ -39,6 +39,7 @@ type Stats struct {
 	RTTMillis                    int64
 }
 type ClientOptions struct {
+	Distribution Distribution
 	DNSProtector interface{ Protect(int) bool }
 	// FrontendDiagnostics supplies only cumulative, credential-free native counters.
 	FrontendDiagnostics func() any
@@ -238,7 +239,7 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 			snap := link.Snapshot()
 			n = snap.Ready + snap.Writers + snap.ControlWriters + snap.Data
 		}
-		progress := StartupProgress{Stage: stage, ConfigHash: configHash, FailureReason: failure, SelectedLines: n, TotalLines: mailstream.ConnectionsPerAccount * len(p.Accounts)}
+		progress := StartupProgress{Stage: stage, ConfigHash: configHash, FailureReason: failure, SelectedLines: n, TotalLines: mailstream.ConnectionsPerAccount * o.Distribution.requestedAccounts(len(p.Accounts), p.MaximumAllocatedAccounts)}
 		record := map[string]any{"Event": "startup", "Revision": TransportRevision, "Progress": progress, "SampledAtMS": time.Now().UnixMilli()}
 		if link != nil {
 			record["Mail"] = link.Snapshot()
@@ -322,7 +323,7 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 			dnsGrant = &copy
 		}
 	})
-	session, err := mailstream.ConnectAdaptiveWithProgress(startup, link, identity, key, p.MaximumAllocatedAccounts, func(next string) {
+	session, err := mailstream.ConnectAdaptiveWithProgress(startup, link, identity, key, o.Distribution.requestedAccounts(len(accounts), p.MaximumAllocatedAccounts), func(next string) {
 		progressMu.Lock()
 		stage = next
 		progressMu.Unlock()

@@ -300,7 +300,7 @@ class ItomVpnService : VpnService() {
                 selectedNetwork().also { loginNetwork = it }
             }
             val initialNetwork = beginLogin() ?: throw DomainError("NO_NETWORK")
-            native = Mobile.new_(runtimeJson, directory.absolutePath, host)
+            native = Mobile.newForPackage(runtimeJson, directory.absolutePath, host, BuildConfig.APPLICATION_ID)
             val core = requireNotNull(native)
             traceClient.set(core)
             backend.adminClient = core

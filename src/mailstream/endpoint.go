@@ -147,7 +147,6 @@ func connectWithController(ctx context.Context, link Link, identity string, psk 
 						stage("DNS")
 						hook(ctx, dnsConfig)
 					}
-					link.(*IMAPLink).releaseBootstrap()
 				}
 				if ceiling != 0 && len(f.data) == 0 {
 					return nil, ErrProtocol
@@ -247,7 +246,10 @@ func Serve(ctx context.Context, link Link, identity string, psk []byte, dial fun
 
 type ServerOptions struct {
 	DNS              *DNSConfig          // authenticated server-owned settings
-	AdaptiveAccounts bool                // require encrypted startup capability v4
+	AdaptiveAccounts bool // require encrypted startup capability v4
+	// AdaptiveAccountLimit bounds the authenticated grant and live replacement
+	// union per user. Zero leaves policy to the profile and peer.
+	AdaptiveAccountLimit int
 	AccountScope     func(int, []string) // called after authenticated replacement
 	Connected        func(*Session)
 	// Disconnected runs after DATA owners join and live admission is released.
@@ -271,6 +273,11 @@ type ServerOptions struct {
 
 func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byte, dial func(context.Context, string, string) (net.Conn, error), options ServerOptions) error {
 	if len(psk) != 32 || len(identity) == 0 || len(identity) > 64 {
+		return ErrProtocol
+	}
+	// A fully disjoint rotation needs two live lanes and room to prepare
+	// two replacements. A smaller profile still negotiates as few as two.
+	if limit := options.AdaptiveAccountLimit; limit != 0 && (!options.AdaptiveAccounts || limit < 4 || limit > 20) {
 		return ErrProtocol
 	}
 	attachTimeout := options.AttachTimeout
@@ -448,6 +455,9 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 					continue
 				}
 				ceiling = min(ceiling, len(scope))
+				if options.AdaptiveAccountLimit > 0 {
+					ceiling = min(ceiling, options.AdaptiveAccountLimit)
+				}
 			} else if len(f.data) != 0 {
 				carrier, ok := link.(*IMAPLink)
 				if len(f.data) != 2 || f.data[0] != 1 || !ok || options.AccountCeiling == nil || options.InitialAccountGrant == nil || int(f.data[1]) < min(3, len(carrier.accounts)) || int(f.data[1]) > len(carrier.accounts) {
@@ -589,7 +599,7 @@ func ServeWithOptions(ctx context.Context, link Link, identity string, psk []byt
 			// Reserve nonce zero for READY_ACK before any session worker can seal.
 			active = newSession(ctx, link, candidate.cipher, true, dial)
 			if options.LiveAccountGrant != nil && len(grant) > 0 {
-				active.startGrantUpdates(func() []string {
+				active.startGrantUpdates(options.AdaptiveAccountLimit, func() []string {
 					ids := options.LiveAccountGrant()
 					if options.AdaptiveAccounts {
 						filtered := make([]string, 0, len(ids))

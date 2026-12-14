@@ -213,7 +213,7 @@ func (s *Session) updateGrant(ctx context.Context, ids []string) error {
 	l.commitGrant(s.cipher.id, desired)
 	return nil
 }
-func (s *Session) startGrantUpdates(get func() []string) {
+func (s *Session) startGrantUpdates(limit int, get func() []string) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -246,7 +246,11 @@ func (s *Session) startGrantUpdates(get func() []string) {
 						}
 					}
 				}()
-				_ = s.updateGrant(ctx, ids)
+				target := ids
+				if limit > 0 {
+					target = s.link.(*IMAPLink).boundedGrantStep(ids, limit)
+				}
+				_ = s.updateGrant(ctx, target)
 				cancel()
 				<-joined
 			}
@@ -344,4 +348,39 @@ func (s *Session) applyLiveGrant(ctx context.Context, req grantRequest) error {
 		}
 	}
 	return s.send(ctx, frame{kind: frameGrantAck, offset: req.version}, true)
+}
+
+// boundedGrantStep keeps even the make-before-break union inside the physical
+// budget. Count unacknowledged preparations too. A full grant first retires
+// outgoing accounts over surviving lanes. For disjoint sets keep two old
+// lanes until the next round has room for two new ones. Each step uses the
+// normal authenticated ACK and joins removed workers before the next step.
+func (l *IMAPLink) boundedGrantStep(ids []string, limit int) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(ids) < 2 || len(ids) > limit || len(l.grant)+len(ids) <= limit {
+		return ids
+	}
+	room := limit - len(l.grant)
+	next := make([]string, 0, len(ids))
+	for _, name := range ids {
+		if l.grant[name] {
+			next = append(next, name)
+		} else if room > 0 {
+			next = append(next, name)
+			room--
+		}
+	}
+	if len(next) < 2 {
+		for _, a := range l.accounts {
+			name := a.config.ID
+			if l.stableGrant[name] && !slices.Contains(next, name) {
+				next = append(next, name)
+				if len(next) == 2 {
+					break
+				}
+			}
+		}
+	}
+	return next
 }
