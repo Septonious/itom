@@ -7,6 +7,14 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC10 direct DNS and writer selection · 14 December 2026
+
+Use the [RC10 matched downloads, installation and results](docs/stage2/rc10.md) at 685773e9.
+Both RC9 peers held eight accounts throughout the 122/193 Mbps Wi-Fi trial.
+RC10 updates the backup resolver to 77.88.8.8 and checks DATA capacity when placing a fresh batch.
+Home acceptance remains open. Test the same direct route and compare adaptive RTT, queue dwell across all writers and the delayed slots separately.
+Both-tag saturation across the entire grant, CONTROL reader stalls and incomplete mobile recovery remain open.
+
 ## Stage II · RC9 eight-account field measurement · 14 December 2026
 
 Use the [RC9 pair and test procedure](docs/stage2/rc9.md) from clean 2de02514.

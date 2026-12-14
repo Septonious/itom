@@ -4,7 +4,9 @@
 
 ## Decision register
 
-[RC9 per-user budget, field data and fixed-eight replays](../rc9.md) · Packaged 2de02514 · Retest pending.
+[RC10 direct DNS, paired RC9 Wi-Fi measurements and writer stalls](../rc10.md) · Packaged 685773e9 · Both home policies open.
+
+[RC9 per-user budget, field data and fixed-eight replays](../rc9.md) · Packaged 2de02514 · Eight-account retest in RC10 report.
 
 [RC8 paired instrumentation and replay](../rc8.md) · Packaged 2edb3922 · Importer 28c2525b · Field acceptance open.
 

@@ -2,6 +2,13 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## RC10 direct DNS and DATA admission
+
+Use the [RC10 collection procedure and sensitivity results](rc10.md). Keep the RC9 account checks below.
+Verify direct DNS with 31.131.251.83 and 77.88.8.8. Record overrides and fallback separately.
+In the paired importer compare `data_append_queue_two_pending` and `data_append_queue_below_two` per sender. These are queue dwell distributions.
+Check other writers at the same instant before attributing a delay to selection. Missing pinned results still block the latency screen.
+
 ## RC9 active grant verification
 
 Follow the [RC9 collection procedure and comparison](rc9.md). Keep spare accounts enabled.
