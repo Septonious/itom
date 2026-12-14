@@ -132,6 +132,7 @@ type mailAccountState struct {
 	controlServiceMean, controlServiceJitter, controlServiceAt atomic.Int64
 	controlReconnects                                          atomic.Uint64
 	delayedControlSkips, delayedControlFallbacks                atomic.Uint64
+	delayedDataSkips, delayedDataFallbacks                      atomic.Uint64
 	retired                                                    atomic.Uint64
 	segments                                                   map[segmentKey]*segmentRecord
 	remoteSegments                                             map[segmentKey]*segmentRecord
@@ -471,6 +472,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	join := -1
 	var burst controlTurn
 	var freshBulk bool
+	var bulkNow time.Time
 	if ordinary {
 		if exclude == nil && !l.grantChanging && l.grantSession == packetID &&
 			l.peerSession == packetID && len(body) <= 4096+13+headerSize+16 {
@@ -507,7 +509,8 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	} else if priority {
 		l.roundRobin++
 	} else {
-		start = l.startBulkTurn(time.Now())
+		bulkNow = time.Now()
+		start = l.startBulkTurn(bulkNow)
 		// Once a turn has begun, finish the container on its writer. Never
 		// move already accepted bytes or interfere with the startup spread.
 		freshBulk = matched && sequence != 0 && l.bulkPackets == 0 && l.bulkStartupBytes <= 0 &&
@@ -665,13 +668,26 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 			a.mu.Unlock()
 			continue
 		}
-		// A full two-tag DATA publisher cannot start another APPEND. Give
-		// other granted writers one turn before queuing behind it. The
-		// second scan keeps ordinary admission when every writer is busy.
-		if freshBulk && n < count && a.writer.dataPublishing.Load() >= dataPipelineDepth {
-			scans = 2 * count
-			a.mu.Unlock()
-			continue
+		// Only a fresh DATA turn can move. Prefer an available healthy
+		// pipeline, then one delayed tag, then ordinary admission. Never
+		// queue behind two tags while another writer still has a spare.
+		dataFallback := false
+		if freshBulk {
+			used := a.writer.dataPublishing.Load()
+			if used >= dataPipelineDepth && n < 2*count {
+				scans = 3 * count
+				a.mu.Unlock()
+				continue
+			}
+			if used == 1 && a.writer.delayedData(bulkNow) {
+				if n < count {
+					a.delayedDataSkips.Add(1)
+					scans = max(scans, 2*count)
+					a.mu.Unlock()
+					continue
+				}
+				dataFallback = true
+			}
 		}
 		q := a.bulk
 		if !priority && l.field.Load() != nil {
@@ -703,6 +719,9 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		}
 		select {
 		case q <- work:
+			if dataFallback {
+				a.delayedDataFallbacks.Add(1)
+			}
 			if delayed[index] {
 				a.delayedControlFallbacks.Add(1)
 			}
@@ -1790,6 +1809,9 @@ func (a *mailAccountState) run() {
 				a.actorControlOverlaps.Add(1)
 			}
 		}
+		if !work.control {
+			target.dataStarted.Store(appendStarted.UnixNano())
+		}
 		publishing.Add(1)
 		obs := a.fieldAppend(target, work.control, appendStarted, work.queuedAt, len(encoded))
 		cmd, startErr := target.startAppend(folder, encoded)
@@ -1816,6 +1838,9 @@ func (a *mailAccountState) run() {
 			defer appendWait.Done()
 			result, err := cmd.Wait()
 			obs.finish(err)
+			if err == nil && segment != nil {
+				target.observeDataAppend(appendStarted, time.Now())
+			}
 			publishing.Add(-1)
 			if err == nil {
 				if segment == nil {
@@ -1912,6 +1937,8 @@ type MailAccountSnapshot struct {
 	InteractiveAppendUS        int64      `json:"interactive_append_last_us"`
 	ControlReconnects          uint64     `json:"control_reconnects"`
 	PeerReaderSlow             bool       `json:"peer_reader_slow,omitempty"`
+	DelayedDataSkips           uint64     `json:"delayed_data_scan_skips,omitempty"`
+	DelayedDataFallbacks       uint64     `json:"delayed_data_fallbacks,omitempty"`
 	DelayedControlSkips        uint64     `json:"delayed_control_scan_skips,omitempty"`
 	DelayedControlFallbacks    uint64     `json:"delayed_control_fallbacks,omitempty"`
 	ControlPublicationMeanUS   int64      `json:"control_publication_mean_us"`
@@ -2086,6 +2113,8 @@ func (l *IMAPLink) snapshot(live bool) MailSnapshot {
 		line.PeerUnavailable = unavailable[i]
 		line.ControlReconnects = a.controlReconnects.Load()
 		line.PeerReaderSlow = peerSlow[i]
+		line.DelayedDataSkips = a.delayedDataSkips.Load()
+		line.DelayedDataFallbacks = a.delayedDataFallbacks.Load()
 		line.DelayedControlSkips = a.delayedControlSkips.Load()
 		line.DelayedControlFallbacks = a.delayedControlFallbacks.Load()
 		line.ControlPublicationAtMS = a.controlServiceAt.Load() / int64(time.Millisecond)
@@ -2145,6 +2174,8 @@ type mailPipe struct {
 	interactiveTags     chan struct{}
 	actorControlActive  atomic.Int32
 	dataPublishing      atomic.Int32
+	dataStarted         atomic.Int64
+	dataSlowAt          atomic.Int64
 	interactiveWait     sync.WaitGroup
 	fetchBatch          uint32 // immutable after attachment; zero preserves the eight-container default
 	client              *imapclient.Client

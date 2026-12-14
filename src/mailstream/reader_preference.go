@@ -14,17 +14,19 @@ const (
 	readerHintTTL     = 1500 * time.Millisecond
 )
 
-// Owned by a single CONTROL reader. The scheduler only needs the third
-// most recent slow completion. Neither a single spike nor two outliers
-// are enough. Replacing the physical reader starts with no history.
+// Single CONTROL reader, concurrent hint sampling. Repeated delays and
+// a severe stall have different lifetimes. Neither survives replacement.
 type readerHistory struct {
 	previous, latest int64
-	third            atomic.Int64
+	third, severe    atomic.Int64
 }
 
 func (h *readerHistory) observe(start, end time.Time) {
 	if end.Sub(start) < 60*time.Millisecond {
 		return
+	}
+	if end.Sub(start) >= 200*time.Millisecond {
+		h.severe.Store(end.UnixNano())
 	}
 	h.third.Store(h.previous)
 	h.previous, h.latest = h.latest, end.UnixNano()
@@ -35,7 +37,7 @@ func recentReaderSample(ns int64, now time.Time) bool {
 	return ns > 0 && age >= 0 && age <= int64(readerLookback)
 }
 
-// Report only repeated stalls relative to a healthy group. Use stable
+// Report only exceptional or repeated stalls relative to a healthy group. Use stable
 // names, since the two inventories can list the same accounts differently.
 // No waiting behind the reader or the grant controller on the probe path.
 func (l *IMAPLink) readerHint(id SessionID, now time.Time) []byte {
@@ -47,8 +49,8 @@ func (l *IMAPLink) readerHint(id SessionID, now time.Time) []byte {
 		eligible[i] = l.pathProbeEligibleLocked(id, a.config.ID)
 	}
 	l.mu.Unlock()
-	var slow [10]string
-	n, total := 0, 0
+	var slow, severe [20]string
+	n, extra, total := 0, 0, 0
 	for i, a := range l.accounts {
 		if !eligible[i] || !a.mu.TryLock() {
 			continue
@@ -61,15 +63,19 @@ func (l *IMAPLink) readerHint(id SessionID, now time.Time) []byte {
 		}
 		total++
 		if recentReaderSample(p.readerHistory.third.Load(), now) {
-			if n == len(slow) {
-				return []byte{readerHintVersion}
-			}
 			slow[n] = a.config.ID
 			n++
+		} else if ns := p.readerHistory.severe.Load(); ns > 0 && rc35Fresh(time.Unix(0, ns), now, 750*time.Millisecond) {
+			severe[extra] = a.config.ID
+			extra++
 		}
 	}
 	if total < 5 || 2*n > total {
 		n = 0
+	} else if 2*(n+extra) <= total {
+		// One adaptive period plus scheduling slack. Preserve the stronger
+		// evidence if multiple readers pause together.
+		n += copy(slow[n:], severe[:extra])
 	}
 	slices.Sort(slow[:n])
 	return append([]byte{readerHintVersion}, strings.Join(slow[:n], ",")...)

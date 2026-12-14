@@ -259,3 +259,31 @@ func TestInteractiveReaderHintCombination(t *testing.T) {
 		t.Fatal("concentrated on a single path")
 	}
 }
+
+// RC15 phone slot 6 finished a 303 ms FETCH just before another
+// adaptive request. A second stall on that return path cost 428 ms.
+func TestInteractiveReaderSevereStall(t *testing.T) {
+	now := time.Now()
+	l := readerLink(t, true, now)
+	hint := func(at time.Time, want string) {
+		t.Helper()
+		if got := string(l.readerHint(l.attached, at)); got != "\x01"+want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+	stall := func(i int, elapsed time.Duration) {
+		l.accounts[i].control.readerHistory.observe(now.Add(-elapsed), now)
+	}
+	stall(5, 303*time.Millisecond)
+	stall(0, 199*time.Millisecond)
+	hint(now.Add(450*time.Millisecond), "f")
+	hint(now.Add(751*time.Millisecond), "")
+	addSlowFetches(l.accounts[7].control, 3, now)
+	for i := 0; i < 4; i++ {
+		stall(i, 220*time.Millisecond)
+	}
+	// Simultaneous stalls cannot mask the existing repeated-delay hint.
+	hint(now, "h")
+	l.accounts[5].control = &mailPipe{}
+	hint(now, "h")
+}

@@ -10,11 +10,19 @@ func (w *deliveryWindow) steadyHomeSample(sample time.Duration, now time.Time) b
 	elapsed := now.Sub(w.start)
 	if !w.limited || w.pacer.guarded || elapsed < 250*time.Millisecond || elapsed > 500*time.Millisecond ||
 		!w.bulkSampleAt.Equal(now) || w.controlAt.Before(w.start) || w.controlRTT <= 0 ||
-		w.controlRTT > 180*time.Millisecond || w.controlRTT > w.controlBase+45*time.Millisecond ||
 		w.bulkRTT > w.saturatedBase+100*time.Millisecond || sample > w.saturatedBase+100*time.Millisecond {
 		return false
 	}
 	floor := w.homeProbe.ceiling * .75
+	if w.controlRTT > min(180*time.Millisecond, w.controlBase+45*time.Millisecond) {
+		// RC15 could fill the first flight for several seconds at 186 ms
+		// CONTROL. Require stronger evidence on both clocks for this band.
+		if w.homeProbe.ceiling != rc5HomePacingCeiling ||
+			w.controlRTT > min(200*time.Millisecond, w.controlBase+75*time.Millisecond) {
+			return false
+		}
+		floor = rc5HomePacingCeiling * .80
+	}
 	return w.rate >= floor && w.rateSampleMax >= floor && float64(w.acked) >= floor*elapsed.Seconds()
 }
 

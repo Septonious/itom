@@ -59,3 +59,45 @@ func TestHomeStepUnderUnevenReceipts(t *testing.T) {
 		t.Fatal(w.homeRateCeiling(), w.homeFlightCeiling())
 	}
 }
+
+// Reconstruct a pair of limited 128 Mbps intervals from the second
+// RC15 download. Model both clocks explicitly, as the trace only has
+// their rolling peak. 186 ms CONTROL exceeded the old 183 ms band.
+func TestHomeStepLimitedFirstRung(t *testing.T) {
+	const ms = time.Millisecond
+	now := time.Unix(100, 0)
+	trial := func(change func(*deliveryWindow)) float64 {
+		w := deliveryWindow{adaptive: true, limited: true, rate: 14.8e6, base: 159 * ms,
+			saturatedBase: 225 * ms, controlBase: 122 * ms, bulkRTT: 303 * ms,
+			controlRTT: 186 * ms, acked: 3_500_000, rateSampleMax: 14e6}
+		w.homeProbe.ceiling = 16e6
+		change(&w)
+		for i := 0; i < 2; i++ {
+			at := now.Add(time.Duration(i) * 250 * ms)
+			w.start = at.Add(-250 * ms)
+			w.bulkSampleAt = at
+			w.controlAt = at.Add(-ms)
+			w.observeHomeRate(w.bulkRTT, at)
+			if i == 0 && w.homeRateCeiling() != 16e6 {
+				t.Fatal("unconfirmed step")
+			}
+		}
+		return w.homeRateCeiling()
+	}
+	if got := trial(func(*deliveryWindow) {}); got != 20e6 {
+		t.Errorf("first step %v, want 20 MB/s", got)
+	}
+	for name, change := range map[string]func(*deliveryWindow){
+		"no pressure":         func(w *deliveryWindow) { w.limited = false },
+		"low current send":    func(w *deliveryWindow) { w.rateSampleMax = 12e6 },
+		"low current receive": func(w *deliveryWindow) { w.acked = 3_000_000 },
+		"slow data":           func(w *deliveryWindow) { w.bulkRTT = 326 * ms },
+		"slow control":        func(w *deliveryWindow) { w.controlRTT = 198 * ms },
+		"guarded":             func(w *deliveryWindow) { w.pacer.guarded = true },
+		"recovery":            func(w *deliveryWindow) { w.queueGuardUntil = now.Add(time.Second) },
+	} {
+		if trial(change) != 16e6 {
+			t.Error(name)
+		}
+	}
+}

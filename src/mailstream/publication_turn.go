@@ -46,3 +46,23 @@ func (l *IMAPLink) closePacedTurn(id SessionID) {
 func waitForBulkFill(used, last, limit int) bool {
 	return used+min(last+4, 4096) <= limit
 }
+
+// RC15 showed 400+ ms DATA tails on individual writers even with a
+// fast CONTROL path. Keep this evidence on the physical DATA pipe.
+// A late completion cannot delay a replacement connection.
+func (p *mailPipe) observeDataAppend(start, end time.Time) {
+	if end.Sub(start) >= 200*time.Millisecond {
+		p.dataSlowAt.Store(end.UnixNano())
+	}
+}
+
+// Called with one publication outstanding. Always allow an idle writer
+// to take a new turn. The most recent start is a conservative lower bound
+// when two overlapping commands have completed out of order.
+func (p *mailPipe) delayedData(now time.Time) bool {
+	if start := p.dataStarted.Load(); start > 0 && now.UnixNano()-start >= int64(150*time.Millisecond) {
+		return true
+	}
+	at := p.dataSlowAt.Load()
+	return at > 0 && rc35Fresh(time.Unix(0, at), now, 2*time.Second)
+}
