@@ -117,7 +117,7 @@ jobs:
         working-directory: ${{ (matrix.archived || matrix.rc5 || matrix.rc6) && 'archived' || '.' }}
         # Archived failures are comparison evidence. Keep candidate failures blocking.
         continue-on-error: ${{ matrix.rc5 == true || matrix.rc6 == true }}
-        run: python3 src/qualification/replay_home.py "$RUNNER_TEMP/replay" --revision ${{ matrix.archived && 'itom-2-0-rc4' || matrix.rc5 && 'itom-2-0-rc5' || matrix.rc6 && 'itom-2-0-rc6' || 'itom-2-0-rc13' }} ${{ matrix.args }}
+        run: python3 src/qualification/replay_home.py "$RUNNER_TEMP/replay" --revision ${{ matrix.archived && 'itom-2-0-rc4' || matrix.rc5 && 'itom-2-0-rc5' || matrix.rc6 && 'itom-2-0-rc6' || 'itom-2-0-rc14' }} ${{ matrix.args }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

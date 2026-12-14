@@ -8,7 +8,7 @@ from xml.etree import ElementTree
 
 
 integrated = os.getenv("FIELD_INTEGRATED") == "1"
-package = "org.itom.client.rc13" if integrated else "org.itom.client.field"
+package = "org.itom.client.rc14" if integrated else "org.itom.client.field"
 
 
 def adb(*args):
@@ -99,7 +99,7 @@ if integrated:
     find("text", "Logs and tracing")
     find("text", "Export diagnostics")
     capture("diagnostics")
-    find("text", "Engine itom-2-0-rc13 · ARM64", scroll=True)
+    find("text", "Engine itom-2-0-rc14 · ARM64", scroll=True)
     tap("Home")
     find("content-desc", "Select a profile")
     capture("home")
