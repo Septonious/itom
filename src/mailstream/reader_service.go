@@ -24,15 +24,19 @@ func (r *readerCadence) report(p *mailPipe, now time.Time) {
 }
 
 func (r *readerCadence) afterEmpty(command, floor time.Duration) time.Duration {
+	// Preserve RC22's short active loop for the start of a burst. Only
+	// sustained empty reads pay the full quiet-period delay.
 	r.empty = min(r.empty+1, 16)
-	period := 8 * time.Millisecond
 	switch {
-	case r.empty >= 16:
-		period = 20 * time.Millisecond
-	case r.empty >= 4:
-		period = 12 * time.Millisecond
+	case r.empty <= 3:
+		return floor
+	case r.empty <= 8:
+		return max(floor, 8*time.Millisecond-command)
+	case r.empty < 16:
+		return max(floor, 12*time.Millisecond-command)
+	default:
+		return max(floor, 20*time.Millisecond-command)
 	}
-	return max(floor, period-command)
 }
 
 // A shared coalescing deadline must not be decided by the first few

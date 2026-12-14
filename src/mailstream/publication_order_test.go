@@ -41,3 +41,23 @@ func TestReceiptBurstUsesOutboundEvidenceAndRecovers(t *testing.T) {
 		t.Fatal("allocation per receipt", n)
 	}
 }
+
+func TestReceiptOrderPreservesOrdinaryRotation(t *testing.T) {
+	now := time.Now()
+	l := new(IMAPLink)
+	var allowed [20]bool
+	var ranks [20]int
+	for i, ms := range []int{99, 101, 105, 107, 103, 112, 101, 108} {
+		a := &mailAccountState{ready: true, link: l, controlWriter: &mailPipe{}}
+		a.controlServiceMean.Store(int64(time.Duration(ms) * time.Millisecond))
+		a.controlServiceAt.Store(now.UnixNano())
+		l.accounts = append(l.accounts, a)
+		allowed[i] = true
+	}
+	for i := range 8 {
+		o := l.publicationOrder(receiptBurst, i, 0, allowed, nil, &ranks, now)
+		if len(o) != 8 || o[0] != i {
+			t.Fatal("receipt concentrated", i, o)
+		}
+	}
+}

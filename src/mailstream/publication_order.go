@@ -56,6 +56,7 @@ func (l *IMAPLink) publicationOrder(class publicationClass, start int, turn uint
 	var storage [20]interactiveRoute
 	routes := storage[:len(l.accounts)]
 	measured, slow := 0, 0
+	var sum time.Duration
 	for n := range routes {
 		i := (start + n) % len(routes)
 		a := l.accounts[i]
@@ -74,11 +75,15 @@ func (l *IMAPLink) publicationOrder(class publicationClass, start int, turn uint
 			if mean := time.Duration(a.controlServiceMean.Load()); mean > 0 && age >= 0 && age <= ttl {
 				service = max(5*time.Millisecond, mean+time.Duration(a.controlServiceJitter.Load()))
 				measured++
+				sum += min(200*time.Millisecond, service)
 				if mean >= 60*time.Millisecond {
 					slow++
 				}
 			}
-			routes[n].cost = a.publicationCost(class, p, now, service) + a.roundPenalty(now)
+			routes[n].cost = a.publicationCost(class, p, now, service)
+			if class == receiptBurst {
+				routes[n].cost += a.roundPenalty(now)
+			}
 		}
 		a.mu.Unlock()
 	}
@@ -95,7 +100,18 @@ func (l *IMAPLink) publicationOrder(class publicationClass, start int, turn uint
 		if measured < 3 {
 			return nil
 		}
-		quantum = 100 * time.Millisecond
+		// Avoid concentrating receipts on a single writer just below a
+		// bucket boundary. Treat all ordinary service as equal and preserve
+		// rotation even when every writer has similar high latency.
+		threshold := max(150*time.Millisecond, 3*sum/(2*time.Duration(measured)))
+		for i := range routes {
+			if routes[i].cost < threshold {
+				routes[i].cost = 0
+			} else {
+				routes[i].cost = threshold
+			}
+		}
+		quantum = threshold
 	}
 	return rankInteractive(routes, quantum, ranked)
 }

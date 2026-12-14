@@ -60,3 +60,56 @@ func TestFeedbackServiceUnaffectedByOrdinal(t *testing.T) {
 		}
 	}
 }
+
+// Sensitivity study only. No Rambler throttle threshold is known. Every
+// second an overloaded reader pays an extra 135 ms in the next second.
+// Compare with a fixed slow reader to make sure we don't claim that pacing
+// removes delays caused independently of offered command volume.
+func TestReaderPressureFeedback(t *testing.T) {
+	for _, base := range []time.Duration{2 * time.Millisecond, 7 * time.Millisecond} {
+		for _, threshold := range []int{80, 100, 120} {
+			for _, paced := range []bool{false, true} {
+				var r readerCadence
+				var next time.Duration
+				overloaded := false
+				stalled, total := 0, 0
+				for second := 1; second <= 30; second++ {
+					service := base
+					if overloaded {
+						stalled++
+						service += 135 * time.Millisecond
+					}
+					n := 0
+					for next < time.Duration(second)*time.Second {
+						n++
+						delay := time.Millisecond
+						if paced {
+							delay = r.afterEmpty(service, delay)
+						}
+						next += service + delay
+					}
+					total += n
+					overloaded = n > threshold
+				}
+				if paced && stalled > 1 || !paced && stalled < 14 {
+					t.Fatal(base, threshold, paced, stalled)
+				}
+				t.Logf("service=%v limit=%d paced=%t empty=%d stalled-seconds=%d", base, threshold, paced, total, stalled)
+			}
+		}
+	}
+	var r readerCadence
+	for range 200 {
+		if r.afterEmpty(135*time.Millisecond, time.Millisecond) != time.Millisecond {
+			t.Fatal("amplified fixed stall")
+		}
+	}
+	for range 32 {
+		r.empty = 0
+		for range 3 {
+			if r.afterEmpty(2*time.Millisecond, time.Millisecond) != time.Millisecond {
+				t.Fatal("delayed active burst")
+			}
+		}
+	}
+}
