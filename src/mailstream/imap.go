@@ -76,6 +76,7 @@ type mailCommand struct {
 	done chan error
 }
 type mailAccountState struct {
+	round atomic.Pointer[verifiedRound]
 	startupStop                                                context.CancelFunc
 	roleAttemptID                                              SessionID // attachMu owner
 	roleAttemptCount                                           int       // attachMu owner
@@ -529,10 +530,8 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	if ordinary {
 		start = l.interactiveStart(turn, peerAllowed, exclude)
 	}
-	// Rank only small interactive traffic outside bulk bursts. The score is
-	// based on independent control APPEND service, not mixed DATA completion.
-	// Continue periodic round-robin exploration and keep the independent
-	// idle-writer pass. Bulk and feedback admission are unchanged.
+	// Only rank fresh reservations. The remaining records in a receipt
+	// batch keep their original writer, slot budget and deadline.
 	var order []int
 	if preferTarget {
 		order = make([]int, 0, len(l.accounts))
@@ -548,8 +547,11 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		var ranked [20]int
 		order = l.rc35InteractiveOrder(start, turn, peerAllowed, exclude, &ranked)
 	} else if rc35FeedbackOrderEnabled && matched && feedback {
-        order = l.rc35FeedbackOrder(start,peerAllowed,time.Now())
-    }
+		order = l.rc35FeedbackOrder(start, peerAllowed, time.Now())
+	} else if steadyFeedback && freshFeedback {
+		var ranked [20]int
+		order = l.publicationOrder(receiptBurst, start, 0, peerAllowed, nil, &ranked, time.Now())
+	}
 	work := mailWork{body: bytes.Clone(body), control: priority, feedback: feedback, recovery: recovery, charge: len(body)*3/2 + 512}
 	failed := 0
 	// Preserve round-robin ties. Give fresh control traffic one bounded
@@ -693,7 +695,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 				// Advance from the physical account that accepted this burst.
 				// Failed candidates must not donate their turns to the first
 				// healthy account and concentrate its control-message backlog.
-				if n > 0 {
+				if n > 0 || index != start {
 					l.roundRobin = l.feedbackAccount + 1
 				}
 				l.mu.Unlock()

@@ -1,0 +1,132 @@
+package mailstream
+
+import "time"
+
+// One orderer for small records and the first reservation in a receipt
+// batch. Keep DATA striping, pinned challenges and admission separate.
+// The local FETCH time never estimates the remote reader of an APPEND.
+type publicationClass uint8
+
+const (
+	idleRecord publicationClass = iota
+	loadedRecord
+	receiptBurst
+)
+
+type verifiedRound struct {
+	id      SessionID
+	at      time.Time
+	elapsed time.Duration
+}
+
+// Use an existing authenticated same-account round as a short-lived
+// penalty only. An exit delay is not an IMAP capacity measurement.
+func (a *mailAccountState) roundPenalty(now time.Time) time.Duration {
+	r := a.round.Load()
+	if r == nil || r.id != a.id || now.Before(r.at) || now.Sub(r.at) > 5*time.Second {
+		return 0
+	}
+	return min(150*time.Millisecond, max(0, r.elapsed-300*time.Millisecond)/2)
+}
+
+func (l *IMAPLink) idleInteractiveOrder(start int, turn uint64, allowed [20]bool, excluded *mailAccountState, ranked *[20]int) []int {
+	now := time.Now()
+	if last := l.recentFeedbackBulk(); last > 0 && now.Sub(time.Unix(0, last)) < time.Second {
+		return nil
+	}
+	return l.publicationOrder(idleRecord, start, turn, allowed, excluded, ranked, now)
+}
+
+func (l *IMAPLink) rc35InteractiveOrder(start int, turn uint64, allowed [20]bool, excluded *mailAccountState, ranked *[20]int) []int {
+	now := time.Now()
+	if last := l.recentFeedbackBulk(); last == 0 || now.Sub(time.Unix(0, last)) >= time.Second {
+		return l.idleInteractiveOrder(start, turn, allowed, excluded, ranked)
+	}
+	return l.publicationOrder(loadedRecord, start, turn, allowed, excluded, ranked, now)
+}
+
+func (l *IMAPLink) publicationOrder(class publicationClass, start int, turn uint64, allowed [20]bool, excluded *mailAccountState, ranked *[20]int, now time.Time) []int {
+	if len(l.accounts) == 0 || class == idleRecord && turn%uint64(len(l.accounts)) == 0 {
+		return nil
+	}
+	explore := class == loadedRecord && turn%5 == 0
+	if explore && !l.adaptiveAccounts.Load() {
+		return nil
+	}
+	var storage [20]interactiveRoute
+	routes := storage[:len(l.accounts)]
+	measured, slow := 0, 0
+	for n := range routes {
+		i := (start + n) % len(routes)
+		a := l.accounts[i]
+		routes[n] = interactiveRoute{i, 24 * time.Hour}
+		if !allowed[i] || a == excluded || !a.mu.TryLock() {
+			continue
+		}
+		p := a.controlWriter
+		if a.ready && !a.failed && !a.writerRecovering && p != nil && !a.parking.Load() && !a.scaleBlocked.Load() {
+			service := 80 * time.Millisecond
+			age := now.Sub(time.Unix(0, a.controlServiceAt.Load()))
+			ttl := 15 * time.Second
+			if class == receiptBurst {
+				ttl = 3 * time.Second
+			}
+			if mean := time.Duration(a.controlServiceMean.Load()); mean > 0 && age >= 0 && age <= ttl {
+				service = max(5*time.Millisecond, mean+time.Duration(a.controlServiceJitter.Load()))
+				measured++
+				if mean >= 60*time.Millisecond {
+					slow++
+				}
+			}
+			routes[n].cost = a.publicationCost(class, p, now, service) + a.roundPenalty(now)
+		}
+		a.mu.Unlock()
+	}
+	if measured < 2 || explore && slow*2 < measured {
+		return nil
+	}
+	quantum := 10 * time.Millisecond
+	if class == idleRecord {
+		quantum = 5 * time.Millisecond
+	}
+	if class == receiptBurst {
+		// Rotate across all usable writers. Demote only clear outliers, and
+		// leave the original bounded fallback to serve an all-busy grant.
+		if measured < 3 {
+			return nil
+		}
+		quantum = 100 * time.Millisecond
+	}
+	return rankInteractive(routes, quantum, ranked)
+}
+
+// Caller holds the account lock. A slot approaching completion has a
+// different cost from one that just took a long serialized command.
+func (a *mailAccountState) publicationCost(class publicationClass, p *mailPipe, now time.Time, service time.Duration) time.Duration {
+	switch class {
+	case receiptBurst:
+		return rc35FeedbackCost(service, p.rc35WriterUsed(), len(a.interactive), len(a.feedbackQueue))
+	case idleRecord:
+		return service + time.Duration(len(a.interactive)+len(p.interactiveTags))*max(20*time.Millisecond, service/2)
+	}
+	used := p.rc35WriterUsed()
+	if a.link != nil && a.link.adaptiveAccounts.Load() && service >= 60*time.Millisecond && used == 1 && len(p.interactiveTags) == 1 {
+		return nextControlCost(now, service, p.controlStarted.Load(), len(a.interactive))
+	}
+	cost := service + time.Duration(len(a.interactive)+used)*max(10*time.Millisecond, service/2)
+	if len(a.feedbackQueue) > 0 {
+		cost += max(5*time.Millisecond, service/4)
+	}
+	return cost
+}
+
+// For serialized providers, a slot near its tagged reply is worth more
+// than a fresh slot. Queued records coalesce on the next turn. Penalize
+// exhausted batches and overdue replies instead of chasing stale writers.
+func nextControlCost(now time.Time, service time.Duration, start int64, queued int) time.Duration {
+	elapsed := now.Sub(time.Unix(0, start))
+	if start <= 0 || elapsed < 0 || elapsed > service*3/2 {
+		return 3 * service
+	}
+	return service + max(service/10, service-elapsed) + time.Duration(queued/12)*service
+}

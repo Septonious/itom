@@ -22,7 +22,7 @@ func TestReaderCadencePressureAndWake(t *testing.T) {
 		if n > 1515 {
 			t.Fatal("unbounded empty polls", ms, n)
 		}
-		t.Logf("service=%dms old-empty=%d paced-empty=%d over 30 seconds", ms, 30000/(ms+1), n)
+		t.Logf("service=%dms old-empty=%d paced-empty=%d over 30 seconds", ms, (30000+ms)/(ms+1), n)
 		r.empty = 0
 		if d := r.afterEmpty(command, time.Millisecond); d > 6*time.Millisecond {
 			t.Fatal("slow restart", d)

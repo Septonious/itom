@@ -167,6 +167,11 @@ func (s *Session) handlePathProbe(f frame,seq uint64) {
  p,ok:=s.pathProbes[f.offset]
  if ok && p.account==account && ((account=="")== (f.stream==pathAdaptive)) {
   delete(s.pathProbes,f.offset)
+  if account != "" && now.After(p.started) && now.Sub(p.started) < pathProbeTimeout {
+   if a := l.account(account); a != nil {
+    a.round.Store(&verifiedRound{id: s.cipher.id, at: now, elapsed: now.Sub(p.started)})
+   }
+  }
   if now.Sub(p.started)<pathProbeTimeout {
    select {case s.pathResults<-PathProbeResult{Token:f.offset,Account:account,RTT:now.Sub(p.started),Scope:f.data[0],Started:p.started,Completed:now}:default:}
   } else {

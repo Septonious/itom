@@ -52,45 +52,6 @@ func (a *mailAccountState) observeControlPublication(d time.Duration) {
 	a.controlServiceAt.Store(time.Now().UnixNano())
 }
 
-func (l *IMAPLink) idleInteractiveOrder(start int, turn uint64, allowed [20]bool, excluded *mailAccountState, ranked *[20]int) []int {
-	now := time.Now()
-	bulk := l.lastBulk.Load()
-	if bulk != 0 && now.Sub(time.Unix(0, bulk)) < time.Second {
-		return nil
-	}
-	// Keep one full-pool round-robin exploration position for stale estimates.
-	if turn%uint64(len(l.accounts)) == 0 {
-		return nil
-	}
-	var storage [20]interactiveRoute
-	candidates := storage[:0]
-	measured := 0
-	for n := range l.accounts {
-		i := (start + n) % len(l.accounts)
-		a := l.accounts[i]
-		cost := 24 * time.Hour
-		if allowed[i] && a != excluded && a.mu.TryLock() {
-			if a.ready && !a.failed && !a.writerRecovering && a.controlWriter != nil && !a.parking.Load() {
-				cost = 80 * time.Millisecond
-				at := a.controlServiceAt.Load()
-				mean := a.controlServiceMean.Load()
-				if at > 0 && mean > 0 && now.Sub(time.Unix(0, at)) <= 15*time.Second {
-					cost = time.Duration(mean + a.controlServiceJitter.Load())
-					measured++
-				}
-				// Queued literals and occupied tagged-result slots are real service debt.
-				cost += time.Duration(len(a.interactive)+len(a.controlWriter.interactiveTags)) * max(20*time.Millisecond, cost/2)
-			}
-			a.mu.Unlock()
-		}
-		candidates = append(candidates, interactiveRoute{i, cost})
-	}
-	if measured < 2 {
-		return nil
-	}
-	return rankInteractive(candidates, 5*time.Millisecond, ranked)
-}
-
 // One bounded reconnect at the last fully consumed control UID. A changed
 // UIDVALIDITY or failed attempt is never accepted; grant repair can use a spare.
 func (a *mailAccountState) recoverControlReader(old *mailPipe) (*mailPipe, error) {
