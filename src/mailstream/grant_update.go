@@ -54,6 +54,7 @@ func (l *IMAPLink) unionGrant(id SessionID, desired map[string]bool) error {
 		union[a] = true
 	}
 	l.grant = union
+	l.readerAdvice.slow = [20]bool{}
 	l.peakGrantUnion = max(l.peakGrantUnion, len(union))
 	l.grantChanging = true
 	return nil

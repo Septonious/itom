@@ -13,11 +13,12 @@ import (
 // No DNS allowlist entry, delivery receipts, retransmission or probe hedges.
 // Scope 1 pins both legs to an account; scope 2 uses ordinary mail selection.
 const (
-	pathPinned       uint32 = 1
-	pathAdaptive     uint32 = 2
-	pathProbeTimeout        = 2 * time.Second
-	pathProbeTarget         = "rtt.exit.itom.invalid:1"
-	pathProbeLimit          = 32
+	pathPinned        uint32 = 1
+	pathAdaptive      uint32 = 2
+	pathReaderSupport uint32 = 3
+	pathProbeTimeout         = 2 * time.Second
+	pathProbeTarget          = "rtt.exit.itom.invalid:1"
+	pathProbeLimit           = 32
 )
 
 type PathProbeResult struct {
@@ -33,11 +34,12 @@ type pathProbePending struct {
 	started time.Time
 }
 type pathEchoRequest struct {
-	mode     uint32
-	token    uint64
-	account  string
-	received time.Time
-	capture  *fieldCapture
+	readerHints bool
+	mode        uint32
+	token       uint64
+	account     string
+	received    time.Time
+	capture     *fieldCapture
 }
 
 // A lightweight snapshot of eligible committed accounts, not the full
@@ -244,7 +246,11 @@ func (s *Session) startPathProbe(account string, now time.Time, event *FieldProb
 	if account == "" {
 		mode = pathAdaptive
 	}
-	body, e := (frame{kind: frameAccountPing, stream: mode, offset: token, data: []byte(account)}).encode()
+	data := []byte(account)
+	if mode == pathAdaptive && s.readerHints.Load() {
+		data = l.readerHint(s.cipher.id, now)
+	}
+	body, e := (frame{kind: frameAccountPing, stream: mode, offset: token, data: data}).encode()
 	if e == nil {
 		var wire []byte
 		wire, _, e = s.cipher.seal(body)
@@ -283,7 +289,7 @@ func (s *Session) ExpirePathProbes(now time.Time) {
 
 func (s *Session) handlePathProbe(f frame, seq uint64) {
 	l, ok := s.link.(*IMAPLink)
-	if !ok || f.offset == 0 || (f.stream != pathPinned && f.stream != pathAdaptive) {
+	if !ok || f.offset == 0 || (f.stream != pathPinned && f.stream != pathAdaptive && f.stream != pathReaderSupport) {
 		return
 	}
 	l.mu.Lock()
@@ -296,12 +302,23 @@ func (s *Session) handlePathProbe(f frame, seq uint64) {
 		return
 	}
 	s.seen[seq%replaySlots], s.seenValid[seq%replaySlots] = seq, true
+	if f.stream == pathReaderSupport {
+		if !s.server && f.kind == frameAccountPong && len(f.data) == 1 && f.data[0] == readerHintVersion && l.adaptiveAccounts.Load() {
+			s.readerHints.Store(true)
+		}
+		return
+	}
 	if s.server && f.kind == frameAccountPing {
+		hints := f.stream == pathAdaptive && s.readerHints.Load() && len(f.data) > 0 && f.data[0] == readerHintVersion
+		if hints {
+			l.acceptReaderHint(s.cipher.id, f.offset, f.data, time.Now())
+			f.data = nil // advisory only, never reflected in the challenge or reply
+		}
 		account := string(f.data)
 		if f.stream == pathPinned && (account != received || !validIdentity(account)) || f.stream == pathAdaptive && account != "" {
 			return
 		}
-		request := pathEchoRequest{mode: f.stream, token: f.offset, account: account, received: time.Now(), capture: s.field.Load()}
+		request := pathEchoRequest{readerHints: hints, mode: f.stream, token: f.offset, account: account, received: time.Now(), capture: s.field.Load()}
 		select {
 		case s.pathEcho <- request:
 			request.observe("received", received, "")
@@ -312,6 +329,11 @@ func (s *Session) handlePathProbe(f frame, seq uint64) {
 	}
 	if s.server || f.kind != frameAccountPong || len(f.data) < 1 || f.data[0] < 1 || f.data[0] > 2 {
 		return
+	}
+	var advice []byte
+	if f.stream == pathAdaptive && s.readerHints.Load() && len(f.data) > 1 && f.data[1] == readerHintVersion {
+		advice = f.data[1:]
+		f.data = f.data[:1]
 	}
 	account := string(f.data[1:])
 	if f.stream == pathPinned && (account != received || !validIdentity(account)) || f.stream == pathAdaptive && account != "" {
@@ -333,6 +355,10 @@ func (s *Session) handlePathProbe(f frame, seq uint64) {
 		}
 		s.field.Load().probe(now, received, FieldProbe{Kind: kind, Token: f.offset, ElapsedUS: now.Sub(p.started).Microseconds()})
 		if now.Sub(p.started) < pathProbeTimeout {
+			if len(advice) > 0 {
+				// Apply only a live matched reply, outside the session lock.
+				defer l.acceptReaderHint(s.cipher.id, f.offset, advice, now)
+			}
 			select {
 			case s.pathResults <- PathProbeResult{Token: f.offset, Account: account, RTT: now.Sub(p.started), Scope: f.data[0], Started: p.started, Completed: now}:
 			default:
@@ -425,6 +451,9 @@ func (s *Session) pathEchoGeneration(ctx context.Context, cancel context.CancelF
 				continue
 			}
 			data := append([]byte{reply[0]}, request.account...)
+			if request.readerHints && request.mode == pathAdaptive {
+				data = append(data, l.readerHint(s.cipher.id, time.Now())...)
+			}
 			plain, e := (frame{kind: frameAccountPong, stream: request.mode, offset: request.token, data: data}).encode()
 			if e != nil {
 				continue
@@ -442,6 +471,9 @@ func (s *Session) pathEchoGeneration(ctx context.Context, cancel context.CancelF
 				request.observe("echo_failed", request.account, "send")
 			} else {
 				request.observe("queued", request.account, "")
+				if request.mode == pathAdaptive {
+					s.announceReaderHints(ctx, l, request.token)
+				}
 			}
 		}
 	}

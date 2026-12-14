@@ -412,8 +412,10 @@ func (p *mailPipe) receiveControl(ctx context.Context, out chan<- []byte) error 
 		if err != nil {
 			return ErrClosed
 		}
+		now := time.Now()
+		p.readerHistory.observe(fetchStarted, now)
 		if p.after != before {
-			cadence.progress(time.Now())
+			cadence.progress(now)
 		} else {
 			// The empty FETCH is itself a direct IMAP command sample.
 			// A separate periodic NOOP delays the receive critical path.

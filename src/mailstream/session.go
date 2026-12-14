@@ -121,6 +121,7 @@ type Session struct {
 	pings               map[uint64]chan struct{}
 	nextPing            uint64
 	accountPings        map[uint64]accountProbe
+	readerHints atomic.Bool
 	pathProbes map[uint64]pathProbePending
 	pathResults chan PathProbeResult
 	pathEcho chan pathEchoRequest

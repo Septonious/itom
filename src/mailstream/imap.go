@@ -152,6 +152,7 @@ type mailAccountState struct {
 }
 
 type IMAPLink struct {
+	readerAdvice readerAdvice
 	field atomic.Pointer[fieldCapture]
 	dnsStartup          func(context.Context, *DNSConfig)
 	bootstrapRelease    chan struct{}
@@ -534,6 +535,10 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 			}
 		}
 	}
+	var delayed [20]bool
+	if ordinary || freshFeedback {
+		delayed = l.recentReaderAdviceLocked(packetID, time.Now())
+	}
 	l.mu.Unlock()
 	if ordinary {
 		start = l.interactiveStart(turn, peerAllowed, exclude)
@@ -585,9 +590,9 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 	// Only bias fresh reservations, including exploration and optional
 	// joins. Retain the unrestricted final pass for availability. Existing
 	// feedback batches, DATA, pinned probes and recovery keep their routes.
-	var delayed [20]bool
 	if l.client && l.adaptiveAccounts.Load() && (ordinary || freshFeedback) {
-		delayed = l.delayedControlPaths(packetID, peerAllowed, time.Now())
+		rounds := l.delayedControlPaths(packetID, peerAllowed, time.Now())
+		delayed = combineReaderDelays(delayed, rounds, peerAllowed)
 	}
 	firstScan := 0
 	if join >= 0 && join < count {
@@ -878,6 +883,7 @@ func (l *IMAPLink) Detach(id SessionID) {
 	l.grant = nil
 	l.remoteActive, l.remoteActiveVersion = nil, 0
 	l.remoteUnavailable, l.remoteHealthVersion = nil, 0
+	l.readerAdvice = readerAdvice{}
 	l.mu.Unlock()
 	for _, a := range l.accounts {
 		a.mu.Lock()
@@ -1840,6 +1846,7 @@ func (a *mailAccountState) run() {
 }
 
 type MailSnapshot struct {
+	ReaderReports     uint64                `json:"reader_reports,omitempty"`
 	Reclamation       ReclamationSnapshot   `json:"reclamation"`
 	Accounts          int                   `json:"accounts"`
 	AllocatedAccounts int                   `json:"allocated_accounts"`
@@ -1904,6 +1911,7 @@ type MailAccountSnapshot struct {
 	InteractiveTagUS           int64      `json:"interactive_tag_wait_last_us"`
 	InteractiveAppendUS        int64      `json:"interactive_append_last_us"`
 	ControlReconnects          uint64     `json:"control_reconnects"`
+	PeerReaderSlow             bool       `json:"peer_reader_slow,omitempty"`
 	DelayedControlSkips        uint64     `json:"delayed_control_scan_skips,omitempty"`
 	DelayedControlFallbacks    uint64     `json:"delayed_control_fallbacks,omitempty"`
 	ControlPublicationMeanUS   int64      `json:"control_publication_mean_us"`
@@ -1969,6 +1977,11 @@ func (l *IMAPLink) snapshot(live bool) MailSnapshot {
 	var verified, allocated, unavailable [20]bool
 	s.GrantNegotiated = l.grantSession != (SessionID{})
 	s.GrantChanging = l.grantChanging
+	var peerSlow [20]bool
+	if live && l.readerAdvice.id == l.attached {
+		s.ReaderReports = l.readerAdvice.reports
+		peerSlow = l.recentReaderAdviceLocked(l.attached, time.Now())
+	}
 	for i, a := range l.accounts {
 		verified[i] = l.peers[a.config.ID] && (!l.adaptiveAccounts.Load() || (l.peerSession == l.attached && l.routeAcks[a.config.ID]))
 		unavailable[i] = l.remoteUnavailable[a.config.ID]
@@ -2072,6 +2085,7 @@ func (l *IMAPLink) snapshot(live bool) MailSnapshot {
 		}
 		line.PeerUnavailable = unavailable[i]
 		line.ControlReconnects = a.controlReconnects.Load()
+		line.PeerReaderSlow = peerSlow[i]
 		line.DelayedControlSkips = a.delayedControlSkips.Load()
 		line.DelayedControlFallbacks = a.delayedControlFallbacks.Load()
 		line.ControlPublicationAtMS = a.controlServiceAt.Load() / int64(time.Millisecond)
@@ -2115,6 +2129,7 @@ func (l *IMAPLink) snapshot(live bool) MailSnapshot {
 const dataPipelineDepth = 2
 
 type mailPipe struct {
+	readerHistory readerHistory
 	fieldOwner *mailAccountState
 	path                pathdiag.Connection
 	initialTCP          *pathdiag.TCP
