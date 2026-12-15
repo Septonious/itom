@@ -13,6 +13,7 @@ import time
 from home_gate import REVISION, check, ramp_summary
 
 CUSTOM = ("rc8-home", "rc8-cell")
+MAX_PROFILE_BYTES = 1 << 20
 OBSERVED = {**dict.fromkeys(CUSTOM, 0), "rc16-a": 40, "rc16-b": 58, "rc22-home": 26, "rc22-cell": 38}
 
 CELLULAR_CAP = {"rc22-cell": 40, "rc8-cell": 40}
@@ -24,14 +25,35 @@ def paired_mapping(timing):
     return "grant-ordinal-v1" if timing in ("direct", "exit") else "observed-ordinal-v1"
 
 
+def read_field_profile(path):
+    if not path.is_file():
+        raise ValueError("invalid field profile")
+    with path.open("rb") as stream:
+        return stream.read(MAX_PROFILE_BYTES + 1)
+
+
+def _profile_uint16(field):
+    # ParseUint accepts leading zeros, even in a long field. Never echo its contents.
+    digits = field.lstrip("0") or "0"
+    if not field.isdecimal() or len(digits) > 5 or int(digits) > 65535:
+        raise ValueError("invalid observed timing value")
+    return int(digits)
+
+
 def observed_profile(tail_source, field_profile=None):
-    """Match the provider's CSV fields. It validates bin order and service data."""
+    """Validate frozen CSV like internal/fieldprofile.Read, including offline rescoring."""
     if (tail_source in CUSTOM) != (field_profile is not None):
         raise ValueError("use a paired profile only with an RC8 tail source")
     if field_profile is None:
         return None, OBSERVED.get(tail_source, 0)
+    if type(field_profile) is not bytes or len(field_profile) > MAX_PROFILE_BYTES:
+        raise ValueError("invalid field profile")
+    # Go recognizes LF and CRLF, and strips a trailing CR at EOF.
+    if b"\r" in field_profile.replace(b"\r\n", b"\n").removesuffix(b"\r"):
+        raise ValueError("invalid observed timing CSV")
     widths = {"rc8-250ms": 20, "rc16-250ms": 28, "rc18-250ms": 60}
-    version, idle_bins = None, 0
+    version = None
+    bins = [[0, 0] for _ in range(4)]
     try:
         rows = csv.reader(io.StringIO(field_profile.decode("ascii"), newline=""), strict=True)
         for row in rows:
@@ -41,17 +63,20 @@ def observed_profile(tail_source, field_profile=None):
                 version = row[0]
             if row[0] != version or len(row) != widths.get(version):
                 raise ValueError("invalid observed timing format")
-            phase, side = row[1:3]
-            if not phase.isdecimal() or not side.isdecimal() or int(phase) > 3 or int(side) > 1:
-                raise ValueError("invalid observed phase or side")
-            if int(phase) == 0 and int(side) == 0:
-                idle_bins += 1
+            values = [_profile_uint16(field) for field in row[1:]]
+            phase, side, index = values[:3]
+            if phase >= 4 or side >= 2 or index >= 1200 or index != bins[phase][side]:
+                raise ValueError("invalid observed bin order or bounds")
+            bins[phase][side] += 1
+            # Only rc18 has reader blocks, after the three groups of eight services.
+            for start, until in zip(values[27::2], values[28::2]):
+                if (start or until) and not (start < 250 and 0 < until - start <= 5000):
+                    raise ValueError("invalid observed reader block")
     except (csv.Error, UnicodeDecodeError):
         raise ValueError("invalid observed timing CSV") from None
-    seconds = idle_bins / 4
-    if not 0 < seconds <= 300:
-        raise ValueError("invalid observed idle window")
-    return version, seconds
+    if any(not phone or phone != server for phone, server in bins):
+        raise ValueError("incomplete paired phase")
+    return version, bins[0][0] / 4
 
 
 def observed_idle_seconds(tail_source, field_profile=None):

@@ -558,8 +558,12 @@ func (s *Session) dispatchLoop() {
 			expanded := false
 			if selected.kind == frameData && !selected.priority {
 				at := time.Now()
+				// Measured delivery pacing also runs on fixed IMAP. Choose the
+				// negotiated container size before charging the pacing quantum.
+				link, imap := s.link.(*IMAPLink)
+				allowExpansion := selected.attempts == 0 && (!imap || link.adaptiveAccounts.Load())
 				var ready bool
-				expanded, ready = s.delivery.pacedPublication(len(selected.wire), selected.attempts == 0, at)
+				expanded, ready = s.delivery.pacedPublication(len(selected.wire), allowExpansion, at)
 				if !ready {
 					if s.delivery.rc35 != nil {
 						s.delivery.rc35.demand = true
@@ -567,7 +571,7 @@ func (s *Session) dispatchLoop() {
 					}
 					// Priority traffic was sorted first and remains immediate.
 					s.mu.Unlock()
-					if link, ok := s.link.(*IMAPLink); ok {
+					if imap {
 						link.closePacedTurn(s.cipher.id)
 					}
 					break

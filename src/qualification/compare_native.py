@@ -1,6 +1,7 @@
 """Measure a candidate and both historical transports on one native fixture."""
 import argparse
 from collections import defaultdict
+import hashlib
 import json
 import math
 import os
@@ -13,7 +14,7 @@ import tempfile
 import replay_home
 from home_gate import ALL_IDS, BURSTS, observation_failures
 from latency_floor import latency_failures
-from run_home import CELLULAR_CAP, HERE, OBSERVED, build, output, paired_mapping, run
+from run_home import CELLULAR_CAP, CUSTOM, HERE, OBSERVED, build, observed_profile, output, paired_mapping, read_field_profile, run
 from stage2_screen import distribution, passed, screen
 
 ROOT = HERE.parents[1]
@@ -42,7 +43,16 @@ def check_receiver(row, seconds):
     return min(minimum, rate) >= 100 and any(min(rates[i:i+4]) >= 100 for i in range(7))
 
 
-def check_mixed(report, full, timing):
+def profile_metadata(timing, field_profile):
+    """Derive the expected metadata from the input, independently of all three reports."""
+    version, idle = observed_profile(timing, field_profile)
+    if field_profile is None:
+        return {}
+    return dict(field_profile_sha256=hashlib.sha256(field_profile).hexdigest(),
+                field_profile_version=version, idle_seconds=idle)
+
+
+def check_mixed(report, full, timing, profile):
     """A mixed replay must deliver the side workloads as well as native transfers."""
     if (report["dynamic"] is not False or report["early_visible"] is not False
             or report["field_mix"] != ("exit" if full else "direct") or report["tail_source"] != timing
@@ -53,9 +63,25 @@ def check_mixed(report, full, timing):
             or report["replay_exit"] != 0 or report["issues"] != [] or report["latency_failures"] != []
             or not report["client"] or not report["server"] or latency_failures(report)):
         raise ValueError("mixed replay incomplete, unhealthy or mismatched")
+    for key in ("field_profile_sha256", "field_profile_version"):
+        if (key in report["identity"]) != bool(profile) or report["identity"].get(key) != profile.get(key):
+            raise ValueError("unexpected field profile")
+    if profile and (type(report["idle_seconds"]) not in (int, float)
+                    or report["idle_seconds"] != profile["idle_seconds"]):
+        raise ValueError("unexpected field observation duration")
+    version = profile.get("field_profile_version")
     required = {"TAIL_PHONE", "TAIL_SERVER"}
     if timing in OBSERVED:
         required.update(("FETCH_PHONE", "FETCH_SERVER"))
+    if version in ("rc16-250ms", "rc18-250ms"):
+        required.update(("DATA_TAG_PHONE", "DATA_TAG_SERVER"))
+    if version == "rc18-250ms":
+        blocks = report["reader_blocks"]
+        if (set(blocks) != {"STALL_CONTROL_PHONE", "STALL_CONTROL_SERVER", "STALL_DATA_PHONE", "STALL_DATA_SERVER"}
+                or any(type(n) is not int or n < 0 for n in blocks.values()) or not any(blocks.values())):
+            raise ValueError("incomplete paired reader stall evidence")
+    elif "reader_blocks" in report:
+        raise ValueError("unexpected paired reader stall evidence")
     if (set(report["tail_samples"]) != required
             or any(type(n) is not int or n <= 0 for n in report["tail_samples"].values())):
         raise ValueError("incomplete paired provider service")
@@ -68,7 +94,7 @@ def check_mixed(report, full, timing):
             raise ValueError("incomplete UDP train")
 
 
-def tails(report, source, revision, full, seconds, mode, holdout, errors, timing):
+def tails(report, source, revision, full, seconds, mode, holdout, errors, timing, profile):
     """Check a native screen or mixed diagnostic against its requested workload."""
     mixed = timing is not None
     ident = report["identity"]
@@ -84,7 +110,7 @@ def tails(report, source, revision, full, seconds, mode, holdout, errors, timing
             or report["mode"] != mode or report["holdout"] is not holdout):
         raise ValueError("incomplete or mismatched native evidence")
     if mixed:
-        check_mixed(report, full, timing)
+        check_mixed(report, full, timing, profile)
     else:
         policies = {"strict", "latency", "exit"} if full else {"strict", "latency"}
         checks = report["failed_checks"]
@@ -123,7 +149,7 @@ def tails(report, source, revision, full, seconds, mode, holdout, errors, timing
         required.update(f"{phase}/{who}" for who in accounts)
     app = report["application_samples_ms"]
     omissions = observation_failures(seconds, app, starts, counts["path_probe_skipped_adaptive"],
-                                     OBSERVED.get(timing, 0))
+                                     profile.get("idle_seconds", OBSERVED.get(timing, 0)))
     if omissions:
         raise ValueError(", ".join(omissions))
     enforce = full and source not in CONTROLS.values() and timing not in CELLULAR_CAP
@@ -152,14 +178,14 @@ def compare(reports, candidate, revision, route, seconds, mode="minus", holdout=
     return paired(reports, candidate, revision, route, seconds, mode, holdout, None)
 
 
-def diagnostic(reports, route, timing, candidate, revision):
+def diagnostic(reports, route, timing, candidate, revision, field_profile=None):
     """Mixed replays have no light workload and cannot qualify an RC."""
-    if timing not in TIMINGS:
+    if timing not in (*TIMINGS, *CUSTOM):
         raise ValueError("unknown replay timing")
-    return paired(reports, candidate, revision, route, 15, "plus", False, timing)
+    return paired(reports, candidate, revision, route, 15, "plus", False, timing, field_profile)
 
 
-def paired(reports, candidate, revision, route, seconds, mode, holdout, timing):
+def paired(reports, candidate, revision, route, seconds, mode, holdout, timing, field_profile=None):
     mixed = timing is not None
     verdict = dict(route=route, seconds=seconds, mode=mode, holdout=holdout, diagnostic_only=mixed,
                    failures=[], p95_ms={}, p95_increases=[])
@@ -167,6 +193,12 @@ def paired(reports, candidate, revision, route, seconds, mode, holdout, timing):
         verdict.update(timing=timing, client_cap_mbps=CELLULAR_CAP.get(timing, 500),
                        home_exit_failures={}, home_thresholds_applied=route == "full" and timing not in CELLULAR_CAP)
     errors = verdict["failures"]
+    try:
+        profile = profile_metadata(timing, field_profile)
+    except ValueError:
+        errors.append("invalid or mismatched field profile")
+        return verdict
+    verdict.update(profile)
     sources = {"candidate": candidate, **CONTROLS}
     if (set(reports) != set(sources) or len(set(sources.values())) != 3
             or not re.fullmatch("[0-9a-f]{40}", candidate) or not revision
@@ -191,7 +223,7 @@ def paired(reports, candidate, revision, route, seconds, mode, holdout, timing):
             if (any(report["identity"][k] != trial["identity"][k] for k in ("fixture", "provider"))
                     or report["granted"] != trial["granted"]):
                 raise ValueError("fixture, provider or grant mismatch")
-            rows = tails(report, source, expected, full, seconds, mode, holdout, errors, timing)
+            rows = tails(report, source, expected, full, seconds, mode, holdout, errors, timing, profile)
             if not mixed:
                 if report["exit_gate_passed"] is not (full and passed(report)):
                     raise ValueError("inconsistent native verdict")
@@ -253,14 +285,22 @@ def main():
     parser.add_argument("--route", choices=("direct", "full"), required=True)
     workload = parser.add_mutually_exclusive_group(required=True)
     workload.add_argument("--seconds", choices=(15, 60), type=int)
-    workload.add_argument("--replay", choices=TIMINGS,
+    workload.add_argument("--replay", choices=(*TIMINGS, *CUSTOM),
                           help="mixed diagnostic only, never a native screen")
+    parser.add_argument("--field-profile", type=Path, help="local paired timing CSV for rc8-home or rc8-cell")
     parser.add_argument("--mode", choices=("minus", "plus"), default="minus")
     parser.add_argument("--holdout", action="store_true")
     parser.add_argument("--reverse", action="store_true", help="repeat in RC18, candidate, RC17 order")
     args = parser.parse_args()
     if args.replay and (args.mode != "minus" or args.holdout):
         parser.error("mode and holdout apply to native screens only")
+    if (args.replay in CUSTOM) != bool(args.field_profile):
+        parser.error("--field-profile requires rc8-home or rc8-cell and vice versa")
+    try:
+        field_profile = read_field_profile(args.field_profile) if args.field_profile else None
+        profile = profile_metadata(args.replay, field_profile)
+    except (OSError, ValueError):
+        parser.error("expected a valid paired field profile up to 1 MiB")
     args.out.mkdir(exist_ok=False, parents=True)
     roots = dict(rc17=args.rc17.resolve(), candidate=ROOT, rc18=args.rc18.resolve())
     if args.reverse:
@@ -276,7 +316,7 @@ def main():
     def progress(label, phase):
         output(manifest, dict(sources=sources, order=order, route=args.route, seconds=args.seconds or 15,
                               timing=args.replay, diagnostic_only=bool(args.replay),
-                              active=label, phase=phase, failures=["incomplete trial"], interrupted=failures))
+                              active=label, phase=phase, failures=["incomplete trial"], interrupted=failures, **profile))
 
     def failed(label, phase, err):
         record = dict(source=sources[label], phase=phase, error=type(err).__name__)
@@ -327,7 +367,8 @@ def main():
                     status = replay_home.main(
                         [str(dest), "--revision", revision, "--field-mix", "exit" if full else "direct",
                          "--field-tail", "--tail-source", args.replay, "--exit-rtt-ms", str(delay)],
-                        prebuilt=(provider, work / "worker", identity))
+                        prebuilt=(provider, work / "worker", identity),
+                        **({"field_profile": field_profile} if field_profile is not None else {}))
                     phase = "replay evidence"
                     report = json.loads((dest / "replay.json").read_text())
                     report["replay_exit"] = status
@@ -354,7 +395,7 @@ def main():
             failed(label, "final source check", err)
             del reports[label]
     if args.replay:
-        result = diagnostic(reports, args.route, args.replay, args.candidate, args.revision)
+        result = diagnostic(reports, args.route, args.replay, args.candidate, args.revision, field_profile)
     else:
         result = compare(reports, args.candidate, args.revision, args.route, args.seconds, args.mode, args.holdout)
     result.update(sources=sources, order=order, interrupted=failures)

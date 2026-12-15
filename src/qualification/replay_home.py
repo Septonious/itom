@@ -9,7 +9,7 @@ import tempfile
 
 from home_gate import check
 from latency_floor import latency_failures
-from run_home import CELLULAR_CAP, CUSTOM, OBSERVED, HERE, build, observed_profile, output, paired_mapping, run
+from run_home import CELLULAR_CAP, CUSTOM, OBSERVED, HERE, build, observed_profile, output, paired_mapping, read_field_profile, run
 from stage2_screen import distribution, summarize
 
 
@@ -66,7 +66,7 @@ def client_samples(directory, phases):
     return samples
 
 
-def main(argv=None, *, prebuilt=None):
+def main(argv=None, *, prebuilt=None, field_profile=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path)
     parser.add_argument('--revision', required=True)
@@ -84,13 +84,15 @@ def main(argv=None, *, prebuilt=None):
     args = parser.parse_args(argv)
     if args.exit_rtt_ms and (args.field_mix != "exit" or not 1 <= args.exit_rtt_ms <= 500):
         parser.error("--exit-rtt-ms requires --field-mix exit and 1 to 500 ms")
-    if (args.tail_source in CUSTOM) != bool(args.field_profile):
-        parser.error("--field-profile requires rc8-home or rc8-cell and vice versa")
-    profile_bytes = None
-    if args.field_profile:
-        if args.dynamic or not args.field_profile.is_file() or args.field_profile.stat().st_size > 1 << 20:
-            parser.error("paired replay requires a bounded file and an eight-account ceiling")
-        profile_bytes = args.field_profile.read_bytes()
+    if args.field_profile and field_profile is not None:
+        parser.error("supply exactly one field profile")
+    if args.dynamic and args.tail_source in CUSTOM:
+        parser.error("paired replay requires an eight-account ceiling")
+    try:
+        profile_bytes = read_field_profile(args.field_profile) if args.field_profile else field_profile
+        version, idle_seconds = observed_profile(args.tail_source, profile_bytes)
+    except (OSError, ValueError):
+        parser.error("rc8-home and rc8-cell require a valid paired profile up to 1 MiB")
     if args.rc6_retention and args.tail_source != "rc6-lines":
         parser.error("--rc6-retention requires --tail-source rc6-lines")
     if args.tail_source and not args.field_tail:
@@ -117,6 +119,7 @@ def main(argv=None, *, prebuilt=None):
             identity["exit_rtt_ms"] = args.exit_rtt_ms
         if profile_bytes is not None:
             identity["field_profile_sha256"] = hashlib.sha256(profile_bytes).hexdigest()
+            identity["field_profile_version"] = version
         issues = run(provider, worker, args.out, 15, 'plus' if args.pressure else 'minus', 0, False, encrypted=args.field_mix != 'direct',
                      profile='rc3-home', diagnostic=True, account_ceiling=0 if args.dynamic else 8,
                      expected_revision=args.revision, trace_home=True, churn=args.pressure, packets=args.packets, field_mix=bool(args.field_mix),
@@ -148,7 +151,6 @@ def main(argv=None, *, prebuilt=None):
                 issues.append("incomplete UDP train " + direction)
     if args.field_mix:
         identity["revision"] = (data.get("diagnostics") or {}).get("Revision")
-        version, idle_seconds = observed_profile(args.tail_source, profile_bytes)
         report.update(field_mix=args.field_mix, seconds=15, idle_seconds=idle_seconds, mode="plus", holdout=False,
                       encrypted_exit=data.get("encrypted_exit"), requested_exit=args.field_mix == "exit",
                       exit_rtt_ms=data.get("exit_rtt_ms", 0), client_cap_mbps=CELLULAR_CAP.get(args.tail_source, 500))

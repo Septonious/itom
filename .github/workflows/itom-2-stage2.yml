@@ -50,7 +50,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -58,7 +58,7 @@ jobs:
             src/core/third_party/go-imap
             scripts/stage2
             docs/stage2/experiments
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.1'
           cache-dependency-path: engine/go.sum
@@ -72,7 +72,7 @@ jobs:
       - name: Publish verdicts
         if: always()
         run: cat "$RUNNER_TEMP/stage2/report.md" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: stage2-${{ github.sha }}-${{ github.run_attempt }}
@@ -84,14 +84,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
             engine
             src
             .github/workflows
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.1'
           cache-dependency-path: src/*/go.sum
@@ -131,14 +131,14 @@ jobs:
       GOMEMLIMIT: 768MiB
       GOMAXPROCS: '2'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: candidate
           persist-credentials: false
           sparse-checkout: |
             engine
             src
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: rc17
           ref: be9ee8cf56d425053d15997ed81d883e8f5fc857
@@ -146,7 +146,7 @@ jobs:
           sparse-checkout: |
             engine
             src
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: rc18
           ref: d70f19e09315e9c2dd3c6f3d4332b1d255eeed5d
@@ -154,7 +154,7 @@ jobs:
           sparse-checkout: |
             engine
             src
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.1'
           cache-dependency-path: candidate/src/qualification/go.sum
@@ -189,7 +189,7 @@ jobs:
             *) exit 1 ;;
           esac
           exit "$failed"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: native-${{ matrix.route }}-${{ matrix.profile }}-${{ github.sha }}-${{ github.run_attempt }}
@@ -205,13 +205,13 @@ jobs:
     env:
       GOMEMLIMIT: 768MiB
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
             engine
             src
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.1'
           cache-dependency-path: src/qualification/go.sum
@@ -238,7 +238,7 @@ jobs:
           mobile_trial fast-exit --rates 170-88 --workload timed --exit
           mobile_trial drain --rates 5-5 --workload drain
           exit "$failed"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: mobile-${{ github.sha }}-${{ github.run_attempt }}

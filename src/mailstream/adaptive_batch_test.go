@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/flynn/noise"
@@ -62,9 +63,8 @@ func TestAdaptiveBatchSafety(t *testing.T) {
 	}
 }
 
-// Use real frames, Noise, the fractional pacer and the bounded DATA
-// decoder. Hold the byte count, clock and 32 MiB segment capacity fixed.
-func TestAdaptiveBatchPublicationCost(t *testing.T) {
+func batchCiphers(t *testing.T) (*cipherPair, *cipherPair) {
+	t.Helper()
 	key := make([]byte, 32)
 	h, msg, err := initiate(key, "batch")
 	if err != nil {
@@ -78,6 +78,13 @@ func TestAdaptiveBatchPublicationCost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return sender, peer
+}
+
+// Use real frames, Noise, the fractional pacer and the bounded DATA
+// decoder. Hold the byte count, clock and 32 MiB segment capacity fixed.
+func TestAdaptiveBatchPublicationCost(t *testing.T) {
+	sender, peer := batchCiphers(t)
 	const total = 256
 	for _, fresh := range []bool{false, true} {
 		now := time.Unix(10, 0)
@@ -204,5 +211,97 @@ func TestAdaptiveBatchAdmission(t *testing.T) {
 		if w := <-want.bulk; w.expanded != expanded || w.control || !bytes.Equal(w.body, body) {
 			t.Fatalf("changed queued work at transition %d", i)
 		}
+	}
+}
+
+// Both endpoints use measured pacing. Only adaptive IMAP can publish an
+// expanded first attempt. Test the pacing boundary before queue admission.
+func TestAdaptiveBatchDispatchCapability(t *testing.T) {
+	for _, tc := range []struct {
+		name                          string
+		server, adaptive, retry, full bool
+	}{
+		{name: "fixed client"},
+		{name: "fixed server", server: true, full: true},
+		{name: "adaptive client", adaptive: true, full: true},
+		{name: "adaptive server", adaptive: true, server: true},
+		{name: "adaptive retry", adaptive: true, retry: true, full: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				sender, peer := batchCiphers(t)
+				if tc.server {
+					sender, peer = peer, sender
+				}
+				sender.sequence = 1 // READY already consumed nonce zero.
+				id := sender.id
+				grant := map[string]bool{"a": true, "b": true}
+				l := &IMAPLink{ctx: t.Context(), client: !tc.server, attached: id, peerSession: id,
+					grantSession: id, peers: grant, grant: grant}
+				l.adaptiveAccounts.Store(tc.adaptive)
+				queue := make(chan mailWork, 2)
+				for _, name := range []string{"a", "b"} {
+					l.accounts = append(l.accounts, &mailAccountState{config: MailAccount{ID: name}, link: l,
+						id: id, ready: true, writer: &mailPipe{}, bulk: queue, streams: map[uint32]bool{}})
+				}
+				s := newSession(t.Context(), l, sender, tc.server, nil)
+				defer s.Close()
+				// Let initial route discovery release the same account locks
+				// used by the nonblocking publication scan.
+				synctest.Wait()
+				now := time.Now()
+				plain, err := (frame{kind: frameData, stream: 1, data: make([]byte, StreamCopySize)}).encode()
+				if err != nil {
+					t.Fatal(err)
+				}
+				wire, sequence, err := sender.seal(plain)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !tc.adaptive {
+					if _, err := l.enqueueMail(t.Context(), wire, nil, false, mailWork{expanded: true}); !errors.Is(err, ErrProtocol) {
+						t.Fatal("fixed link accepted an expanded container", err)
+					}
+				}
+				p := &pendingPacket{wire: wire, kind: frameData, stream: 1}
+				s.mu.Lock()
+				w := measuredBatchWindow(now)
+				w.adaptive = s.delivery.adaptive
+				if tc.full {
+					w.pacer = bulkPacer{started: now, bytes: maxMailPlain}
+				}
+				if tc.retry {
+					p.attempts, p.sent = 1, now.Add(-time.Minute)
+					w.flight, w.bulkFlight = len(wire), len(wire)
+				}
+				s.delivery = w
+				s.addPendingLocked(sequence, p, nil)
+				s.wakeDispatchLocked()
+				s.mu.Unlock()
+				synctest.Wait()
+				wide := tc.adaptive && !tc.retry && maxBulkMailPlain > maxMailPlain
+				if tc.full && !wide {
+					s.mu.Lock()
+					deferrals := s.delivery.pacer.deferrals
+					s.mu.Unlock()
+					if len(queue) != 0 || deferrals != 1 {
+						t.Fatal("exceeded ordinary pacing quantum", s.Err())
+					}
+					time.Sleep(50 * time.Millisecond)
+					synctest.Wait()
+				}
+				s.mu.Lock()
+				flight := s.delivery.flight
+				s.mu.Unlock()
+				if s.Err() != nil || len(queue) != 1 || flight != len(wire) {
+					t.Fatalf("dispatch failed: err=%v queued=%d flight=%d", s.Err(), len(queue), flight)
+				}
+				work := <-queue
+				got, seq, err := peer.open(work.body)
+				if err != nil || seq != sequence || !bytes.Equal(got, plain) || work.control || work.expanded != wide {
+					t.Fatal("changed DATA publication", err, seq, work.expanded)
+				}
+			})
+		})
 	}
 }
