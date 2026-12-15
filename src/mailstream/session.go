@@ -555,9 +555,12 @@ func (s *Session) dispatchLoop() {
 				s.mu.Unlock()
 				continue
 			}
+			expanded := false
 			if selected.kind == frameData && !selected.priority {
 				at := time.Now()
-				if !s.delivery.pacer.ready(len(selected.wire), s.delivery.pacingRate(at), at) {
+				var ready bool
+				expanded, ready = s.delivery.pacedPublication(len(selected.wire), selected.attempts == 0, at)
+				if !ready {
 					if s.delivery.rc35 != nil {
 						s.delivery.rc35.demand = true
 						s.delivery.rc35.pacingLimited = true
@@ -606,6 +609,10 @@ func (s *Session) dispatchLoop() {
 					if priority {
 						return aux.Carrier.TrySend(s.ctx, wire, AuxiliaryInteractive)
 					}
+				}
+				if link, ok := s.link.(*IMAPLink); ok && expanded {
+					_, err := link.enqueueMail(s.ctx, wire, nil, false, mailWork{expanded: true})
+					return err
 				}
 				return s.link.Send(s.ctx, wire, priority)
 			}

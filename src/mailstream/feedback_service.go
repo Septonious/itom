@@ -12,6 +12,13 @@ const maxSlowFeedback = 64 * time.Millisecond
 func (l *IMAPLink) slowFeedbackInterval(allowed [20]bool, now time.Time) time.Duration {
 	var sum time.Duration
 	var eligible, samples, slow int
+	// A 60–80 ms writer pool under DATA load also needs a shared
+	// deadline. With eight 68 ms writers and a 40 Hz foreground stream,
+	// 83 independent feedback turns/s would exceed 8 / .068 = 118/s.
+	threshold := 80 * time.Millisecond
+	if last := l.recentFeedbackBulk(); last > 0 && rc35Fresh(time.Unix(0, last), now, 300*time.Millisecond) {
+		threshold = 60 * time.Millisecond
+	}
 	for i, a := range l.accounts {
 		if !allowed[i] || a.scaleBlocked.Load() {
 			continue
@@ -23,7 +30,7 @@ func (l *IMAPLink) slowFeedbackInterval(allowed [20]bool, now time.Time) time.Du
 		}
 		samples++
 		sum += min(mean, 200*time.Millisecond)
-		if mean >= 80*time.Millisecond {
+		if mean >= threshold {
 			slow++
 		}
 	}

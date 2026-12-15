@@ -50,6 +50,7 @@ const maximumRetentionBudget = prototypePhysicalBudget + maintenanceReserve
 const maxMailPlain = 256 << 10
 
 type mailWork struct {
+	expanded bool
 	burstUntil   time.Time
 	feedbackUntil time.Time
 	joinFeedback bool
@@ -190,6 +191,7 @@ type IMAPLink struct {
 	bulkAccount         uint64
 	bulkBytes           int
 	bulkPackets         int
+	bulkExpanded        bool
 	bulkStartupBytes    int
 	feedbackAccount     uint64
 	feedbackPackets     int
@@ -436,6 +438,11 @@ func (l *IMAPLink) sendClass(ctx context.Context, body []byte, priority bool, ex
 	return l.sendClassMode(ctx, body, priority, exclude, recovery, false, false)
 }
 func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool, exclude *mailAccountState, recovery, feedback, negotiation bool) (*mailAccountState, error) {
+	return l.enqueueMail(ctx, body, exclude, negotiation, mailWork{control: priority, recovery: recovery, feedback: feedback})
+}
+
+func (l *IMAPLink) enqueueMail(ctx context.Context, body []byte, exclude *mailAccountState, negotiation bool, work mailWork) (*mailAccountState, error) {
+	priority, recovery, feedback := work.control, work.recovery, work.feedback
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -510,7 +517,15 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		l.roundRobin++
 	} else {
 		bulkNow = time.Now()
+		if work.expanded && (!matched || sequence == 0 || !l.adaptiveAccounts.Load()) {
+			l.mu.Unlock()
+			return nil, ErrProtocol
+		}
 		start = l.startBulkTurn(bulkNow)
+		if l.bulkPackets > 0 && l.bulkExpanded != work.expanded && l.bulkStartupBytes <= 0 {
+			l.advanceBulkTurn()
+			start = int(l.bulkAccount % uint64(len(l.accounts)))
+		}
 		// Once a turn has begun, finish the container on its writer. Never
 		// move already accepted bytes or interfere with the startup spread.
 		freshBulk = matched && sequence != 0 && l.bulkPackets == 0 && l.bulkStartupBytes <= 0 &&
@@ -568,7 +583,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 		var ranked [20]int
 		order = l.publicationOrder(receiptBurst, start, 0, peerAllowed, nil, &ranked, time.Now())
 	}
-	work := mailWork{body: bytes.Clone(body), control: priority, feedback: feedback, recovery: recovery, charge: len(body)*3/2 + 512}
+	work.body, work.charge = bytes.Clone(body), len(body)*3/2+512
 	failed := 0
 	// Preserve round-robin ties. Give fresh control traffic one bounded
 	// scan for an idle independent publisher before falling back to ordinary
@@ -773,7 +788,8 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 				// Fill by actual packet size, including bundle framing. TLS
 				// records are often much smaller than maxPayload; a fixed
 				// worst-case quantum left most client containers half empty.
-				quantum := maxBulkMailPlain
+				l.bulkExpanded = work.expanded
+				quantum, packetLimit := work.batchLimits()
 				if l.bulkStartupBytes > 0 {
 					// Spread the unchanged first flight across ready accounts.
 					// Two large publication quanta left most writers idle
@@ -781,7 +797,7 @@ func (l *IMAPLink) sendClassMode(ctx context.Context, body []byte, priority bool
 					quantum = 64 << 10
 					l.bulkStartupBytes -= len(body)
 				}
-				if l.bulkPackets >= maxBulkMailPackets || l.bulkBytes+len(body)+4+6 > quantum {
+				if l.bulkPackets >= packetLimit || l.bulkBytes+len(body)+4+6 > quantum {
 					l.advanceBulkTurn()
 				}
 				l.mu.Unlock()
@@ -1656,8 +1672,7 @@ func (a *mailAccountState) run() {
 			coalesce = time.NewTimer(delay)
 			coalesced = coalesce.C
 		}
-	plainLimit, packetLimit := maxMailPlain, 16
-		if !work.control { plainLimit, packetLimit = maxBulkMailPlain, maxBulkMailPackets }
+		plainLimit, packetLimit := work.batchLimits()
 	collect:
 		for len(packets) < packetLimit && carry == nil {
 			var next mailWork
@@ -1684,7 +1699,7 @@ func (a *mailAccountState) run() {
 				}
 				return
 			}
-			if next.feedback != work.feedback || next.recovery != work.recovery || batchBytes+4+len(next.body) > plainLimit || !work.control && firstID != nextID {
+			if next.expanded != work.expanded || next.feedback != work.feedback || next.recovery != work.recovery || batchBytes+4+len(next.body) > plainLimit || !work.control && firstID != nextID {
 				carry = &next
 				break collect
 			}

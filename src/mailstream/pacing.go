@@ -77,15 +77,17 @@ func (w *deliveryWindow) pacingRate(now time.Time) float64 {
 }
 
 func (p *bulkPacer) ready(n int, rate float64, now time.Time) bool {
+	return p.readyLimit(n, rate, now, maxMailPlain)
+}
+
+func (p *bulkPacer) readyLimit(n int, rate float64, now time.Time, plain int) bool {
 	if rate <= 0 {
 		p.started, p.bytes = time.Time{}, 0
 		return true
 	}
-	// A larger encoded envelope is not permission to double the initial
-	// burst on a measured slow or guarded link. Preserve the legacy
-	// pacing quantum in that regime regardless of negotiated geometry.
-	plain := maxBulkMailPlain
-	if p.guarded || rate < 2_500_000 {
+	// Even a full DATA container must give way to the slow-path
+	// quantum. Active queue guards also prevent batch expansion.
+	if rate < 2_500_000 {
 		plain = maxMailPlain
 	}
 	// A 256 KiB quantum occupies a 5 Mbps link for at least 419 ms

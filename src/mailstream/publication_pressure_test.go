@@ -107,7 +107,7 @@ func TestGuardedPacingBurstCapacity(t *testing.T) {
 		records int
 	}{
 		{true, 1_899_999, 1}, {true, 1_900_000, 2}, {true, 4_000_000, 2}, {true, 5_999_999, 2},
-		{true, 6_000_000, 3}, {false, 4_000_000, maxBulkMailPlain / maxWire},
+		{true, 6_000_000, 3}, {false, 4_000_000, maxMailPlain / maxWire},
 	} {
 		now := time.Unix(100, 0)
 		p := bulkPacer{guarded: tc.guard}
