@@ -138,6 +138,7 @@ import org.itom.domain.*
     val lines = remember(view) { view.assignedLines }
     PageColumn {
         ConnectionReadout(session, view)
+        MailProviderCard(config, session, onMessage)
         LiveDNS(session)
         InfoCard(Modifier.fillMaxWidth()) {
             OptionRow("Logs and tracing", config.settings.diagnosticsEnabled, onDiagnosticsChanged,

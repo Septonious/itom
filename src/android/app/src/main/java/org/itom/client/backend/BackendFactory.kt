@@ -11,7 +11,7 @@ import android.util.AtomicFile
 import java.io.File
 import org.json.JSONObject
 
-fun createBackend(context: Context, vault: VaultStore): SessionBackend = NativeBackend(context, vault)
+fun createBackend(context: Context, vault: VaultStore): NativeBackend = NativeBackend(context, vault)
 
 class NativeBackend(private val context: Context, val vault: VaultStore) : SessionBackend {
     val machine = SessionMachine()
@@ -52,7 +52,14 @@ class NativeBackend(private val context: Context, val vault: VaultStore) : Sessi
     }
     override val diagnostics: kotlinx.coroutines.flow.StateFlow<String> = diagnosticState
     @Volatile var service: ItomVpnService? = null
+    val transportGate = MailProviderGate()
     override fun start(profile: ServerProfile, revision: Long) {
+        if (!transportGate.startSession { startVpn(profile, revision) }) {
+            machine.reject(profile.profileId, revision, profile.startupLines, "MAIL_PROVIDER_TEST_ACTIVE")
+        }
+    }
+
+    private fun startVpn(profile: ServerProfile, revision: Long) {
         if (VpnService.prepare(context) != null) {
             machine.reject(profile.profileId, revision, profile.startupLines, "VPN_PERMISSION_REQUIRED"); return
         }

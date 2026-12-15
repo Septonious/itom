@@ -84,6 +84,7 @@ fun errorText(code: String) = when (code) {
     "DUPLICATE_SERVER" -> "A profile for this server already exists."
     "PROFILE_MISSING" -> "This profile was removed or is no longer available."
     "PROFILE_EDIT_CONFLICT" -> "The profile changed after the editor opened. Reload it before saving."
+    "MAIL_PROVIDER_TEST_ACTIVE" -> "The mail provider test is running. Cancel it in Diagnostics to connect."
     "PROFILE_NAME", "ACCOUNT_NAME" -> "Names must contain 1 to 80 characters with no control characters."
     "SERVER_ID", "PAIR_ID" -> "Server ID and Pair ID must contain 32 hexadecimal characters."
     "USER_ID" -> "User ID must contain exactly 8 digits and must not start with zero."
@@ -192,6 +193,7 @@ fun errorText(code: String) = when (code) {
     }
     val notifications = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { requestVPN() }
     fun startSelected() {
+        if (graph.mailProvider.state.value.busy) { message(errorText("MAIL_PROVIDER_TEST_ACTIVE")); return }
         val current = graph.vault.state.value
         val profile = current.selected
         if (current.loading || current.error != null) { message(errorText("VAULT_UNAVAILABLE")); return }

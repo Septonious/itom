@@ -56,7 +56,8 @@ class AppGraph(val context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val vault = VaultStore(context)
     val catalog = PackageCatalog(context)
-    val backend: SessionBackend = createBackend(context, vault)
+    val backend = createBackend(context, vault)
+    val mailProvider = MailProviderExperiment(context, vault, backend, scope)
     val traces = ServerTraceExport(scope, backend, context.contentResolver)
     init { scope.launch { vault.load() } }
 }

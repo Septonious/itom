@@ -48,6 +48,7 @@ type config struct {
 	RoutingDataDir string
 }
 type Client struct {
+	releaseMailOwnership func()
 	admin    adminClientState
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -120,8 +121,15 @@ func newClient(raw, dir string, host Host, distribution tunnel.Distribution) (*C
 		policy, err = routepolicy.Load(string(cfg.RoutingPolicy), cfg.RoutingDataDir)
 		if err != nil { return nil, err }
 	}
+	releaseMailOwnership := reserveNativeMailClient()
+	started := false
+	defer func() {
+		if !started {
+			releaseMailOwnership()
+		}
+	}()
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &Client{ctx: ctx, cancel: cancel, host: host, routing: policy, slots: make(chan struct{}, 128), dnsSlots: make(chan struct{}, 64)}
+	c := &Client{ctx: ctx, cancel: cancel, host: host, routing: policy, slots: make(chan struct{}, 128), dnsSlots: make(chan struct{}, 64), releaseMailOwnership: releaseMailOwnership}
 	progress, stopProgress := reportStartup(ctx, cancel, host, 3*len(cfg.Profile.Accounts))
 	defer stopProgress()
 	control := func(_, _ string, r syscall.RawConn) error {
@@ -219,6 +227,7 @@ func newClient(raw, dir string, host Host, distribution tunnel.Distribution) (*C
 	}()
 	c.startNetworkRebind()
 	c.startAdmin(cfg.Profile.User.Key, cfg.Profile.User.ID)
+	started = true
 	return c, nil
 }
 
@@ -282,6 +291,9 @@ func (c *Client) Close() {
 		return
 	}
 	c.closed = true
+	if c.releaseMailOwnership != nil {
+		defer c.releaseMailOwnership()
+	}
 	c.cancel()
 	if c.listener != nil {
 		c.listener.Close()

@@ -39,6 +39,7 @@ type Stats struct {
 	RTTMillis                    int64
 }
 type ClientOptions struct {
+	mailProviderTest bool
 	Distribution Distribution
 	DNSProtector interface{ Protect(int) bool }
 	// FrontendDiagnostics supplies only cumulative, credential-free native counters.
@@ -221,11 +222,17 @@ func retryPeerVerification(ctx context.Context,err error) bool {
 }
 
 func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d Dial, o ClientOptions) (client *Client, err error) {
-	trace, err := newTrace(dir)
-	if err != nil {
-		return nil, err
+	var trace *traceWriter
+	if o.mailProviderTest {
+		// Use the normal retention ledger without replacing its existing traces.
+		trace = &traceWriter{disabled: true, closed: true}
+	} else {
+		trace, err = newTrace(dir)
+		if err != nil {
+			return nil, err
+		}
+		trace.disabled = !o.Diagnostics
 	}
-	trace.disabled = !o.Diagnostics
 	stage := "PROFILE"
 	identity := profileIdentity(p)
 	configHash := profileConfigHash(p)
@@ -270,6 +277,10 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 	defer clear(key)
 	life, cancel := context.WithCancel(ctx)
 	if len(accounts) == 0 {
+		if o.mailProviderTest {
+			cancel()
+			return nil, servercfg.ErrConfig
+		}
 		stage = "DNS"
 		report("", nil)
 		return startDNSOnly(life, cancel, p, key, identity, trace, o)
@@ -357,6 +368,12 @@ func startClientAttempt(ctx context.Context, p servercfg.Profile, dir string, d 
 	stage = "READY"
 	progressMu.Unlock()
 	report("", link)
+	if o.mailProviderTest {
+		// The caller owns a single synthetic stream test session. Leave out
+		// DNS attachment, exit probes, settings refresh and trace workers.
+		owned = true
+		return client, nil
+	}
 	dnsGrantMu.Lock()
 	grant := dnsGrant
 	dnsGrantMu.Unlock()

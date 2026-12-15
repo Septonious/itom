@@ -38,7 +38,7 @@ class ItomVpnService : VpnService() {
     private val lifecycle = Mutex()
     private var running: Job? = null
     private var generation = 0L
-    private val backend get() = ((application as ItomApplication).graph.backend as NativeBackend)
+    private val backend get() = (application as ItomApplication).graph.backend
     override fun onCreate() {
         super.onCreate(); backend.service = this
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -95,7 +95,14 @@ class ItomVpnService : VpnService() {
         }
         val profile = command.getStringExtra("profile") ?: return START_NOT_STICKY
         val revision = command.getLongExtra("revision", -1)
+        if (!backend.transportGate.enterWorker {
+                requested == backend.snapshot.value.generation && backend.snapshot.value.phase == Phase.CONNECTING
+            }) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         running = scope.launch { lifecycle.withLock { runSession(requested, profile, revision) } }
+            .also { it.invokeOnCompletion { backend.transportGate.leaveWorker() } }
         return START_NOT_STICKY
     }
     fun requestStop(expected: Long) {
