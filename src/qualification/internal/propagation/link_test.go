@@ -3,8 +3,10 @@ package propagation
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
+	"os"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -56,6 +58,31 @@ func TestPropagationCancel(t *testing.T) {
 		c.Close()
 		if err := <-done; err == nil || time.Since(start) != 0 {
 			t.Fatal("blocked write outlived cancelled replay", err, time.Since(start))
+		}
+	})
+}
+
+// crypto/tls closes its write side by setting the deadline to now after
+// the last successful Write. A prior authenticated status must still arrive.
+func TestPropagationAcceptedWriteSurvivesDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, b := net.Pipe()
+		defer a.Close()
+		l := &Link{Schedule: func(_ int, _ bool) time.Time { return time.Now().Add(11 * time.Millisecond) }}
+		c := shape(t.Context(), b, l)
+		defer c.Close()
+		if n, err := c.Write([]byte("status")); n != 6 || err != nil {
+			t.Fatal(n, err)
+		}
+		if err := c.SetWriteDeadline(time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		var got [6]byte
+		if _, err := io.ReadFull(a, got[:]); err != nil || string(got[:]) != "status" {
+			t.Fatal("dropped accepted status", err)
+		}
+		if n, err := c.Write(got[:]); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatal(n, err)
 		}
 	})
 }

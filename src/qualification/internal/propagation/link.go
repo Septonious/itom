@@ -33,22 +33,22 @@ type packet struct {
 }
 type delayedConn struct {
 	net.Conn
-	network         *Link
-	ctx             context.Context
-	cancel          context.CancelFunc
-	in, out         chan packet
-	readMu, writeMu sync.Mutex
-	mu              sync.Mutex
-	rd, wd          time.Time
-	changed         chan struct{}
-	current         packet
-	once            sync.Once
-	pending         atomic.Int64
+	network          *Link
+	ctx              context.Context
+	cancel           context.CancelFunc
+	in, out          chan packet
+	readMu, writeMu  sync.Mutex
+	mu               sync.Mutex
+	rd, wd           time.Time
+	changed, closing chan struct{}
+	current          packet
+	once             sync.Once
+	pending          atomic.Int64
 }
 
 func shape(parent context.Context, conn net.Conn, network *Link) *delayedConn {
 	ctx, cancel := context.WithCancel(parent)
-	c := &delayedConn{Conn: conn, network: network, ctx: ctx, cancel: cancel, in: make(chan packet, 32), out: make(chan packet, 32), changed: make(chan struct{})}
+	c := &delayedConn{Conn: conn, network: network, ctx: ctx, cancel: cancel, in: make(chan packet, 32), out: make(chan packet, 32), changed: make(chan struct{}), closing: make(chan struct{})}
 	go c.readPump()
 	go c.writePump()
 	return c
@@ -84,10 +84,16 @@ func (c *delayedConn) writePump() {
 		case <-c.ctx.Done():
 			return
 		case p := <-c.out:
-			if err := c.wait(p.ready, false); err != nil {
-				c.cancel()
-				c.Conn.Close()
-				return
+			// The caller already owns a successful Write result. In
+			// particular, TLS can now expire its write deadline on close.
+			if delay := time.Until(p.ready); delay > 0 {
+				timer := time.NewTimer(delay)
+				select {
+				case <-timer.C:
+				case <-c.ctx.Done():
+					timer.Stop()
+					return
+				}
 			}
 			_, err := writeFull(c.Conn, p.body)
 			c.network.queued.Add(-int64(len(p.body)))
@@ -116,13 +122,10 @@ func writeFull(w io.Writer, body []byte) (int, error) {
 	}
 	return total, nil
 }
-func (c *delayedConn) wait(ready time.Time, read bool) error {
+func (c *delayedConn) waitRead(ready time.Time) error {
 	for {
 		c.mu.Lock()
-		deadline := c.wd
-		if read {
-			deadline = c.rd
-		}
+		deadline := c.rd
 		changed := c.changed
 		c.mu.Unlock()
 		now := time.Now()
@@ -161,7 +164,7 @@ func (c *delayedConn) Read(dst []byte) (int, error) {
 			return 0, net.ErrClosed
 		}
 	}
-	if err := c.wait(c.current.ready, true); err != nil {
+	if err := c.waitRead(c.current.ready); err != nil {
 		return 0, err
 	}
 	n := copy(dst, c.current.body)
@@ -177,6 +180,45 @@ func (c *delayedConn) Read(dst []byte) (int, error) {
 	c.current = packet{}
 	return 0, err
 }
+
+// Single producer under writeMu. A full queue is backpressure on this
+// Write. The underlying TCP writer drains bytes already accepted.
+func (c *delayedConn) enqueue(p packet) error {
+	for {
+		c.mu.Lock()
+		deadline, changed := c.wd, c.changed
+		c.mu.Unlock()
+		var timeout <-chan time.Time
+		var timer *time.Timer
+		if !deadline.IsZero() {
+			if !time.Now().Before(deadline) {
+				return os.ErrDeadlineExceeded
+			}
+			timer = time.NewTimer(time.Until(deadline))
+			timeout = timer.C
+		}
+		var err error
+		select {
+		case c.out <- p:
+		case <-c.ctx.Done():
+			err = net.ErrClosed
+		case <-c.closing:
+			err = net.ErrClosed
+		case <-timeout:
+			continue
+		case <-changed:
+			if timer != nil {
+				timer.Stop()
+			}
+			continue
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		return err
+	}
+}
+
 func (c *delayedConn) Write(body []byte) (int, error) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
@@ -186,19 +228,19 @@ func (c *delayedConn) Write(body []byte) (int, error) {
 		p := packet{body: append([]byte(nil), body[:size]...), ready: c.network.Schedule(size, true)}
 		c.network.enqueued(size)
 		c.pending.Add(int64(size))
-		select {
-		case c.out <- p:
-			n += size
-			body = body[size:]
-		case <-c.ctx.Done():
+		if err := c.enqueue(p); err != nil {
 			c.network.queued.Add(-int64(size))
-			return n, net.ErrClosed
+			c.pending.Add(-int64(size))
+			return n, err
 		}
+		n += size
+		body = body[size:]
 	}
 	return n, nil
 }
 func (c *delayedConn) Close() error {
 	c.once.Do(func() {
+		close(c.closing)
 		c.writeMu.Lock()
 		defer c.writeMu.Unlock()
 		deadline := time.NewTimer(2 * time.Second)
@@ -226,7 +268,7 @@ func (c *delayedConn) SetDeadline(t time.Time) error {
 	close(c.changed)
 	c.changed = make(chan struct{})
 	c.mu.Unlock()
-	return c.Conn.SetDeadline(t)
+	return c.Conn.SetReadDeadline(t)
 }
 func (c *delayedConn) SetReadDeadline(t time.Time) error {
 	c.mu.Lock()
@@ -242,7 +284,7 @@ func (c *delayedConn) SetWriteDeadline(t time.Time) error {
 	close(c.changed)
 	c.changed = make(chan struct{})
 	c.mu.Unlock()
-	return c.Conn.SetWriteDeadline(t)
+	return nil
 }
 
 type shapedListener struct {
