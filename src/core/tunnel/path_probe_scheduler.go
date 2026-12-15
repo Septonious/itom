@@ -119,6 +119,15 @@ type pinnedSweep struct {
 	rechecks       int
 }
 
+func (s *pinnedSweep) offerSnapshot(now time.Time, active []string, complete bool, start func(string) bool) {
+	if !complete && len(active) == 0 {
+		// Lock contention cost this slot. Keep only the rotation cursor.
+		*s = pinnedSweep{last: s.last}
+		return
+	}
+	s.offer(now, active, start)
+}
+
 func (s *pinnedSweep) offer(now time.Time, active []string, start func(string) bool) {
 	selected := nextProbeGroup(active, s.last)
 	*s = pinnedSweep{}
@@ -202,9 +211,9 @@ func (c *Client) runMailPathProbes(ctx context.Context) {
 				}
 				continue
 			}
-			active := c.session.PathProbeAccounts(storage[:0])
+			active, complete := c.session.PathProbeAccountSnapshot(storage[:0])
 			slices.Sort(active)
-			sweep.offer(now, active, start)
+			sweep.offerSnapshot(now, active, complete, start)
 			armCheck()
 		}
 	}

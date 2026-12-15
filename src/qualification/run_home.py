@@ -1,6 +1,8 @@
 """Use local generated mailboxes to exercise the production native client and server."""
 import argparse
+import csv
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -22,6 +24,40 @@ def paired_mapping(timing):
     return "grant-ordinal-v1" if timing in ("direct", "exit") else "observed-ordinal-v1"
 
 
+def observed_profile(tail_source, field_profile=None):
+    """Match the provider's CSV fields. It validates bin order and service data."""
+    if (tail_source in CUSTOM) != (field_profile is not None):
+        raise ValueError("use a paired profile only with an RC8 tail source")
+    if field_profile is None:
+        return None, OBSERVED.get(tail_source, 0)
+    widths = {"rc8-250ms": 20, "rc16-250ms": 28, "rc18-250ms": 60}
+    version, idle_bins = None, 0
+    try:
+        rows = csv.reader(io.StringIO(field_profile.decode("ascii"), newline=""), strict=True)
+        for row in rows:
+            if not row:
+                continue
+            if version is None:
+                version = row[0]
+            if row[0] != version or len(row) != widths.get(version):
+                raise ValueError("invalid observed timing format")
+            phase, side = row[1:3]
+            if not phase.isdecimal() or not side.isdecimal() or int(phase) > 3 or int(side) > 1:
+                raise ValueError("invalid observed phase or side")
+            if int(phase) == 0 and int(side) == 0:
+                idle_bins += 1
+    except (csv.Error, UnicodeDecodeError):
+        raise ValueError("invalid observed timing CSV") from None
+    seconds = idle_bins / 4
+    if not 0 < seconds <= 300:
+        raise ValueError("invalid observed idle window")
+    return version, seconds
+
+
+def observed_idle_seconds(tail_source, field_profile=None):
+    return observed_profile(tail_source, field_profile)[1]
+
+
 def output(path, obj):
     path.write_text(json.dumps(obj, indent=2, allow_nan=False) + "\n")
 
@@ -38,9 +74,7 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
     if mobile_trial is not None and (not diagnostic or profile != "mobile" or
                                      mobile_trial not in ("timed", "file", "drain")):
         raise ValueError("the mobile workload is diagnostic only")
-    if (tail_source in CUSTOM) != (field_profile is not None):
-        raise ValueError("use a paired profile only with an RC8 tail source")
-    idle_seconds = OBSERVED.get(tail_source, 0)
+    idle_seconds = observed_idle_seconds(tail_source, field_profile)
     dest.mkdir()
     with tempfile.TemporaryDirectory() as name, (dest / "log.txt").open("w") as log:
         state = Path(name)
@@ -81,9 +115,6 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
             profile_path = state / "profile.csv"
             profile_path.write_bytes(field_profile)
             args.extend(["-field-profile", profile_path])
-            idle_seconds = sum(row.startswith((b"rc8-250ms,0,0,", b"rc16-250ms,0,0,", b"rc18-250ms,0,0,")) for row in field_profile.splitlines()) / 4
-            if not 0 < idle_seconds <= 300:
-                raise ValueError("invalid observed idle window")
         if tail_source in OBSERVED:
             if not diagnostic or account_ceiling != 8 or fixed_accounts is not None:
                 raise ValueError("observed reader replay requires eight-account diagnostic")

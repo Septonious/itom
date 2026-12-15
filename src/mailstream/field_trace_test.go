@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -202,5 +203,50 @@ func TestFieldGrantPeakSurvivesRollback(t *testing.T) {
 	l.mu.Unlock()
 	if w.Grant != nil {
 		t.Fatal("contended grant reported")
+	}
+}
+
+func TestPathProbeAccountSnapshot(t *testing.T) {
+	id := SessionID{1}
+	granted := map[string]bool{"a": true, "b": true}
+	l := &IMAPLink{attached: id, grantSession: id, peerSession: id,
+		grant: granted, peers: granted, stableGrant: granted}
+	l.adaptiveAccounts.Store(true)
+	for _, name := range []string{"a", "b"} {
+		l.accounts = append(l.accounts, &mailAccountState{config: MailAccount{ID: name},
+			id: id, ready: true, controlWriter: &mailPipe{}})
+	}
+	s := &Session{link: l, cipher: &cipherPair{id: id}}
+	var storage [20]string
+	check := func(complete bool, want ...string) {
+		t.Helper()
+		got, ok := s.PathProbeAccountSnapshot(storage[:0])
+		if ok != complete || !slices.Equal(got, want) {
+			t.Fatalf("snapshot %v complete=%t, want %v complete=%t", got, ok, want, complete)
+		}
+	}
+	// Contention must be visible to the scheduler even with tracing disabled.
+	for _, trace := range []bool{false, true} {
+		if trace {
+			s.EnableFieldTrace()
+			defer s.DisableFieldTrace()
+		}
+		check(true, "a", "b")
+		l.mu.Lock()
+		check(false)
+		l.mu.Unlock()
+		l.accounts[0].mu.Lock()
+		check(false, "b")
+		l.accounts[1].mu.Lock()
+		check(false)
+		l.grantChanging = true
+		check(true)
+		l.grantChanging = false
+		l.accounts[1].mu.Unlock()
+		l.accounts[0].mu.Unlock()
+	}
+	p := s.SampleFieldTrace().Probes
+	if len(p) != 5 || p[1].Reason != "link_busy" || p[2].Busy != 1 || p[2].Eligible != 2 || p[3].Busy != 3 {
+		t.Fatalf("unexpected sweep evidence %+v", p)
 	}
 }

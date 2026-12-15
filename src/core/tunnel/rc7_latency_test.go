@@ -261,3 +261,37 @@ func TestProbeAdmissionRechecksStayInSlot(t *testing.T) {
 		t.Fatal("rescheduled old slot")
 	}
 }
+
+func TestPinnedSweepBusySnapshotKeepsOnlyCursor(t *testing.T) {
+	var s pinnedSweep
+	var calls []string
+	now := time.Now()
+	start := func(id string) bool { calls = append(calls, id); return id != "c" }
+	offer := func(active []string, complete bool) {
+		now = now.Add(accountGroupTick)
+		s.offerSnapshot(now, active, complete, start)
+	}
+	for range 3 {
+		offer([]string{"a", "b", "c", "d"}, true)
+	}
+	s.recheck(now.Add(60*time.Millisecond), start)
+	if s.deferred != "c" || s.rechecks != 1 {
+		t.Fatal("expected a pending recheck", s)
+	}
+	for range 2 {
+		offer(nil, false)
+		if s != (pinnedSweep{last: "c"}) || s.nextCheck(now) != 0 {
+			t.Fatal("carried work across a busy slot", s)
+		}
+	}
+	// Only a member of the fresh list can be selected, even when it is partial.
+	offer([]string{"a", "e", "f"}, false)
+	offer([]string{"a", "b", "e", "f"}, true)
+	if !slices.Equal(calls, []string{"a", "b", "c", "c", "e", "f"}) {
+		t.Fatal("skipped or replayed a slot", calls)
+	}
+	offer(nil, true)
+	if s != (pinnedSweep{}) {
+		t.Fatal("retained cursor after confirmed empty snapshot", s)
+	}
+}

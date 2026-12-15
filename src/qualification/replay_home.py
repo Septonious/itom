@@ -9,7 +9,7 @@ import tempfile
 
 from home_gate import check
 from latency_floor import latency_failures
-from run_home import CELLULAR_CAP, CUSTOM, OBSERVED, HERE, build, output, paired_mapping, run
+from run_home import CELLULAR_CAP, CUSTOM, OBSERVED, HERE, build, observed_profile, output, paired_mapping, run
 from stage2_screen import distribution, summarize
 
 
@@ -148,14 +148,15 @@ def main(argv=None, *, prebuilt=None):
                 issues.append("incomplete UDP train " + direction)
     if args.field_mix:
         identity["revision"] = (data.get("diagnostics") or {}).get("Revision")
-        report.update(field_mix=args.field_mix, seconds=15, mode="plus", holdout=False,
+        version, idle_seconds = observed_profile(args.tail_source, profile_bytes)
+        report.update(field_mix=args.field_mix, seconds=15, idle_seconds=idle_seconds, mode="plus", holdout=False,
                       encrypted_exit=data.get("encrypted_exit"), requested_exit=args.field_mix == "exit",
                       exit_rtt_ms=data.get("exit_rtt_ms", 0), client_cap_mbps=CELLULAR_CAP.get(args.tail_source, 500))
         if prebuilt is not None:
             report["mapping"] = paired_mapping(args.tail_source)
         if not args.dynamic:
             report["evidence_failures"] = check(data, 15, 0, args.revision, policy="evidence",
-                                                idle_seconds=OBSERVED.get(args.tail_source, 0))
+                                                idle_seconds=idle_seconds)
         if data.get("encrypted_exit") != (args.field_mix == "exit"):
             issues.append("route mismatch")
         if any(not ms for values in series.values() for ms in values):
@@ -173,9 +174,9 @@ def main(argv=None, *, prebuilt=None):
         report["tail_samples"] = {k: commands.get(k, 0) for k in ("TAIL_PHONE", "TAIL_SERVER")}
         if args.tail_source in OBSERVED:
             report["tail_samples"].update({k: commands.get(k, 0) for k in ("FETCH_PHONE", "FETCH_SERVER")})
-        if profile_bytes and profile_bytes.startswith((b"rc16-250ms,", b"rc18-250ms,")):
+        if version in ("rc16-250ms", "rc18-250ms"):
             report["tail_samples"].update({k: commands.get(k, 0) for k in ("DATA_TAG_PHONE", "DATA_TAG_SERVER")})
-        if profile_bytes and profile_bytes.startswith(b"rc18-250ms,"):
+        if version == "rc18-250ms":
             report["reader_blocks"] = {k: commands.get(k, 0) for k in ("STALL_CONTROL_PHONE", "STALL_CONTROL_SERVER", "STALL_DATA_PHONE", "STALL_DATA_SERVER")}
             if not any(report["reader_blocks"].values()):
                 issues.append("no observed reader stall exercised")

@@ -45,9 +45,16 @@ type pathEchoRequest struct {
 // A lightweight snapshot of eligible committed accounts, not the full
 // storage/transport snapshot. Caller provides fixed capacity.
 func (s *Session) PathProbeAccounts(dst []string) []string {
+	accounts, _ := s.PathProbeAccountSnapshot(dst)
+	return accounts
+}
+
+// PathProbeAccountSnapshot appends eligible accounts and reports whether all
+// required locks were available. A partial list contains only checked accounts.
+func (s *Session) PathProbeAccountSnapshot(dst []string) ([]string, bool) {
 	l, ok := s.link.(*IMAPLink)
 	if !ok {
-		return dst
+		return dst, true
 	}
 	var eligible [20]bool
 	f := s.field.Load()
@@ -57,7 +64,7 @@ func (s *Session) PathProbeAccounts(dst []string) []string {
 			event.Reason = "link_busy"
 			f.probe(time.Now(), "", event)
 		}
-		return dst
+		return dst, false
 	}
 	for i, a := range l.accounts {
 		if i >= len(eligible) {
@@ -66,6 +73,7 @@ func (s *Session) PathProbeAccounts(dst []string) []string {
 		eligible[i] = l.pathProbeEligibleLocked(s.cipher.id, a.config.ID)
 	}
 	l.mu.Unlock()
+	complete := true
 	for i, a := range l.accounts {
 		if i >= len(eligible) || !eligible[i] {
 			continue
@@ -75,6 +83,7 @@ func (s *Session) PathProbeAccounts(dst []string) []string {
 			mask = 1 << uint(f.slots[a.config.ID]-1)
 		}
 		if !a.mu.TryLock() {
+			complete = false
 			event.Busy |= mask
 			continue
 		}
@@ -90,7 +99,7 @@ func (s *Session) PathProbeAccounts(dst []string) []string {
 	if f != nil {
 		f.probe(time.Now(), "", event)
 	}
-	return dst
+	return dst, complete
 }
 
 // Probe requests may not measure the transient union of a make-before-break
