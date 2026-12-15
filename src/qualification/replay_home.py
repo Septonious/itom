@@ -79,7 +79,10 @@ def main():
     parser.add_argument("--rc6-retention", action="store_true", help="restore the initial RC6 server ledger in the generated profile")
     parser.add_argument("--early-visible", action="store_true", help="control visibility sensitivity with constant tag budget")
     parser.add_argument("--field-profile", type=Path, help="numeric CSV from the paired RC8 Go importer")
+    parser.add_argument("--exit-rtt-ms", type=int, default=0, help="added RTT on the encrypted loopback exit")
     args = parser.parse_args()
+    if args.exit_rtt_ms and (args.field_mix != "exit" or not 1 <= args.exit_rtt_ms <= 500):
+        parser.error("--exit-rtt-ms requires --field-mix exit and 1 to 500 ms")
     if (args.tail_source in CUSTOM) != bool(args.field_profile):
         parser.error("--field-profile requires rc8-home or rc8-cell and vice versa")
     profile_bytes = None
@@ -106,12 +109,14 @@ def main():
                         dirty=bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=HERE)),
                         provider=build('provider', provider), worker=build('worker', worker),
                         gomaxprocs=os.getenv('GOMAXPROCS', 'auto'))
+        if args.exit_rtt_ms:
+            identity["exit_rtt_ms"] = args.exit_rtt_ms
         if profile_bytes is not None:
             identity["field_profile_sha256"] = hashlib.sha256(profile_bytes).hexdigest()
         issues = run(provider, worker, args.out, 15, 'plus' if args.pressure else 'minus', 0, False, encrypted=args.field_mix != 'direct',
                      profile='rc3-home', diagnostic=True, account_ceiling=0 if args.dynamic else 8,
                      expected_revision=args.revision, trace_home=True, churn=args.pressure, packets=args.packets, field_mix=bool(args.field_mix),
-                     field_tail=args.field_tail, early_visible=args.early_visible, tail_source=args.tail_source, rc6_retention=args.rc6_retention, field_profile=profile_bytes)
+                     field_tail=args.field_tail, early_visible=args.early_visible, tail_source=args.tail_source, rc6_retention=args.rc6_retention, field_profile=profile_bytes, exit_rtt_ms=args.exit_rtt_ms)
     data = json.loads((args.out/'result.json').read_text())
     if (data.get('diagnostics') or {}).get('Revision') != args.revision:
         issues.append('unexpected revision')

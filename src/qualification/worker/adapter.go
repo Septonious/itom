@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"itom.local/qualification/internal/propagation"
 	"net"
 	"strconv"
+	"time"
 
 	"itom.local/core/datagram"
 	"itom.local/core/relay"
@@ -13,9 +15,9 @@ import (
 	"itom.local/core/wire"
 )
 
-func serveFixture(ctx context.Context, cfg servercfg.Config, dir, origin, echo, packetTarget string, encrypted bool) error {
+func serveFixture(ctx context.Context, cfg servercfg.Config, dir, origin, echo, packetTarget string, encrypted bool, exitRTT time.Duration) error {
 	if encrypted {
-		return serveEncryptedFixture(ctx, cfg, dir, origin, echo, packetTarget)
+		return serveEncryptedFixture(ctx, cfg, dir, origin, echo, packetTarget, exitRTT)
 	}
 	if packetTarget != "" {
 		return tunnel.ServeManagedWithRoute(ctx, cfg, dir, nil, nil, fixtureTargets{origin, echo, packetTarget})
@@ -41,7 +43,7 @@ func serveFixture(ctx context.Context, cfg servercfg.Config, dir, origin, echo, 
 
 // Paired TLS endpoints over TCP, same tunnel server and native
 // TCP frontend. Only this fixture can dial its generated loopback origins.
-func serveEncryptedFixture(ctx context.Context, cfg servercfg.Config, dir, origin, echo, packetTarget string) error {
+func serveEncryptedFixture(ctx context.Context, cfg servercfg.Config, dir, origin, echo, packetTarget string, exitRTT time.Duration) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ln, e := net.Listen("tcp", "127.0.0.1:0")
@@ -49,6 +51,14 @@ func serveEncryptedFixture(ctx context.Context, cfg servercfg.Config, dir, origi
 		return e
 	}
 	defer ln.Close()
+	if exitRTT > 0 {
+		// Stamp ciphertext on both directions of the existing TLS link.
+		// Includes setup, application traffic and the authenticated challenge.
+		link := &propagation.Link{Schedule: func(_ int, _ bool) time.Time {
+			return time.Now().Add(exitRTT / 2)
+		}}
+		ln = link.Listen(ctx, ln)
+	}
 	rc, e := relay.SetAddresses(relay.Config{}, ln.Addr().String(), ln.Addr().String())
 	if e != nil {
 		return e

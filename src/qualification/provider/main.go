@@ -714,7 +714,8 @@ func run() error {
 		if side == 1 {
 			uploadReaderPort.Store(int32(ports[side]))
 		}
-		tlsListener := tls.NewListener(shapedListener{listener, ctx, network}, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+		network.link.Schedule = network.schedule
+		tlsListener := tls.NewListener(network.link.Listen(ctx, listener), &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
 		go func() { _ = provider.Serve(tlsListener) }()
 	}
 	control, err := net.Listen("tcp", "127.0.0.1:0")
@@ -752,7 +753,7 @@ func run() error {
 				stats.commands["DATA_TAG_SERVER"] = tail.dataApplied[1].Load()
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"live": stats.live, "peak": stats.peak, "commands": stats.commands, "successful_logins": stats.logins, "appended_body_bytes": stats.appendBytes, "append_visibility_us_sum":stats.appendVisibilityUS,"append_tagged_us_sum":stats.appendTaggedUS,"append_service_samples":stats.appendServiceSamples, "append_sizes": stats.appendSizes, "append_by_class":stats.appendByClass, "connection_rejections": stats.failures, "client_wire_bytes": clientNet.bytes.Load(), "server_wire_bytes": serverNet.bytes.Load(), "client_peak_queued_bytes": clientNet.peak.Load(), "server_peak_queued_bytes": serverNet.peak.Load()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"live": stats.live, "peak": stats.peak, "commands": stats.commands, "successful_logins": stats.logins, "appended_body_bytes": stats.appendBytes, "append_visibility_us_sum":stats.appendVisibilityUS,"append_tagged_us_sum":stats.appendTaggedUS,"append_service_samples":stats.appendServiceSamples, "append_sizes": stats.appendSizes, "append_by_class":stats.appendByClass, "connection_rejections": stats.failures, "client_wire_bytes": clientNet.link.Bytes.Load(), "server_wire_bytes": serverNet.link.Bytes.Load(), "client_peak_queued_bytes": clientNet.link.PeakBytes.Load(), "server_peak_queued_bytes": serverNet.link.PeakBytes.Load()})
 	})
 	web := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
 	defer web.Close()

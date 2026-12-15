@@ -26,7 +26,9 @@ def build(package, dest):
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
-def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False, packets=False, field_mix=False, field_tail=False, early_visible=False, tail_source=None, rc6_retention=False, mobile_trial=None, field_profile=None):
+def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False, packets=False, field_mix=False, field_tail=False, early_visible=False, tail_source=None, rc6_retention=False, mobile_trial=None, field_profile=None, exit_rtt_ms=0):
+    if exit_rtt_ms and not (diagnostic and encrypted and field_mix and 1 <= exit_rtt_ms <= 500):
+        raise ValueError("exit RTT is for the encrypted diagnostic only")
     if mobile_trial is not None and (not diagnostic or profile != "mobile" or
                                      mobile_trial not in ("timed", "file", "drain")):
         raise ValueError("the mobile workload is diagnostic only")
@@ -120,6 +122,8 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                 command.extend(["-account-ceiling",str(account_ceiling)])
             if encrypted:
                 command.append("-encrypted-exit")
+            if exit_rtt_ms:
+                command.extend(["-exit-rtt-ms", str(exit_rtt_ms)])
             result = subprocess.run(command, env=dict(os.environ, SSL_CERT_FILE=cfg["root"]),
                                     stdout=log, stderr=log, timeout=2*seconds + 100 + 75*cycles + idle_seconds)
         finally:
@@ -131,6 +135,8 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                 proc.wait()
     data = json.loads((dest / "result.json").read_text())
     problems = [] if diagnostic and data.get('success') is True and data.get('stage') == 'complete' else (['worker did not complete'] if diagnostic else check(data, seconds, cycles, expected_revision))
+    if data.get("exit_rtt_ms", 0) != exit_rtt_ms:
+        problems.append("unexpected exit RTT setting")
     if encrypted and data.get("encrypted_exit") is not True:
         problems.append("missing encrypted-exit fixture evidence")
     ramp = {}

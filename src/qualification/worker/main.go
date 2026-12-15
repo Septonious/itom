@@ -134,6 +134,7 @@ type result struct {
 	InitialRecoveredClientBytes  int64    `json:"initial_recovered_client_bytes,omitempty"`
 	Inventory                    int      `json:"configured_accounts"`
 	EncryptedExit                bool     `json:"encrypted_exit"`
+	ExitRTTMS                    int      `json:"exit_rtt_ms,omitempty"`
 	Granted                      []string `json:"granted_accounts"`
 	Version                      string   `json:"version"`
 	Success                      bool     `json:"success"`
@@ -196,10 +197,14 @@ func run() (err error) {
 	productionGrant := flag.Bool("production-grant", false, "exercise production grant negotiation with the complete profile")
  accountCeiling := flag.Int("account-ceiling", 0, "authenticated maximum allocated accounts; zero permits adaptive borrowing")
 	encryptedExit := flag.Bool("encrypted-exit", false, "use authenticated TLS foreign-exit fixture")
+	exitRTTMS := flag.Int("exit-rtt-ms", 0, "added round trip on the local TLS relay")
 	accountProbes := flag.Bool("account-probes", false, "capture the existing production adaptive and same-account mail-to-exit probes")
  dnsMode := flag.String("fixture-dns-mode", "off", "local generated DNS only: off, healthy, slow, outage, parallel")
  dnsRTT := flag.Duration("fixture-dns-rtt", 6*time.Millisecond, "independent local DNS propagation RTT")
 	flag.Parse()
+	if *exitRTTMS < 0 || *exitRTTMS > 500 || *exitRTTMS != 0 && !*encryptedExit {
+		return errors.New("exit RTT requires an encrypted exit and a delay from 0 to 500 ms")
+	}
 	if *fieldMix && !*packets { return errors.New("field mix requires packet train") }
 	if *packets && (!*churn || (!*encryptedExit && !*fieldMix) || *frontend != "native-tun" || *duration != 15*time.Second) {
 		return errors.New("packet train requires the 15 second native paired churn fixture")
@@ -229,7 +234,7 @@ func run() (err error) {
 		}
 		defer func() { pprof.StopCPUProfile(); f.Close() }()
 	}
-	r := result{Version: *label, Stage: "configuration", EncryptedExit: *encryptedExit}
+	r := result{Version: *label, Stage: "configuration", EncryptedExit: *encryptedExit, ExitRTTMS: *exitRTTMS}
 	defer func() {
 		if err != nil {
 			r.Error = err.Error()
@@ -407,7 +412,7 @@ func run() (err error) {
 	}
 	serverDone := make(chan error, 1)
 	go func() {
-		serverDone <- serveFixture(ctx, cfg, filepath.Join(*state, "server"), listener.Addr().String(), echo.Addr().String(), packetTarget, *encryptedExit)
+		serverDone <- serveFixture(ctx, cfg, filepath.Join(*state, "server"), listener.Addr().String(), echo.Addr().String(), packetTarget, *encryptedExit, time.Duration(*exitRTTMS)*time.Millisecond)
 	}()
 	defer func() {
 		cancel()
