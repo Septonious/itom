@@ -58,6 +58,23 @@ func (s *pathSamples) observe(b probeBounds, half int64) {
 	}
 }
 
+// Keep only paired durations from a validated adaptive exchange. Subtract
+// within each exchange before sorting. The remainder includes queues and
+// primary setup. It is not a one-way delay or a predicted Direct RTT.
+type adaptiveLeg struct {
+	start, challenge, outside int64
+}
+
+func (r report) addRelayTiming(samples map[string][]int64, start, end int64) {
+	for _, leg := range r.adaptiveLegs {
+		if end != 0 && (leg.start < start || leg.start >= end) {
+			continue
+		}
+		samples["adaptive_challenge"] = append(samples["adaptive_challenge"], leg.challenge)
+		samples["adaptive_outside_challenge"] = append(samples["adaptive_outside_challenge"], leg.outside)
+	}
+}
+
 func (r *report) describeControlPaths(p pair, tokens map[uint64]map[string]probe) {
 	if r.Matched == 0 || r.ServerMinusPhoneLowerUS > r.ServerMinusPhoneUpperUS {
 		return
@@ -73,6 +90,10 @@ func (r *report) describeControlPaths(p pair, tokens map[uint64]map[string]probe
 		b, ok := r.roundBounds(events)
 		if !ok {
 			continue
+		}
+		challenge := events["reply"].AtUS - events["challenge"].AtUS
+		if challenge <= b.RTTUS {
+			r.adaptiveLegs = append(r.adaptiveLegs, adaptiveLeg{start.AtUS, challenge, b.RTTUS - challenge})
 		}
 		for side, slot := range [2]int{b.ReturnedSlot, b.ReceivedSlot} {
 			if slot > 0 && slot <= 20 {

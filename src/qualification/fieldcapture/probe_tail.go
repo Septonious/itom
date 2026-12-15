@@ -12,18 +12,20 @@ type probeBounds struct {
 
 type adaptiveTail struct {
 	ThresholdMS, Matched, OutboundDominant, ReturnDominant, Ambiguous int
+	Nearby                                                            nearbyCommands
 	Worst                                                             *probeBounds `json:",omitempty"`
 }
 
 // Count individual outliers separately from the median acceptance test.
 // Only attribute a direction if it took more than half of the round trip
 // at every possible clock offset. A tie stays ambiguous.
-func (r report) adaptiveOutliers(tokens map[uint64]map[string]probe) *adaptiveTail {
+func (r report) adaptiveOutliers(p pair, tokens map[uint64]map[string]probe) *adaptiveTail {
 	lo, hi := r.ServerMinusPhoneLowerUS, r.ServerMinusPhoneUpperUS
 	if r.Matched == 0 || lo > hi {
 		return nil
 	}
 	tail := &adaptiveTail{ThresholdMS: 400}
+	var slow *slowCommands
 	for _, events := range tokens {
 		start, end := events["admitted"], events["returned"]
 		if start.Kind == "" || start.Slot != 0 || end.ElapsedUS <= int64(tail.ThresholdMS)*1000 {
@@ -35,11 +37,16 @@ func (r report) adaptiveOutliers(tokens map[uint64]map[string]probe) *adaptiveTa
 		}
 		span := end.AtUS - start.AtUS
 		tail.Matched++
+		if slow == nil {
+			slow = indexSlowCommands(p)
+		}
 		switch {
 		case b.OutboundLowerUS > span/2:
 			tail.OutboundDominant++
+			tail.Nearby.observe(slow, 1, start, events["received"])
 		case b.ReturnLowerUS > span/2:
 			tail.ReturnDominant++
+			tail.Nearby.observe(slow, 0, events["queued"], end)
 		default:
 			tail.Ambiguous++
 		}

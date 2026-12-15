@@ -135,7 +135,7 @@ func TestPhaseKeepsCrossBoundaryTimeoutAndDecline(t *testing.T) {
 		{Kind: "admitted", AtUS: 1400, Token: 2, Slot: 6}, {Kind: "admitted", AtUS: 1600, Token: 3},
 		{Kind: "returned", AtUS: 5000, Token: 1, ElapsedUS: 4000}, {Kind: "timeout", AtUS: 2000000, Token: 2},
 	}}}
-	out := phases(rows, [8]int64{0, 2000, 2000, 6000, 6000, 2e6, 2e6, 3e6})
+	out := (report{}).phases(rows, [8]int64{0, 2000, 2000, 6000, 6000, 2e6, 2e6, 3e6})
 	p := out["idle"]
 	if p.Admitted != 3 || p.Timeouts != 1 || p.WithoutOutcome != 1 || p.Declined["feedback"] != 1 || p.RTT["adaptive"].MedianMS != 4 || out["download"].Admitted != 0 {
 		t.Fatal(out)

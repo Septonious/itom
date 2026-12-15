@@ -170,7 +170,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		a.Phases = phases(p[0], times)
+		a.Phases = a.phases(p[0], times)
 		a.describeSenders(p)
 	}
 	enc := json.NewEncoder(os.Stdout)

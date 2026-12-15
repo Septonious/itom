@@ -96,6 +96,7 @@ type report struct {
 	RTT                                               map[string]distribution
 	ServerMinusPhoneLowerUS, ServerMinusPhoneUpperUS  int64
 	Slots                                             []int
+	adaptiveLegs                                      []adaptiveLeg
 }
 
 func analyze(p pair) report {
@@ -179,8 +180,9 @@ func analyze(p pair) report {
 		samples["relay_challenge"] = append(samples["relay_challenge"], reply.AtUS-challenge.AtUS)
 		samples["outside_relay_and_setup"] = append(samples["outside_relay_and_setup"], end.ElapsedUS-(reply.AtUS-recv.AtUS))
 	}
-	r.AdaptiveTail = r.adaptiveOutliers(tokens)
+	r.AdaptiveTail = r.adaptiveOutliers(p, tokens)
 	r.describeControlPaths(p, tokens)
+	r.addRelayTiming(samples, 0, 0)
 	for k, v := range samples {
 		r.RTT[k] = summarize(v)
 	}
@@ -198,7 +200,7 @@ type phase struct {
 	RTT                                      map[string]distribution
 }
 
-func phases(phone stream, times [8]int64) map[string]phase {
+func (rep report) phases(phone stream, times [8]int64) map[string]phase {
 	results := make(map[uint64]probe)
 	for _, w := range phone {
 		for _, e := range w.Probes {
@@ -242,6 +244,7 @@ func phases(phone stream, times [8]int64) map[string]phase {
 				}
 			}
 		}
+		rep.addRelayTiming(samples, a.StartUS, a.EndUS)
 		for k, x := range samples {
 			a.RTT[k] = summarize(x)
 		}
