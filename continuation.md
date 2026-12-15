@@ -7,6 +7,10 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · Reliability checkpoint · 15 December 2026
+
+[02d1b34c and matched results](docs/stage2/reliability-and-exit.md) cover fixed-account dispatch, probe coverage and paired replay. Keep the existing adaptive writer policy. The two ranking experiments were rejected. Both final GitHub Full workers passed individual thresholds, but the short comparison regressed in p95 and RC18 invalidated the long comparison. A separate, valid reverse-order run failed two light-traffic p95 checks. Four field-derived replays missed every median and p95 target. Keep packaging suspended. Correlate ordinary application delivery times with the first-row waits and service gaps before another writer experiment.
+
 ## Stage II · RC18 rejected and packaging suspended · 15 December 2026
 
 [RC18 failed the Full exit comparison](docs/stage2/rc18.md). Keep d70f19e0 as rejected reference evidence only. The previous field build was be9ee8cf. Stage II packaging is suspended. The older field installation notes below describe their own revisions.
