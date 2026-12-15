@@ -122,9 +122,11 @@ def main():
         issues.append('unexpected revision')
     if not args.dynamic and len(data.get('granted_accounts') or []) != 8:
         issues.append('missing eight-account grant')
-    report = summarize(data, args.revision)
+    report = summarize(data, args.revision, light_cycles=0)
     # This transfer-only diagnostic has no light cycles and cannot qualify.
-    report.pop('failed_checks')
+    checks = report.pop("failed_checks")
+    if "exit" in checks:
+        report["exit_diagnostic_failures"] = checks["exit"]
     if args.pressure:
         times = data.get("churn_ms") or []
         report["opening_samples_ms"] = times

@@ -131,3 +131,69 @@ class Usability(unittest.TestCase):
                                   ([0, 100], ["opening_waves incomplete"])):
             report["opening_waves"] = distribution(samples)
             self.assertEqual(latency_failures(report), expected)
+
+
+def exit_case(rate=100):
+    r = case(rate)
+    r["encrypted_exit"] = True
+    for sample in r["account_samples"] + r["adaptive_samples"]:
+        sample["scope"] = 2
+    for phase in r["Phases"]:
+        phase["loaded_ms"] = [150]*18 + [199.999, 340]
+    return r
+
+
+class ExitGate(unittest.TestCase):
+    def misses(self, r):
+        return check(r, 15, 1, policy="exit")
+
+    def test_equal_rate_and_median_but_exclusive_p95(self):
+        r = exit_case()
+        self.assertEqual(self.misses(r), [])
+        r["Phases"][0]["loaded_ms"][-2] = 200
+        self.assertIn("download app p95 200.000 ms >= 200", self.misses(r))
+        self.assertTrue(self.misses(exit_case(99.99)))
+
+    def test_phases_and_adaptive_samples_stay_separate(self):
+        for phase in ["idle", "download", "upload"]:
+            r = exit_case()
+            if phase == "idle":
+                r["IdleMS"] = [150.001]
+            else:
+                r["Phases"][phase == "upload"]["loaded_ms"] = [150.001]*20
+            self.assertTrue(any(phase + " app median" in err for err in self.misses(r)))
+            r = exit_case()
+            next(s for s in r["adaptive_samples"] if s["phase"] == phase)["rtt_ms"] = 160
+            self.assertTrue(any(phase + " adaptive" in err for err in self.misses(r)))
+
+    def test_weak_receiver_window_fails_even_with_enough_total_bytes(self):
+        r = exit_case()
+        r["Phases"][1]["upload"]["half_second_mbps"] = [200]*10 + [50]*20
+        self.assertEqual(self.misses(r), ["upload weakest post-ramp 10s 50.00 Mbps"])
+
+    def test_no_direct_scope_missing_samples_or_censored_failures(self):
+        for mutate in [
+            lambda r: r.update(encrypted_exit=False),
+            lambda r: r["adaptive_samples"][0].update(scope=1),
+            lambda r: r["account_samples"].pop(),
+            lambda r: r["adaptive_samples"][0].update(error="TIMEOUT"),
+            lambda r: r["account_samples"][0].update(rtt_ms=401),
+            lambda r: r["Phases"][1]["loaded_ms"].append(0),
+            lambda r: r["IdleMS"].clear(),
+            lambda r: r.update(path_probe_dropped=1),
+        ]:
+            r = exit_case()
+            mutate(r)
+            self.assertTrue(self.misses(r))
+
+    def test_historical_success_cannot_mask_unstable_exit(self):
+        from stage2_screen import passed
+        report = dict(requested_exit=True, encrypted_exit=True, latency_failures=[],
+                      failed_checks={"strict": [], "latency": []})
+        self.assertFalse(passed(report))
+        report["failed_checks"]["exit"] = ["upload p95"]
+        self.assertFalse(passed(report))
+        report["failed_checks"] = {"strict": ["slow"], "latency": ["slow"], "exit": []}
+        self.assertTrue(passed(report))
+        report["encrypted_exit"] = False
+        self.assertFalse(passed(report))

@@ -27,8 +27,8 @@ def build(package, dest):
 
 
 def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False, packets=False, field_mix=False, field_tail=False, early_visible=False, tail_source=None, rc6_retention=False, mobile_trial=None, field_profile=None, exit_rtt_ms=0):
-    if exit_rtt_ms and not (diagnostic and encrypted and field_mix and 1 <= exit_rtt_ms <= 500):
-        raise ValueError("exit RTT is for the encrypted diagnostic only")
+    if exit_rtt_ms and not (encrypted and 1 <= exit_rtt_ms <= 500 and (field_mix if diagnostic else profile == "home")):
+        raise ValueError("exit RTT requires an encrypted home or mixed diagnostic run")
     if mobile_trial is not None and (not diagnostic or profile != "mobile" or
                                      mobile_trial not in ("timed", "file", "drain")):
         raise ValueError("the mobile workload is diagnostic only")

@@ -1,4 +1,4 @@
-"""One fixed native workload, two independent verdicts. Never authorizes release."""
+"""Native workload with historical comparisons and the encrypted exit gate."""
 import argparse
 import collections
 import json
@@ -34,7 +34,7 @@ def path_failure(probe, key):
                 elapsed_us=probe.get("elapsed_us"), scope=probe["scope"], error=code)
 
 
-def summarize(data, revision, seconds=15):
+def summarize(data, revision, seconds=15, *, light_cycles=2):
     series = {"idle": data.get("IdleMS") or []}
     app = {"idle": distribution(series["idle"])}
     for i, phase in enumerate(data.get("light") or []):
@@ -67,7 +67,8 @@ def summarize(data, revision, seconds=15):
                 path_failures.append(path_failure(probe, key))
             paths[key].append(value)
             timeline.append([probe["since_ms"], key, value])
-    failures = {p: check(data, seconds, 2, revision, policy=p) for p in ("strict", "latency")}
+    policies = ("strict", "latency", "exit") if data.get("encrypted_exit") is True else ("strict", "latency")
+    failures = {p: check(data, seconds, light_cycles, revision, policy=p) for p in policies}
     diag = data.get("diagnostics") or {}
     session = diag.get("Session") or {}
     return dict(application=app, application_samples_ms=series, granted=data.get("granted_accounts"),
@@ -82,6 +83,16 @@ def summarize(data, revision, seconds=15):
                 tcp=diag.get("QualificationAppTCP"))
 
 
+def passed(report):
+    if report["latency_failures"]:
+        return False
+    failures = report["failed_checks"]
+    if report["requested_exit"]:
+        return report["encrypted_exit"] is True and failures.get("exit") == []
+    # Direct is a control. Its historical verdict cannot qualify the exit.
+    return report["encrypted_exit"] is False and not all(failures.values())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
@@ -90,7 +101,10 @@ def main():
     parser.add_argument("--seconds", type=int, choices=[15, 60], default=15)
     parser.add_argument("--mode", choices=["plus", "minus"], default="minus")
     parser.add_argument("--holdout", action="store_true", help="apply the separate provider delay profile")
+    parser.add_argument("--exit-rtt-ms", type=int, default=0)
     opt = parser.parse_args()
+    if not 0 <= opt.exit_rtt_ms <= 500 or (opt.exit_rtt_ms and not opt.encrypted_exit):
+        parser.error("relay delay requires --encrypted-exit and 0 to 500 ms")
     opt.out.mkdir(exist_ok=False, parents=True)
     with tempfile.TemporaryDirectory() as work:
         provider, worker = (Path(work) / n for n in ("provider", "worker"))
@@ -100,30 +114,33 @@ def main():
                         provider=build("provider", provider), worker=build("worker", worker))
         dest = Path(work) / "trial"
         issues = run(provider, worker, dest, opt.seconds, opt.mode, 2, opt.holdout,
-                     encrypted=opt.encrypted_exit,
+                     encrypted=opt.encrypted_exit, exit_rtt_ms=opt.exit_rtt_ms,
                      account_ceiling=8, expected_revision=opt.expected_revision)
         data = json.loads((dest / "result.json").read_text())
         report = summarize(data, opt.expected_revision, opt.seconds)
         report.update(identity=identity, historical_screen=issues, seconds=opt.seconds,
-                      mode=opt.mode, holdout=opt.holdout,
+                      mode=opt.mode, holdout=opt.holdout, exit_rtt_ms=data.get("exit_rtt_ms", 0),
                       encrypted_exit=data.get("encrypted_exit"), requested_exit=opt.encrypted_exit)
         # A nonzero worker exit is independent of historical speed policy.
         for misses in report["failed_checks"].values():
             misses.extend(issue for issue in issues if issue.startswith("worker exit "))
             if data.get("encrypted_exit") is not opt.encrypted_exit:
                 misses.append("missing or mismatched exit fixture evidence")
+            if report["exit_rtt_ms"] != opt.exit_rtt_ms:
+                misses.append("missing or mismatched exit RTT setting")
             if identity["dirty"]:
                 misses.append("uncommitted source changes")
         report["latency_failures"] = latency_failures(report)
+        report["exit_gate_passed"] = opt.encrypted_exit and passed(report)
         output(opt.out / "screen.json", report)
-        print(identity, "encrypted_exit", data.get("encrypted_exit"))
+        print(identity, "encrypted_exit", data.get("encrypted_exit"), "exit_rtt_ms", report["exit_rtt_ms"])
         for phase in ("idle", "download", "upload", "post_load"):
             print(phase, {k: v for k, v in report["application"].get(phase, {}).items()
                           if k != "receiver_mbps"})
         print(report["path_counters"])
         for policy, misses in report["failed_checks"].items():
             print(policy, len(misses), "failures", misses[:10])
-        return int(bool(report["latency_failures"]) or all(report["failed_checks"].values()))
+        return int(not passed(report))
 
 
 if __name__ == "__main__":

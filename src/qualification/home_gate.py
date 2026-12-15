@@ -24,12 +24,14 @@ def ramp_summary(rates, seconds):
 
 def check(result, seconds, light_cycles, expected_revision=REVISION, *, policy="historical"):
     """Keep archived checks unchanged. Evaluate each Stage II policy on the whole trial."""
-    if policy not in ("historical", "strict", "latency"):
+    if policy not in ("historical", "strict", "latency", "exit"):
         raise ValueError("unknown qualification policy")
     latency = policy == "latency"
+    exit_gate = policy == "exit"
+    target = 100 if exit_gate else 150 if latency else 200
 
     def sufficient(rate):
-        return rate >= 150 if latency else rate > 200
+        return rate >= target if exit_gate or latency else rate > target
 
     problems = []
 
@@ -37,13 +39,23 @@ def check(result, seconds, light_cycles, expected_revision=REVISION, *, policy="
         if not ok:
             problems.append(message)
 
-    def rtts(values, where, quiet=False):
-        if not values or any(not math.isfinite(x) or x <= 0 for x in values):
+    def rtts(values, where, quiet=False, *, pinned=False):
+        if not values or any(type(x) not in (int, float) or not math.isfinite(x) or x <= 0 for x in values):
             problems.append(f"{where} missing or invalid RTT")
             return
         values = sorted(values)
-        require(values[-1] <= 200, f"{where} max {values[-1]:.3f} ms > 200")
         p95 = values[math.ceil(.95 * len(values)) - 1]
+        if exit_gate:
+            mid = median(values)
+            if pinned:
+                # Single-account diagnostics retain their own coverage and
+                # usability veto. They cannot stand in for end-to-end RTT.
+                require(mid <= 400, f"{where} median {mid:.3f} ms > 400")
+            else:
+                require(mid <= 150, f"{where} median {mid:.3f} ms > 150")
+                require(p95 < 200, f"{where} p95 {p95:.3f} ms >= 200")
+            return
+        require(values[-1] <= 200, f"{where} max {values[-1]:.3f} ms > 200")
         if policy == "strict":
             require(median(values) < 125, f"{where} median {median(values):.3f} ms >= 125")
         if latency:
@@ -53,6 +65,8 @@ def check(result, seconds, light_cycles, expected_revision=REVISION, *, policy="
 
     require(result.get("success") is True and result.get("stage") == "complete",
             "worker failed: " + str(result.get("error", result.get("stage"))))
+    if exit_gate:
+        require(result.get("encrypted_exit") is True, "encrypted exit required")
     granted = result.get("granted_accounts") or []
     grant_set = set(granted)
     require(result.get("configured_accounts") == 15 and len(granted) == 8
@@ -116,7 +130,6 @@ def check(result, seconds, light_cycles, expected_revision=REVISION, *, policy="
             require(sufficient(floor), f"{direction} weakest post-ramp 10s {floor:.2f} Mbps")
             ramp = next(((i + 4) / 2 for i in range(n - 3)
                          if sufficient(min(rates[i:i+4]))), None)
-            target = 150 if latency else 200
             require(ramp is not None and ramp <= 5,
                     f"{direction} failed sustained {target} Mbps ramp within 5s (observed {ramp})")
             if policy != "historical":
@@ -155,14 +168,14 @@ def check(result, seconds, light_cycles, expected_revision=REVISION, *, policy="
                 errors += 1
             if pinned:
                 require(s.get("account") in grant_set, "probe outside committed account grant")
-                samples[s["phase"], s["account"]].append(s["rtt_ms"])
+                samples[s["phase"], s["account"]].append(s.get("rtt_ms"))
             else:
                 require(s.get("account") == "", "adaptive probe must use normal scheduler")
-                adaptive[s["phase"]].append(s["rtt_ms"])
+                adaptive[s["phase"]].append(s.get("rtt_ms"))
     require(errors == 0, f"{errors} account probe errors")
     stages = ["idle", "download", "upload", "post_load", *expected] if light_cycles else ["idle", "download", "upload", "post_load"]
     for stage in stages:
         rtts(adaptive[stage], f"{stage} adaptive mail-to-exit", stage not in ("download", "upload"))
         for who in granted:
-            rtts(samples[stage, who], f"{stage} {who}", stage not in ("download", "upload"))
+            rtts(samples[stage, who], f"{stage} {who}", stage not in ("download", "upload"), pinned=True)
     return problems
