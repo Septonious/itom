@@ -399,10 +399,22 @@ func (s *session) Delete(folder string) error { s.count("DELETE"); return s.Sess
 func (s *session) Fetch(w *imapserver.FetchWriter, set imap.NumSet, o *imap.FetchOptions) error {
 	defer s.accountWork(false)()
 	s.count("FETCH")
-	if s.tail != nil && s.tail.capture != nil && s.tail.control(s.selectedFolder) && o != nil && len(o.BodySection) > 0 {
-		// The captures do not reveal which commands waited inside the
-		// provider. Apply the envelope to CONTROL reads only, before visibility.
-		time.Sleep(s.tail.observedService(time.Now(), s.user, s.serverSide, false, 0))
+	if s.tail != nil && s.tail.capture != nil && o != nil && len(o.BodySection) > 0 {
+		control := s.tail.control(s.selectedFolder)
+		if control || strings.HasPrefix(appendMetricClass(s.selectedFolder), "data-") {
+			delay, stalled := s.tail.fieldReadDelay(time.Now(), s.user, s.serverSide, control)
+			if stalled {
+				name, side := "DATA", "PHONE"
+				if control {
+					name = "CONTROL"
+				}
+				if s.serverSide {
+					side = "SERVER"
+				}
+				s.count("STALL_" + name + "_" + side)
+			}
+			time.Sleep(delay)
+		}
 	}
 	if o != nil && len(o.BodySection) > 0 && !isControlFolder(s.selectedFolder) {
 		if seq, ok := set.(imap.SeqSet); ok {

@@ -107,3 +107,53 @@ func TestDataStressTagBudget(t *testing.T) {
 		t.Fatal("bad sample count")
 	}
 }
+
+func TestFieldStallEndsOnOriginalDeadline(t *testing.T) {
+	var m fieldprofile.Matrix
+	for i := range m {
+		for side := range m[i] {
+			m[i][side] = make([]fieldprofile.Bin, 8)
+		}
+	}
+	// The 1632 ms DATA read in the first RC17 upload waited 1167 ms for row one.
+	if err := fieldprofile.BlockReader(m[2][1], 6, false, 133000, 1167000); err != nil {
+		t.Fatal(err)
+	}
+	if err := fieldprofile.BlockReader(m[1][1], 5, true, 144000, 499000); err != nil {
+		t.Fatal(err)
+	}
+	m[1][1][2].Fetch[5] = 20
+	var buf bytes.Buffer
+	if err := m.Write(&buf); err != nil || !bytes.HasPrefix(buf.Bytes(), []byte("rc18-250ms,")) {
+		t.Fatal(err)
+	}
+	c, err := fieldprofile.Read(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := fieldTail{capture: c, route: "rc8-home"}
+	start := time.Unix(100, 0)
+	f.mark("upload", start)
+	if !f.bindGrant("a01,a02,a03,a04,a05,a06,a09,a10") {
+		t.Fatal("grant")
+	}
+	check := func(ms int, user string, server, control bool, want int, hit bool) {
+		t.Helper()
+		d, b := f.fieldReadDelay(start.Add(time.Duration(ms)*time.Millisecond), user, server, control)
+		if b != hit || d != time.Duration(want)*time.Millisecond {
+			t.Fatalf("at %d got %v/%v, want %d/%v", ms, d, b, want, hit)
+		}
+	}
+	check(132, "a09", true, false, 0, false)
+	check(133, "a09", true, false, 1165, true)
+	check(133, "a09", false, false, 0, false)
+	check(133, "a09", true, true, 0, false)
+	check(133, "a10", true, false, 0, false)
+	check(1000, "a09", true, false, 298, true)
+	check(1300, "a09", true, false, 0, false)
+	f.mark("download", start)
+	check(133, "a09", true, false, 0, false)
+	check(500, "a06", true, true, 141, true)
+	check(630, "a06", true, true, 18, false)
+	check(650, "a06", true, true, 18, false)
+}

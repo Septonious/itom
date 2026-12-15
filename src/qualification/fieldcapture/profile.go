@@ -42,6 +42,7 @@ func (a report) profile(p pair, bounds string) (*fieldprofile.Matrix, error) {
 	}
 	m := new(fieldprofile.Matrix)
 	var dataSeen [2]bool
+	hasStall := false
 	for phase := range m {
 		start, end := times[2*phase], times[2*phase+1]
 		ticks := (end - start) / step
@@ -59,6 +60,7 @@ func (a report) profile(p pair, bounds string) (*fieldprofile.Matrix, error) {
 			}
 			type values [3][8][]int64
 			bins := make([]values, ticks)
+			m[phase][side] = make([]fieldprofile.Bin, ticks)
 			var used [3]int
 			var sweep bool
 			for _, w := range rows {
@@ -83,6 +85,15 @@ func (a report) profile(p pair, bounds string) (*fieldprofile.Matrix, error) {
 					if slot < 0 {
 						continue
 					}
+					if a.StallStress && (c[3] == 1 || c[3] == 2) && c[4] > 0 && c[6] >= 200_000 {
+						if c[6] > c[1] {
+							return nil, errors.New("first row after command completion")
+						}
+						if err := fieldprofile.BlockReader(m[phase][side], slot, c[3] == 1, c[0]-left, c[6]); err != nil {
+							return nil, err
+						}
+						hasStall = true
+					}
 					op := 0
 					if a.DataStress && c[3] == 4 && c[5] >= fieldprofile.LargeDataBytes {
 						op = 2
@@ -104,8 +115,8 @@ func (a report) profile(p pair, bounds string) (*fieldprofile.Matrix, error) {
 			if side == 0 && !sweep || used[0] == 0 || used[1] == 0 {
 				return nil, fmt.Errorf("phase %d side %d has incomplete evidence", phase, side)
 			}
-			for _, b := range bins {
-				var dst fieldprofile.Bin
+			for tick, b := range bins {
+				dst := &m[phase][side][tick]
 				for op, t := range []*[8]uint16{&dst.Fetch, &dst.Append, &dst.Data} {
 					for i, v := range b[op] {
 						if len(v) == 0 {
@@ -122,12 +133,14 @@ func (a report) profile(p pair, bounds string) (*fieldprofile.Matrix, error) {
 						t[i] = uint16((v[(len(v)-1)/2] + v[len(v)/2] + 1) / 2)
 					}
 				}
-				m[phase][side] = append(m[phase][side], dst)
 			}
 		}
 	}
 	if a.DataStress && (!dataSeen[0] || !dataSeen[1]) {
 		return nil, errors.New("need large DATA APPEND observations on both sides")
+	}
+	if a.StallStress && !hasStall {
+		return nil, errors.New("no slow first-row waits in selected phases")
 	}
 	return m, nil
 }

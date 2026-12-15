@@ -146,10 +146,11 @@ func run() error {
 	bounds := flag.String("windows", "", "eight comma-separated phone elapsed seconds, start and stop of idle, download, upload, recovery")
 	out := flag.String("out", "", "new numeric provider CSV (requires -windows)")
 	stress := flag.Bool("reader-stress", false, "diagnostic only: p95 of all successful CONTROL reads in each bin, including nonempty reads")
+	stallStress := flag.Bool("stall-stress", false, "include DATA tag floors and one calendar interval per observed slow CONTROL or DATA first row")
 	dataStress := flag.Bool("data-stress", false, "include large DATA APPEND median times as diagnostic tag occupancy floors")
 	flag.Parse()
-	if flag.NArg() != 2 || ((*stress || *dataStress) && *out == "") || (*out == "") != (*bounds == "") {
-		return errors.New("usage: fieldcapture [-windows intervals -out new.csv [-reader-stress] [-data-stress]] phone.zip server.zip")
+	if flag.NArg() != 2 || *stress && *stallStress || ((*stress || *dataStress || *stallStress) && *out == "") || (*out == "") != (*bounds == "") {
+		return errors.New("usage: fieldcapture [-windows intervals -out new.csv [-reader-stress] [-data-stress] | -stall-stress] phone.zip server.zip")
 	}
 	phone, server := map[string]stream{}, map[string]stream{}
 	if err := readArchive(flag.Arg(0), false, phone); err != nil {
@@ -164,7 +165,8 @@ func run() error {
 	}
 	a := analyze(p)
 	a.ReaderStress = *stress
-	a.DataStress = *dataStress
+	a.DataStress = *dataStress || *stallStress
+	a.StallStress = *stallStress
 	if *bounds != "" {
 		times, err := parseWindows(*bounds)
 		if err != nil {

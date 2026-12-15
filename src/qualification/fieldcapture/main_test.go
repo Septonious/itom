@@ -228,3 +228,36 @@ func TestDataStressSelectsOnlyLargeSuccessfulAppends(t *testing.T) {
 		t.Fatal("default profile changed", err)
 	}
 }
+
+func TestReaderBlocksFromFieldWindows(t *testing.T) {
+	p, err := match(archive(t, false), archive(t, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const bounds = "0,0.5,0.5,1,1,1.5,1.5,2"
+	a := analyze(p)
+	a.StallStress = true
+	if _, err := a.profile(p, bounds); err == nil {
+		t.Fatal("missing stalls")
+	}
+	p[1][3].Commands = append(p[1][3].Commands,
+		[9]int64{520000, 410000, 9, 2, 1, 300000, 340000},
+		[9]int64{510000, 410000, 10, 1, 1, 200, 253000},
+		[9]int64{525000, 430000, 1, 2, -1, 0, 410000},
+		[9]int64{515000, 450000, 2, 2, 1, 600000, 16000})
+	m, err := a.profile(p, bounds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := m[1][1][0], m[1][1][1]
+	if first.DataRead[6].Start != 20 || first.DataRead[6].Until != 360 || second.DataRead[6].Start != 0 || second.DataRead[6].Until != 110 || first.ControlRead[7].Until != 263 || second.ControlRead[7].Until != 13 {
+		t.Fatal(first, second)
+	}
+	if first.DataRead[0].Until != 0 || first.DataRead[1].Until != 0 || m[1][0][0].DataRead[6].Until != 0 || first.Fetch[6] != 14 {
+		t.Fatal("wrong role, side, transfer or command")
+	}
+	p[1][3].Commands = append(p[1][3].Commands, [9]int64{515000, 5000, 2, 2, 1, 10, 210000})
+	if _, err := a.profile(p, bounds); err == nil {
+		t.Fatal("bad first row time")
+	}
+}

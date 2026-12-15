@@ -68,7 +68,7 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
             profile_path = state / "profile.csv"
             profile_path.write_bytes(field_profile)
             args.extend(["-field-profile", profile_path])
-            idle_seconds = sum(row.startswith((b"rc8-250ms,0,0,", b"rc16-250ms,0,0,")) for row in field_profile.splitlines()) / 4
+            idle_seconds = sum(row.startswith((b"rc8-250ms,0,0,", b"rc16-250ms,0,0,", b"rc18-250ms,0,0,")) for row in field_profile.splitlines()) / 4
             if not 0 < idle_seconds <= 300:
                 raise ValueError("invalid observed idle window")
         if tail_source in OBSERVED:

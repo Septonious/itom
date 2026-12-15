@@ -83,6 +83,7 @@ func describe(rows stream) summary {
 }
 
 type report struct {
+	StallStress                                       bool `json:",omitempty"`
 	DataStress                                        bool `json:",omitempty"`
 	ReaderStress                                      bool `json:",omitempty"`
 	Adaptive                                          adaptiveCounts

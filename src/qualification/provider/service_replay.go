@@ -38,13 +38,13 @@ type serviceBin struct {
 }
 type serviceCapture [4][2][]serviceBin
 
-func (f *fieldTail) sample(now time.Time, user string, server bool) (*fieldprofile.Bin, int, int, time.Duration) {
+func (f *fieldTail) sample(now time.Time, user string, server bool) (*fieldprofile.Bin, int, int, time.Duration, time.Duration) {
 	if f == nil || f.capture == nil {
-		return nil, 0, 0, 0
+		return nil, 0, 0, 0, 0
 	}
 	phase := f.rc6.Load()
 	if phase == nil || now.Before(phase.at) {
-		return nil, 0, 0, 0
+		return nil, 0, 0, 0, 0
 	}
 	side, base := 0, 6*time.Millisecond
 	if server {
@@ -55,11 +55,11 @@ func (f *fieldTail) sample(now time.Time, user string, server bool) (*fieldprofi
 	rows := f.capture[phase.index][side]
 	i := int(now.Sub(phase.at) / f.interval())
 	if i >= len(rows) {
-		return nil, 0, 0, 0
+		return nil, 0, 0, 0, 0
 	}
 	slots := f.slots.Load()
 	if slots == nil {
-		return nil, 0, 0, 0
+		return nil, 0, 0, 0, 0
 	}
 	line := -1
 	for j, name := range slots {
@@ -69,9 +69,9 @@ func (f *fieldTail) sample(now time.Time, user string, server bool) (*fieldprofi
 		}
 	}
 	if line < 0 {
-		return nil, 0, 0, 0
+		return nil, 0, 0, 0, 0
 	}
-	return &rows[i], side, line, base
+	return &rows[i], side, line, base, now.Sub(phase.at) % f.interval()
 }
 
 // This stress case changes tag occupancy only. Subtract the link
@@ -81,7 +81,7 @@ func (f *fieldTail) dataTagDelay(now time.Time, user string, server bool, size i
 	if size < fieldprofile.LargeDataBytes {
 		return tag
 	}
-	row, side, line, base := f.sample(now, user, server)
+	row, side, line, base, _ := f.sample(now, user, server)
 	if row == nil || row.Data[line] == 0 {
 		return tag
 	}
@@ -90,22 +90,39 @@ func (f *fieldTail) dataTagDelay(now time.Time, user string, server bool, size i
 }
 
 func (f *fieldTail) observedService(now time.Time, user string, server bool, writer bool, tag time.Duration) time.Duration {
-	row, side, line, base := f.sample(now, user, server)
+	if !writer {
+		delay, _ := f.fieldReadDelay(now, user, server, true)
+		return delay
+	}
+	row, side, line, base, _ := f.sample(now, user, server)
+	if row == nil || row.Append[line] == 0 {
+		return 0
+	}
+	f.applied[side].Add(1)
+	return max(time.Millisecond, time.Duration(row.Append[line])*time.Millisecond-base-tag)
+}
+
+// fieldReadDelay applies at most one service wait. A blocked interval
+// can overlap many bins but it has a fixed end on the replay clock.
+func (f *fieldTail) fieldReadDelay(now time.Time, user string, server, control bool) (time.Duration, bool) {
+	row, side, line, base, position := f.sample(now, user, server)
 	if row == nil {
-		return 0
+		return 0, false
 	}
-	if writer {
-		v := row.Append[line]
-		if v == 0 {
-			return 0
+	var delay time.Duration
+	block := row.DataRead[line]
+	if control {
+		block = row.ControlRead[line]
+		delay = max(0, time.Duration(row.Fetch[line])*time.Millisecond-base)
+		if delay > 0 {
+			f.fetchApplied[side].Add(1)
 		}
-		f.applied[side].Add(1)
-		return max(time.Millisecond, time.Duration(v)*time.Millisecond-base-tag)
 	}
-	d := time.Duration(row.Fetch[line])*time.Millisecond - base
-	if d <= 0 {
-		return 0
+	if time.Duration(block.Start)*time.Millisecond <= position {
+		remaining := time.Duration(block.Until)*time.Millisecond - position - base
+		if remaining > delay {
+			return remaining, true
+		}
 	}
-	f.fetchApplied[side].Add(1)
-	return d
+	return delay, false
 }
