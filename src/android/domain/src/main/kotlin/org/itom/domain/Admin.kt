@@ -11,7 +11,7 @@ import kotlinx.serialization.json.*
 @Serializable data class AdminPending(val id: String, val owner: String = "", val state: String, val loss_deadline_ms: Long = 0, val healthy_since_ms: Long = 0, val server_time_ms: Long = 0) {
     val active: Boolean get() = state in setOf("armed", "observing", "rolling_back")
 }
-@Serializable data class AdminReply(val unlock_key: String = "", val ok: Boolean = false, val error: String? = null, val status: AdminStatus? = null, val pending: AdminPending? = null, val text: String = "", val data: String = "", val id: String = "", val total: Long = 0)
+@Serializable data class AdminReply(val unlock_key: String = "", val ok: Boolean = false, val error: String? = null, val status: AdminStatus? = null, val pending: AdminPending? = null, val text: String = "", val data: String = "", val id: String = "", val total: Long = 0, val chunk_bytes: Int = 0, val sha256: String = "", val offset: Long? = null)
 
 object AdminCodec {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }

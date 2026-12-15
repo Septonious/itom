@@ -3,6 +3,8 @@ package manager
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -47,13 +49,18 @@ func (u *UI) exportTrace() error {
 		return err
 	}
 	path := filepath.Join(directory, "ITOM_server_"+time.Now().UTC().Format("20060102T150405.000000000Z")+".zip")
+	fmt.Fprintln(u.Out, "Preparing server diagnostics archive…")
 	if err := writeTraceBundle(filepath.Join(u.State, "tunnel-server"), path); err != nil {
 		return err
 	}
 	fmt.Fprintln(u.Out, "Diagnostics archive:", path)
 	return nil
 }
-func writeTraceBundle(dir, path string) (err error) {
+func writeTraceBundle(dir, path string) error {
+	return writeTraceBundleWithMirror(dir, path, nil)
+}
+
+func writeTraceBundleWithMirror(dir, path string, mirror io.Writer) (err error) {
 	type source struct {
 		name string
 		file *os.File
@@ -113,7 +120,11 @@ func writeTraceBundle(dir, path string) (err error) {
 			os.Remove(path)
 		}
 	}()
-	z := zip.NewWriter(file)
+	var output io.Writer = file
+	if mirror != nil {
+		output = io.MultiWriter(file, mirror)
+	}
+	z := zip.NewWriter(output)
 	meta, e := z.Create("capture.json")
 	if e != nil {
 		return e
@@ -139,4 +150,14 @@ func writeTraceBundle(dir, path string) (err error) {
 // ExportDiagnostics writes the same bounded trace bundle used by the CLI.
 func ExportDiagnostics(state, path string) error {
 	return writeTraceBundle(filepath.Join(state, "tunnel-server"), path)
+}
+
+// ExportDiagnosticsDigest hashes the exact ZIP bytes as they are written,
+// including the directory produced by zip.Close. A failed close has no digest.
+func ExportDiagnosticsDigest(state, path string) (string, error) {
+	h := sha256.New()
+	if err := writeTraceBundleWithMirror(filepath.Join(state, "tunnel-server"), path, h); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

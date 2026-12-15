@@ -191,6 +191,43 @@ func (s *Server) handle(user servercfg.User, nonce string, w http.ResponseWriter
 	}
 	_ = json.NewEncoder(w).Encode(result)
 }
+
+const (
+	maxTraceArchive   = 64 << 20
+	legacyTraceChunk  = 128 << 10
+	initialTraceChunk = 64 << 10
+	maxTraceChunk     = 256 << 10 // Base64 plus metadata fits the 1 MiB admin response.
+)
+
+func (s *Server) readTraceRange(uid, id, epoch string, offset int64, length int, echoOffset bool) adminapi.Response {
+	if epoch == "" {
+		return adminapi.Response{Error: "ADMIN_EXPORT_NOT_FOUND"}
+	}
+	path := filepath.Join(s.State, "admin-exports", uid+"-"+epoch+"-"+id+".zip")
+	f, err := os.Open(path)
+	if err != nil {
+		return adminapi.Response{Error: "ADMIN_EXPORT_NOT_FOUND"}
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.Size() > maxTraceArchive || s.Now().Sub(st.ModTime()) >= tunnel.TraceRetentionSeconds*time.Second || offset > st.Size() || (echoOffset && offset == st.Size()) {
+		return adminapi.Response{Error: "ADMIN_EXPORT_NOT_FOUND"}
+	}
+	data := make([]byte, min(int64(length), st.Size()-offset))
+	n, err := f.ReadAt(data, offset)
+	if n != len(data) || err != nil && err != io.EOF {
+		return adminapi.Response{Error: "ADMIN_EXPORT_FAILED"}
+	}
+	if epoch != manager.TraceEpoch(filepath.Join(s.State, "tunnel-server")) {
+		return adminapi.Response{Error: "ADMIN_EXPORT_NOT_FOUND"}
+	}
+	reply := adminapi.Response{OK: true, ID: id, Total: st.Size(), Data: data}
+	if echoOffset {
+		reply.Offset = &offset
+	}
+	return reply
+}
+
 func pending(g servercfg.Guard, now time.Time) *adminapi.Pending {
 	if g.ID == "" {
 		return nil
@@ -324,7 +361,13 @@ func (s *Server) Execute(ctx context.Context, user servercfg.User, q adminapi.Re
 			return fail("ADMIN_EXPORT_FAILED")
 		}
 		path := filepath.Join(dir, user.ID+"-"+epoch+"-"+id+".zip")
-		if manager.ExportDiagnostics(s.State, path) != nil {
+		var digest string
+		if q.Text == "ranges-v1" {
+			digest, e = manager.ExportDiagnosticsDigest(s.State, path)
+		} else {
+			e = manager.ExportDiagnostics(s.State, path)
+		}
+		if e != nil {
 			return fail("ADMIN_EXPORT_FAILED")
 		}
 		time.AfterFunc(tunnel.TraceRetentionSeconds*time.Second, func() { _ = os.Remove(path) })
@@ -333,33 +376,37 @@ func (s *Server) Execute(ctx context.Context, user servercfg.User, q adminapi.Re
 			return fail("ADMIN_EXPORT_FAILED")
 		}
 		st, e := os.Stat(path)
-		if e != nil {
+		if e != nil || st.Size() <= 0 || st.Size() > maxTraceArchive {
+			_ = os.Remove(path)
 			return fail("ADMIN_EXPORT_FAILED")
 		}
-		return adminapi.Response{OK: true, ID: id, Total: st.Size()}
+		if digest == "" {
+			return adminapi.Response{OK: true, ID: id, Total: st.Size()}
+		}
+		// Avoid opening a second authenticated stream just to read the first
+		// block. The ordinary range path applies the same epoch and size fences.
+		reply := s.readTraceRange(user.ID, id, epoch, 0, initialTraceChunk, true)
+		if !reply.OK {
+			_ = os.Remove(path)
+			return fail(reply.Error)
+		}
+		reply.SHA256 = digest
+		reply.ChunkBytes = maxTraceChunk
+		return reply
 	case "diagnostics_chunk":
-		if !validID(q.ID) || q.Offset < 0 || q.Offset > 64<<20 {
+		if !validID(q.ID) || q.Offset < 0 || q.Offset > maxTraceArchive || q.Length < 0 || q.Length > maxTraceChunk {
 			return fail("ADMIN_EXPORT_INVALID")
 		}
 		epoch := manager.TraceEpoch(filepath.Join(s.State, "tunnel-server"))
-		if epoch == "" {
-			return fail("ADMIN_EXPORT_NOT_FOUND")
+		length := q.Length
+		if length == 0 {
+			length = legacyTraceChunk
 		}
-		f, e := os.Open(filepath.Join(s.State, "admin-exports", user.ID+"-"+epoch+"-"+q.ID+".zip"))
-		if e != nil {
-			return fail("ADMIN_EXPORT_NOT_FOUND")
+		reply := s.readTraceRange(user.ID, q.ID, epoch, q.Offset, length, q.Length != 0)
+		if !reply.OK {
+			return fail(reply.Error)
 		}
-		defer f.Close()
-		st, e := f.Stat()
-		if e != nil || s.Now().Sub(st.ModTime()) >= tunnel.TraceRetentionSeconds*time.Second || q.Offset > st.Size() {
-			return fail("ADMIN_EXPORT_NOT_FOUND")
-		}
-		b := make([]byte, min(int64(128<<10), st.Size()-q.Offset))
-		n, e := f.ReadAt(b, q.Offset)
-		if e != nil && e != io.EOF {
-			return fail("ADMIN_EXPORT_FAILED")
-		}
-		return adminapi.Response{OK: true, ID: q.ID, Data: b[:n], Total: st.Size()}
+		return reply
 	}
 	if !mutation(q.Operation) {
 		return fail("ADMIN_OPERATION_UNAVAILABLE")

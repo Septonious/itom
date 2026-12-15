@@ -240,7 +240,14 @@ private enum class AdminSection(val label: String, val description: String, val 
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SmallNote(transfer.message)
                             if (transfer.running) {
-                                LinearProgressIndicator(progress = { transfer.progress }, modifier = Modifier.fillMaxWidth())
+                                val step = transfer.progress
+                                val fraction = step?.downloadFraction
+                                if (step != null && fraction != null) {
+                                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                                    step.downloadLabel { bytes -> android.text.format.Formatter.formatShortFileSize(context, bytes) }?.let { SmallNote(it) }
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
                                 SmallNote("You can leave this screen. Keep the VPN connected.")
                             }
                         }

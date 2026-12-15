@@ -40,6 +40,7 @@ type Request struct {
 	Transport   *Resources `json:"transport,omitempty"`
 	Challenge   string     `json:"challenge,omitempty"`
 	Offset      int64      `json:"offset,omitempty"`
+	Length      int        `json:"length,omitempty"`
 }
 type Mail struct {
 	Host     string `json:"host"`
@@ -57,15 +58,18 @@ type Resources struct {
 	LoginParallelism    int    `json:"login_parallelism"`
 }
 type Response struct {
-	UnlockKey string   `json:"unlock_key,omitempty"`
-	OK        bool     `json:"ok"`
-	Error     string   `json:"error,omitempty"`
-	Status    *Status  `json:"status,omitempty"`
-	Pending   *Pending `json:"pending,omitempty"`
-	Text      string   `json:"text,omitempty"`
-	Data      []byte   `json:"data,omitempty"`
-	ID        string   `json:"id,omitempty"`
-	Total     int64    `json:"total,omitempty"`
+	UnlockKey  string   `json:"unlock_key,omitempty"`
+	OK         bool     `json:"ok"`
+	Error      string   `json:"error,omitempty"`
+	Status     *Status  `json:"status,omitempty"`
+	Pending    *Pending `json:"pending,omitempty"`
+	Text       string   `json:"text,omitempty"`
+	Data       []byte   `json:"data,omitempty"`
+	ID         string   `json:"id,omitempty"`
+	Total      int64    `json:"total,omitempty"`
+	ChunkBytes int      `json:"chunk_bytes,omitempty"`
+	SHA256     string   `json:"sha256,omitempty"`
+	Offset     *int64   `json:"offset,omitempty"`
 }
 type Pending struct {
 	Owner          string `json:"owner"`

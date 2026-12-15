@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.itom.domain.*
 
-data class ExportStatus(val generation: Long, val running: Boolean, val progress: Float, val message: String)
+data class ExportStatus(val generation: Long, val running: Boolean, val progress: TraceProgress?, val message: String)
 
 /** Owned by AppGraph. Only the current authenticated VPN may fetch chunks.
  * Neither an Activity nor a tab's composition is retained during the copy. */
@@ -22,22 +22,28 @@ class ServerTraceExport(
     @Synchronized fun start(destination: Uri, generation: Long) {
         if (state.value?.running == true) return
         fun current(): Boolean = backend.snapshot.value.let { it.generation == generation && it.phase == Phase.CONNECTED }
-        val running = ExportStatus(generation, true, 0f, "Saving server diagnostics")
+        val running = ExportStatus(generation, true, TraceProgress(TracePhase.PREPARING), "Preparing server diagnostics")
         state.value = running
         scope.launch(Dispatchers.IO) {
             try {
                 check(current())
-                checkNotNull(resolver.openOutputStream(destination, "wt")).use { stream ->
-                    copyServerTrace(stream, ::current, backend::adminCall) {
-                        state.value = running.copy(progress = it)
+                copyServerTrace({ checkNotNull(resolver.openOutputStream(destination, "wt")) }, ::current, backend::adminCall) {
+                    val label = when (it.phase) {
+                        TracePhase.PREPARING -> "Preparing server diagnostics"
+                        TracePhase.DOWNLOADING -> "Downloading server diagnostics"
+                        TracePhase.CHECKING -> "Checking the archive"
+                        TracePhase.SAVING -> "Finishing the file"
                     }
+                    state.value = running.copy(progress = it, message = label)
                 }
-                state.value = ExportStatus(generation, false, 1f, "Server diagnostics saved")
+                currentCoroutineContext().ensureActive()
+                check(current())
+                state.value = ExportStatus(generation, false, null, "Server diagnostics saved")
             } catch (e: CancellationException) {
                 state.value = null
                 throw e
             } catch (_: Exception) {
-                state.value = ExportStatus(generation, false, 0f, "Export incomplete. Discard the partial file and retry while connected.")
+                state.value = ExportStatus(generation, false, null, "Export incomplete. Discard the partial file and retry while connected.")
             }
         }
     }
