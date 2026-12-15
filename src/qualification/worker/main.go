@@ -140,6 +140,7 @@ type result struct {
 	Success                      bool     `json:"success"`
 	Stage                        string   `json:"stage"`
 	Error                        string   `json:"error,omitempty"`
+	ControlReadiness             *controlReadiness `json:"control_readiness,omitempty"`
 	StartupMS                    int64    `json:"startup_ms"`
 	ClientStartMS                int64    `json:"client_start_ms"`
 	IdleMS, LoadedMS, AfterMS    []float64
@@ -194,6 +195,7 @@ func run() (err error) {
 	minimumReadyAccounts := flag.Int("minimum-ready-accounts", 0, "explicit degraded fixture only: minimum ready account roles before transferring")
 	lightCycles := flag.Int("light-cycles", 0, "cycles of simultaneous TCP opens, bidirectional bursts and true application idle")
 	activeGrant := flag.Int("active-grant", 0, "number of provisioned accounts in the fixed qualification grant; zero uses all")
+	waitReaders := flag.Bool("wait-control-readers", false, "wait for all standing server readers before paired trial")
 	productionGrant := flag.Bool("production-grant", false, "exercise production grant negotiation with the complete profile")
  accountCeiling := flag.Int("account-ceiling", 0, "authenticated maximum allocated accounts; zero permits adaptive borrowing")
 	encryptedExit := flag.Bool("encrypted-exit", false, "use authenticated TLS foreign-exit fixture")
@@ -412,6 +414,7 @@ func run() (err error) {
 	}
 	serverDone := make(chan error, 1)
 	go func() {
+		defer close(serverDone)
 		serverDone <- serveFixture(ctx, cfg, filepath.Join(*state, "server"), listener.Addr().String(), echo.Addr().String(), packetTarget, *encryptedExit, time.Duration(*exitRTTMS)*time.Millisecond)
 	}()
 	defer func() {
@@ -462,6 +465,20 @@ func run() (err error) {
 			r.InitialRecoveredClientBytes += int64(amount)
 		}
 	}
+	deadline := time.Now().Add(45 * time.Second)
+	if *waitReaders {
+		if !*productionGrant || configured != 15 || *accountCeiling != 8 {
+			return errors.New("paired readiness requires full-profile eight-account admission")
+		}
+		r.Stage = "server_readers"
+		r.ControlReadiness = &controlReadiness{}
+		waitCtx, stop := context.WithDeadline(ctx, deadline)
+		err = r.ControlReadiness.wait(waitCtx, p.Metrics, serverDone, configured)
+		stop()
+		if err != nil {
+			return err
+		}
+	}
 	r.Stage = "startup"
 	started := time.Now()
 	client, err := startPerformanceClient(ctx, profile, filepath.Join(*state, "client"), *frontend, *packets, *cellular)
@@ -481,7 +498,14 @@ func run() (err error) {
 		}
 	}()
 	defer func() { r.Diagnostics = json.RawMessage(client.Diagnostics()) }()
-	ready := time.NewTimer(45 * time.Second)
+	window := 45 * time.Second
+	if *waitReaders {
+		window = time.Until(deadline)
+		if window <= 0 {
+			return errors.New("paired readiness timed out")
+		}
+	}
+	ready := time.NewTimer(window)
 	defer ready.Stop()
 	requiredLines := client.Stats().TotalLines
 	if *productionGrant {
@@ -540,8 +564,14 @@ func run() (err error) {
 	// stream of legacy RU-only probes. Existing TLS echo remains independent.
 	var phaseMarks []pathPhaseMark
 	probePhase := func(name string) {
-  dnsFixture.phase(name)
-		phaseMarks=append(phaseMarks,pathPhaseMark{name,time.Now().UnixMicro()})
+		dnsFixture.phase(name)
+		mark := pathPhaseMark{name: name, at: time.Now().UnixMicro()}
+		// Attribute adaptive samples to individual light intervals. The pinned
+		// sweep takes four seconds, so retain its coverage across repetitions.
+		if *lightCycles > 1 && (strings.HasPrefix(name, "burst_") || strings.HasPrefix(name, "idle_after_")) {
+			mark.adaptive = fmt.Sprintf("%d_%s", len(r.Light)+1, name)
+		}
+		phaseMarks = append(phaseMarks, mark)
 	}
 	probePhase("idle")
 	var capture pathCaptureClient

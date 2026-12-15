@@ -2,12 +2,48 @@ name: ITOM 2.0 Stage II qualification
 on:
   push:
     branches: [work-2.0-stage2-development]
+    paths:
+      - .github/workflows/**
+      - engine/**
+      - src/core/**
+      - src/mailstream/**
+      - src/multidns/**
+      - src/native/**
+      - src/qualification/**
+      - scripts/stage2/**
+      - docs/stage2/experiments/**
   pull_request:
     branches: [work-2.0-stage2-development]
+    paths:
+      - .github/workflows/**
+      - engine/**
+      - src/core/**
+      - src/mailstream/**
+      - src/multidns/**
+      - src/native/**
+      - src/qualification/**
+      - scripts/stage2/**
+      - docs/stage2/experiments/**
   workflow_dispatch:
+    inputs:
+      extended:
+        type: boolean
+        description: Include LITERAL+, provider holdout, mobile and mixed replay diagnostics
+        default: false
 
 permissions:
   contents: read
+
+concurrency:
+  group: itom-stage2-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOWORK: 'off'
+  GOTOOLCHAIN: local
+  PYTHONDONTWRITEBYTECODE: '1'
+  # This is the protocol marker. The candidate must also match GITHUB_SHA.
+  REVISION: itom-2-0-rc18
 
 jobs:
   standalone:
@@ -25,7 +61,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.1'
-          cache: false
+          cache-dependency-path: engine/go.sum
       - name: Fetch pinned dependencies
         working-directory: engine
         run: go mod download
@@ -35,17 +71,177 @@ jobs:
         run: python3 scripts/stage2/qualify.py --out "$RUNNER_TEMP/stage2"
       - name: Publish verdicts
         if: always()
-        run: |
-          if test -f "$RUNNER_TEMP/stage2/report.md"; then
-            cat "$RUNNER_TEMP/stage2/report.md" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo 'Stage II qualification incomplete. No report was produced.' >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+        run: cat "$RUNNER_TEMP/stage2/report.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: stage2-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/stage2
+          if-no-files-found: error
+          retention-days: 30
+
+  transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            engine
+            src
+            .github/workflows
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache-dependency-path: src/*/go.sum
+      - name: Check native evidence and comparison boundaries
+        working-directory: src/qualification
+        run: python3 -m unittest test_home_gate test_stage2_gate test_compare_native
+      - name: Fetch pinned dependencies
+        run: |
+          for module in mailstream qualification core native; do
+            (cd "src/$module" && go mod download)
+          done
+      - name: Verify writer, grant, delivery, recovery, native fixture and TLS exit controls
+        env:
+          GOPROXY: 'off'
+        run: |
+          cd src/mailstream
+          go test -mod=readonly -race -count=3 -shuffle=on -run 'Test.*(BootstrapReply|AdaptiveBatch|SlowPublication|ControlWake|ControlBurst|ControlTurn|FeedbackProgress|SmallReceipt|LiveControlPage|PublisherKeepalive|RC5FeedbackBatch|CommittedIdleFeedback|ControlWriterFresh|Interactive|FeedbackBursts|RC35Urgent|RC35Shared|PinnedProbe|IdleSelection|Home|Pacing|Delivery|PathEcho|Probe|QueueGuard|Guard|RC2[12]|RC19|Radio|ControlTail|MaintenanceRefuses)' .
+          go test -mod=readonly -count=1 -run '^TestWriterKeepaliveTimeoutDuringVideoRecovers$' .
+          cd ../qualification
+          go test -mod=readonly -count=1 ./...
+          cd ../core
+          go test -mod=readonly -race -count=2 -shuffle=on ./relay ./exitpolicy
+          go test -mod=readonly -race -count=2 -run 'ExitHints|ExitMenu' ./tunnel ./manager
+          cd ../native
+          go test -mod=readonly -count=1 -run '^TestCandidateTransportVersion$' .
+
+  native:
+    needs: transport
+    strategy:
+      fail-fast: false
+      matrix:
+        route: [full, direct]
+        profile: ${{ fromJSON((inputs.extended || (github.event_name == 'push' && contains(github.event.head_commit.message, '[extended-home]'))) && '["home","literal-plus","holdout","paired"]' || '["home"]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      GOMEMLIMIT: 768MiB
+      GOMAXPROCS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+          sparse-checkout: |
+            engine
+            src
+      - uses: actions/checkout@v4
+        with:
+          path: rc17
+          ref: be9ee8cf56d425053d15997ed81d883e8f5fc857
+          persist-credentials: false
+          sparse-checkout: |
+            engine
+            src
+      - uses: actions/checkout@v4
+        with:
+          path: rc18
+          ref: d70f19e09315e9c2dd3c6f3d4332b1d255eeed5d
+          persist-credentials: false
+          sparse-checkout: |
+            engine
+            src
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache-dependency-path: candidate/src/qualification/go.sum
+      - name: Fetch the shared fixture dependencies
+        working-directory: candidate/src/qualification
+        run: go mod download
+      - name: Compare both pinned transports on the same runner
+        env:
+          ROUTE: ${{ matrix.route }}
+          PROFILE: ${{ matrix.profile }}
+          GOPROXY: 'off'
+        shell: bash
+        run: |
+          failed=0
+          measure() {
+            local trial="$1"
+            shift
+            python3 candidate/src/qualification/compare_native.py "$RUNNER_TEMP/native/$trial" \
+              --candidate "$GITHUB_SHA" --revision "$REVISION" --rc17 rc17 --rc18 rc18 \
+              --route "$ROUTE" "$@" || failed=1
+          }
+          case "$PROFILE" in
+            home) measure short --seconds 15
+                  measure long --seconds 60 ;;
+            literal-plus) measure short --seconds 15 --mode plus
+                          measure long --seconds 60 --mode plus ;;
+            holdout) measure holdout --seconds 15 --holdout ;;
+            paired)
+              for timing in direct exit rc16-a rc16-b rc22-home rc22-cell; do
+                measure "$timing" --replay "$timing"
+              done ;;
+            *) exit 1 ;;
+          esac
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-${{ matrix.route }}-${{ matrix.profile }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native
+          if-no-files-found: error
+          retention-days: 30
+
+  mobile:
+    if: inputs.extended || (github.event_name == 'push' && contains(github.event.head_commit.message, '[extended-home]'))
+    needs: transport
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOMEMLIMIT: 768MiB
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            engine
+            src
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache-dependency-path: src/qualification/go.sum
+      - name: Fetch pinned dependencies
+        working-directory: src/qualification
+        run: go mod download
+      - name: Compare cellular workloads and verify fresh HTTPS after transfer
+        env:
+          GOPROXY: 'off'
+        shell: bash
+        run: |
+          failed=0
+          mobile_trial() {
+            local trial="$1"
+            shift
+            python3 src/qualification/mobile_screen.py "$RUNNER_TEMP/mobile/$trial" \
+              --revision "$REVISION" "$@" || failed=1
+          }
+          mkdir "$RUNNER_TEMP/mobile"
+          mobile_trial file --rates 5-5 --workload file
+          mobile_trial slow --rates 5-5 --workload timed
+          mobile_trial moderate --rates 20-10 --workload timed
+          mobile_trial moderate-exit --rates 20-10 --workload timed --exit
+          mobile_trial fast-exit --rates 170-88 --workload timed --exit
+          mobile_trial drain --rates 5-5 --workload drain
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mobile/*/mobile.json
           if-no-files-found: error
           retention-days: 30

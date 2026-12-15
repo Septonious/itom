@@ -96,7 +96,7 @@ A local Linux build from the exact selected Git archive was byte-identical to th
 
 ### Reproduce the comparison
 
-Use a clean checkout of the exact source for each native run. Follow the [workflow](../../.github/workflows/itom-2-native-home.yml) with two separate direct jobs and two paired jobs. Use a unique new directory for every trial. The native harness writes its evidence before returning a nonzero result when both policies fail.
+Use a clean checkout of the exact source for each native run. Follow the [workflow](https://github.com/Septonious/itom/blob/445fe5ccaaf4e0d96d1425fe4ec9c214c38516fd/.github/workflows/itom-2-native-home.yml) with two separate direct jobs and two paired jobs. Use a unique new directory for every trial. The native harness writes its evidence before returning a nonzero result when both policies fail.
 
 ```sh
 export GOWORK=off PYTHONDONTWRITEBYTECODE=1 GOMEMLIMIT=768MiB

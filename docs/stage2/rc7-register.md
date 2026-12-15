@@ -7,7 +7,7 @@ Each distribution is **minimum / median / p95 / maximum in milliseconds (replies
 - h1–2 and h3–4 use the ordinary direct and exit paths with synchronizing literals. h5–6 use non-synchronizing literals. h7–10 repeat the four configurations at 60 seconds. h11–12 are the delayed-service holdouts. The ordinary short runs use 15 seconds per direction.
 - The mobile rows use 5/5 for file, slow and drain, 20/10 for moderate and 170/88 Mbps for fast. Timed runs cancel active downloads. The fixed file and unbounded origin test different obligations.
 - s1–3 cover command delay and dynamic grants, s4–5 churn, s6–9 packet trains, s10–13 mixed direct and exit traffic, s14–17 observed service with late or early visibility and s18–19 exchanged routes. s20–21 rotate RC6 cost ranks. s22–23 fix service by line, s24 penalizes the two spare lines, s25–26 restore startup pressure with fixed service.
-- s8–9, s12–13 and s23/26 are archived RC4, RC5 and RC6 products with qualification harness overlays. Their expected dirty checkouts are recorded separately. See the [replay matrix](../../.github/workflows/itom-2-mail-replay.yml) for the frozen inputs.
+- s8–9, s12–13 and s23/26 are archived RC4, RC5 and RC6 products with qualification harness overlays. Their expected dirty checkouts are recorded separately. See the [replay matrix](https://github.com/Septonious/itom/blob/2fc9068ffbf837d871091ba593abcd3730d416c6/.github/workflows/itom-2-mail-replay.yml) for the frozen inputs.
 - The second table in each section names failed 400 ms checks and missing data. For pinned observations the account is the same in both directions. An adaptive reply can use different lines. A lost sample counts even when the remaining median looks good.
 
 ## Packaged RC7

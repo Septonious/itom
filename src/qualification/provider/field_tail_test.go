@@ -134,3 +134,29 @@ func TestRC6CohortKeepsSlotAndBracketsStandby(t *testing.T) {
 		}
 	}
 }
+
+func TestGrantOrdinalUsesAllEightRanks(t *testing.T) {
+	grant := "a01,a02,a03,a04,a05,a06,a09,a10"
+	for _, route := range []string{"direct", "exit"} {
+		f := &fieldTail{route: route, ordinal: true}
+		if f.rank("a01", 0) != -1 || !f.bindGrant(grant) || !f.bindGrant(grant) ||
+			f.bindGrant("a01,a02,a03,a04,a05,a06,a10,a09") {
+			t.Fatal("expected one fixed grant in negotiated order")
+		}
+		now := time.Now()
+		f.mark("download", now)
+		for bin := range 8 {
+			seen := [8]bool{}
+			for i, user := range f.slots.Load() {
+				rank := f.rank(user, bin)
+				if rank != (i+3*bin)%8 || seen[rank] {
+					t.Fatalf("%s bin %d rank %d for %s", route, bin, rank, user)
+				}
+				seen[rank] = true
+			}
+		}
+		if f.service(now, "a07", false, 0) != 0 || f.service(now, "a09", true, 0) <= 0 {
+			t.Fatal("service must be restricted to the bound grant")
+		}
+	}
+}

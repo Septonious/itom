@@ -59,6 +59,7 @@ type counts struct {
  appendByClass map[string]appendClassStats
 	sync.Mutex
 	live, peak, logins map[string]int
+	controlReaders     map[string]int
 	commands           map[string]uint64
 	appendBytes        uint64
 	appendVisibilityUS, appendTaggedUS uint64
@@ -74,6 +75,7 @@ type counts struct {
 type session struct {
 	tail *fieldTail
 	serverSide bool
+	controlReady bool
 	imapserver.Session
 	counts                     *counts
 	user                       string
@@ -117,7 +119,35 @@ func (s *session) Login(user, password string) error {
 	s.counts.peak[user] = max(s.counts.peak[user], s.counts.live[user])
 	return nil
 }
+// Only the paired fixture waits for live, server-side CONTROL readers.
+// Multiple sockets for one mailbox never count as additional accounts.
+func (s *session) setControlReady(ready bool) {
+	if !s.serverSide || s.user == "" || s.counts.controlReaders == nil || s.controlReady == ready {
+		return
+	}
+	s.counts.Lock()
+	defer s.counts.Unlock()
+	s.controlReady = ready
+	if ready {
+		s.counts.controlReaders[s.user]++
+	} else if s.counts.controlReaders[s.user] > 1 {
+		s.counts.controlReaders[s.user]--
+	} else {
+		delete(s.counts.controlReaders, s.user)
+	}
+}
+
+func (s *session) Unselect() error {
+	err := s.Session.Unselect()
+	if err == nil {
+		s.setControlReady(false)
+		s.selectedFolder = ""
+	}
+	return err
+}
+
 func (s *session) Close() error {
+	s.setControlReady(false)
 	if s.user != "" {
 		s.counts.Lock()
 		s.counts.live[s.user]--
@@ -438,7 +468,12 @@ func (s *session) Fetch(w *imapserver.FetchWriter, set imap.NumSet, o *imap.Fetc
 			time.Sleep(s.dataFetchDelay)
 		}
 	}
-	return s.Session.Fetch(w, set, o)
+	err := s.Session.Fetch(w, set, o)
+	if err == nil && s.serverSide && o != nil && len(o.BodySection) > 0 &&
+		(isControlFolder(s.selectedFolder) || appendMetricClass(s.selectedFolder) == "control") {
+		s.setControlReady(true)
+	}
+	return err
 }
 func (s *session) Store(w *imapserver.FetchWriter, set imap.NumSet, f *imap.StoreFlags, o *imap.StoreOptions) error {
 	defer s.accountWork(true)()
@@ -568,6 +603,8 @@ func run() error {
 	mutationRowCost := flag.Duration("mutation-row-cost", 0, "per UID STORE service time; independent of APPEND and NOOP")
 	earlyVisible := flag.Bool("early-visible", false, "shift half of CONTROL service after publication in a field-tail diagnostic")
 	tailProfile := flag.String("field-profile", "", "paired RC8 numeric CONTROL timing bins")
+	watchReaders := flag.Bool("watch-control-readers", false, "count live server CONTROL readers for paired trials")
+	ordinal := flag.Bool("grant-ordinal", false, "rotate direct or exit timing ranks over the negotiated grant")
 	tailRoute := flag.String("field-tail", "", "CONTROL service envelope (direct, exit, rc6, rc6-lines, rc6-adverse, rc16-a, rc16-b, rc22-home, rc22-cell, rc8-home, rc8-cell)")
 	appendService := flag.Duration("append-service", 0, "all APPEND per-command provider cost before mailbox visibility, with independent bounded jitter")
 	appendTagDelay := flag.Duration("append-tag-delay",0,"additional tagged-response delay after mailbox commit; independent diagnostic stress")
@@ -638,8 +675,14 @@ func run() error {
 		backend.AddUser(imapmemserver.NewUser(fmt.Sprintf("a%02d", n+1), "fixture-only"))
 	}
 	stats := &counts{messageSizes: map[string]map[imap.UID]int64{}, deletedUIDs: map[string]map[imap.UID]bool{}, metadata: map[string]*sync.RWMutex{}, largeData: map[string]bool{}, seeded: map[string]bool{}, live: map[string]int{}, peak: map[string]int{}, logins: map[string]int{}, commands: map[string]uint64{}, appendSizes: map[string]uint64{}}
+	if *watchReaders {
+		stats.controlReaders = make(map[string]int)
+	}
 	if *earlyVisible && *tailRoute == "" {
 		return fmt.Errorf("early-visible requires field-tail")
+	}
+	if *ordinal && *tailRoute != "direct" && *tailRoute != "exit" {
+		return fmt.Errorf("grant-ordinal requires direct or exit timing")
 	}
 	var tail *fieldTail
 	custom := *tailRoute == "rc8-home" || *tailRoute == "rc8-cell"
@@ -654,7 +697,7 @@ func run() error {
 		if *tailRoute != "direct" && *tailRoute != "exit" && *tailRoute != "rc6" && *tailRoute != "rc6-lines" && *tailRoute != "rc6-adverse" && observedRuns[*tailRoute] == nil {
 			return fmt.Errorf("unknown field tail %q", *tailRoute)
 		}
-		tail = &fieldTail{capture: observedRuns[*tailRoute].matrix(), route: *tailRoute, earlyVisible: *earlyVisible}
+		tail = &fieldTail{capture: observedRuns[*tailRoute].matrix(), route: *tailRoute, earlyVisible: *earlyVisible, ordinal: *ordinal}
 	}
 	var uploadReaderPort atomic.Int32
 	caps := imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapIdle: {}, imap.CapUIDPlus: {}, imap.CapUnselect: {}}
@@ -738,7 +781,7 @@ func run() error {
 	mux.HandleFunc("/phase", func(w http.ResponseWriter, r *http.Request) {
 		now := time.Now()
 		if tail != nil {
-			if tail.capture != nil && !tail.bindGrant(r.URL.Query().Get("grant")) {
+			if (tail.capture != nil || tail.ordinal) && !tail.bindGrant(r.URL.Query().Get("grant")) {
 				http.Error(w, "missing or changed eight-account grant", http.StatusBadRequest)
 				return
 			}
@@ -755,6 +798,9 @@ func run() error {
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 		stats.Lock()
 		defer stats.Unlock()
+		if stats.controlReaders != nil {
+			stats.commands["READY_CONTROL_ALIASES"] = uint64(len(stats.controlReaders))
+		}
 		if tail != nil {
 			stats.commands["TAIL_PHONE"] = tail.applied[0].Load()
 			stats.commands["TAIL_SERVER"] = tail.applied[1].Load()
@@ -771,6 +817,14 @@ func run() error {
 	defer web.Close()
 	go web.Serve(control)
 	ready := map[string]any{"client_port": ports[0], "server_port": ports[1], "root": certPath, "key": keyPath, "metrics": "http://" + control.Addr().String() + "/metrics", "accounts": *accounts, "variable": *variable, "client_upload_mbps": *clientUpload, "client_download_mbps": *clientDownload, "client_shared_mbps": *clientMbps, "server_shared_mbps": 1000}
+	if tail != nil {
+		ready["tail_source"] = tail.route
+		if tail.ordinal {
+			ready["mapping"] = "grant-ordinal-v1"
+		} else if tail.capture != nil {
+			ready["mapping"] = "observed-ordinal-v1"
+		}
+	}
 	body, _ := json.MarshalIndent(ready, "", "  ")
 	if err = os.WriteFile(filepath.Join(*dir, "provider.json"), body, 0600); err != nil {
 		return err

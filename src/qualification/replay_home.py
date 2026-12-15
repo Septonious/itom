@@ -7,8 +7,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from home_gate import check
 from latency_floor import latency_failures
-from run_home import CUSTOM, OBSERVED, HERE, build, output, run
+from run_home import CELLULAR_CAP, CUSTOM, OBSERVED, HERE, build, output, paired_mapping, run
 from stage2_screen import distribution, summarize
 
 
@@ -65,7 +66,7 @@ def client_samples(directory, phases):
     return samples
 
 
-def main():
+def main(argv=None, *, prebuilt=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path)
     parser.add_argument('--revision', required=True)
@@ -80,7 +81,7 @@ def main():
     parser.add_argument("--early-visible", action="store_true", help="control visibility sensitivity with constant tag budget")
     parser.add_argument("--field-profile", type=Path, help="numeric CSV from the paired RC8 Go importer")
     parser.add_argument("--exit-rtt-ms", type=int, default=0, help="added RTT on the encrypted loopback exit")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.exit_rtt_ms and (args.field_mix != "exit" or not 1 <= args.exit_rtt_ms <= 500):
         parser.error("--exit-rtt-ms requires --field-mix exit and 1 to 500 ms")
     if (args.tail_source in CUSTOM) != bool(args.field_profile):
@@ -103,12 +104,15 @@ def main():
     if args.packets:
         args.pressure = True
     with tempfile.TemporaryDirectory() as work:
-        provider, worker = Path(work)/'provider', Path(work)/'worker'
-        identity = dict(source=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=HERE,
-                                                       text=True).strip(),
-                        dirty=bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=HERE)),
-                        provider=build('provider', provider), worker=build('worker', worker),
-                        gomaxprocs=os.getenv('GOMAXPROCS', 'auto'))
+        if prebuilt is not None:
+            provider, worker, identity = prebuilt
+        else:
+            provider, worker = Path(work)/'provider', Path(work)/'worker'
+            identity = dict(source=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=HERE,
+                                                           text=True).strip(),
+                            dirty=bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=HERE)),
+                            provider=build('provider', provider), worker=build('worker', worker),
+                            gomaxprocs=os.getenv('GOMAXPROCS', 'auto'))
         if args.exit_rtt_ms:
             identity["exit_rtt_ms"] = args.exit_rtt_ms
         if profile_bytes is not None:
@@ -116,7 +120,8 @@ def main():
         issues = run(provider, worker, args.out, 15, 'plus' if args.pressure else 'minus', 0, False, encrypted=args.field_mix != 'direct',
                      profile='rc3-home', diagnostic=True, account_ceiling=0 if args.dynamic else 8,
                      expected_revision=args.revision, trace_home=True, churn=args.pressure, packets=args.packets, field_mix=bool(args.field_mix),
-                     field_tail=args.field_tail, early_visible=args.early_visible, tail_source=args.tail_source, rc6_retention=args.rc6_retention, field_profile=profile_bytes, exit_rtt_ms=args.exit_rtt_ms)
+                     field_tail=args.field_tail, early_visible=args.early_visible, tail_source=args.tail_source, rc6_retention=args.rc6_retention, field_profile=profile_bytes, exit_rtt_ms=args.exit_rtt_ms,
+                     paired=prebuilt is not None)
     data = json.loads((args.out/'result.json').read_text())
     if (data.get('diagnostics') or {}).get('Revision') != args.revision:
         issues.append('unexpected revision')
@@ -142,7 +147,15 @@ def main():
             if len(series.get(direction, [])) != count:
                 issues.append("incomplete UDP train " + direction)
     if args.field_mix:
-        report["field_mix"] = args.field_mix
+        identity["revision"] = (data.get("diagnostics") or {}).get("Revision")
+        report.update(field_mix=args.field_mix, seconds=15, mode="plus", holdout=False,
+                      encrypted_exit=data.get("encrypted_exit"), requested_exit=args.field_mix == "exit",
+                      exit_rtt_ms=data.get("exit_rtt_ms", 0), client_cap_mbps=CELLULAR_CAP.get(args.tail_source, 500))
+        if prebuilt is not None:
+            report["mapping"] = paired_mapping(args.tail_source)
+        if not args.dynamic:
+            report["evidence_failures"] = check(data, 15, 0, args.revision, policy="evidence",
+                                                idle_seconds=OBSERVED.get(args.tail_source, 0))
         if data.get("encrypted_exit") != (args.field_mix == "exit"):
             issues.append("route mismatch")
         if any(not ms for values in series.values() for ms in values):
@@ -170,7 +183,7 @@ def main():
             issues.append("missing asymmetric service samples")
     report.update(identity=identity, early_visible=args.early_visible, profile=args.tail_source if args.tail_source in OBSERVED else "rc6-home" if (args.tail_source or "").startswith("rc6") else "rc5-tail" if args.field_tail else "rc5-mix" if args.field_mix else "rc4-pressure" if args.pressure else "rc3-home",
                   dynamic=args.dynamic,
-                  diagnostic_only=True, issues=issues, stage=data.get('stage'),
+                  diagnostic_only=True, issues=issues,
                   server=server_samples(args.out, data.get('Phases')))
     if args.rc6_retention:
         rows = [json.loads(line) for path in args.out.glob("candidate-server-trace.jsonl*")
@@ -189,7 +202,7 @@ def main():
     for name, row in {**report['application'], **report['paths']}.items():
         print(name, *(row.get(k) for k in ('attempts', 'lost', 'min', 'median', 'p95', 'max', 'mbps')))
     print("400 ms screen", report["latency_failures"])
-    return int(bool(issues or report["latency_failures"]))
+    return int(bool(issues or report["latency_failures"] or report.get("evidence_failures")))
 
 
 if __name__ == '__main__':

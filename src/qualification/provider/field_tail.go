@@ -65,6 +65,7 @@ type fieldTail struct {
 	fetchApplied [2]atomic.Uint64
 	rc6          atomic.Pointer[rc6Phase]
 	earlyVisible bool
+	ordinal      bool
 	route        string
 	start        atomic.Pointer[time.Time]
 	applied      [2]atomic.Uint64
@@ -103,6 +104,22 @@ func fieldRank(user string, bin int) int {
 	return (rank + 3*bin) % 8
 }
 
+// The paired fixture rotates a permutation of the negotiated grant. Historical
+// envelopes retain the original alias calculation for exact reproductions.
+func (f *fieldTail) rank(user string, bin int) int {
+	if !f.ordinal {
+		return fieldRank(user, bin)
+	}
+	if slots := f.slots.Load(); slots != nil {
+		for i, name := range slots {
+			if name == user {
+				return (i + 3*bin) % len(slots)
+			}
+		}
+	}
+	return -1
+}
+
 func (f *fieldTail) service(now time.Time, user string, server bool, tag time.Duration) time.Duration {
 	if f == nil {
 		return 0
@@ -121,7 +138,10 @@ func (f *fieldTail) service(now time.Time, user string, server bool, tag time.Du
 	bin := int(d / (2 * time.Second))
 	// Stable for a line throughout each bin. Rotate ranks between bins
 	// rather than assuming a persistent identity for the slowest line.
-	rank := fieldRank(user, bin)
+	rank := f.rank(user, bin)
+	if rank < 0 {
+		return 0
+	}
 	sheet, link, side := &directPhone, 7*time.Millisecond, 0
 	if f.route == "exit" {
 		sheet = &exitPhone

@@ -16,6 +16,15 @@ def case(rate=150):
     return r
 
 
+def two_cycles(r):
+    r["light"] *= 2
+    probes = {s["phase"]: s for s in r["adaptive_samples"]}
+    names = [p["name"] for p in r["light"]]
+    r["adaptive_samples"] = [s for name, s in probes.items() if name not in names]
+    for i, name in enumerate(names, 1):
+        r["adaptive_samples"].append(dict(probes[name], phase=f"{i}_{name}", token=2000+i))
+
+
 class StageTwo(unittest.TestCase):
     def test_two_independent_paths(self):
         for rate, strict, latency in [(149, False, False), (150, False, True),
@@ -76,7 +85,7 @@ class StageTwo(unittest.TestCase):
             phase.update(send_seconds=60, elapsed_seconds=60)
             phase[phase["name"]].update(full_phase_mbps=220, half_second_mbps=[220]*120,
                                        verified_bytes=220*60*125000)
-        r["light"] *= 2
+        two_cycles(r)
         report = summarize(r, REVISION, 60)
         self.assertEqual(report["failed_checks"], {"strict": [], "latency": []})
         r["Phases"][0]["download"]["half_second_mbps"].pop()

@@ -1,12 +1,22 @@
 """Check real TLS/TUN application and same-account round trips from a home run."""
 import math
 from statistics import median
-from collections import Counter, defaultdict
+from collections import defaultdict
 
 IDS = [f"a{i:02}" for i in range(1, 9)]
 ALL_IDS = [f"a{i:02}" for i in range(1, 16)]
 BURSTS = {100: 1, 500: 4, 2000: 8, 5000: 4}
 REVISION = "itom-1-7-0-rc34"
+
+
+def worker_stage(result):
+    # Raw failure text can contain temporary paths, endpoints and command data.
+    stage = result.get("stage")
+    known = {"configuration", "server_readers", "startup", "idle", "opening_waves",
+             "download", "upload", "duplex", "post_load", "recovery_completion",
+             "trace_capture", "complete"}
+    known.update(f"{phase}_{rate}k" for rate in BURSTS for phase in ("burst", "idle_after"))
+    return stage if isinstance(stage, str) and stage in known else "unknown"
 
 
 def ramp_summary(rates, seconds):
@@ -22,15 +32,60 @@ def ramp_summary(rates, seconds):
             "still_ramping": tail > previous * 1.10 if previous is not None else None}
 
 
-def check(result, seconds, light_cycles, expected_revision=REVISION, *, policy="historical"):
+def observation_failures(seconds, application, starts, skipped, idle_seconds=0):
+    """Bound omissions using the worker and production probe schedules."""
+    errors = []
+    count = sum(map(len, starts.values()))
+    if type(skipped) is not int or skipped < 0 or 95 * (count + skipped) > 100 * count:
+        errors.append("less than 95% adaptive coverage or invalid skip count")
+    for phase, values in application.items():
+        if not values or any(type(x) not in (int, float) or not 0 < x <= 3000 for x in values):
+            errors.append(f"{phase} missing application samples or exceeded 3 s echo deadline")
+            continue
+        if phase in ("download", "upload"):
+            # Synchronous echoes coalesce ticker events while a reply is in flight.
+            duration = seconds * 1000
+            covered = sum(max(250, x) for x in values)
+        else:
+            # Idle and light loops wait after each reply. Recovery omits the last wait.
+            covered = sum(values) + 250 * (len(values) - (phase == "post_load"))
+            if phase == "idle":
+                if len(values) < 24 or not idle_seconds and len(values) != 24:
+                    errors.append("unexpected idle application count")
+                duration = max(covered, idle_seconds * 1000)
+            elif phase == "post_load":
+                if len(values) != 24:
+                    errors.append("unexpected post-load application count")
+                duration = covered
+            else:
+                duration = 3000
+        if covered + 250 < duration:
+            errors.append(f"{phase} incomplete application coverage")
+
+        # Allow one boundary tick. Replies can finish out of order, so compare
+        # launch times on the worker clock independently for every interval.
+        times = starts.get(phase, [])
+        minimum = max(1, int(duration // 500) - 1)
+        if (len(times) < minimum or any(type(t) is not int or t < 0 for t in times)
+                or len(set(times)) != len(times) or max(times) - min(times) < 500 * (minimum - 1)):
+            errors.append(f"{phase} incomplete adaptive coverage")
+    return errors
+
+
+def check(result, seconds, light_cycles, expected_revision=REVISION, *, policy="historical", idle_seconds=0):
     """Keep archived checks unchanged. Evaluate each Stage II policy on the whole trial."""
-    if policy not in ("historical", "strict", "latency", "exit"):
+    if policy not in ("historical", "strict", "latency", "exit", "evidence"):
         raise ValueError("unknown qualification policy")
+    # A slow baseline is useful for comparison. Missing data, loss, worker
+    # errors or a different workload invalidate the measurement on either side.
+    evidence = policy == "evidence"
     latency = policy == "latency"
     exit_gate = policy == "exit"
     target = 100 if exit_gate else 150 if latency else 200
 
     def sufficient(rate):
+        if evidence:
+            return rate > 0
         return rate >= target if exit_gate or latency else rate > target
 
     problems = []
@@ -42,6 +97,8 @@ def check(result, seconds, light_cycles, expected_revision=REVISION, *, policy="
     def rtts(values, where, quiet=False, *, pinned=False):
         if not values or any(type(x) not in (int, float) or not math.isfinite(x) or x <= 0 for x in values):
             problems.append(f"{where} missing or invalid RTT")
+            return
+        if evidence:
             return
         values = sorted(values)
         p95 = values[math.ceil(.95 * len(values)) - 1]
@@ -64,7 +121,7 @@ def check(result, seconds, light_cycles, expected_revision=REVISION, *, policy="
             require(p95 <= 150, f"{where} p95 {p95:.3f} ms > 150")
 
     require(result.get("success") is True and result.get("stage") == "complete",
-            "worker failed: " + str(result.get("error", result.get("stage"))))
+            "worker failed at " + worker_stage(result))
     if exit_gate:
         require(result.get("encrypted_exit") is True, "encrypted exit required")
     granted = result.get("granted_accounts") or []
@@ -123,14 +180,15 @@ def check(result, seconds, light_cycles, expected_revision=REVISION, *, policy="
         require(math.isfinite(rate) and sufficient(rate), f"{direction} verified goodput {rate:.2f} Mbps")
         rates = samples["half_second_mbps"]
         n = seconds * 2
-        if n < 30 or len(rates) < n or any(not math.isfinite(x) or x < 0 for x in rates):
+        if (n < 30 or not n <= len(rates) <= 2 * elapsed + 1
+                or any(type(x) not in (int, float) or not math.isfinite(x) or x < 0 for x in rates)):
             problems.append(f"{direction} incomplete or invalid receiver buckets")
         else:
             floor = min(sum(rates[i:i+20])/20 for i in range(10, n - 19))
-            require(sufficient(floor), f"{direction} weakest post-ramp 10s {floor:.2f} Mbps")
+            require(evidence or sufficient(floor), f"{direction} weakest post-ramp 10s {floor:.2f} Mbps")
             ramp = next(((i + 4) / 2 for i in range(n - 3)
                          if sufficient(min(rates[i:i+4]))), None)
-            require(ramp is not None and ramp <= 5,
+            require(evidence or ramp is not None and ramp <= 5,
                     f"{direction} failed sustained {target} Mbps ramp within 5s (observed {ramp})")
             if policy != "historical":
                 require(math.isclose(sum(rates) * 62500, size, abs_tol=0.5),
@@ -141,7 +199,7 @@ def check(result, seconds, light_cycles, expected_revision=REVISION, *, policy="
     for rate, streams in BURSTS.items():
         expected[f"burst_{rate}k"] = (rate * 1000, streams)
         expected[f"idle_after_{rate}k"] = (0, 0)
-    require(Counter(p["name"] for p in light) == Counter({k: light_cycles for k in expected}),
+    require([p["name"] for p in light] == list(expected) * light_cycles,
             "incomplete burst/idle cycles")
     for p in light:
         phase = p["name"]
@@ -173,9 +231,25 @@ def check(result, seconds, light_cycles, expected_revision=REVISION, *, policy="
                 require(s.get("account") == "", "adaptive probe must use normal scheduler")
                 adaptive[s["phase"]].append(s.get("rtt_ms"))
     require(errors == 0, f"{errors} account probe errors")
-    stages = ["idle", "download", "upload", "post_load", *expected] if light_cycles else ["idle", "download", "upload", "post_load"]
-    for stage in stages:
+    stages = ["idle", "download", "upload", "post_load"]
+    light_names = list(expected) * light_cycles
+    adaptive_stages = stages + ([f"{i}_{name}" for i, name in enumerate(light_names, 1)]
+                                if light_cycles > 1 else light_names)
+    for stage in adaptive_stages:
         rtts(adaptive[stage], f"{stage} adaptive mail-to-exit", stage not in ("download", "upload"))
+    for stage in stages + (list(expected) if light_cycles else []):
         for who in granted:
             rtts(samples[stage, who], f"{stage} {who}", stage not in ("download", "upload"), pinned=True)
+    if evidence:
+        loaded = {p["name"]: p.get("loaded_ms") or [] for p in phases}
+        require(result.get("LoadedMS") == loaded.get("download", []) + loaded.get("upload", []),
+                "loaded application series disagrees with directional samples")
+        starts = defaultdict(list)
+        for sample in result.get("adaptive_samples") or []:
+            starts[sample["phase"]].append(sample.get("since_ms"))
+        application = dict(loaded, idle=result.get("IdleMS"), post_load=result.get("AfterMS"))
+        for stage, phase in zip(adaptive_stages[len(stages):], light):
+            application[stage] = phase.get("application_ms")
+        problems.extend(observation_failures(seconds, application, starts,
+                                             result.get("path_probe_skipped_adaptive"), idle_seconds))
     return problems

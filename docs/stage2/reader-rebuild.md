@@ -84,7 +84,7 @@ For each side use the first eight allocated lines from its third runtime as a fi
 
 ### Native runs
 
-[Provider](../../src/qualification/provider/service_replay.go) · [Local runner](../../src/qualification/replay_home.py) · [Field matrix](../../.github/workflows/itom-2-mail-replay.yml)
+[Provider](../../src/qualification/provider/service_replay.go) · [Local runner](../../src/qualification/replay_home.py) · [Field matrix](https://github.com/Septonious/itom/blob/97f8c9762ed06356170e2c2d264d265d82911d7d/.github/workflows/itom-2-mail-replay.yml)
 
 ~~~sh
 cd src/qualification

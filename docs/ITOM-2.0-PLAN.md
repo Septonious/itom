@@ -176,7 +176,8 @@ before collecting results.
 
 | Campaign | Workload and verdict |
 |---|---|
-| Home practical | 500/500 Mbps client, 1 Gbps peer, eight active of fifteen configured. Require ≥150 Mbps verified each way and maximum app RTT ≤200 ms in the declared window. Aim for ≤150 ms idle and light load |
+| Home practical · encrypted exit | 500/500 Mbps client, 1 Gbps peer, eight active of fifteen configured. Require ≥100 Mbps verified in both directions across each full phase and every complete post-ramp sliding 10 s window. Require median RTT ≤150 ms and nearest-rank p95 <200 ms separately at idle, under download, under upload and through light load and recovery. Apply both limits independently to the application and adaptive mail-to-exit series |
+| Direct control and historical policies | Preserve the earlier 150 Mbps low-latency comparison and strict checks on the same samples. Only encrypted trials can qualify the practical exit gate |
 | Home strict | Same runs, separate verdict. Require >200 Mbps in each direction in every complete post-ramp sliding 10 s window, median <125 ms and ramp ≤5 s. Preserve quiet p95, per-account and completeness checks |
 | Light and bulk | Two cycles of 100 kbps, 500 kbps, 2 Mbps and 5 Mbps for 3 s each with 3 s idle gaps. Exercise 1, 4 and 8 streams, then 15 s and 60 s runs of download, upload and duplex with quiet recovery |
 | Variable cellular | Four-account fixture. Step from 20/10 Mbps down/up to 1/1 and back, raw RTT 30→200→50 ms, loss up to 3%. Compare with a matched reference per direction, target ≥70% efficiency and report added delay |

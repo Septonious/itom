@@ -13,20 +13,26 @@ from home_gate import REVISION, check, ramp_summary
 CUSTOM = ("rc8-home", "rc8-cell")
 OBSERVED = {**dict.fromkeys(CUSTOM, 0), "rc16-a": 40, "rc16-b": 58, "rc22-home": 26, "rc22-cell": 38}
 
+CELLULAR_CAP = {"rc22-cell": 40, "rc8-cell": 40}
+
 HERE = Path(__file__).resolve().parent
+
+
+def paired_mapping(timing):
+    return "grant-ordinal-v1" if timing in ("direct", "exit") else "observed-ordinal-v1"
 
 
 def output(path, obj):
     path.write_text(json.dumps(obj, indent=2, allow_nan=False) + "\n")
 
 
-def build(package, dest):
+def build(package, dest, *, module=HERE):
     subprocess.run(["go", "build", "-trimpath", "-mod=readonly", "-o", dest, "./" + package],
-                   cwd=HERE, check=True)
+                   cwd=module, check=True)
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
-def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False, packets=False, field_mix=False, field_tail=False, early_visible=False, tail_source=None, rc6_retention=False, mobile_trial=None, field_profile=None, exit_rtt_ms=0):
+def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False, packets=False, field_mix=False, field_tail=False, early_visible=False, tail_source=None, rc6_retention=False, mobile_trial=None, field_profile=None, exit_rtt_ms=0, paired=False):
     if exit_rtt_ms and not (encrypted and 1 <= exit_rtt_ms <= 500 and (field_mix if diagnostic else profile == "home")):
         raise ValueError("exit RTT requires an encrypted home or mixed diagnostic run")
     if mobile_trial is not None and (not diagnostic or profile != "mobile" or
@@ -63,6 +69,13 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
             if not field_mix or not churn or not trace_home:
                 raise ValueError("tail requires mixed pressure replay")
             args.extend(["-field-tail", tail_source or ("exit" if encrypted else "direct")])
+        if paired:
+            args.append("-watch-control-readers")
+        if paired and diagnostic:
+            if not field_tail or not tail_source or not diagnostic or account_ceiling != 8:
+                raise ValueError("paired replay requires a fixed eight-account timing profile")
+            if tail_source in ("direct", "exit"):
+                args.append("-grant-ordinal")
         if field_profile is not None:
             # Freeze exactly the bytes whose SHA-256 is recorded by the caller.
             profile_path = state / "profile.csv"
@@ -74,10 +87,10 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
         if tail_source in OBSERVED:
             if not diagnostic or account_ceiling != 8 or fixed_accounts is not None:
                 raise ValueError("observed reader replay requires eight-account diagnostic")
-            if tail_source in ("rc22-cell", "rc8-cell"):
+            if tail_source in CELLULAR_CAP:
                 # Sensitivity limits, independent of observed application goodput.
-                args[args.index("-client-upload-mbps")+1] = "40"
-                args[args.index("-client-download-mbps")+1] = "40"
+                args[args.index("-client-upload-mbps")+1] = str(CELLULAR_CAP[tail_source])
+                args[args.index("-client-download-mbps")+1] = str(CELLULAR_CAP[tail_source])
         if service:
             args.extend(["-append-service", "6ms", "-download-fetch-delay", "15ms",
                          "-upload-fetch-delay", "20ms"])
@@ -89,14 +102,21 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                     raise RuntimeError("fixture provider startup failed")
                 time.sleep(.03)
             cfg = json.loads(descriptor.read_text())
+            if paired and diagnostic:
+                cap = CELLULAR_CAP.get(tail_source, 500)
+                if (cfg.get("mapping") != paired_mapping(tail_source) or cfg.get("tail_source") != tail_source
+                        or cfg.get("client_upload_mbps") != cap or cfg.get("client_download_mbps") != cap):
+                    raise RuntimeError("paired provider mapping or rate mismatch")
             command = [worker, "-provider", descriptor, "-out", dest / "result.json",
                        "-state", state / "state", "-label", "candidate", "-frontend", "native-tun",
                        "-active-grant", str(fixed_accounts or 8), "-account-probes", "-light-cycles", str(cycles),
                        "-duration", f"{seconds}s", "-streams", "8", "-download-first",
                        "-idle-probes", "24", "-post-probes", "24"]
+            if paired:
+                command.append("-wait-control-readers")
             if tail_source in OBSERVED:
                 command.extend(["-idle-observe", f"{idle_seconds}s"])
-                if tail_source in ("rc22-cell", "rc8-cell"):
+                if tail_source in CELLULAR_CAP:
                     command.append("-cellular")
             if rc6_retention:
                 if tail_source != "rc6-lines" or fixed_accounts is not None:

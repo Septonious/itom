@@ -29,7 +29,7 @@ def main():
                      profile="mobile", download_mbps=down, upload_mbps=up, diagnostic=True,
                      account_ceiling=8, expected_revision=args.revision, mobile_trial=args.workload)
     data = json.loads((args.out/"result.json").read_text())
-    report = summarize(data, args.revision)
+    report = summarize(data, args.revision, light_cycles=1)
     report.pop("failed_checks")
     if (data.get("diagnostics") or {}).get("Revision") != args.revision:
         issues.append("unexpected revision")
@@ -41,7 +41,7 @@ def main():
             issues.append("unverified " + direction)
     failures = latency_failures(report)
     report.update(identity=identity, diagnostic_only=True, requested_exit=args.exit, rates=args.rates,
-                  workload=args.workload, stage=data.get("stage"), issues=issues,
+                  workload=args.workload, issues=issues,
                   latency_failures=failures, aborted_downloads=sum(
                       p.get("deadline_aborted_downloads", 0) for p in data.get("Phases") or []))
     output(args.out/"mobile.json", report)

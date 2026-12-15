@@ -13,7 +13,7 @@ type pathCaptureClient interface {
  BeginPathProbeCapture() bool
  EndPathProbeCapture() string
 }
-type pathPhaseMark struct {name string; at int64}
+type pathPhaseMark struct {name string; at int64; adaptive string}
 type capturedPathProbe struct {
  Token uint64
  Account string
@@ -38,7 +38,13 @@ func collectPathEvidence(raw string,marks []pathPhaseMark,cutoff int64,started t
   if len(marks)==0 || p.StartedAtUS<marks[0].at || p.StartedAtUS>=cutoff {continue}
   phase:=""
   for i:=len(marks)-1;i>=0;i-- {
-   if p.StartedAtUS>=marks[i].at {phase=marks[i].name;break}
+   if p.StartedAtUS >= marks[i].at {
+    phase = marks[i].name
+    if p.Account == "" && marks[i].adaptive != "" {
+     phase = marks[i].adaptive
+    }
+    break
+   }
   }
   if tokens[p.Token] {return fmt.Errorf("duplicate path probe token %d",p.Token)}
   tokens[p.Token]=true

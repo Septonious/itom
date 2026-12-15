@@ -7,6 +7,12 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC18 rejected and packaging suspended · 15 December 2026
+
+[RC18 failed the Full exit comparison](docs/stage2/rc18.md). Keep d70f19e0 as rejected reference evidence only. The previous field build was be9ee8cf. Stage II packaging is suspended. The older field installation notes below describe their own revisions.
+
+Use the [qualification workflow](docs/stage2/workflow.md) and [workflow archive](docs/stage2/workflow-archive.md). Full must sustain at least 100 Mbps in each direction and deliver median RTT at most 150 ms with p95 below 200 ms at idle and under each direction of load. Reject any matched Full application or adaptive p95 regression. Keep the 400 ms veto, eight-account ceiling, 500 ms polling, TCP exit and Direct controls. Run a planning, development, independent testing and critical review cycle before considering another build. Test failures return to development and review findings return to planning. Preserve the recorded timing gaps and separate fallback service from actual observations in future experiments.
+
 ## Stage II · RC17 adaptive DATA and exit measurements · 15 December 2026
 
 Use the [RC17 field pair and measurements](docs/stage2/rc17.md) from be9ee8cf. Upgrade the phone and primary together and start a fresh session. The authenticated DATA limits changed. Keep the existing TCP exit, 500 ms polling, eight-account ceiling and original gates. The [paired workflow](https://github.com/Septonious/itom/actions/runs/49431001582) uses built-in timings. The offline importer at 36f2e6fc adds per-probe relay subtraction and nearby command waits. Verify Direct and Full with fixed test destinations. Upload latency, slow reads and sustained field rates remain open.

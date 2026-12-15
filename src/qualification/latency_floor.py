@@ -25,12 +25,14 @@ def latency_failures(report):
             # Skipped opportunities have no RTT. Do not silently drop a
             # path just because every opportunity in a phase was skipped.
             phases = {"idle", "download", "upload", "post_load"}
+            adaptive = phases.copy()
             for name in report.get("application", {}):
                 index, _, phase = name.partition("_")
                 if index.isdecimal() and phase:
                     phases.add(phase)
+                    adaptive.add(name if report.get("light_cycles", 1) > 1 else phase)
+            required.update(phase + "/adaptive" for phase in adaptive)
             for phase in phases:
-                required.add(phase + "/adaptive")
                 required.update(phase + "/" + account for account in report["granted"])
         if group == "udp" and "udp" in report:
             required.update(("download", "upload"))
