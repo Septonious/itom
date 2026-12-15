@@ -4,6 +4,18 @@
 
 ## Decision register
 
+### Qualification workflow · 690ea18c · 15 December 2026
+
+**Hold packaging.** [Workflow run](https://github.com/Septonious/itom/actions/runs/49445631353) · [Evidence](690ea18cb729.json) · [Source](https://github.com/Septonious/itom/commit/690ea18cb7290313d2e428ae1ca58fb2a889765c). All 19 standalone checks and the transport job passed. Both native jobs failed. The extended checks were off. This was a test of the qualification workflow using the same transport as rejected RC18. The candidate and RC18 worker hashes match in all four trials.
+
+- **Full 15 s** delivered 196.87 Mbps down and 162.82 Mbps up. Recovery adaptive p95 reached 211.801 ms across 16 replies, up from 189.647 ms on RC17. The corresponding median decreased from 109.883 to 105.859 ms. Of 40 application and adaptive phase comparisons, 23 had higher p95 than RC17 and 22 had higher p95 than the repeat of the same transport. This demonstrates run-to-run variation. The absolute p95 miss alone blocks qualification.
+- **Full 60 s** lacked two RC17 pinned groups and recorded nine successful logins each on candidate a05 and a06, where the check expects eight. All sources reached 15 ready readers and negotiated the same eight accounts. The invalid comparison produced zero relative scores.
+- **Direct** failed both historical screens at both durations. For example, the short upload took 7.5 s to reach the 150 Mbps ramp and the long upload recorded a 242.326 ms maximum on a03.
+
+All twelve source reports were rescored with the committed comparator. The four failure lists, p95 tables and diagnostic increases reproduced exactly. There were no interrupted workers. These synthetic checks provide no field acceptance.
+
+### Previous decisions
+
 [RC18 rejected on encrypted exit latency](../rc18.md) · [Manifest](d70f19e09315.json) · d70f19e0 · Standalone 19/19 · Absolute encrypted checks 3/6 · Every public Full scenario comparison had at least one worse application or adaptive p95. Packaging is suspended. See the [workflow archive](../workflow-archive.md).
 
 [RC17 adaptive DATA and paired exit timings](../rc17.md) · [Manifest](be9ee8cf56d4.json) · Packaged be9ee8cf · Offline analysis 36f2e6fc · Standalone 19/19 · Home standard 0/12, low latency 0/12, mobile 0/6 · The historical Wi-Fi profile cleared the download window twice. Across both orders the four Direct comparisons averaged 120.0/114.0 → 174.0/139.9 Mbps with higher median upload latency in every pair. Field acceptance remains open.
