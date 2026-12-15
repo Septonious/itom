@@ -1,0 +1,233 @@
+name: ITOM 2.0 RC20 field verification
+run-name: ITOM RC20 field pair from 401f984c4a (unqualified)
+on:
+  push:
+    branches: [work-2.0-stage2-development]
+    paths: [docs/stage2/rc20.md]
+permissions:
+  contents: read
+env:
+  FIELD_SHA: 401f984c4a6c31a901b2c96cc4d25f5bd9d56458
+  GOWORK: 'off'
+  GOTOOLCHAIN: local
+jobs:
+  integrated:
+    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Build the requested ITOM RC20 field pair from 401f984c') && github.ref == 'refs/heads/work-2.0-stage2-development' && github.repository == 'Septonious/itom'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.FIELD_SHA }}
+          sparse-checkout: |
+            src
+            engine
+            app
+            scripts/stage2
+            docs
+          persist-credentials: false
+      - name: Confirm reviewed source
+        run: test "$(git rev-parse HEAD)" = "$FIELD_SHA"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 9dc6b8a88bbff87e48e68080dd48b35bb0d58195
+          path: rc20-reference
+          sparse-checkout: testing/rc20/downloads
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify and bundle actual RC20 routing assets
+        run: python3 src/qualification/rc20_routing_data.py rc20-reference/testing/rc20/downloads/itom-1.5.0-rc20.apk rc20-reference/testing/rc20/downloads/SHA256SUMS src/android/app/src/main/assets/routing-data
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Build Linux ingress
+        working-directory: src/core
+        run: |
+          mkdir -p ../../dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -mod=readonly -trimpath -ldflags='-s -w' -o ../../dist/itom-2.0-rc20-linux-amd64.bin ./cmd/itom
+          ../../dist/itom-2.0-rc20-linux-amd64.bin version | grep -F 'itom-2-0-rc20'
+      - name: Check staged bootstrap with a single initial reader
+        run: |
+          (cd src/mailstream && go test -mod=readonly -count=1 -run '^TestBootstrapReply' .)
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: '9.3.1'
+      - name: Ensure pinned Android SDK and NDK
+        run: |
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager"
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          install_package() {
+            local package="$1"
+            for attempt in 1 2 3; do
+              if "$manager" --sdk_root="$sdk" --channel=3 --install "$package"; then
+                return 0
+              fi
+              echo "SDK package $package failed (attempt $attempt)" >&2
+              sleep "$((attempt * 3))"
+            done
+            return 1
+          }
+          test -f "$sdk/platforms/android-29/android.jar" || install_package 'platforms;android-29'
+          test -f "$sdk/platforms/android-37.0/android.jar" || install_package 'platforms;android-37.0'
+          test -x "$sdk/build-tools/36.0.0/apksigner" || install_package 'build-tools;36.0.0'
+          ndk="$sdk/ndk/28.2.13676358"
+          if ! test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; then
+            if ! install_package 'ndk;28.2.13676358'; then
+              echo "SDK manager NDK installation failed; verifying official archive"
+              curl -fL --retry 5 --retry-all-errors --connect-timeout 20 \
+                https://dl.google.com/android/repository/repository2-3.xml -o "$RUNNER_TEMP/android-repository.xml"
+              python3 - "$RUNNER_TEMP/android-repository.xml" "$RUNNER_TEMP/ndk-metadata" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          def local(e): return e.tag.rsplit('}', 1)[-1]
+          for p in root.iter():
+              if local(p) != 'remotePackage' or p.get('path') != 'ndk;28.2.13676358':
+                  continue
+              for a in p.iter():
+                  if local(a) != 'archive':
+                      continue
+                  host = next((e.text for e in a if local(e) == 'host-os'), '')
+                  if host != 'linux':
+                      continue
+                  c = next(e for e in a if local(e) == 'complete')
+                  url = next(e.text for e in c if local(e) == 'url')
+                  checksum = next(e.text for e in c if local(e) == 'checksum')
+                  if url != 'android-ndk-r28c-linux.zip' or len(checksum) not in (40, 64):
+                      continue
+                  open(sys.argv[2], 'w').write(checksum + '\n')
+                  sys.exit(0)
+          sys.exit('Pinned NDK archive metadata not found')
+          PY
+              zip="$RUNNER_TEMP/android-ndk-r28c-linux.zip"
+              curl -fL --retry 5 --retry-all-errors --connect-timeout 20 \
+                https://dl.google.com/android/repository/android-ndk-r28c-linux.zip -o "$zip"
+              digest="$(cat "$RUNNER_TEMP/ndk-metadata")"
+              if [[ ${#digest} == 40 ]]; then
+                printf '%s  %s\n' "$digest" "$zip" | sha1sum -c
+              else
+                printf '%s  %s\n' "$digest" "$zip" | sha256sum -c
+              fi
+              unzip -q "$zip" -d "$RUNNER_TEMP"
+              mkdir -p "$sdk/ndk"
+              test ! -e "$ndk" || mv "$ndk" "$RUNNER_TEMP/ndk-incomplete"
+              mv "$RUNNER_TEMP/android-ndk-r28c" "$ndk"
+            fi
+          fi
+          test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          grep -E '^Pkg.Revision[[:space:]]*=[[:space:]]*28\.2\.13676358$' "$ndk/source.properties"
+          test -f "$sdk/platforms/android-29/android.jar"
+          test -f "$sdk/platforms/android-37.0/android.jar"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Compile matching ARM64 native AAR
+        working-directory: src/native
+        run: |
+          go test . -run '^TestCandidateTransportVersion$' -count=1
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20260908204917-8b95e45f8d3e
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20260908204917-8b95e45f8d3e
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          bash ../../scripts/stage2/integrated-arm64.sh
+      - name: Build standard testing APK and run JVM tests
+        working-directory: src/android
+        run: gradle --no-daemon --stacktrace :domain:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Show test and lint failures
+        if: failure()
+        run: |
+          cd src/android
+          find . -path "*/test-results/*/*.xml" -exec grep -h -A 4 '<failure' {} + | head -80 || true
+          grep -A 5 'Error:' app/build/reports/lint-results.txt | head -80 || true
+      - name: Verify field pair
+        run: |
+          set -euo pipefail
+          apk=dist/itom-2.0-rc20-arm64.apk
+          cp src/android/app/build/outputs/apk/debug/app-debug.apk "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk" > dist/SIGNATURE.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > dist/package-info.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/itom-manifest.txt"
+          grep -E 'android:screenOrientation.*\(type 0x10\)0x1$' "$RUNNER_TEMP/itom-manifest.txt"
+          grep -F "name='org.itom.client.rc20'" dist/package-info.txt
+          grep -F "versionCode='20040'" dist/package-info.txt
+          grep -F "versionName='2.0.0-rc20'" dist/package-info.txt
+          if grep -Fq 'application-debuggable' dist/package-info.txt; then exit 1; fi
+          unzip -tq "$apk"
+          test "$(unzip -Z1 "$apk" | awk -F/ '/^lib\// {print $2}' | sort -u)" = arm64-v8a
+          unzip -p "$apk" lib/arm64-v8a/libgojni.so > "$RUNNER_TEMP/rc20-native.so"
+          grep -aFq 'itom-2-0-rc20' "$RUNNER_TEMP/rc20-native.so"
+          for file in src/android/app/src/main/assets/routing-data/*; do
+            unzip -p "$apk" "assets/routing-data/${file##*/}" | cmp "$file" -
+          done
+          echo "$FIELD_SHA" > dist/SOURCE.txt
+          git diff --exit-code -- src engine app
+          cd dist
+          sha256sum * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+          du -h *
+      - name: Verify connected diagnostics on an isolated offline emulator
+        run: bash scripts/stage2/android-layout.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: populated-ui
+          path: emulator-ui/*.png
+          retention-days: 7
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: itom-rc20-arm64-amd64
+          path: dist/
+          if-no-files-found: error
+  launch:
+    needs: integrated
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.FIELD_SHA }}
+          persist-credentials: false
+          sparse-checkout: scripts/stage2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: itom-rc20-arm64-amd64
+          path: pair
+      - name: Exercise packaged ARM64 client on Android 15 with ARM translation
+        env:
+          FIELD_INTEGRATED: '1'
+        run: |
+          test "$(git rev-parse HEAD)" = "$FIELD_SHA"
+          bash scripts/stage2/arm-smoke.sh
+          (cd pair && sha256sum -c SHA256SUMS)
+          {
+            echo '## ITOM RC20 for controlled field testing only'
+            echo "Both binaries use $FIELD_SHA. Exit performance remains unqualified."
+            echo '~~~'
+            cat pair/SHA256SUMS
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: offline-ui
+          path: emulator-ui/*.png
+          retention-days: 7
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: itom-rc20-android-arm64
+          path: pair/itom-2.0-rc20-arm64.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: itom-rc20-linux-amd64
+          path: pair/itom-2.0-rc20-linux-amd64.bin
+          if-no-files-found: error
