@@ -14,7 +14,7 @@ from run_home import HERE, build, output, run
 
 
 def distribution(values):
-    ok = sorted(x for x in values if x and x > 0 and math.isfinite(x))
+    ok = sorted(x for x in values if type(x) in (float, int) and x > 0 and math.isfinite(x))
     stats = {}
     if ok:
         stats = dict(min=ok[0], median=statistics.median(ok),
@@ -62,7 +62,7 @@ def summarize(data, revision, seconds=15, *, light_cycles=2):
     for name in ("adaptive_samples", "account_samples"):
         for probe in data.get(name) or []:
             key = probe["phase"] + "/" + (probe.get("account") or "adaptive")
-            value = None if probe.get("error") else probe["rtt_ms"]
+            value = None if probe.get("error") else probe.get("rtt_ms")
             if probe.get("error"):
                 path_failures.append(path_failure(probe, key))
             paths[key].append(value)
@@ -101,8 +101,10 @@ def main():
     parser.add_argument("--seconds", type=int, choices=[15, 60], default=15)
     parser.add_argument("--mode", choices=["plus", "minus"], default="minus")
     parser.add_argument("--holdout", action="store_true", help="apply the separate provider delay profile")
-    parser.add_argument("--exit-rtt-ms", type=int, default=0)
+    parser.add_argument("--exit-rtt-ms", type=int, help="added relay RTT in ms, default 21 with encrypted exit")
     opt = parser.parse_args()
+    if opt.exit_rtt_ms is None:
+        opt.exit_rtt_ms = 21 if opt.encrypted_exit else 0
     if not 0 <= opt.exit_rtt_ms <= 500 or (opt.exit_rtt_ms and not opt.encrypted_exit):
         parser.error("relay delay requires --encrypted-exit and 0 to 500 ms")
     opt.out.mkdir(exist_ok=False, parents=True)
@@ -137,6 +139,7 @@ def main():
         for phase in ("idle", "download", "upload", "post_load"):
             print(phase, {k: v for k, v in report["application"].get(phase, {}).items()
                           if k != "receiver_mbps"})
+        print("Adaptive", json.dumps({k: v for k, v in report["paths"].items() if k.endswith("/adaptive")}))
         print(report["path_counters"])
         for policy, misses in report["failed_checks"].items():
             print(policy, len(misses), "failures", misses[:10])

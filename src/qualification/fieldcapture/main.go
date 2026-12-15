@@ -33,7 +33,7 @@ const legacyFieldBuild = "itom-2-0-rc8"
 
 func supportedBuild(revision string) bool {
 	switch revision {
-	case legacyFieldBuild, "itom-2-0-rc9", "itom-2-0-rc10", "itom-2-0-rc11", "itom-2-0-rc12", "itom-2-0-rc13", "itom-2-0-rc14", "itom-2-0-rc15", "itom-2-0-rc16", "itom-2-0-rc17":
+	case legacyFieldBuild, "itom-2-0-rc9", "itom-2-0-rc10", "itom-2-0-rc11", "itom-2-0-rc12", "itom-2-0-rc13", "itom-2-0-rc14", "itom-2-0-rc15", "itom-2-0-rc16", "itom-2-0-rc17", "itom-2-0-rc18":
 		return true
 	}
 	return false
@@ -150,7 +150,7 @@ func run() error {
 	dataStress := flag.Bool("data-stress", false, "include large DATA APPEND median times as diagnostic tag occupancy floors")
 	flag.Parse()
 	if flag.NArg() != 2 || *stress && *stallStress || ((*stress || *dataStress || *stallStress) && *out == "") || (*out == "") != (*bounds == "") {
-		return errors.New("usage: fieldcapture [-windows intervals -out new.csv [-reader-stress] [-data-stress] | -stall-stress] phone.zip server.zip")
+		return errors.New("usage: fieldcapture [-windows intervals -out new.csv [-reader-stress | -stall-stress] [-data-stress]] phone.zip server.zip")
 	}
 	phone, server := map[string]stream{}, map[string]stream{}
 	if err := readArchive(flag.Arg(0), false, phone); err != nil {

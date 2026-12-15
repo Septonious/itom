@@ -54,11 +54,13 @@ func (l *IMAPLink) rc35InteractiveOrder(start int, turn uint64, allowed [20]bool
 }
 
 func (l *IMAPLink) publicationOrder(class publicationClass, start int, turn uint64, allowed [20]bool, excluded *mailAccountState, ranked *[20]int, now time.Time) []int {
-	if len(l.accounts) == 0 || class == idleRecord && turn%uint64(len(l.accounts)) == 0 {
+	if len(l.accounts) == 0 {
 		return nil
 	}
+	adaptive := l.adaptiveAccounts.Load()
+	quietTurn := class == idleRecord && turn%uint64(len(l.accounts)) == 0
 	explore := class == loadedRecord && turn%5 == 0
-	if explore && !l.adaptiveAccounts.Load() {
+	if (quietTurn || explore) && !adaptive {
 		return nil
 	}
 	var storage [20]interactiveRoute
@@ -66,6 +68,8 @@ func (l *IMAPLink) publicationOrder(class publicationClass, start int, turn uint
 	routes := storage[:len(l.accounts)]
 	measured, slow := 0, 0
 	var sum time.Duration
+	var fastest, second, slowest time.Duration
+	first, serialized := -1, 0
 	for n := range routes {
 		i := (start + n) % len(routes)
 		a := l.accounts[i]
@@ -82,7 +86,22 @@ func (l *IMAPLink) publicationOrder(class publicationClass, start int, turn uint
 				ttl = 3 * time.Second
 			}
 			if mean := time.Duration(a.controlServiceMean.Load()); mean > 0 && age >= 0 && age <= ttl {
-				service = max(5*time.Millisecond, mean+time.Duration(a.controlServiceJitter.Load()))
+				jitter := time.Duration(a.controlServiceJitter.Load())
+				if first < 0 || mean < fastest {
+					second, fastest, first = fastest, mean, n
+				} else if second == 0 || mean < second {
+					second = mean
+				}
+				slowest = max(slowest, mean)
+				if mean >= burstServiceFloor {
+					serialized++
+					// Dispersion includes occasional delayed tags. Do not count
+					// a modest tail twice when mean service already rose.
+					if adaptive && class != receiptBurst && jitter < mean/2 {
+						jitter = min(5*time.Millisecond, jitter/3)
+					}
+				}
+				service = max(5*time.Millisecond, mean+jitter)
 				measured++
 				sum += min(200*time.Millisecond, service)
 				if mean >= 60*time.Millisecond {
@@ -92,40 +111,50 @@ func (l *IMAPLink) publicationOrder(class publicationClass, start int, turn uint
 			routes[n].cost = a.publicationCost(class, p, now, service)
 			if class == receiptBurst {
 				routes[n].cost += a.roundPenalty(now)
-			} else if class == idleRecord && l.client && l.adaptiveAccounts.Load() {
+			} else if class == idleRecord && l.client && adaptive {
 				rounds[n] = a.recentRound(now)
 			}
 		}
 		a.mu.Unlock()
 	}
-	if measured < 2 || explore && slow*2 < measured {
+	// Retain ordinary exploration on cold, sparse and homogeneous links.
+	// With recent evidence on five or more serialized writers, pinned
+	// observations and receipts still refresh idle alternatives.
+	distinct := adaptive && serialized >= 5 && slowest-fastest >= 6*time.Millisecond
+	if measured < 2 || !distinct && (quietTurn || explore && slow*2 < measured) {
 		return nil
 	}
 	quantum := 10 * time.Millisecond
 	if class == idleRecord {
 		quantum = 5 * time.Millisecond
-		if l.client && l.adaptiveAccounts.Load() {
+		if l.client && adaptive {
 			biasQuietWriters(routes, rounds[:len(routes)])
 		}
 	}
+	if distinct {
+		quantum = 2 * time.Millisecond
+	}
 	if class == receiptBurst {
-		// Rotate across all usable writers. Demote only clear outliers, and
-		// leave the original bounded fallback to serve an all-busy grant.
 		if measured < 3 {
 			return nil
 		}
-		// Avoid concentrating receipts on a single writer just below a
-		// bucket boundary. Treat all ordinary service as equal and preserve
-		// rotation even when every writer has similar high latency.
+		// Rotate ordinary receipts. A single exceptionally fast writer
+		// gets second preference, ahead of the outliers. Compare with
+		// the runner-up so one stalled writer cannot distort this choice.
+		spare := distinct && measured >= 6 && fastest >= burstServiceFloor &&
+			second-fastest >= 4*time.Millisecond
 		threshold := max(150*time.Millisecond, 3*sum/(2*time.Duration(measured)))
 		for i := range routes {
-			if routes[i].cost < threshold {
+			switch {
+			case routes[i].cost >= threshold:
+				routes[i].cost = 2
+			case spare && i == first:
+				routes[i].cost = 1
+			default:
 				routes[i].cost = 0
-			} else {
-				routes[i].cost = threshold
 			}
 		}
-		quantum = threshold
+		quantum = 1
 	}
 	return rankInteractive(routes, quantum, ranked)
 }
@@ -189,4 +218,20 @@ func biasQuietWriters(routes []interactiveRoute, rounds []time.Duration) {
 			routes[i].cost = max(0, routes[i].cost+max(-bound, min(bound, delta/3)))
 		}
 	}
+}
+
+// A record can usually ride the open receipt. If the leading ranked writer
+// can save at least six ranking bins, try its empty slot first. A failed
+// reservation still gets the original join before the rest of the scan.
+// This changes placement only. It never waits or opens another writer.
+func (l *IMAPLink) preferBeforeFeedback(join int, order []int, now time.Time) bool {
+	if len(order) == 0 || order[0] == join || !l.adaptiveAccounts.Load() {
+		return false
+	}
+	open, candidate := l.accounts[join], l.accounts[order[0]]
+	slow := time.Duration(open.controlServiceMean.Load())
+	quick := time.Duration(candidate.controlServiceMean.Load())
+	return quick >= burstServiceFloor && slow-quick >= max(12*time.Millisecond, time.Duration(candidate.controlServiceJitter.Load())/2) &&
+		rc35Fresh(time.Unix(0, open.controlServiceAt.Load()), now, 3*time.Second) &&
+		rc35Fresh(time.Unix(0, candidate.controlServiceAt.Load()), now, 3*time.Second)
 }

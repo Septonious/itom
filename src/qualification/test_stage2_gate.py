@@ -186,6 +186,19 @@ class ExitGate(unittest.TestCase):
             mutate(r)
             self.assertTrue(self.misses(r))
 
+    def test_missing_probe_rtt_survives_summary_and_fails_gate(self):
+        from home_gate import REVISION
+        from stage2_screen import summarize
+        r = exit_case()
+        for probe in r["adaptive_samples"] + r["account_samples"]:
+            probe.update(since_ms=1000)
+        for phase in r["Phases"]:
+            phase[phase["name"]]["full_phase_mbps"] = 100
+        del r["adaptive_samples"][0]["rtt_ms"]
+        report = summarize(r, REVISION, light_cycles=1)
+        self.assertEqual(report["paths"]["idle/adaptive"]["lost"], 1)
+        self.assertIn("idle adaptive mail-to-exit missing or invalid RTT", report["failed_checks"]["exit"])
+
     def test_historical_success_cannot_mask_unstable_exit(self):
         from stage2_screen import passed
         report = dict(requested_exit=True, encrypted_exit=True, latency_failures=[],
