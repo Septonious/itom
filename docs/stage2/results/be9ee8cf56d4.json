@@ -856,8 +856,2083 @@
           4609
         ]
       },
-      "comment": "Cloud runtime disconnected before the rest of the second block could be verified. Exclude this unpaired run from the four comparisons."
-    }
+      "comment": "The cloud workspace disconnected before the rest of the block could be verified. Exclude this unpaired run. After recovery all eight runs were restarted from the original archives."
+    },
+    "field_profile_sha256": {
+      "D1": "66d78eec446e221a27b6ff80bc480da21790ceed097586315384bb8f5aa21027",
+      "D2": "e35895fca43a6ee077340bb1c62a34e511a4d24a3fbd4b43f835ba1b2dd3aeb9",
+      "E1": "dce8b5ee222959540bd07220bb767c79390d6b05e589c9b7769f8316a7271e5e",
+      "E2": "e948a7981a9e4ef68d08f3336bdde3372177b9d3b85d248234dd378d3c33c38a"
+    },
+    "capture_summary": {
+      "direct": {
+        "Matched": 661,
+        "Adaptive": {
+          "Returned": 359,
+          "Below150MS": 35,
+          "At150MS": 0,
+          "Over500MS": 5
+        },
+        "RTT": {
+          "adaptive": {
+            "N": 359,
+            "MinMS": 140.611,
+            "MedianMS": 170.058,
+            "P95MS": 214.164,
+            "MaxMS": 969.312
+          },
+          "adaptive_challenge": {
+            "N": 359,
+            "MinMS": 0.009,
+            "MedianMS": 0.013,
+            "P95MS": 0.059,
+            "MaxMS": 0.243
+          },
+          "adaptive_outside_challenge": {
+            "N": 359,
+            "MinMS": 140.601,
+            "MedianMS": 170.045,
+            "P95MS": 214.151,
+            "MaxMS": 969.119
+          }
+        },
+        "AdaptiveTail": {
+          "ThresholdMS": 400,
+          "Matched": 6,
+          "OutboundDominant": 5,
+          "ReturnDominant": 1,
+          "Ambiguous": 0,
+          "Nearby": {
+            "ReaderChecks": 6,
+            "SlowFirstRow": 5,
+            "WriterChecks": 6,
+            "LongQueue": 1,
+            "Both": 0
+          }
+        }
+      },
+      "exit": {
+        "Matched": 516,
+        "Adaptive": {
+          "Returned": 285,
+          "Below150MS": 0,
+          "At150MS": 0,
+          "Over500MS": 0
+        },
+        "RTT": {
+          "adaptive": {
+            "N": 285,
+            "MinMS": 172.091,
+            "MedianMS": 227.338,
+            "P95MS": 295.538,
+            "MaxMS": 446.579
+          },
+          "adaptive_challenge": {
+            "N": 285,
+            "MinMS": 19.271,
+            "MedianMS": 21.133,
+            "P95MS": 21.588,
+            "MaxMS": 25.581
+          },
+          "adaptive_outside_challenge": {
+            "N": 285,
+            "MinMS": 152.049,
+            "MedianMS": 207.133,
+            "P95MS": 275.421,
+            "MaxMS": 426.988
+          }
+        },
+        "AdaptiveTail": {
+          "ThresholdMS": 400,
+          "Matched": 1,
+          "OutboundDominant": 1,
+          "ReturnDominant": 0,
+          "Ambiguous": 0,
+          "Nearby": {
+            "ReaderChecks": 1,
+            "SlowFirstRow": 0,
+            "WriterChecks": 1,
+            "LongQueue": 1,
+            "Both": 0
+          }
+        }
+      }
+    },
+    "reverse_order": [
+      "D1",
+      "E1",
+      "D2",
+      "E2"
+    ],
+    "reverse_block": {
+      "D1": {
+        "rc17": {
+          "identity": {
+            "source": "be9ee8cf56d425053d15997ed81d883e8f5fc857",
+            "dirty": false,
+            "provider": "ada64b0fa9ec0626ea002d05dbdef65adedd141eae62b996b0a156bf68dace2e",
+            "worker": "26778b9f7dde83c7ebe3c5335f85c56d5099014fbbec35f46fe668cf225c4d44",
+            "gomaxprocs": "2",
+            "field_profile_sha256": "66d78eec446e221a27b6ff80bc480da21790ceed097586315384bb8f5aa21027"
+          },
+          "granted": [
+            "a01",
+            "a02",
+            "a03",
+            "a04",
+            "a05",
+            "a06",
+            "a09",
+            "a10"
+          ],
+          "stage": "complete",
+          "issues": [],
+          "latency_failures": [],
+          "path_counters": {
+            "path_probe_capture": "production_mail_exit_v1",
+            "path_probe_dropped": 0,
+            "path_probe_skipped_adaptive": 0,
+            "path_probe_skipped_pinned": 57
+          },
+          "tail_samples": {
+            "TAIL_PHONE": 1561,
+            "TAIL_SERVER": 1596,
+            "FETCH_PHONE": 18982,
+            "FETCH_SERVER": 19874,
+            "DATA_TAG_PHONE": 378,
+            "DATA_TAG_SERVER": 731
+          },
+          "tcp": {
+            "dropped": 0,
+            "retransmits": 586,
+            "segments_received": 299654,
+            "segments_sent": 245814,
+            "send_errors": 0,
+            "timeouts": 157
+          },
+          "application": {
+            "idle": {
+              "attempts": 80,
+              "replies": 80,
+              "lost": 0,
+              "late": 8,
+              "min": 112.912,
+              "median": 142.6025,
+              "p95": 206.588,
+              "p99": 225.627,
+              "max": 225.627
+            },
+            "download": {
+              "attempts": 66,
+              "replies": 66,
+              "lost": 0,
+              "late": 6,
+              "min": 106.054,
+              "median": 142.649,
+              "p95": 208.833,
+              "p99": 278.809,
+              "max": 278.809,
+              "mbps": 183.96669584065413,
+              "verified_bytes": 383875072,
+              "elapsed_s": 16.693242013,
+              "minimum_10s_mbps": 215.1677952,
+              "receiver_mbps_first_30_half_seconds": [
+                0,
+                9.382656,
+                50.877696,
+                91.226112,
+                116.391936,
+                117.440512,
+                122.683392,
+                178.25792,
+                145.752064,
+                180.355072,
+                180.355072,
+                185.597952,
+                246.41536,
+                230.68672,
+                269.484032,
+                230.68672,
+                244.318208,
+                249.561088,
+                269.484032,
+                198.180864,
+                252.706816,
+                166.723584,
+                207.618048,
+                161.480704,
+                174.063616,
+                203.423744,
+                218.103808,
+                211.812352,
+                220.20096,
+                182.452224
+              ],
+              "first_10s_mbps": 165.8568704
+            },
+            "upload": {
+              "attempts": 66,
+              "replies": 66,
+              "lost": 0,
+              "late": 25,
+              "min": 118.302,
+              "median": 168.6125,
+              "p95": 262.237,
+              "p99": 405.981,
+              "max": 405.981,
+              "mbps": 146.51943551361697,
+              "verified_bytes": 302579712,
+              "elapsed_s": 16.520932445,
+              "minimum_10s_mbps": 153.0396672,
+              "receiver_mbps_first_30_half_seconds": [
+                17.301504,
+                84.934656,
+                152.04352,
+                119.013376,
+                139.460608,
+                164.102144,
+                201.85088,
+                178.25792,
+                207.618048,
+                203.423744,
+                197.656576,
+                156.237824,
+                165.675008,
+                193.462272,
+                197.656576,
+                187.170816,
+                169.345024,
+                210.239488,
+                171.966464,
+                167.247872,
+                130.547712,
+                160.956416,
+                119.013376,
+                133.169152,
+                123.20768,
+                125.304832,
+                121.110528,
+                100.663296,
+                119.013376,
+                111.149056
+              ],
+              "first_10s_mbps": 164.233216
+            },
+            "post_load": {
+              "attempts": 24,
+              "replies": 24,
+              "lost": 0,
+              "late": 8,
+              "min": 138.243,
+              "median": 180.4525,
+              "p95": 217.216,
+              "p99": 217.222,
+              "max": 217.222
+            }
+          },
+          "adaptive": {
+            "idle/adaptive": {
+              "attempts": 65,
+              "replies": 65,
+              "lost": 0,
+              "late": 13,
+              "min": 115.448,
+              "median": 158.834,
+              "p95": 227.148,
+              "p99": 247.898,
+              "max": 247.898
+            },
+            "download/adaptive": {
+              "attempts": 33,
+              "replies": 33,
+              "lost": 0,
+              "late": 0,
+              "min": 121.526,
+              "median": 146.031,
+              "p95": 179.193,
+              "p99": 197.973,
+              "max": 197.973
+            },
+            "upload/adaptive": {
+              "attempts": 34,
+              "replies": 34,
+              "lost": 0,
+              "late": 13,
+              "min": 120.711,
+              "median": 174.79899999999998,
+              "p95": 266.918,
+              "p99": 274.361,
+              "max": 274.361
+            },
+            "post_load/adaptive": {
+              "attempts": 21,
+              "replies": 21,
+              "lost": 0,
+              "late": 12,
+              "min": 138.537,
+              "median": 203.216,
+              "p95": 263.327,
+              "p99": 265.03,
+              "max": 265.03
+            }
+          },
+          "provider": {
+            "control": {
+              "bytes": 2086239,
+              "count": 4668,
+              "tagged_us": 356407142,
+              "visibility_us": 326075799
+            },
+            "data-download": {
+              "bytes": 483674933,
+              "count": 902,
+              "tagged_us": 104573842,
+              "visibility_us": 95562322
+            },
+            "data-upload": {
+              "bytes": 381750877,
+              "count": 923,
+              "tagged_us": 108676964,
+              "visibility_us": 98218521
+            }
+          },
+          "metrics": [
+            183.96669584065413,
+            146.51943551361697,
+            215.1677952,
+            153.0396672,
+            142.6025,
+            142.649,
+            168.6125,
+            206.588,
+            208.833,
+            262.237,
+            4668
+          ]
+        },
+        "rc16": {
+          "identity": {
+            "source": "9fa2eb1e4585d1c516a4c7c66ff0f18d72798d19",
+            "dirty": false,
+            "provider": "06219dc45b14094aaca02e562306ade94e1018522295ff4f33b999d5bfd2cb9c",
+            "worker": "a768191c65242e3c538ef0d8b9742d3e1f9b8e2d9158e5f45cb66a227500c641",
+            "gomaxprocs": "2",
+            "field_profile_sha256": "66d78eec446e221a27b6ff80bc480da21790ceed097586315384bb8f5aa21027"
+          },
+          "granted": [
+            "a01",
+            "a02",
+            "a03",
+            "a04",
+            "a05",
+            "a06",
+            "a09",
+            "a10"
+          ],
+          "stage": "complete",
+          "issues": [],
+          "latency_failures": [],
+          "path_counters": {
+            "path_probe_capture": "production_mail_exit_v1",
+            "path_probe_dropped": 0,
+            "path_probe_skipped_adaptive": 0,
+            "path_probe_skipped_pinned": 85
+          },
+          "tail_samples": {
+            "TAIL_PHONE": 1957,
+            "TAIL_SERVER": 1956,
+            "FETCH_PHONE": 19515,
+            "FETCH_SERVER": 20942,
+            "DATA_TAG_PHONE": 443,
+            "DATA_TAG_SERVER": 926
+          },
+          "tcp": {
+            "dropped": 0,
+            "retransmits": 466,
+            "segments_received": 219566,
+            "segments_sent": 200251,
+            "send_errors": 0,
+            "timeouts": 183
+          },
+          "application": {
+            "idle": {
+              "attempts": 81,
+              "replies": 81,
+              "lost": 0,
+              "late": 6,
+              "min": 108.477,
+              "median": 136.251,
+              "p95": 207.273,
+              "p99": 239.126,
+              "max": 239.126
+            },
+            "download": {
+              "attempts": 71,
+              "replies": 71,
+              "lost": 0,
+              "late": 4,
+              "min": 122.49,
+              "median": 144.975,
+              "p95": 215.289,
+              "p99": 428.709,
+              "max": 428.709,
+              "mbps": 123.908581272147,
+              "verified_bytes": 277248000,
+              "elapsed_s": 17.900164599,
+              "minimum_10s_mbps": 139.2508928,
+              "receiver_mbps_first_30_half_seconds": [
+                0,
+                14.625536,
+                44.58624,
+                85.983232,
+                95.420416,
+                94.37184,
+                116.391936,
+                163.577856,
+                120.58624,
+                136.31488,
+                141.55776,
+                143.654912,
+                125.82912,
+                120.58624,
+                161.480704,
+                137.363456,
+                139.460608,
+                155.189248,
+                113.246208,
+                144.703488,
+                142.606336,
+                146.80064,
+                139.460608,
+                145.752064,
+                122.683392,
+                155.189248,
+                123.731968,
+                141.55776,
+                149.946368,
+                134.217728
+              ],
+              "first_10s_mbps": 112.74649600000001
+            },
+            "upload": {
+              "attempts": 65,
+              "replies": 65,
+              "lost": 0,
+              "late": 21,
+              "min": 120.044,
+              "median": 161.925,
+              "p95": 269.315,
+              "p99": 280.879,
+              "max": 280.879,
+              "mbps": 119.28832862179182,
+              "verified_bytes": 245956608,
+              "elapsed_s": 16.494931958,
+              "minimum_10s_mbps": 127.32334080000001,
+              "receiver_mbps_first_30_half_seconds": [
+                18.874368,
+                79.691776,
+                107.47904,
+                126.353408,
+                110.10048,
+                150.470656,
+                126.877696,
+                89.653248,
+                152.04352,
+                118.489088,
+                128.45056,
+                148.373504,
+                111.673344,
+                126.353408,
+                124.780544,
+                126.877696,
+                112.72192,
+                113.246208,
+                127.401984,
+                139.984896,
+                135.266304,
+                142.082048,
+                114.294784,
+                127.926272,
+                112.72192,
+                142.082048,
+                130.547712,
+                117.9648,
+                143.654912,
+                120.061952
+              ],
+              "first_10s_mbps": 116.9948672
+            },
+            "post_load": {
+              "attempts": 24,
+              "replies": 24,
+              "lost": 0,
+              "late": 2,
+              "min": 128.794,
+              "median": 155.221,
+              "p95": 204.918,
+              "p99": 209.506,
+              "max": 209.506
+            }
+          },
+          "adaptive": {
+            "idle/adaptive": {
+              "attempts": 65,
+              "replies": 65,
+              "lost": 0,
+              "late": 19,
+              "min": 108.677,
+              "median": 164.847,
+              "p95": 242.87,
+              "p99": 283.584,
+              "max": 283.584
+            },
+            "download/adaptive": {
+              "attempts": 35,
+              "replies": 35,
+              "lost": 0,
+              "late": 2,
+              "min": 119.354,
+              "median": 140.547,
+              "p95": 229.508,
+              "p99": 254.405,
+              "max": 254.405
+            },
+            "upload/adaptive": {
+              "attempts": 33,
+              "replies": 33,
+              "lost": 0,
+              "late": 13,
+              "min": 126.62,
+              "median": 168.83,
+              "p95": 261.205,
+              "p99": 273.681,
+              "max": 273.681
+            },
+            "post_load/adaptive": {
+              "attempts": 21,
+              "replies": 21,
+              "lost": 0,
+              "late": 8,
+              "min": 122.53,
+              "median": 190.274,
+              "p95": 265.326,
+              "p99": 265.364,
+              "max": 265.364
+            }
+          },
+          "provider": {
+            "control": {
+              "bytes": 2262886,
+              "count": 5465,
+              "tagged_us": 408248759,
+              "visibility_us": 372459342
+            },
+            "data-download": {
+              "bytes": 349413588,
+              "count": 1151,
+              "tagged_us": 132047774,
+              "visibility_us": 120840123
+            },
+            "data-upload": {
+              "bytes": 310346507,
+              "count": 1056,
+              "tagged_us": 121849112,
+              "visibility_us": 109634063
+            }
+          },
+          "metrics": [
+            123.908581272147,
+            119.28832862179182,
+            139.2508928,
+            127.32334080000001,
+            136.251,
+            144.975,
+            161.925,
+            207.273,
+            215.289,
+            269.315,
+            5465
+          ]
+        }
+      },
+      "E1": {
+        "rc17": {
+          "identity": {
+            "source": "be9ee8cf56d425053d15997ed81d883e8f5fc857",
+            "dirty": false,
+            "provider": "ada64b0fa9ec0626ea002d05dbdef65adedd141eae62b996b0a156bf68dace2e",
+            "worker": "26778b9f7dde83c7ebe3c5335f85c56d5099014fbbec35f46fe668cf225c4d44",
+            "gomaxprocs": "2",
+            "exit_rtt_ms": 21,
+            "field_profile_sha256": "dce8b5ee222959540bd07220bb767c79390d6b05e589c9b7769f8316a7271e5e"
+          },
+          "granted": [
+            "a01",
+            "a02",
+            "a03",
+            "a04",
+            "a05",
+            "a06",
+            "a09",
+            "a10"
+          ],
+          "stage": "complete",
+          "issues": [],
+          "latency_failures": [],
+          "path_counters": {
+            "path_probe_capture": "production_mail_exit_v1",
+            "path_probe_dropped": 0,
+            "path_probe_skipped_adaptive": 1,
+            "path_probe_skipped_pinned": 55
+          },
+          "tail_samples": {
+            "TAIL_PHONE": 1381,
+            "TAIL_SERVER": 1160,
+            "FETCH_PHONE": 16564,
+            "FETCH_SERVER": 25657,
+            "DATA_TAG_PHONE": 380,
+            "DATA_TAG_SERVER": 614
+          },
+          "tcp": {
+            "dropped": 0,
+            "retransmits": 490,
+            "segments_received": 244863,
+            "segments_sent": 198221,
+            "send_errors": 0,
+            "timeouts": 178
+          },
+          "application": {
+            "idle": {
+              "attempts": 52,
+              "replies": 52,
+              "lost": 0,
+              "late": 13,
+              "min": 151.987,
+              "median": 189.00799999999998,
+              "p95": 244.165,
+              "p99": 281.239,
+              "max": 281.239
+            },
+            "download": {
+              "attempts": 71,
+              "replies": 71,
+              "lost": 0,
+              "late": 46,
+              "min": 156.232,
+              "median": 209.724,
+              "p95": 382.878,
+              "p99": 445.979,
+              "max": 445.979,
+              "mbps": 140.25315692275197,
+              "verified_bytes": 312375296,
+              "elapsed_s": 17.817797636999998,
+              "minimum_10s_mbps": 172.0713216,
+              "receiver_mbps_first_30_half_seconds": [
+                0,
+                1.008,
+                27.634048,
+                86.144256,
+                81.788928,
+                114.294784,
+                114.294784,
+                132.120576,
+                115.34336,
+                138.412032,
+                148.897792,
+                148.897792,
+                150.994944,
+                184.549376,
+                160.432128,
+                243.269632,
+                182.452224,
+                163.577856,
+                167.77216,
+                179.306496,
+                152.04352,
+                173.01504,
+                171.966464,
+                133.169152,
+                209.7152,
+                145.752064,
+                173.01504,
+                182.452224,
+                196.083712,
+                174.063616
+              ],
+              "first_10s_mbps": 127.05955840000001
+            },
+            "upload": {
+              "attempts": 64,
+              "replies": 64,
+              "lost": 0,
+              "late": 51,
+              "min": 163.972,
+              "median": 216.6365,
+              "p95": 293.596,
+              "p99": 324.015,
+              "max": 324.015,
+              "mbps": 119.10022780269749,
+              "verified_bytes": 242286592,
+              "elapsed_s": 16.274467075,
+              "minimum_10s_mbps": 125.61940480000001,
+              "receiver_mbps_first_30_half_seconds": [
+                17.825792,
+                66.584576,
+                98.041856,
+                114.819072,
+                122.683392,
+                126.353408,
+                112.72192,
+                125.82912,
+                120.58624,
+                132.120576,
+                126.353408,
+                140.509184,
+                137.363456,
+                120.58624,
+                112.72192,
+                142.606336,
+                105.381888,
+                127.401984,
+                124.780544,
+                126.353408,
+                91.7504,
+                133.69344,
+                125.82912,
+                131.596288,
+                125.82912,
+                112.197632,
+                134.742016,
+                105.381888,
+                135.790592,
+                151.519232
+              ],
+              "first_10s_mbps": 115.081216
+            },
+            "post_load": {
+              "attempts": 24,
+              "replies": 24,
+              "lost": 0,
+              "late": 12,
+              "min": 167.022,
+              "median": 196.607,
+              "p95": 241.466,
+              "p99": 259.231,
+              "max": 259.231
+            }
+          },
+          "adaptive": {
+            "idle/adaptive": {
+              "attempts": 46,
+              "replies": 46,
+              "lost": 0,
+              "late": 25,
+              "min": 150.118,
+              "median": 207.925,
+              "p95": 289.496,
+              "p99": 292.27,
+              "max": 292.27
+            },
+            "download/adaptive": {
+              "attempts": 36,
+              "replies": 36,
+              "lost": 0,
+              "late": 23,
+              "min": 158.032,
+              "median": 210.9875,
+              "p95": 295.767,
+              "p99": 343.168,
+              "max": 343.168
+            },
+            "upload/adaptive": {
+              "attempts": 32,
+              "replies": 32,
+              "lost": 0,
+              "late": 25,
+              "min": 183.726,
+              "median": 217.5835,
+              "p95": 287.719,
+              "p99": 325.084,
+              "max": 325.084
+            },
+            "post_load/adaptive": {
+              "attempts": 23,
+              "replies": 23,
+              "lost": 0,
+              "late": 16,
+              "min": 165.683,
+              "median": 236.265,
+              "p95": 265.522,
+              "p99": 282.529,
+              "max": 282.529
+            }
+          },
+          "provider": {
+            "control": {
+              "bytes": 1852624,
+              "count": 3700,
+              "tagged_us": 344348495,
+              "visibility_us": 320155342
+            },
+            "data-download": {
+              "bytes": 393631206,
+              "count": 898,
+              "tagged_us": 106652225,
+              "visibility_us": 94950688
+            },
+            "data-upload": {
+              "bytes": 305684017,
+              "count": 708,
+              "tagged_us": 86119273,
+              "visibility_us": 75695720
+            }
+          },
+          "metrics": [
+            140.25315692275197,
+            119.10022780269749,
+            172.0713216,
+            125.61940480000001,
+            189.00799999999998,
+            209.724,
+            216.6365,
+            244.165,
+            382.878,
+            293.596,
+            3700
+          ]
+        },
+        "rc16": {
+          "identity": {
+            "source": "9fa2eb1e4585d1c516a4c7c66ff0f18d72798d19",
+            "dirty": false,
+            "provider": "06219dc45b14094aaca02e562306ade94e1018522295ff4f33b999d5bfd2cb9c",
+            "worker": "a768191c65242e3c538ef0d8b9742d3e1f9b8e2d9158e5f45cb66a227500c641",
+            "gomaxprocs": "2",
+            "exit_rtt_ms": 21,
+            "field_profile_sha256": "dce8b5ee222959540bd07220bb767c79390d6b05e589c9b7769f8316a7271e5e"
+          },
+          "granted": [
+            "a01",
+            "a02",
+            "a03",
+            "a04",
+            "a05",
+            "a06",
+            "a09",
+            "a10"
+          ],
+          "stage": "complete",
+          "issues": [],
+          "latency_failures": [
+            "paths/download/a01 median above 400 ms"
+          ],
+          "path_counters": {
+            "path_probe_capture": "production_mail_exit_v1",
+            "path_probe_dropped": 0,
+            "path_probe_skipped_adaptive": 0,
+            "path_probe_skipped_pinned": 67
+          },
+          "tail_samples": {
+            "TAIL_PHONE": 1348,
+            "TAIL_SERVER": 1178,
+            "FETCH_PHONE": 16605,
+            "FETCH_SERVER": 25726,
+            "DATA_TAG_PHONE": 536,
+            "DATA_TAG_SERVER": 722
+          },
+          "tcp": {
+            "dropped": 0,
+            "retransmits": 553,
+            "segments_received": 196841,
+            "segments_sent": 197250,
+            "send_errors": 0,
+            "timeouts": 171
+          },
+          "application": {
+            "idle": {
+              "attempts": 52,
+              "replies": 52,
+              "lost": 0,
+              "late": 17,
+              "min": 150.746,
+              "median": 189.473,
+              "p95": 226.423,
+              "p99": 278.469,
+              "max": 278.469
+            },
+            "download": {
+              "attempts": 71,
+              "replies": 71,
+              "lost": 0,
+              "late": 39,
+              "min": 147.872,
+              "median": 205.147,
+              "p95": 300.841,
+              "p99": 314.077,
+              "max": 314.077,
+              "mbps": 110.39485063749963,
+              "verified_bytes": 246577152,
+              "elapsed_s": 17.868743013,
+              "minimum_10s_mbps": 125.46211840000001,
+              "receiver_mbps_first_30_half_seconds": [
+                0,
+                7.10208,
+                22.749568,
+                67.108864,
+                61.865984,
+                85.983232,
+                106.954752,
+                119.537664,
+                139.460608,
+                133.169152,
+                124.780544,
+                122.683392,
+                119.537664,
+                130.023424,
+                70.254592,
+                149.946368,
+                120.58624,
+                130.023424,
+                120.58624,
+                111.149056,
+                141.55776,
+                138.412032,
+                104.8576,
+                142.606336,
+                139.460608,
+                127.926272,
+                120.58624,
+                130.023424,
+                113.246208,
+                150.994944
+              ],
+              "first_10s_mbps": 97.1751424
+            },
+            "upload": {
+              "attempts": 68,
+              "replies": 68,
+              "lost": 0,
+              "late": 55,
+              "min": 164.993,
+              "median": 225.6505,
+              "p95": 291.841,
+              "p99": 328.178,
+              "max": 328.178,
+              "mbps": 117.26241629841513,
+              "verified_bytes": 243335168,
+              "elapsed_s": 16.601067976,
+              "minimum_10s_mbps": 125.2786176,
+              "receiver_mbps_first_30_half_seconds": [
+                12.582912,
+                65.011712,
+                120.061952,
+                106.954752,
+                108.003328,
+                99.090432,
+                122.159104,
+                121.110528,
+                114.819072,
+                122.159104,
+                108.003328,
+                116.391936,
+                77.594624,
+                126.353408,
+                108.003328,
+                115.34336,
+                138.412032,
+                114.819072,
+                135.790592,
+                124.780544,
+                139.460608,
+                131.072,
+                142.082048,
+                130.547712,
+                122.683392,
+                123.731968,
+                159.383552,
+                140.509184,
+                127.926272,
+                122.683392
+              ],
+              "first_10s_mbps": 107.872256
+            },
+            "post_load": {
+              "attempts": 24,
+              "replies": 24,
+              "lost": 0,
+              "late": 10,
+              "min": 156.41,
+              "median": 189.3715,
+              "p95": 265.587,
+              "p99": 279.874,
+              "max": 279.874
+            }
+          },
+          "adaptive": {
+            "idle/adaptive": {
+              "attempts": 47,
+              "replies": 47,
+              "lost": 0,
+              "late": 29,
+              "min": 154.869,
+              "median": 214.069,
+              "p95": 280.669,
+              "p99": 358.574,
+              "max": 358.574
+            },
+            "download/adaptive": {
+              "attempts": 36,
+              "replies": 36,
+              "lost": 0,
+              "late": 24,
+              "min": 151.882,
+              "median": 209.92649999999998,
+              "p95": 543.699,
+              "p99": 667.241,
+              "max": 667.241
+            },
+            "upload/adaptive": {
+              "attempts": 34,
+              "replies": 34,
+              "lost": 0,
+              "late": 31,
+              "min": 180.16,
+              "median": 231.3365,
+              "p95": 313.703,
+              "p99": 323.1,
+              "max": 323.1
+            },
+            "post_load/adaptive": {
+              "attempts": 23,
+              "replies": 23,
+              "lost": 0,
+              "late": 17,
+              "min": 171.034,
+              "median": 220.633,
+              "p95": 302.405,
+              "p99": 305.111,
+              "max": 305.111
+            }
+          },
+          "provider": {
+            "control": {
+              "bytes": 1864757,
+              "count": 3701,
+              "tagged_us": 344568186,
+              "visibility_us": 320377141
+            },
+            "data-download": {
+              "bytes": 310773312,
+              "count": 1027,
+              "tagged_us": 120653710,
+              "visibility_us": 107457827
+            },
+            "data-upload": {
+              "bytes": 307062402,
+              "count": 1045,
+              "tagged_us": 123941752,
+              "visibility_us": 108566757
+            }
+          },
+          "metrics": [
+            110.39485063749963,
+            117.26241629841513,
+            125.46211840000001,
+            125.2786176,
+            189.473,
+            205.147,
+            225.6505,
+            226.423,
+            300.841,
+            291.841,
+            3701
+          ]
+        }
+      },
+      "D2": {
+        "rc17": {
+          "identity": {
+            "source": "be9ee8cf56d425053d15997ed81d883e8f5fc857",
+            "dirty": false,
+            "provider": "ada64b0fa9ec0626ea002d05dbdef65adedd141eae62b996b0a156bf68dace2e",
+            "worker": "26778b9f7dde83c7ebe3c5335f85c56d5099014fbbec35f46fe668cf225c4d44",
+            "gomaxprocs": "2",
+            "field_profile_sha256": "e35895fca43a6ee077340bb1c62a34e511a4d24a3fbd4b43f835ba1b2dd3aeb9"
+          },
+          "granted": [
+            "a01",
+            "a02",
+            "a03",
+            "a04",
+            "a05",
+            "a06",
+            "a09",
+            "a10"
+          ],
+          "stage": "complete",
+          "issues": [],
+          "latency_failures": [],
+          "path_counters": {
+            "path_probe_capture": "production_mail_exit_v1",
+            "path_probe_dropped": 0,
+            "path_probe_skipped_adaptive": 0,
+            "path_probe_skipped_pinned": 78
+          },
+          "tail_samples": {
+            "TAIL_PHONE": 1337,
+            "TAIL_SERVER": 1385,
+            "FETCH_PHONE": 18499,
+            "FETCH_SERVER": 16265,
+            "DATA_TAG_PHONE": 350,
+            "DATA_TAG_SERVER": 547
+          },
+          "tcp": {
+            "dropped": 0,
+            "retransmits": 570,
+            "segments_received": 295276,
+            "segments_sent": 224338,
+            "send_errors": 0,
+            "timeouts": 150
+          },
+          "application": {
+            "idle": {
+              "attempts": 69,
+              "replies": 69,
+              "lost": 0,
+              "late": 12,
+              "min": 123.581,
+              "median": 142.743,
+              "p95": 224.538,
+              "p99": 261.246,
+              "max": 261.246
+            },
+            "download": {
+              "attempts": 73,
+              "replies": 73,
+              "lost": 0,
+              "late": 18,
+              "min": 131.814,
+              "median": 166.234,
+              "p95": 254.748,
+              "p99": 297.412,
+              "max": 297.412,
+              "mbps": 164.7017222618252,
+              "verified_bytes": 378370048,
+              "elapsed_s": 18.378437957,
+              "minimum_10s_mbps": 218.1562368,
+              "receiver_mbps_first_30_half_seconds": [
+                0,
+                5.744128,
+                37.739008,
+                36.70016,
+                85.983232,
+                102.760448,
+                133.169152,
+                125.82912,
+                187.695104,
+                189.792256,
+                203.423744,
+                205.520896,
+                231.735296,
+                210.763776,
+                265.289728,
+                261.095424,
+                211.812352,
+                240.123904,
+                226.492416,
+                196.083712,
+                167.77216,
+                274.726912,
+                229.638144,
+                213.909504,
+                231.735296,
+                220.20096,
+                185.597952,
+                262.144,
+                165.675008,
+                159.383552
+              ],
+              "first_10s_mbps": 157.8876928
+            },
+            "upload": {
+              "attempts": 66,
+              "replies": 66,
+              "lost": 0,
+              "late": 22,
+              "min": 111.972,
+              "median": 180.405,
+              "p95": 271.499,
+              "p99": 303.877,
+              "max": 303.877,
+              "mbps": 132.1959770339707,
+              "verified_bytes": 273481728,
+              "elapsed_s": 16.550078702,
+              "minimum_10s_mbps": 138.4644608,
+              "receiver_mbps_first_30_half_seconds": [
+                19.922944,
+                59.768832,
+                124.780544,
+                142.082048,
+                143.130624,
+                158.334976,
+                169.345024,
+                160.432128,
+                163.053568,
+                163.577856,
+                176.685056,
+                154.140672,
+                163.053568,
+                173.539328,
+                158.859264,
+                160.432128,
+                151.519232,
+                169.345024,
+                159.90784,
+                168.820736,
+                165.675008,
+                109.051904,
+                141.55776,
+                107.47904,
+                113.770496,
+                110.624768,
+                91.7504,
+                93.323264,
+                95.944704,
+                103.809024
+              ],
+              "first_10s_mbps": 147.0365696
+            },
+            "post_load": {
+              "attempts": 24,
+              "replies": 24,
+              "lost": 0,
+              "late": 5,
+              "min": 123.071,
+              "median": 183.6015,
+              "p95": 232.879,
+              "p99": 233.606,
+              "max": 233.606
+            }
+          },
+          "adaptive": {
+            "idle/adaptive": {
+              "attempts": 57,
+              "replies": 57,
+              "lost": 0,
+              "late": 21,
+              "min": 126.581,
+              "median": 184.052,
+              "p95": 254.465,
+              "p99": 271.022,
+              "max": 271.022
+            },
+            "download/adaptive": {
+              "attempts": 37,
+              "replies": 37,
+              "lost": 0,
+              "late": 11,
+              "min": 128.001,
+              "median": 166.067,
+              "p95": 286.367,
+              "p99": 292.685,
+              "max": 292.685
+            },
+            "upload/adaptive": {
+              "attempts": 33,
+              "replies": 33,
+              "lost": 0,
+              "late": 10,
+              "min": 126.534,
+              "median": 167.961,
+              "p95": 259.774,
+              "p99": 265.956,
+              "max": 265.956
+            },
+            "post_load/adaptive": {
+              "attempts": 22,
+              "replies": 22,
+              "lost": 0,
+              "late": 14,
+              "min": 152.271,
+              "median": 205.534,
+              "p95": 278.267,
+              "p99": 280.035,
+              "max": 280.035
+            }
+          },
+          "provider": {
+            "control": {
+              "bytes": 2069289,
+              "count": 4622,
+              "tagged_us": 382993371,
+              "visibility_us": 352663636
+            },
+            "data-download": {
+              "bytes": 476759348,
+              "count": 1021,
+              "tagged_us": 118009745,
+              "visibility_us": 108818153
+            },
+            "data-upload": {
+              "bytes": 345035103,
+              "count": 799,
+              "tagged_us": 95397426,
+              "visibility_us": 85354026
+            }
+          },
+          "metrics": [
+            164.7017222618252,
+            132.1959770339707,
+            218.1562368,
+            138.4644608,
+            142.743,
+            166.234,
+            180.405,
+            224.538,
+            254.748,
+            271.499,
+            4622
+          ]
+        },
+        "rc16": {
+          "identity": {
+            "source": "9fa2eb1e4585d1c516a4c7c66ff0f18d72798d19",
+            "dirty": false,
+            "provider": "06219dc45b14094aaca02e562306ade94e1018522295ff4f33b999d5bfd2cb9c",
+            "worker": "a768191c65242e3c538ef0d8b9742d3e1f9b8e2d9158e5f45cb66a227500c641",
+            "gomaxprocs": "2",
+            "field_profile_sha256": "e35895fca43a6ee077340bb1c62a34e511a4d24a3fbd4b43f835ba1b2dd3aeb9"
+          },
+          "granted": [
+            "a01",
+            "a02",
+            "a03",
+            "a04",
+            "a05",
+            "a06",
+            "a09",
+            "a10"
+          ],
+          "stage": "complete",
+          "issues": [],
+          "latency_failures": [],
+          "path_counters": {
+            "path_probe_capture": "production_mail_exit_v1",
+            "path_probe_dropped": 0,
+            "path_probe_skipped_adaptive": 0,
+            "path_probe_skipped_pinned": 87
+          },
+          "tail_samples": {
+            "TAIL_PHONE": 1486,
+            "TAIL_SERVER": 1583,
+            "FETCH_PHONE": 19379,
+            "FETCH_SERVER": 16762,
+            "DATA_TAG_PHONE": 483,
+            "DATA_TAG_SERVER": 594
+          },
+          "tcp": {
+            "dropped": 0,
+            "retransmits": 514,
+            "segments_received": 208629,
+            "segments_sent": 193726,
+            "send_errors": 0,
+            "timeouts": 172
+          },
+          "application": {
+            "idle": {
+              "attempts": 69,
+              "replies": 69,
+              "lost": 0,
+              "late": 9,
+              "min": 116.762,
+              "median": 146.924,
+              "p95": 220.444,
+              "p99": 261.785,
+              "max": 261.785
+            },
+            "download": {
+              "attempts": 69,
+              "replies": 69,
+              "lost": 0,
+              "late": 18,
+              "min": 123.035,
+              "median": 160.551,
+              "p95": 289.429,
+              "p99": 313.709,
+              "max": 313.709,
+              "mbps": 120.2669205192122,
+              "verified_bytes": 262567936,
+              "elapsed_s": 17.465679498,
+              "minimum_10s_mbps": 137.8353152,
+              "receiver_mbps_first_30_half_seconds": [
+                0,
+                4.848128,
+                37.586432,
+                37.748736,
+                81.788928,
+                81.788928,
+                113.246208,
+                123.731968,
+                131.072,
+                138.412032,
+                131.072,
+                146.80064,
+                148.897792,
+                141.55776,
+                103.809024,
+                173.01504,
+                128.974848,
+                113.246208,
+                160.432128,
+                144.703488,
+                135.266304,
+                140.509184,
+                119.537664,
+                144.703488,
+                145.752064,
+                138.412032,
+                142.606336,
+                130.023424,
+                137.363456,
+                130.023424
+              ],
+              "first_10s_mbps": 107.13661440000001
+            },
+            "upload": {
+              "attempts": 66,
+              "replies": 66,
+              "lost": 0,
+              "late": 23,
+              "min": 115.696,
+              "median": 169.098,
+              "p95": 263.966,
+              "p99": 287.444,
+              "max": 287.444,
+              "mbps": 115.56415359696278,
+              "verified_bytes": 238616576,
+              "elapsed_s": 16.518380039,
+              "minimum_10s_mbps": 120.193024,
+              "receiver_mbps_first_30_half_seconds": [
+                19.922944,
+                63.438848,
+                111.673344,
+                104.333312,
+                119.013376,
+                127.401984,
+                127.401984,
+                147.849216,
+                130.547712,
+                143.654912,
+                130.023424,
+                136.31488,
+                138.412032,
+                129.499136,
+                112.72192,
+                132.120576,
+                102.760448,
+                111.149056,
+                90.177536,
+                121.634816,
+                120.061952,
+                120.58624,
+                118.489088,
+                134.217728,
+                128.45056,
+                122.683392,
+                124.256256,
+                115.867648,
+                105.906176,
+                108.527616
+              ],
+              "first_10s_mbps": 115.00257280000001
+            },
+            "post_load": {
+              "attempts": 24,
+              "replies": 24,
+              "lost": 0,
+              "late": 6,
+              "min": 135.53,
+              "median": 178.284,
+              "p95": 224.857,
+              "p99": 227.317,
+              "max": 227.317
+            }
+          },
+          "adaptive": {
+            "idle/adaptive": {
+              "attempts": 57,
+              "replies": 57,
+              "lost": 0,
+              "late": 18,
+              "min": 124.183,
+              "median": 173.254,
+              "p95": 253.171,
+              "p99": 318.049,
+              "max": 318.049
+            },
+            "download/adaptive": {
+              "attempts": 35,
+              "replies": 35,
+              "lost": 0,
+              "late": 10,
+              "min": 128.876,
+              "median": 148.097,
+              "p95": 285.036,
+              "p99": 358.409,
+              "max": 358.409
+            },
+            "upload/adaptive": {
+              "attempts": 33,
+              "replies": 33,
+              "lost": 0,
+              "late": 11,
+              "min": 122.986,
+              "median": 172.021,
+              "p95": 264.398,
+              "p99": 283.468,
+              "max": 283.468
+            },
+            "post_load/adaptive": {
+              "attempts": 21,
+              "replies": 21,
+              "lost": 0,
+              "late": 9,
+              "min": 129.876,
+              "median": 193.236,
+              "p95": 246.503,
+              "p99": 250.974,
+              "max": 250.974
+            }
+          },
+          "provider": {
+            "control": {
+              "bytes": 2096639,
+              "count": 4833,
+              "tagged_us": 390279079,
+              "visibility_us": 358682308
+            },
+            "data-download": {
+              "bytes": 330901235,
+              "count": 1081,
+              "tagged_us": 123427389,
+              "visibility_us": 113110378
+            },
+            "data-upload": {
+              "bytes": 301098532,
+              "count": 1017,
+              "tagged_us": 118387828,
+              "visibility_us": 105646600
+            }
+          },
+          "metrics": [
+            120.2669205192122,
+            115.56415359696278,
+            137.8353152,
+            120.193024,
+            146.924,
+            160.551,
+            169.098,
+            220.444,
+            289.429,
+            263.966,
+            4833
+          ]
+        }
+      },
+      "E2": {
+        "rc17": {
+          "identity": {
+            "source": "be9ee8cf56d425053d15997ed81d883e8f5fc857",
+            "dirty": false,
+            "provider": "ada64b0fa9ec0626ea002d05dbdef65adedd141eae62b996b0a156bf68dace2e",
+            "worker": "26778b9f7dde83c7ebe3c5335f85c56d5099014fbbec35f46fe668cf225c4d44",
+            "gomaxprocs": "2",
+            "exit_rtt_ms": 21,
+            "field_profile_sha256": "e948a7981a9e4ef68d08f3336bdde3372177b9d3b85d248234dd378d3c33c38a"
+          },
+          "granted": [
+            "a01",
+            "a02",
+            "a03",
+            "a04",
+            "a05",
+            "a06",
+            "a09",
+            "a10"
+          ],
+          "stage": "complete",
+          "issues": [],
+          "latency_failures": [],
+          "path_counters": {
+            "path_probe_capture": "production_mail_exit_v1",
+            "path_probe_dropped": 0,
+            "path_probe_skipped_adaptive": 1,
+            "path_probe_skipped_pinned": 67
+          },
+          "tail_samples": {
+            "TAIL_PHONE": 1316,
+            "TAIL_SERVER": 1140,
+            "FETCH_PHONE": 13737,
+            "FETCH_SERVER": 24645,
+            "DATA_TAG_PHONE": 340,
+            "DATA_TAG_SERVER": 577
+          },
+          "tcp": {
+            "dropped": 0,
+            "retransmits": 530,
+            "segments_received": 258955,
+            "segments_sent": 215588,
+            "send_errors": 0,
+            "timeouts": 180
+          },
+          "application": {
+            "idle": {
+              "attempts": 36,
+              "replies": 36,
+              "lost": 0,
+              "late": 14,
+              "min": 161.61,
+              "median": 191.51,
+              "p95": 270.166,
+              "p99": 286.29,
+              "max": 286.29
+            },
+            "download": {
+              "attempts": 67,
+              "replies": 67,
+              "lost": 0,
+              "late": 41,
+              "min": 164.058,
+              "median": 204.454,
+              "p95": 305.884,
+              "p99": 475.473,
+              "max": 475.473,
+              "mbps": 154.54720232613573,
+              "verified_bytes": 330266624,
+              "elapsed_s": 17.095961313,
+              "minimum_10s_mbps": 184.81152,
+              "receiver_mbps_first_30_half_seconds": [
+                0,
+                3.485952,
+                37.900032,
+                62.91456,
+                84.934656,
+                103.809024,
+                105.906176,
+                130.023424,
+                132.120576,
+                148.897792,
+                147.849216,
+                183.5008,
+                147.849216,
+                190.840832,
+                206.569472,
+                177.209344,
+                199.22944,
+                163.577856,
+                186.646528,
+                190.840832,
+                155.189248,
+                171.966464,
+                217.055232,
+                218.103808,
+                174.063616,
+                197.132288,
+                177.209344,
+                182.452224,
+                205.520896,
+                203.423744
+              ],
+              "first_10s_mbps": 130.2052864
+            },
+            "upload": {
+              "attempts": 66,
+              "replies": 66,
+              "lost": 0,
+              "late": 56,
+              "min": 173.411,
+              "median": 224.74349999999998,
+              "p95": 288.763,
+              "p99": 324.206,
+              "max": 324.206,
+              "mbps": 127.48705662071171,
+              "verified_bytes": 264110080,
+              "elapsed_s": 16.573295329,
+              "minimum_10s_mbps": 141.6626176,
+              "receiver_mbps_first_30_half_seconds": [
+                13.631488,
+                54.525952,
+                93.847552,
+                125.304832,
+                115.34336,
+                121.634816,
+                113.770496,
+                155.189248,
+                130.023424,
+                142.082048,
+                146.276352,
+                159.90784,
+                193.98656,
+                172.490752,
+                130.023424,
+                145.752064,
+                142.082048,
+                164.626432,
+                153.616384,
+                145.752064,
+                155.713536,
+                154.66496,
+                135.266304,
+                114.294784,
+                153.616384,
+                103.284736,
+                115.34336,
+                126.353408,
+                113.770496,
+                106.430464
+              ],
+              "first_10s_mbps": 130.9933568
+            },
+            "post_load": {
+              "attempts": 24,
+              "replies": 24,
+              "lost": 0,
+              "late": 16,
+              "min": 164.885,
+              "median": 207.377,
+              "p95": 251.639,
+              "p99": 259.816,
+              "max": 259.816
+            }
+          },
+          "adaptive": {
+            "idle/adaptive": {
+              "attempts": 32,
+              "replies": 32,
+              "lost": 0,
+              "late": 28,
+              "min": 178.227,
+              "median": 227.29500000000002,
+              "p95": 277.253,
+              "p99": 302.563,
+              "max": 302.563
+            },
+            "download/adaptive": {
+              "attempts": 35,
+              "replies": 35,
+              "lost": 0,
+              "late": 23,
+              "min": 160.975,
+              "median": 212.29,
+              "p95": 313.405,
+              "p99": 406.59,
+              "max": 406.59
+            },
+            "upload/adaptive": {
+              "attempts": 33,
+              "replies": 33,
+              "lost": 0,
+              "late": 23,
+              "min": 172.289,
+              "median": 223.295,
+              "p95": 301.546,
+              "p99": 304.89,
+              "max": 304.89
+            },
+            "post_load/adaptive": {
+              "attempts": 23,
+              "replies": 23,
+              "lost": 0,
+              "late": 19,
+              "min": 184.793,
+              "median": 225.762,
+              "p95": 281.626,
+              "p99": 305.176,
+              "max": 305.176
+            }
+          },
+          "provider": {
+            "control": {
+              "bytes": 1835090,
+              "count": 3660,
+              "tagged_us": 337332384,
+              "visibility_us": 313024939
+            },
+            "data-download": {
+              "bytes": 416171918,
+              "count": 858,
+              "tagged_us": 101777025,
+              "visibility_us": 91948254
+            },
+            "data-upload": {
+              "bytes": 333215491,
+              "count": 810,
+              "tagged_us": 100135951,
+              "visibility_us": 86566029
+            }
+          },
+          "metrics": [
+            154.54720232613573,
+            127.48705662071171,
+            184.81152,
+            141.6626176,
+            191.51,
+            204.454,
+            224.74349999999998,
+            270.166,
+            305.884,
+            288.763,
+            3660
+          ]
+        },
+        "rc16": {
+          "identity": {
+            "source": "9fa2eb1e4585d1c516a4c7c66ff0f18d72798d19",
+            "dirty": false,
+            "provider": "06219dc45b14094aaca02e562306ade94e1018522295ff4f33b999d5bfd2cb9c",
+            "worker": "a768191c65242e3c538ef0d8b9742d3e1f9b8e2d9158e5f45cb66a227500c641",
+            "gomaxprocs": "2",
+            "exit_rtt_ms": 21,
+            "field_profile_sha256": "e948a7981a9e4ef68d08f3336bdde3372177b9d3b85d248234dd378d3c33c38a"
+          },
+          "granted": [
+            "a01",
+            "a02",
+            "a03",
+            "a04",
+            "a05",
+            "a06",
+            "a09",
+            "a10"
+          ],
+          "stage": "complete",
+          "issues": [],
+          "latency_failures": [],
+          "path_counters": {
+            "path_probe_capture": "production_mail_exit_v1",
+            "path_probe_dropped": 0,
+            "path_probe_skipped_adaptive": 1,
+            "path_probe_skipped_pinned": 72
+          },
+          "tail_samples": {
+            "TAIL_PHONE": 1329,
+            "TAIL_SERVER": 1083,
+            "FETCH_PHONE": 14117,
+            "FETCH_SERVER": 24768,
+            "DATA_TAG_PHONE": 471,
+            "DATA_TAG_SERVER": 709
+          },
+          "tcp": {
+            "dropped": 0,
+            "retransmits": 485,
+            "segments_received": 199686,
+            "segments_sent": 182016,
+            "send_errors": 0,
+            "timeouts": 173
+          },
+          "application": {
+            "idle": {
+              "attempts": 36,
+              "replies": 36,
+              "lost": 0,
+              "late": 17,
+              "min": 172.419,
+              "median": 195.7995,
+              "p95": 250.2,
+              "p99": 255.713,
+              "max": 255.713
+            },
+            "download": {
+              "attempts": 71,
+              "replies": 71,
+              "lost": 0,
+              "late": 41,
+              "min": 154.789,
+              "median": 204.906,
+              "p95": 275.862,
+              "p99": 353.537,
+              "max": 353.537,
+              "mbps": 112.71699936223524,
+              "verified_bytes": 251688960,
+              "elapsed_s": 17.863425139,
+              "minimum_10s_mbps": 125.67183359999999,
+              "receiver_mbps_first_30_half_seconds": [
+                0,
+                4.646528,
+                50.370944,
+                51.380224,
+                113.246208,
+                130.023424,
+                121.634816,
+                118.489088,
+                143.654912,
+                125.82912,
+                139.460608,
+                130.023424,
+                137.363456,
+                133.169152,
+                124.780544,
+                122.683392,
+                134.217728,
+                115.34336,
+                115.34336,
+                133.169152,
+                114.294784,
+                141.55776,
+                121.634816,
+                145.752064,
+                113.246208,
+                114.294784,
+                124.780544,
+                104.8576,
+                133.169152,
+                114.294784
+              ],
+              "first_10s_mbps": 107.241472
+            },
+            "upload": {
+              "attempts": 65,
+              "replies": 65,
+              "lost": 0,
+              "late": 50,
+              "min": 152.596,
+              "median": 216.159,
+              "p95": 296.787,
+              "p99": 365.003,
+              "max": 365.003,
+              "mbps": 109.2133331855822,
+              "verified_bytes": 223674368,
+              "elapsed_s": 16.384400071,
+              "minimum_10s_mbps": 114.294784,
+              "receiver_mbps_first_30_half_seconds": [
+                15.204352,
+                57.67168,
+                66.060288,
+                73.40032,
+                114.819072,
+                109.051904,
+                117.9648,
+                119.013376,
+                142.082048,
+                130.547712,
+                141.033472,
+                103.284736,
+                119.537664,
+                135.266304,
+                82.313216,
+                123.731968,
+                80.216064,
+                104.333312,
+                78.118912,
+                106.954752,
+                106.430464,
+                94.896128,
+                87.031808,
+                132.644864,
+                113.246208,
+                140.509184,
+                121.110528,
+                144.1792,
+                134.742016,
+                136.31488
+              ],
+              "first_10s_mbps": 101.0302976
+            },
+            "post_load": {
+              "attempts": 24,
+              "replies": 24,
+              "lost": 0,
+              "late": 13,
+              "min": 169.358,
+              "median": 203.36950000000002,
+              "p95": 264.34,
+              "p99": 269.258,
+              "max": 269.258
+            }
+          },
+          "adaptive": {
+            "idle/adaptive": {
+              "attempts": 32,
+              "replies": 32,
+              "lost": 0,
+              "late": 23,
+              "min": 177.434,
+              "median": 212.2905,
+              "p95": 281.746,
+              "p99": 289.167,
+              "max": 289.167
+            },
+            "download/adaptive": {
+              "attempts": 36,
+              "replies": 36,
+              "lost": 0,
+              "late": 19,
+              "min": 148.622,
+              "median": 202.4135,
+              "p95": 338.183,
+              "p99": 404.222,
+              "max": 404.222
+            },
+            "upload/adaptive": {
+              "attempts": 33,
+              "replies": 33,
+              "lost": 0,
+              "late": 27,
+              "min": 181.357,
+              "median": 226.661,
+              "p95": 289.246,
+              "p99": 315.329,
+              "max": 315.329
+            },
+            "post_load/adaptive": {
+              "attempts": 23,
+              "replies": 23,
+              "lost": 0,
+              "late": 19,
+              "min": 182.765,
+              "median": 237.436,
+              "p95": 306.113,
+              "p99": 307.052,
+              "max": 307.052
+            }
+          },
+          "provider": {
+            "control": {
+              "bytes": 1814456,
+              "count": 3574,
+              "tagged_us": 328344073,
+              "visibility_us": 304886064
+            },
+            "data-download": {
+              "bytes": 317229578,
+              "count": 1079,
+              "tagged_us": 125232168,
+              "visibility_us": 112839539
+            },
+            "data-upload": {
+              "bytes": 282248564,
+              "count": 947,
+              "tagged_us": 115792061,
+              "visibility_us": 98295932
+            }
+          },
+          "metrics": [
+            112.71699936223524,
+            109.2133331855822,
+            125.67183359999999,
+            114.294784,
+            195.7995,
+            204.906,
+            216.159,
+            250.2,
+            275.862,
+            296.787,
+            3574
+          ]
+        }
+      }
+    },
+    "reverse_method": "RC17 then RC16, one run at a time. Same units and column order as pairs. Full run precision retained for both phases. Application verified bytes include drain. The 10 s rates use receiver samples 10 through 29 inclusive."
   },
   "built_in_paired": {
     "compare (exit, direct, 21)": {
@@ -1688,6 +3763,11 @@
     "passed_home": 0,
     "home_trials": 4,
     "passed_mobile": 0,
-    "mobile_trials": 6
+    "mobile_trials": 6,
+    "integrated": 49431376974,
+    "rebuild_sha256": {
+      "itom-2.0-rc17-arm64.apk": "b3944d28090b77eb5b512964c8f2bbfe718c96fb8c6c4e67ab80d2bcf0546b8b",
+      "itom-2.0-rc17-linux-amd64.bin": "70be8c744b5817729dd44c83e4e071b038892835a247086a65a73a856d6e5d54"
+    }
   }
 }

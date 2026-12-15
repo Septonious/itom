@@ -4,7 +4,7 @@
 
 ## Decision register
 
-[RC17 adaptive DATA and paired exit timings](../rc17.md) · [Manifest](be9ee8cf56d4.json) · Packaged be9ee8cf · Offline analysis 36f2e6fc · Standalone 19/19 · Home standard 0/12, low latency 0/12, mobile 0/6 · The historical Wi-Fi profile cleared the download window twice. The four latest timing replays had higher upload latency. Field acceptance remains open.
+[RC17 adaptive DATA and paired exit timings](../rc17.md) · [Manifest](be9ee8cf56d4.json) · Packaged be9ee8cf · Offline analysis 36f2e6fc · Standalone 19/19 · Home standard 0/12, low latency 0/12, mobile 0/6 · The historical Wi-Fi profile cleared the download window twice. Across both orders the four Direct comparisons averaged 120.0/114.0 → 174.0/139.9 Mbps with higher median upload latency in every pair. Field acceptance remains open.
 
 [RC16 Direct Wi-Fi and per-connection delays](../rc16.md) · [Manifest](5ecfb79f5a2a.json) · Packaged 5ecfb79f · Offline importer 310204f8 · Standalone 19/19 · Home standard 0/4, low latency 0/4, mobile 0/6 · The four RC16 standard and tag trials met the median targets in three idle, four download and zero upload phases. Sustained field speed remains open.
 
