@@ -1,0 +1,1693 @@
+{
+  "status": "Field acceptance open. Controlled experiment only.",
+  "matched_build": "be9ee8cf56d425053d15997ed81d883e8f5fc857",
+  "fixture_reference": "9fa2eb1e4585d1c516a4c7c66ff0f18d72798d19",
+  "branch": "work-2.0-stage2-development",
+  "analysis": "36f2e6fc7c534855c5b2300eca247ee09143d0f7",
+  "test_workflow": "8fb232af8f1dba198f432fbd65596632ea83b63a",
+  "integrated": 49429072235,
+  "standalone": 49429072192,
+  "field_sensitivity": 49429072168,
+  "native_home": {
+    "1": {
+      "job": 152149138221,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          69.47200000000001,
+          96.521,
+          null,
+          null
+        ],
+        "download": [
+          75.8815,
+          103.013,
+          207.2040614926947,
+          220.0436736
+        ],
+        "upload": [
+          75.145,
+          98.295,
+          203.71190557922023,
+          226.46620160000003
+        ],
+        "post_load": [
+          71.149,
+          92.25,
+          null,
+          null
+        ]
+      },
+      "strict_failed_checks": 1,
+      "latency_failed_checks": 5
+    },
+    "2": {
+      "job": 152149137898,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          71.4585,
+          93.76,
+          null,
+          null
+        ],
+        "download": [
+          72.035,
+          109.924,
+          204.78102291239585,
+          233.15087359999998
+        ],
+        "upload": [
+          75.9205,
+          102.451,
+          177.13412142209495,
+          197.23714560000002
+        ],
+        "post_load": [
+          74.1265,
+          104.246,
+          null,
+          null
+        ]
+      },
+      "strict_failed_checks": 5,
+      "latency_failed_checks": 11
+    },
+    "3": {
+      "job": 152149138146,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          68.8865,
+          93.373,
+          null,
+          null
+        ],
+        "download": [
+          74.0195,
+          106.808,
+          195.3228965936118,
+          221.8786816
+        ],
+        "upload": [
+          73.467,
+          112.965,
+          211.77014368499894,
+          241.3297664
+        ],
+        "post_load": [
+          74.0805,
+          88.875,
+          null,
+          null
+        ]
+      },
+      "strict_failed_checks": 4,
+      "latency_failed_checks": 12
+    },
+    "4": {
+      "job": 152149138021,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          70.399,
+          90.452,
+          null,
+          null
+        ],
+        "download": [
+          73.41499999999999,
+          108.583,
+          208.9680392488239,
+          223.8185472
+        ],
+        "upload": [
+          81.24950000000001,
+          106.754,
+          203.8436305511821,
+          218.103808
+        ],
+        "post_load": [
+          75.62899999999999,
+          86.374,
+          null,
+          null
+        ]
+      },
+      "strict_failed_checks": 1,
+      "latency_failed_checks": 9
+    },
+    "5": {
+      "job": 152149137943,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          76.55449999999999,
+          86.402,
+          null,
+          null
+        ],
+        "download": [
+          77.8365,
+          101.502,
+          221.9269954077073,
+          234.77616640000002
+        ],
+        "upload": [
+          76.135,
+          108.407,
+          174.71938063817436,
+          185.0212352
+        ],
+        "post_load": [
+          70.395,
+          101.942,
+          null,
+          null
+        ]
+      },
+      "strict_failed_checks": 3,
+      "latency_failed_checks": 7
+    },
+    "6": {
+      "job": 152149138068,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          77.0155,
+          92.804,
+          null,
+          null
+        ],
+        "download": [
+          73.251,
+          96.122,
+          203.87570492950303,
+          229.7954304
+        ],
+        "upload": [
+          74.8625,
+          97.307,
+          187.72707868237023,
+          202.9518848
+        ],
+        "post_load": [
+          72.714,
+          106.924,
+          null,
+          null
+        ]
+      },
+      "strict_failed_checks": 7,
+      "latency_failed_checks": 10
+    },
+    "7": {
+      "job": 152149138028,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          68.13900000000001,
+          101.726,
+          null,
+          null
+        ],
+        "download": [
+          76.372,
+          103.036,
+          231.39802660858874,
+          223.7136896
+        ],
+        "upload": [
+          76.40199999999999,
+          107.183,
+          190.72702290337432,
+          173.01504
+        ],
+        "post_load": [
+          68.0895,
+          83.487,
+          null,
+          null
+        ]
+      },
+      "strict_failed_checks": 3,
+      "latency_failed_checks": 10
+    },
+    "8": {
+      "job": 152149137889,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          69.8545,
+          87.758,
+          null,
+          null
+        ],
+        "download": [
+          73.1465,
+          104.311,
+          210.63179237658926,
+          172.0188928
+        ],
+        "upload": [
+          74.7765,
+          102.368,
+          209.10515827214385,
+          178.1792768
+        ],
+        "post_load": [
+          70.68,
+          97.897,
+          null,
+          null
+        ]
+      },
+      "strict_failed_checks": 5,
+      "latency_failed_checks": 6
+    },
+    "9": {
+      "job": 152149138050,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          75.589,
+          98.074,
+          null,
+          null
+        ],
+        "download": [
+          74.16749999999999,
+          106.321,
+          209.71969528075232,
+          170.8654592
+        ],
+        "upload": [
+          74.5,
+          107.383,
+          205.0097781033548,
+          193.7768448
+        ],
+        "post_load": [
+          68.9075,
+          84.485,
+          null,
+          null
+        ]
+      },
+      "strict_failed_checks": 4,
+      "latency_failed_checks": 11
+    },
+    "10": {
+      "job": 152149137944,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          73.426,
+          103.499,
+          null,
+          null
+        ],
+        "download": [
+          74.519,
+          104.182,
+          223.71352325394707,
+          216.2688
+        ],
+        "upload": [
+          74.9355,
+          107.151,
+          204.71923225756487,
+          177.5763456
+        ],
+        "post_load": [
+          70.5205,
+          99.345,
+          null,
+          null
+        ]
+      },
+      "strict_failed_checks": 12,
+      "latency_failed_checks": 18
+    },
+    "11": {
+      "job": 152149138134,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          86.641,
+          135.018,
+          null,
+          null
+        ],
+        "download": [
+          97.531,
+          137.748,
+          176.81795398144232,
+          198.6002944
+        ],
+        "upload": [
+          99.677,
+          127.664,
+          122.52264854278485,
+          120.193024
+        ],
+        "post_load": [
+          101.85849999999999,
+          125.494,
+          null,
+          null
+        ]
+      },
+      "strict_failed_checks": 53,
+      "latency_failed_checks": 119
+    },
+    "12": {
+      "job": 152149138256,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          102.5515,
+          128.072,
+          null,
+          null
+        ],
+        "download": [
+          102.664,
+          135.076,
+          168.55805772804376,
+          198.6002944
+        ],
+        "upload": [
+          101.038,
+          139.345,
+          137.56842769241757,
+          139.6703232
+        ],
+        "post_load": [
+          96.957,
+          127.717,
+          null,
+          null
+        ]
+      },
+      "strict_failed_checks": 44,
+      "latency_failed_checks": 115
+    },
+    "file": {
+      "job": 152149137825,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          141.3785,
+          205.254,
+          null,
+          null
+        ],
+        "download": [
+          297.538,
+          565.992,
+          2.9337870276096862,
+          null
+        ],
+        "upload": [
+          242.551,
+          604.442,
+          2.312080202899339,
+          null
+        ],
+        "post_load": [
+          131.7165,
+          250.018,
+          null,
+          null
+        ]
+      },
+      "worker_issues": [],
+      "latency_failures": [
+        "paths/burst_2000k/a08 missing RTT",
+        "paths/burst_2000k/a09 missing RTT",
+        "paths/burst_5000k/a03 median above 400 ms",
+        "paths/burst_5000k/a04 median above 400 ms",
+        "paths/burst_5000k/a09 missing RTT",
+        "paths/burst_500k/a04 missing RTT",
+        "paths/download/a01 median above 400 ms",
+        "paths/idle_after_100k/a01 missing RTT",
+        "paths/idle_after_100k/a02 missing RTT",
+        "paths/idle_after_2000k/a06 missing RTT",
+        "paths/idle_after_2000k/a07 missing RTT",
+        "paths/idle_after_5000k/a07 missing RTT",
+        "paths/idle_after_5000k/a08 missing RTT",
+        "paths/idle_after_500k/a08 missing RTT",
+        "paths/idle_after_500k/a09 missing RTT",
+        "paths/upload/a09 median above 400 ms"
+      ]
+    },
+    "moderate": {
+      "job": 152149137924,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          134.41649999999998,
+          241.049,
+          null,
+          null
+        ],
+        "download": [
+          265.588,
+          545.076,
+          11.688721932069145,
+          null
+        ],
+        "upload": [
+          247.243,
+          403.281,
+          5.343553323828115,
+          null
+        ],
+        "post_load": [
+          134.89,
+          247.697,
+          null,
+          null
+        ]
+      },
+      "worker_issues": [],
+      "latency_failures": [
+        "paths/burst_100k/a06 missing RTT",
+        "paths/burst_2000k/a08 missing RTT",
+        "paths/burst_500k/a02 missing RTT",
+        "paths/burst_500k/a03 missing RTT",
+        "paths/idle_after_100k/a03 missing RTT",
+        "paths/idle_after_100k/a04 missing RTT",
+        "paths/idle_after_2000k/a06 missing RTT",
+        "paths/idle_after_2000k/a07 missing RTT",
+        "paths/idle_after_5000k/a07 missing RTT",
+        "paths/idle_after_5000k/a08 missing RTT",
+        "paths/idle_after_500k/a01 missing RTT",
+        "paths/idle_after_500k/a08 missing RTT"
+      ]
+    },
+    "drain": {
+      "job": 152149137930,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          132.421,
+          251.963,
+          null,
+          null
+        ],
+        "download": [
+          282.4995,
+          523.901,
+          2.6883604468731166,
+          null
+        ],
+        "post_load": [
+          null,
+          null,
+          null,
+          null
+        ]
+      },
+      "worker_issues": [
+        "worker did not complete",
+        "worker exit 1",
+        "unverified upload"
+      ],
+      "latency_failures": [
+        "application/post_load missing RTT",
+        "application/upload missing RTT",
+        "paths/burst_2000k/a10 missing RTT",
+        "paths/burst_5000k/a01 median above 400 ms",
+        "paths/idle_after_100k/a02 missing RTT",
+        "paths/idle_after_100k/a03 missing RTT",
+        "paths/idle_after_2000k/a08 missing RTT",
+        "paths/idle_after_2000k/a09 missing RTT",
+        "paths/idle_after_5000k/a09 missing RTT",
+        "paths/idle_after_5000k/a10 missing RTT",
+        "paths/idle_after_500k/a01 missing RTT",
+        "paths/idle_after_500k/a10 missing RTT",
+        "paths/post_load/a01 missing RTT",
+        "paths/post_load/a02 missing RTT",
+        "paths/post_load/a03 missing RTT",
+        "paths/post_load/a05 missing RTT",
+        "paths/post_load/a07 missing RTT",
+        "paths/post_load/a08 missing RTT",
+        "paths/post_load/a09 missing RTT",
+        "paths/post_load/a10 missing RTT",
+        "paths/post_load/adaptive missing RTT",
+        "paths/upload/a01 missing RTT",
+        "paths/upload/a02 missing RTT",
+        "paths/upload/a03 missing RTT",
+        "paths/upload/a05 missing RTT",
+        "paths/upload/a07 missing RTT",
+        "paths/upload/a08 missing RTT",
+        "paths/upload/a09 missing RTT",
+        "paths/upload/a10 missing RTT",
+        "paths/upload/adaptive missing RTT"
+      ]
+    },
+    "fast-exit": {
+      "job": 152149137969,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          129.98950000000002,
+          258.426,
+          null,
+          null
+        ],
+        "download": [
+          147.596,
+          262.052,
+          45.87273627173512,
+          null
+        ],
+        "upload": [
+          171.723,
+          316.461,
+          50.63411784167674,
+          null
+        ],
+        "post_load": [
+          119.52799999999999,
+          248.764,
+          null,
+          null
+        ]
+      },
+      "worker_issues": [],
+      "latency_failures": [
+        "paths/burst_2000k/a08 missing RTT",
+        "paths/burst_500k/a02 missing RTT",
+        "paths/burst_500k/a03 missing RTT",
+        "paths/burst_500k/a04 median above 400 ms",
+        "paths/idle_after_100k/a03 missing RTT",
+        "paths/idle_after_100k/a04 missing RTT",
+        "paths/idle_after_2000k/a06 missing RTT",
+        "paths/idle_after_2000k/a07 missing RTT",
+        "paths/idle_after_5000k/a06 missing RTT",
+        "paths/idle_after_5000k/a07 missing RTT",
+        "paths/idle_after_500k/a01 missing RTT",
+        "paths/idle_after_500k/a08 missing RTT"
+      ]
+    },
+    "moderate-exit": {
+      "job": 152149138042,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          130.2575,
+          229.984,
+          null,
+          null
+        ],
+        "download": [
+          230.039,
+          398.096,
+          11.23634031355875,
+          null
+        ],
+        "upload": [
+          235.54,
+          386.182,
+          5.147035948943418,
+          null
+        ],
+        "post_load": [
+          140.16,
+          241.549,
+          null,
+          null
+        ]
+      },
+      "worker_issues": [],
+      "latency_failures": [
+        "paths/burst_500k/a01 missing RTT",
+        "paths/burst_500k/a02 missing RTT",
+        "paths/idle_after_100k/a02 missing RTT",
+        "paths/idle_after_100k/a03 missing RTT",
+        "paths/idle_after_2000k/a05 missing RTT",
+        "paths/idle_after_2000k/a06 missing RTT",
+        "paths/idle_after_5000k/a07 missing RTT",
+        "paths/idle_after_5000k/a08 missing RTT",
+        "paths/idle_after_500k/a07 missing RTT",
+        "paths/idle_after_500k/a08 missing RTT"
+      ]
+    },
+    "slow": {
+      "job": 152149138071,
+      "conclusion": "failure",
+      "metrics": {
+        "idle": [
+          132.524,
+          239.291,
+          null,
+          null
+        ],
+        "download": [
+          309.749,
+          601.165,
+          2.8112353106283186,
+          null
+        ],
+        "upload": [
+          271.0935,
+          509.179,
+          2.4267826696819914,
+          null
+        ],
+        "post_load": [
+          126.2605,
+          237.268,
+          null,
+          null
+        ]
+      },
+      "worker_issues": [],
+      "latency_failures": [
+        "paths/burst_2000k/a01 missing RTT",
+        "paths/burst_2000k/a02 missing RTT",
+        "paths/burst_2000k/a05 missing RTT",
+        "paths/burst_5000k/a01 median above 400 ms",
+        "paths/burst_5000k/a03 median above 400 ms",
+        "paths/burst_5000k/a06 median above 400 ms",
+        "paths/burst_500k/a02 missing RTT",
+        "paths/burst_500k/a06 missing RTT",
+        "paths/download/a02 median above 400 ms",
+        "paths/download/a04 median above 400 ms",
+        "paths/idle_after_100k/a03 missing RTT",
+        "paths/idle_after_100k/a04 missing RTT",
+        "paths/idle_after_2000k/a07 missing RTT",
+        "paths/idle_after_2000k/a10 missing RTT",
+        "paths/idle_after_5000k/a01 missing RTT",
+        "paths/idle_after_5000k/a10 missing RTT",
+        "paths/idle_after_500k/a01 missing RTT",
+        "paths/idle_after_500k/a10 missing RTT"
+      ]
+    }
+  },
+  "paired_workflow": 49431001582,
+  "sha256": {
+    "itom-2.0-rc17-arm64.apk": "9e6ece4280b7d6a2f3fd393d2c34427a31805aa696fe06c81ab71c2aa28cfd0b",
+    "itom-2.0-rc17-linux-amd64.bin": "70be8c744b5817729dd44c83e4e071b038892835a247086a65a73a856d6e5d54"
+  },
+  "artifacts": {
+    "pair": 16828241308,
+    "apk": 16828431132,
+    "linux": 16827349113
+  },
+  "local": {
+    "label": "Local replay of private RC16 timings with DATA tag stress. Rates in Mbps. RTT in ms. Rounded to one decimal.",
+    "profiles": {
+      "D1": "4,36,36,54,56,66,68,84",
+      "D2": "90,118,118,132,134,144,146,176",
+      "E1": "3,26,26,44,44,58,59,68",
+      "E2": "68,84,84,102,102,114,115,142"
+    },
+    "source": {
+      "rc16": "9fa2eb1e4585d1c516a4c7c66ff0f18d72798d19",
+      "rc17": "be9ee8cf56d425053d15997ed81d883e8f5fc857"
+    },
+    "gomaxprocs": 2,
+    "go": "1.27.1",
+    "exit_rtt_ms": 21,
+    "columns": [
+      "download",
+      "upload",
+      "min10_download",
+      "min10_upload",
+      "idle_median",
+      "download_median",
+      "upload_median",
+      "idle_p95",
+      "download_p95",
+      "upload_p95",
+      "control_publications"
+    ],
+    "pairs": {
+      "D1": {
+        "rc16": [
+          123,
+          111.1,
+          142.4,
+          119.2,
+          145,
+          144,
+          157.5,
+          344.6,
+          225.5,
+          304,
+          5246
+        ],
+        "rc17": [
+          184.1,
+          144.7,
+          218.3,
+          153.5,
+          147.9,
+          146.9,
+          177.9,
+          208.2,
+          207.5,
+          262.3,
+          4613
+        ]
+      },
+      "D2": {
+        "rc16": [
+          112.7,
+          110.2,
+          138.4,
+          119.1,
+          154.3,
+          156.6,
+          178.7,
+          438.2,
+          252.5,
+          303,
+          4702
+        ],
+        "rc17": [
+          163.4,
+          136.3,
+          224,
+          149,
+          147.3,
+          171.7,
+          183.2,
+          247.1,
+          270.1,
+          258.9,
+          4393
+        ]
+      },
+      "E1": {
+        "rc16": [
+          65.2,
+          114.3,
+          66.6,
+          122.4,
+          200.1,
+          216.4,
+          224.7,
+          442.1,
+          546.7,
+          287.8,
+          3471
+        ],
+        "rc17": [
+          122.6,
+          107.9,
+          161.4,
+          115.2,
+          190.5,
+          206,
+          235.5,
+          327.5,
+          344.9,
+          364.4,
+          3609
+        ]
+      },
+      "E2": {
+        "rc16": [
+          100,
+          109,
+          114,
+          112.6,
+          203.7,
+          222.7,
+          224.4,
+          365.5,
+          350.9,
+          274.3,
+          3521
+        ],
+        "rc17": [
+          101.7,
+          139.9,
+          128.8,
+          158.7,
+          194.8,
+          209.5,
+          228.7,
+          300.4,
+          375.8,
+          287,
+          3466
+        ]
+      }
+    },
+    "interrupted_repeat": {
+      "D1": {
+        "rc17": [
+          160.9,
+          108.6,
+          208,
+          116.3,
+          150.7,
+          147.2,
+          189.7,
+          256.5,
+          226.1,
+          267.2,
+          4609
+        ]
+      },
+      "comment": "Cloud runtime disconnected before the rest of the second block could be verified. Exclude this unpaired run from the four comparisons."
+    }
+  },
+  "built_in_paired": {
+    "compare (exit, direct, 21)": {
+      "id": 152155812722,
+      "r": "failure",
+      "rows": {
+        "a-rc16": {
+          "issues": [],
+          "source": "9fa2eb1e4585d1c516a4c7c66ff0f18d72798d19",
+          "provider": "12e04ea824f46ac1b21bdf99c166aad581181978a34c50c6417fda2d263ebeb6",
+          "worker": "34c6ff8b84ebc2e30b982a880f4f8a961b27b2c274f6da8f8196357fd3f5eb41",
+          "screen": [
+            "udp/download median above 400 ms",
+            "paths/download/a04 median above 400 ms",
+            "paths/download/a06 median above 400 ms",
+            "paths/download/a09 median above 400 ms",
+            "opening_waves median above 400 ms"
+          ],
+          "data": {
+            "idle": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 215.0685,
+              "p95": 258.067
+            },
+            "download": {
+              "attempts": 55,
+              "lost": 0,
+              "median": 301.697,
+              "p95": 571.577,
+              "mbps": 26.705468073567474,
+              "minimum_10s_mbps": 13.0023424,
+              "verified_bytes": 65173504
+            },
+            "upload": {
+              "attempts": 66,
+              "lost": 0,
+              "median": 242.861,
+              "p95": 303.727,
+              "mbps": 122.20497632811235,
+              "minimum_10s_mbps": 130.7049984,
+              "verified_bytes": 253427712
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 219.6535,
+              "p95": 252.113
+            }
+          },
+          "count": {
+            "control": 2961,
+            "data-download": 435,
+            "data-upload": 1055,
+            "other": 23
+          }
+        },
+        "a-rc17": {
+          "issues": [],
+          "source": "be9ee8cf56d425053d15997ed81d883e8f5fc857",
+          "provider": "2d276b480524bdf89d89444e837b22bfec3cd8cb790b9383ae332de1a4775e09",
+          "worker": "ddc837f0867fc426e899904729dfa20a912a58aadd119022911adfec5f873887",
+          "screen": [
+            "udp/download median above 400 ms",
+            "paths/download/a06 median above 400 ms",
+            "opening_waves median above 400 ms"
+          ],
+          "data": {
+            "idle": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 211.8765,
+              "p95": 250.791
+            },
+            "download": {
+              "attempts": 54,
+              "lost": 0,
+              "median": 327.8455,
+              "p95": 557.371,
+              "mbps": 23.871144734800982,
+              "minimum_10s_mbps": 9.481984,
+              "verified_bytes": 58226688
+            },
+            "upload": {
+              "attempts": 64,
+              "lost": 0,
+              "median": 252.197,
+              "p95": 314.641,
+              "mbps": 119.18162894594664,
+              "minimum_10s_mbps": 132.6186496,
+              "verified_bytes": 243466240
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 210.3275,
+              "p95": 258.851
+            }
+          },
+          "count": {
+            "control": 2893,
+            "data-download": 403,
+            "data-upload": 711,
+            "other": 23
+          }
+        },
+        "b-rc17": {
+          "issues": [],
+          "source": "be9ee8cf56d425053d15997ed81d883e8f5fc857",
+          "provider": "2d276b480524bdf89d89444e837b22bfec3cd8cb790b9383ae332de1a4775e09",
+          "worker": "ddc837f0867fc426e899904729dfa20a912a58aadd119022911adfec5f873887",
+          "screen": [
+            "udp/download median above 400 ms",
+            "opening_waves median above 400 ms"
+          ],
+          "data": {
+            "idle": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 206.764,
+              "p95": 249.642
+            },
+            "download": {
+              "attempts": 61,
+              "lost": 0,
+              "median": 296.913,
+              "p95": 622.403,
+              "mbps": 27.17191605788384,
+              "minimum_10s_mbps": 12.949913599999999,
+              "verified_bytes": 71792640
+            },
+            "upload": {
+              "attempts": 63,
+              "lost": 0,
+              "median": 256.447,
+              "p95": 305.867,
+              "mbps": 130.7761556462376,
+              "minimum_10s_mbps": 142.2917632,
+              "verified_bytes": 263258112
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 211.22,
+              "p95": 239.258
+            }
+          },
+          "count": {
+            "control": 2946,
+            "data-download": 433,
+            "data-upload": 770,
+            "other": 23
+          }
+        },
+        "b-rc16": {
+          "issues": [],
+          "source": "9fa2eb1e4585d1c516a4c7c66ff0f18d72798d19",
+          "provider": "12e04ea824f46ac1b21bdf99c166aad581181978a34c50c6417fda2d263ebeb6",
+          "worker": "34c6ff8b84ebc2e30b982a880f4f8a961b27b2c274f6da8f8196357fd3f5eb41",
+          "screen": [
+            "udp/download median above 400 ms",
+            "opening_waves median above 400 ms"
+          ],
+          "data": {
+            "idle": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 211.823,
+              "p95": 269.334
+            },
+            "download": {
+              "attempts": 52,
+              "lost": 0,
+              "median": 340.111,
+              "p95": 533.385,
+              "mbps": 35.87725849703023,
+              "minimum_10s_mbps": 25.0609664,
+              "verified_bytes": 84637696
+            },
+            "upload": {
+              "attempts": 63,
+              "lost": 0,
+              "median": 255.996,
+              "p95": 304.28,
+              "mbps": 120.1692686818178,
+              "minimum_10s_mbps": 134.086656,
+              "verified_bytes": 247005184
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 218.6105,
+              "p95": 277.239
+            }
+          },
+          "count": {
+            "control": 2878,
+            "data-download": 530,
+            "data-upload": 1037,
+            "other": 23
+          }
+        }
+      }
+    },
+    "compare (exit, exit, 21)": {
+      "id": 152155813024,
+      "r": "success",
+      "rows": {
+        "a-rc16": {
+          "issues": [],
+          "source": "9fa2eb1e4585d1c516a4c7c66ff0f18d72798d19",
+          "provider": "12e04ea824f46ac1b21bdf99c166aad581181978a34c50c6417fda2d263ebeb6",
+          "worker": "34c6ff8b84ebc2e30b982a880f4f8a961b27b2c274f6da8f8196357fd3f5eb41",
+          "screen": [],
+          "data": {
+            "idle": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 201.9035,
+              "p95": 260.868
+            },
+            "download": {
+              "attempts": 73,
+              "lost": 0,
+              "median": 253.574,
+              "p95": 337.624,
+              "mbps": 64.40444534801344,
+              "minimum_10s_mbps": 57.147392,
+              "verified_bytes": 160069632
+            },
+            "upload": {
+              "attempts": 65,
+              "lost": 0,
+              "median": 245.632,
+              "p95": 296.678,
+              "mbps": 128.57397468645124,
+              "minimum_10s_mbps": 138.4906752,
+              "verified_bytes": 262602752
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 208.336,
+              "p95": 285.459
+            }
+          },
+          "count": {
+            "control": 3170,
+            "data-download": 738,
+            "data-upload": 1101,
+            "other": 23
+          }
+        },
+        "a-rc17": {
+          "issues": [],
+          "source": "be9ee8cf56d425053d15997ed81d883e8f5fc857",
+          "provider": "2d276b480524bdf89d89444e837b22bfec3cd8cb790b9383ae332de1a4775e09",
+          "worker": "ddc837f0867fc426e899904729dfa20a912a58aadd119022911adfec5f873887",
+          "screen": [],
+          "data": {
+            "idle": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 211.9495,
+              "p95": 248.817
+            },
+            "download": {
+              "attempts": 72,
+              "lost": 0,
+              "median": 256.772,
+              "p95": 383.084,
+              "mbps": 62.889569414996096,
+              "minimum_10s_mbps": 58.19596800000001,
+              "verified_bytes": 156203008
+            },
+            "upload": {
+              "attempts": 63,
+              "lost": 0,
+              "median": 248.504,
+              "p95": 304.158,
+              "mbps": 167.8963482036647,
+              "minimum_10s_mbps": 188.5863936,
+              "verified_bytes": 337379328
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 212.52800000000002,
+              "p95": 256.485
+            }
+          },
+          "count": {
+            "control": 3198,
+            "data-download": 634,
+            "data-upload": 839,
+            "other": 23
+          }
+        },
+        "b-rc17": {
+          "issues": [],
+          "source": "be9ee8cf56d425053d15997ed81d883e8f5fc857",
+          "provider": "2d276b480524bdf89d89444e837b22bfec3cd8cb790b9383ae332de1a4775e09",
+          "worker": "ddc837f0867fc426e899904729dfa20a912a58aadd119022911adfec5f873887",
+          "screen": [],
+          "data": {
+            "idle": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 222.555,
+              "p95": 253.579
+            },
+            "download": {
+              "attempts": 76,
+              "lost": 0,
+              "median": 255.543,
+              "p95": 366.539,
+              "mbps": 52.937940473008155,
+              "minimum_10s_mbps": 46.661632000000004,
+              "verified_bytes": 139294720
+            },
+            "upload": {
+              "attempts": 64,
+              "lost": 0,
+              "median": 253.5405,
+              "p95": 310.284,
+              "mbps": 160.73379703237183,
+              "minimum_10s_mbps": 184.15616,
+              "verified_bytes": 323289088
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 219.655,
+              "p95": 255.761
+            }
+          },
+          "count": {
+            "control": 3245,
+            "data-download": 701,
+            "data-upload": 838,
+            "other": 23
+          }
+        },
+        "b-rc16": {
+          "issues": [],
+          "source": "9fa2eb1e4585d1c516a4c7c66ff0f18d72798d19",
+          "provider": "12e04ea824f46ac1b21bdf99c166aad581181978a34c50c6417fda2d263ebeb6",
+          "worker": "34c6ff8b84ebc2e30b982a880f4f8a961b27b2c274f6da8f8196357fd3f5eb41",
+          "screen": [],
+          "data": {
+            "idle": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 214.76350000000002,
+              "p95": 262.095
+            },
+            "download": {
+              "attempts": 82,
+              "lost": 0,
+              "median": 250.857,
+              "p95": 352.853,
+              "mbps": 48.26571952725426,
+              "minimum_10s_mbps": 43.3586176,
+              "verified_bytes": 136935424
+            },
+            "upload": {
+              "attempts": 65,
+              "lost": 0,
+              "median": 254.651,
+              "p95": 301.967,
+              "mbps": 124.99079981999314,
+              "minimum_10s_mbps": 139.5130368,
+              "verified_bytes": 257818624
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 215.4075,
+              "p95": 247.731
+            }
+          },
+          "count": {
+            "control": 3332,
+            "data-download": 789,
+            "data-upload": 1078,
+            "other": 23
+          }
+        }
+      }
+    },
+    "compare (direct, direct, 0)": {
+      "id": 152155813141,
+      "r": "failure",
+      "rows": {
+        "a-rc16": {
+          "issues": [],
+          "source": "9fa2eb1e4585d1c516a4c7c66ff0f18d72798d19",
+          "provider": "12e04ea824f46ac1b21bdf99c166aad581181978a34c50c6417fda2d263ebeb6",
+          "worker": "34c6ff8b84ebc2e30b982a880f4f8a961b27b2c274f6da8f8196357fd3f5eb41",
+          "screen": [
+            "paths/download/a01 median above 400 ms",
+            "paths/download/a10 median above 400 ms",
+            "opening_waves median above 400 ms"
+          ],
+          "data": {
+            "idle": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 199.877,
+              "p95": 241.653
+            },
+            "download": {
+              "attempts": 51,
+              "lost": 0,
+              "median": 301.379,
+              "p95": 756.001,
+              "mbps": 36.80154968968823,
+              "minimum_10s_mbps": 25.5429056,
+              "verified_bytes": 85489664
+            },
+            "upload": {
+              "attempts": 65,
+              "lost": 0,
+              "median": 223.395,
+              "p95": 286.119,
+              "mbps": 122.11721627222356,
+              "minimum_10s_mbps": 132.0681472,
+              "verified_bytes": 250216448
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 197.0745,
+              "p95": 226.77
+            }
+          },
+          "count": {
+            "control": 3099,
+            "data-download": 500,
+            "data-upload": 1034,
+            "other": 23
+          }
+        },
+        "a-rc17": {
+          "issues": [],
+          "source": "be9ee8cf56d425053d15997ed81d883e8f5fc857",
+          "provider": "2d276b480524bdf89d89444e837b22bfec3cd8cb790b9383ae332de1a4775e09",
+          "worker": "ddc837f0867fc426e899904729dfa20a912a58aadd119022911adfec5f873887",
+          "screen": [
+            "udp/download median above 400 ms",
+            "paths/download/a06 median above 400 ms",
+            "opening_waves median above 400 ms"
+          ],
+          "data": {
+            "idle": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 200.8075,
+              "p95": 245.562
+            },
+            "download": {
+              "attempts": 53,
+              "lost": 0,
+              "median": 292.453,
+              "p95": 643.915,
+              "mbps": 27.454579092900044,
+              "minimum_10s_mbps": 14.8196416,
+              "verified_bytes": 64911360
+            },
+            "upload": {
+              "attempts": 65,
+              "lost": 0,
+              "median": 228.413,
+              "p95": 286.076,
+              "mbps": 139.46218770527517,
+              "minimum_10s_mbps": 148.5832192,
+              "verified_bytes": 284229632
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 200.767,
+              "p95": 236.836
+            }
+          },
+          "count": {
+            "control": 3095,
+            "data-download": 417,
+            "data-upload": 839,
+            "other": 23
+          }
+        },
+        "b-rc17": {
+          "issues": [],
+          "source": "be9ee8cf56d425053d15997ed81d883e8f5fc857",
+          "provider": "2d276b480524bdf89d89444e837b22bfec3cd8cb790b9383ae332de1a4775e09",
+          "worker": "ddc837f0867fc426e899904729dfa20a912a58aadd119022911adfec5f873887",
+          "screen": [
+            "opening_waves median above 400 ms"
+          ],
+          "data": {
+            "idle": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 205.034,
+              "p95": 237.85
+            },
+            "download": {
+              "attempts": 52,
+              "lost": 0,
+              "median": 323.4235,
+              "p95": 529.615,
+              "mbps": 46.52260701473603,
+              "minimum_10s_mbps": 48.269216,
+              "verified_bytes": 102922240
+            },
+            "upload": {
+              "attempts": 64,
+              "lost": 0,
+              "median": 222.799,
+              "p95": 269.93,
+              "mbps": 146.86680231290387,
+              "minimum_10s_mbps": 169.0304512,
+              "verified_bytes": 297336832
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 200.17700000000002,
+              "p95": 236.756
+            }
+          },
+          "count": {
+            "control": 2984,
+            "data-download": 483,
+            "data-upload": 736,
+            "other": 23
+          }
+        },
+        "b-rc16": {
+          "issues": [],
+          "source": "9fa2eb1e4585d1c516a4c7c66ff0f18d72798d19",
+          "provider": "12e04ea824f46ac1b21bdf99c166aad581181978a34c50c6417fda2d263ebeb6",
+          "worker": "34c6ff8b84ebc2e30b982a880f4f8a961b27b2c274f6da8f8196357fd3f5eb41",
+          "screen": [
+            "paths/download/a04 median above 400 ms",
+            "opening_waves median above 400 ms"
+          ],
+          "data": {
+            "idle": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 185.215,
+              "p95": 241.117
+            },
+            "download": {
+              "attempts": 54,
+              "lost": 0,
+              "median": 312.327,
+              "p95": 532.613,
+              "mbps": 28.879642596432106,
+              "minimum_10s_mbps": 17.1265088,
+              "verified_bytes": 67532800
+            },
+            "upload": {
+              "attempts": 66,
+              "lost": 0,
+              "median": 221.20850000000002,
+              "p95": 273.24,
+              "mbps": 127.33618610683403,
+              "minimum_10s_mbps": 138.7528192,
+              "verified_bytes": 264044544
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 198.844,
+              "p95": 238.996
+            }
+          },
+          "count": {
+            "control": 3111,
+            "data-download": 436,
+            "data-upload": 1127,
+            "other": 23
+          }
+        }
+      }
+    },
+    "compare (direct, rc16-a, 0)": {
+      "id": 152155813307,
+      "r": "failure",
+      "rows": {
+        "a-rc16": {
+          "issues": [],
+          "source": "9fa2eb1e4585d1c516a4c7c66ff0f18d72798d19",
+          "provider": "12e04ea824f46ac1b21bdf99c166aad581181978a34c50c6417fda2d263ebeb6",
+          "worker": "34c6ff8b84ebc2e30b982a880f4f8a961b27b2c274f6da8f8196357fd3f5eb41",
+          "screen": [
+            "paths/download/a01 median above 400 ms",
+            "paths/post_load/a01 median above 400 ms",
+            "paths/upload/a01 median above 400 ms"
+          ],
+          "data": {
+            "idle": {
+              "attempts": 107,
+              "lost": 0,
+              "median": 122.135,
+              "p95": 162.986
+            },
+            "download": {
+              "attempts": 72,
+              "lost": 0,
+              "median": 170.7525,
+              "p95": 273.694,
+              "mbps": 117.04969335230184,
+              "minimum_10s_mbps": 136.8915968,
+              "verified_bytes": 264337408
+            },
+            "upload": {
+              "attempts": 65,
+              "lost": 0,
+              "median": 179.664,
+              "p95": 327.671,
+              "mbps": 123.05206483374276,
+              "minimum_10s_mbps": 132.8283648,
+              "verified_bytes": 252837888
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 128.3095,
+              "p95": 139.829
+            }
+          },
+          "count": {
+            "control": 5140,
+            "data-download": 1064,
+            "data-upload": 1035,
+            "other": 23
+          }
+        },
+        "a-rc17": {
+          "issues": [],
+          "source": "be9ee8cf56d425053d15997ed81d883e8f5fc857",
+          "provider": "2d276b480524bdf89d89444e837b22bfec3cd8cb790b9383ae332de1a4775e09",
+          "worker": "ddc837f0867fc426e899904729dfa20a912a58aadd119022911adfec5f873887",
+          "screen": [
+            "paths/download/a01 median above 400 ms",
+            "paths/post_load/a01 median above 400 ms",
+            "paths/upload/a01 median above 400 ms"
+          ],
+          "data": {
+            "idle": {
+              "attempts": 105,
+              "lost": 0,
+              "median": 127.512,
+              "p95": 175.353
+            },
+            "download": {
+              "attempts": 68,
+              "lost": 0,
+              "median": 162.0855,
+              "p95": 292.281,
+              "mbps": 143.77381037190494,
+              "minimum_10s_mbps": 157.9679744,
+              "verified_bytes": 308180992
+            },
+            "upload": {
+              "attempts": 65,
+              "lost": 0,
+              "median": 147.315,
+              "p95": 257.529,
+              "mbps": 123.52196415642537,
+              "minimum_10s_mbps": 132.5662208,
+              "verified_bytes": 252575744
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 125.18350000000001,
+              "p95": 141.635
+            }
+          },
+          "count": {
+            "control": 4497,
+            "data-download": 880,
+            "data-upload": 671,
+            "other": 23
+          }
+        },
+        "b-rc17": {
+          "issues": [],
+          "source": "be9ee8cf56d425053d15997ed81d883e8f5fc857",
+          "provider": "2d276b480524bdf89d89444e837b22bfec3cd8cb790b9383ae332de1a4775e09",
+          "worker": "ddc837f0867fc426e899904729dfa20a912a58aadd119022911adfec5f873887",
+          "screen": [
+            "paths/download/a01 median above 400 ms",
+            "paths/download/a01 incomplete",
+            "paths/download/a02 missing RTT",
+            "paths/post_load/a01 median above 400 ms"
+          ],
+          "data": {
+            "idle": {
+              "attempts": 106,
+              "lost": 0,
+              "median": 124.828,
+              "p95": 169.937
+            },
+            "download": {
+              "attempts": 69,
+              "lost": 0,
+              "median": 159.96,
+              "p95": 265.847,
+              "mbps": 130.2440402979836,
+              "minimum_10s_mbps": 156.7096832,
+              "verified_bytes": 281638912
+            },
+            "upload": {
+              "attempts": 67,
+              "lost": 0,
+              "median": 173.76,
+              "p95": 293.586,
+              "mbps": 151.85894271147876,
+              "minimum_10s_mbps": 183.3172992,
+              "verified_bytes": 320798720
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 126.60150000000002,
+              "p95": 135.788
+            }
+          },
+          "count": {
+            "control": 4597,
+            "data-download": 745,
+            "data-upload": 901,
+            "other": 23
+          }
+        },
+        "b-rc16": {
+          "issues": [],
+          "source": "9fa2eb1e4585d1c516a4c7c66ff0f18d72798d19",
+          "provider": "12e04ea824f46ac1b21bdf99c166aad581181978a34c50c6417fda2d263ebeb6",
+          "worker": "34c6ff8b84ebc2e30b982a880f4f8a961b27b2c274f6da8f8196357fd3f5eb41",
+          "screen": [
+            "paths/download/a01 median above 400 ms",
+            "paths/post_load/a01 median above 400 ms",
+            "paths/upload/a01 median above 400 ms"
+          ],
+          "data": {
+            "idle": {
+              "attempts": 106,
+              "lost": 0,
+              "median": 123.80250000000001,
+              "p95": 169.511
+            },
+            "download": {
+              "attempts": 69,
+              "lost": 0,
+              "median": 170.594,
+              "p95": 295.315,
+              "mbps": 120.47354144847745,
+              "minimum_10s_mbps": 132.80215040000002,
+              "verified_bytes": 264206336
+            },
+            "upload": {
+              "attempts": 65,
+              "lost": 0,
+              "median": 164.722,
+              "p95": 274.767,
+              "mbps": 123.26776079811832,
+              "minimum_10s_mbps": 134.0604416,
+              "verified_bytes": 252051456
+            },
+            "post_load": {
+              "attempts": 24,
+              "lost": 0,
+              "median": 120.73249999999999,
+              "p95": 134.391
+            }
+          },
+          "count": {
+            "control": 5075,
+            "data-download": 1091,
+            "data-upload": 1060,
+            "other": 23
+          }
+        }
+      }
+    }
+  },
+  "native_home_columns": [
+    "application_median_ms",
+    "application_p95_ms",
+    "verified_mbps",
+    "minimum_post_ramp_10s_mbps_or_null"
+  ],
+  "notes": "GitHub jobs contain complete logs. Mobile tests have no ten-second statistic in the captured output. Pinned checks, slower cases, missing samples and the unverified drain upload remain blocking.",
+  "field_sensitivity_failed_trials": [
+    6,
+    14,
+    19,
+    24,
+    27,
+    28,
+    29,
+    30
+  ],
+  "historical_baselines": {
+    "v151rc7": "598a048b5addeace7ad7c08f3531688ebc8a70be",
+    "v151rc16": "58da8299e08b2b8c65ea2d4a3b81ad6d98a5ad5c",
+    "v160rc7": "e10522eb68904f9f5cd7300eca15733b95f9e072",
+    "v170rc22": "090fb630109210afe59cd354824d28586420042c"
+  },
+  "recheck": {
+    "source": "36f2e6fc7c534855c5b2300eca247ee09143d0f7",
+    "standalone": 49431377007,
+    "field_sensitivity": 49431377046,
+    "failed_trials": [
+      14,
+      27,
+      28,
+      29
+    ],
+    "native_home": 49431377068,
+    "passed_home": 0,
+    "home_trials": 4,
+    "passed_mobile": 0,
+    "mobile_trials": 6
+  }
+}

@@ -2,6 +2,10 @@
 
 Use [work-2.0-stage2-development](https://github.com/Septonious/itom/tree/work-2.0-stage2-development) for continuing standalone IMAP work. [Results](results/README.md) lists measured revisions and open gates. [Checkpoints](checkpoints.md) records the histories that led here. Keep `2.0-rework` as the owner-controlled integration baseline. Leave the accepted UI, legacy code and archived branches intact.
 
+## RC17 matched DATA geometry and exit timing
+
+Use the [RC17 procedure](rc17.md) to compare Direct and Full on matched phone and primary builds. Keep the independent application latency series, pinned checks, raw adaptive RTT, paired challenge times and verified minimum ten-second windows. Compare nearby reader and writer waits with the contemporaneous grant. Separate the private timing replays from the public fixture repetitions. Preserve interrupted attempts and failures.
+
 ## RC16 delayed IMAP reads and writes
 
 Use the [RC16 field procedure](rc16.md) to compare the same accounts across different peer assignments and multiple tests on the same connection. Keep full archives private. Separate the ordinary profile, supplemental `-data-stress` profile and any substituted timings. Record matched command sizes, current role, duration, grant, lookup failures, transport counters and verified minimum ten-second rates. Keep all misses in the results.

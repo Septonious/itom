@@ -7,6 +7,10 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC17 adaptive DATA and exit measurements · 15 December 2026
+
+Use the [RC17 field pair and measurements](docs/stage2/rc17.md) from be9ee8cf. Upgrade the phone and primary together and start a fresh session. The authenticated DATA limits changed. Keep the existing TCP exit, 500 ms polling, eight-account ceiling and original gates. The [paired workflow](https://github.com/Septonious/itom/actions/runs/49431001582) uses built-in timings. The offline importer at 36f2e6fc adds per-probe relay subtraction and nearby command waits. Verify Direct and Full with fixed test destinations. Upload latency, slow reads and sustained field rates remain open.
+
 ## Stage II · RC16 delayed reads and DATA writes · 14 December 2026
 
 Use the [RC16 field pair and evidence](docs/stage2/rc16.md) from 5ecfb79f. The offline importer at 310204f8 adds optional large DATA tag delays. RC15 had repeat bulk slowdowns on one peer and two large RTT excursions on another. Keep the 500 ms polling periods, eight-account testing ceiling and Direct controls. Verify per-connection DATA skips, fallback admissions and sustained rates across reconnects. Neither speed nor latency is accepted.
