@@ -1,7 +1,9 @@
 name: ITOM 2.0 RC19 field verification
 run-name: ITOM RC19 field pair from 8378ce1dfd (unqualified)
 on:
-  workflow_dispatch:
+  push:
+    branches: [work-2.0-stage2-development]
+    paths: [docs/stage2/rc19.md]
 permissions:
   contents: read
 env:
@@ -10,7 +12,7 @@ env:
   GOTOOLCHAIN: local
 jobs:
   integrated:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/work-2.0-stage2-development' && github.repository == 'Septonious/itom'
+    if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Build the requested ITOM RC19 field pair from 8378ce1d') && github.ref == 'refs/heads/work-2.0-stage2-development' && github.repository == 'Septonious/itom'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
