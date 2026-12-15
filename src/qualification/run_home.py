@@ -93,12 +93,15 @@ def build(package, dest, *, module=HERE):
     return hashlib.sha256(dest.read_bytes()).hexdigest()
 
 
-def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False, packets=False, field_mix=False, field_tail=False, early_visible=False, tail_source=None, rc6_retention=False, mobile_trial=None, field_profile=None, exit_rtt_ms=0, paired=False):
+def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False, profile='home', upload_mbps=500, download_mbps=500, diagnostic=False, fixed_accounts=None, account_ceiling=0, expected_revision=REVISION, *, trace_home=False, churn=False, packets=False, field_mix=False, field_tail=False, early_visible=False, tail_source=None, rc6_retention=False, mobile_trial=None, field_profile=None, exit_rtt_ms=0, paired=False, cellular_cycle=False):
     if exit_rtt_ms and not (encrypted and 1 <= exit_rtt_ms <= 500 and (field_mix if diagnostic else profile == "home")):
         raise ValueError("exit RTT requires an encrypted home or mixed diagnostic run")
     if mobile_trial is not None and (not diagnostic or profile != "mobile" or
                                      mobile_trial not in ("timed", "file", "drain")):
         raise ValueError("the mobile workload is diagnostic only")
+    if cellular_cycle and (mobile_trial != "timed" or tail_source or trace_home or field_profile
+                           or fixed_accounts != 4 or account_ceiling or cycles or seconds < 9):
+        raise ValueError("the cellular cycle requires the standalone timed four-account diagnostic")
     idle_seconds = observed_idle_seconds(tail_source, field_profile)
     dest.mkdir()
     with tempfile.TemporaryDirectory() as name, (dest / "log.txt").open("w") as log:
@@ -106,6 +109,8 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
         descriptor = state / "provider.json"
         args = [provider, "-dir", state, "-accounts", "15", "-client-latency-profile", profile,
                 "-client-upload-mbps", str(upload_mbps), "-client-download-mbps", str(download_mbps), "-variable=true"]
+        if cellular_cycle:
+            args = [provider, "-dir", state, "-accounts", "4", "-client-cellular-cycle", "-variable=false"]
         if churn and (not trace_home or mode != "plus"):
             raise ValueError("RC4 churn requires the encrypted LITERAL+ fixture")
         if mode == "minus":
@@ -158,6 +163,8 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                     raise RuntimeError("fixture provider startup failed")
                 time.sleep(.03)
             cfg = json.loads(descriptor.read_text())
+            if cellular_cycle:
+                output(dest / "cellular-link.json", cfg["cellular_cycle"])
             if paired and diagnostic:
                 cap = CELLULAR_CAP.get(tail_source, 500)
                 if (cfg.get("mapping") != paired_mapping(tail_source) or cfg.get("tail_source") != tail_source
@@ -168,6 +175,8 @@ def run(provider, worker, dest, seconds, mode, cycles, service, encrypted=False,
                        "-active-grant", str(fixed_accounts or 8), "-account-probes", "-light-cycles", str(cycles),
                        "-duration", f"{seconds}s", "-streams", "8", "-download-first",
                        "-idle-probes", "24", "-post-probes", "24"]
+            if cellular_cycle:
+                command.append("-cellular-cycle-diagnostic-only")
             if paired:
                 command.append("-wait-control-readers")
             if tail_source in OBSERVED:

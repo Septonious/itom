@@ -97,7 +97,7 @@ jobs:
           cache-dependency-path: src/*/go.sum
       - name: Check native evidence and comparison boundaries
         working-directory: src/qualification
-        run: python3 -m unittest test_home_gate test_stage2_gate test_compare_native test_replay_home
+        run: python3 -m unittest test_home_gate test_stage2_gate test_compare_native test_replay_home test_cellular_cycle
       - name: Fetch pinned dependencies
         run: |
           for module in mailstream qualification core native; do
@@ -115,7 +115,11 @@ jobs:
           cd ../core
           go test -mod=readonly -race -count=2 -shuffle=on ./relay ./exitpolicy
           go test -mod=readonly -race -count=2 -run 'ExitHints|ExitMenu|PinnedSweep|RC7CoverBusyPublisher|RC7Probe|ProbeAdmissionRechecks' ./tunnel ./manager
+          go test -mod=readonly -short -race -count=1 -run '^TestMailProvider' ./tunnel
+          ITOM_TEST_PROVIDER_GRID=1 go test -mod=readonly -count=1 -run '^TestMailProviderDiagnosticFullGridTLS$' ./tunnel
+          go test -mod=readonly -race -count=1 -run '^Test(FieldAdminPermissionAndTrace|RC8ExportIncludesEveryTraceGeneration|TraceExportExactCutoff)$' ./adminserver ./manager
           cd ../native
+          go test -mod=readonly -short -race -count=1 -run '^TestNativeMailProvider' .
           go test -mod=readonly -count=1 -run '^TestCandidateTransportVersion$' .
 
   native:

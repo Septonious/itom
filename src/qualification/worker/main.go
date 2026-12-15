@@ -128,6 +128,7 @@ type accountSample struct {
 }
 
 type result struct {
+	CellularEchoTimeouts []cellularEchoTimeout `json:"cellular_echo_timeouts,omitempty"`
 	PacketTrain map[string][]float64 `json:"packet_train,omitempty"`
 	ChurnMS []float64 `json:"churn_ms,omitempty"`
 	RecoveryCompletedBeforePhase int      `json:"recovery_completed_before_phase,omitempty"`
@@ -185,6 +186,7 @@ func run() (err error) {
 	cycles := flag.Int("cycles", 1, "complete speedtests in the same VPN session")
 	streams := flag.Int("streams", 1, "simultaneous streams per direction")
 	uploadStreams := flag.Int("upload-streams", 0, "optional independent upload stream count")
+	cellularCycle := flag.Bool("cellular-cycle-diagnostic-only", false, "record loaded echo deadlines and finish the bounded four-account cellular transfers; deadline failures remain failures")
 	timedSpeedtest := flag.Bool("timed-speedtest", false, "record expected deadline-aborted download requests, including pending headers")
 	duplex := flag.Bool("duplex", false, "simultaneous upload and download")
 	cancelDownload := flag.Duration("cancel-download-after", 0, "simulate a timed speedtest abandoning its download, then verify a new HTTPS connection")
@@ -204,6 +206,12 @@ func run() (err error) {
  dnsMode := flag.String("fixture-dns-mode", "off", "local generated DNS only: off, healthy, slow, outage, parallel")
  dnsRTT := flag.Duration("fixture-dns-rtt", 6*time.Millisecond, "independent local DNS propagation RTT")
 	flag.Parse()
+	if *cellularCycle && (!*cellular || !*timedSpeedtest || *probeTimeout != 3*time.Second || *cancelDownload != *duration ||
+		*cycles != 1 || *duplex || *productionGrant || *activeGrant != 4 || *fixedFile || *lightCycles != 0 ||
+		*streams != 8 || *uploadStreams != 0 || !*downloadFirst || *packets || *churn ||
+		*recoveredVector != "" || *recoveredMiB != 0 || *accountCeiling != 0 || *dnsMode != "off") {
+		return errors.New("cellular cycle diagnostic requires the four-account timed cellular workload")
+	}
 	if *exitRTTMS < 0 || *exitRTTMS > 500 || *exitRTTMS != 0 && !*encryptedExit {
 		return errors.New("exit RTT requires an encrypted exit and a delay from 0 to 500 ms")
 	}
@@ -606,16 +614,32 @@ func run() (err error) {
 		}
 		return conn, nil
 	}
-	chatRaw, err := open(ctx, uint16(echo.Addr().(*net.TCPAddr).Port))
-	if err != nil {
-		return err
+	openChat := func(call context.Context) (*tls.Conn, error) {
+		raw, e := open(call, uint16(echo.Addr().(*net.TCPAddr).Port))
+		if e != nil {return nil, e}
+		conn := tls.Client(raw, &tls.Config{ServerName: "fixture.example", RootCAs: roots, MinVersion: tls.VersionTLS12})
+		if e := conn.HandshakeContext(call); e != nil {
+			raw.Close()
+			return nil, e
+		}
+		return conn, nil
 	}
-	defer chatRaw.Close()
-	chat := tls.Client(chatRaw, &tls.Config{ServerName: "fixture.example", RootCAs: roots, MinVersion: tls.VersionTLS12})
-	if err = chat.HandshakeContext(ctx); err != nil {
-		return err
+	chat, err := openChat(ctx)
+	if err != nil {return err}
+	defer func(){if chat != nil {_ = chat.Close()}}()
+	// At most one replacement across both transfers and recovery. No retry
+	// during a failed phase, and no late reply can confirm a new measurement.
+	replacedChat := false
+	restoreChat := func() error {
+		if chat != nil {return nil}
+		if replacedChat { return errors.New("cellular echo replacement exhausted") }
+		replacedChat = true
+		call, stop := context.WithTimeout(ctx, *probeTimeout)
+		defer stop()
+		var e error
+		chat, e = openChat(call)
+		return e
 	}
-	defer chat.Close()
 	ping := func() (float64, error) {
 		_ = chat.SetDeadline(time.Now().Add(*probeTimeout))
 		start := time.Now()
@@ -705,6 +729,9 @@ func run() (err error) {
 			name = "duplex"
 		}
 		r.Stage = name
+		if chat == nil {
+			if e := restoreChat(); e != nil { return fmt.Errorf("replacement loaded echo: %w", e) }
+		}
 		probePhase(name)
 		if e := mark(); e != nil {
 			return e
@@ -861,6 +888,7 @@ func run() (err error) {
 		go func() { wg.Wait(); finished <- time.Now() }()
 		tick := time.NewTicker(250 * time.Millisecond)
 		defer tick.Stop()
+		ticks := tick.C
 		for {
 			select {
 			case <-ctx.Done():
@@ -880,9 +908,20 @@ func run() (err error) {
 				dr["full_phase_mbps"] = float64(dr["verified_bytes"].(uint64)) * 8 / elapsed / 1e6
 				r.Phases = append(r.Phases, map[string]any{"name": name, "streams": streamCount, "deadline_aborted_downloads": abortedDownloads.Load(), "completed_downloads": completedDownloads.Load(), "elapsed_seconds": elapsed, "phase_started_ms":begin.UnixMilli(), "phase_completed_ms":completed.UnixMilli(), "loaded_ms": append([]float64(nil), r.LoadedMS[loadedStart:]...), "send_seconds": duration.Seconds(), "upload": ur, "download": dr, "success": joined == nil})
 				return joined
-			case <-tick.C:
+			case <-ticks:
+				attempt := time.Now()
 				ms, e := ping()
 				if e != nil {
+					if cellularDeadline(*cellularCycle, ctx, e, time.Since(attempt)) {
+						r.CellularEchoTimeouts = append(r.CellularEchoTimeouts, cellularEchoTimeout{
+							Phase: name, StartedAfterMS: attempt.Sub(begin).Milliseconds(), ElapsedMS: time.Since(attempt).Milliseconds(),
+						})
+						tick.Stop()
+						ticks = nil
+						_ = chat.NetConn().Close()
+						chat = nil
+						continue
+					}
 					if file, openErr := os.Create(filepath.Join(filepath.Dir(*out), *label+"-failure-goroutines.txt")); openErr == nil {
 						_ = pprof.Lookup("goroutine").WriteTo(file, 2)
 						file.Close()
@@ -970,7 +1009,10 @@ func run() (err error) {
 	if err = mark(); err != nil {
 		return err
 	}
-	for i := 0; i < *postProbes; i++ {
+	if chat == nil && !replacedChat {
+		if e := restoreChat(); e != nil { return fmt.Errorf("replacement recovery echo: %w", e) }
+	}
+	for i := 0; chat != nil && i < *postProbes; i++ {
 		if i>0 {time.Sleep(250*time.Millisecond)}
 		ms, e := ping()
 		if e != nil {
@@ -984,6 +1026,9 @@ func run() (err error) {
 		_ = json.NewDecoder(response.Body).Decode(&r.Provider)
 	}
 	r.Stage = "complete"
+	if len(r.CellularEchoTimeouts) != 0 {
+		return errors.New("cellular diagnostic observed loaded echo deadline")
+	}
 	r.Success = true
 	r.Targets = targets(r)
 	return nil

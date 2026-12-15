@@ -587,6 +587,7 @@ func run() error {
 	mobileTails := flag.Bool("mobile-latency-tails", false, "field-observed effective client IMAP latency tails180/250ms among usual30-100ms")
 	mobileLatency := flag.Bool("mobile-latency", false, "independent variable 30-100 ms client IMAP path RTT")
 	clientLatencyProfile := flag.String("client-latency-profile", "historical", "1.1.6 reference: home 15-30ms or mobile 30-150ms")
+	cellular := flag.Bool("client-cellular-cycle", false, "four-account benchmark link: each 3 s, down/up Mbps 20/10, 1/1, 20/10; raw RTT 30, 200, 50 ms; repeats from first load marker")
 	rateDip := flag.Bool("client-rate-dip", false, "100 to 1 to 100 Mbps shared link: dip from second 10 through 25")
 	historyVector := flag.String("history-bytes", "", "generated fixture only: per-account debt used for physically seeded old DATA")
 	dir := flag.String("dir", "", "private fixture directory")
@@ -622,6 +623,18 @@ func run() error {
 	early := flag.Bool("early-store-expunge", false, "provider emits EXPUNGE during UID STORE")
 	literalMinus := flag.Bool("literal-minus", false, "advertise LITERAL- with synchronizing literals over 4096 bytes")
 	flag.Parse()
+	if *cellular {
+		var conflict string
+		flag.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "client-mbps", "client-upload-mbps", "client-download-mbps", "client-latency-profile", "mobile-latency", "mobile-latency-tails", "client-rate-dip", "worst", "field-tail":
+				conflict = f.Name
+			}
+		})
+		if conflict != "" {
+			return fmt.Errorf("-client-cellular-cycle sets client capacity and propagation; omit -%s", conflict)
+		}
+	}
 	var historyBytes []uint64
 	if *historyVector != "" {
 		parts := strings.Split(*historyVector, ",")
@@ -715,6 +728,9 @@ func run() error {
 	}})
 	defer provider.Close()
 	clientNet := &network{start: time.Now(), bitsPerSecond: *clientMbps * 1_000_000, step: 500 * time.Millisecond, rtts: []time.Duration{0}}
+	if *cellular {
+		clientNet.cell = &cellularCycle{}
+	}
 	if *rateDip {
 		if *clientMbps != 100 || *clientUpload != 0 || *clientDownload != 0 { return errors.New("rate dip requires shared 100 Mbps link") }
 		clientNet.dipStart, clientNet.dipDuration, clientNet.dipBitsPerSecond = clientNet.start.Add(10*time.Second), 15*time.Second, 1_000_000
@@ -788,6 +804,7 @@ func run() error {
 			tail.mark(r.URL.Query().Get("name"), now)
 		}
 		clientNet.mu.Lock()
+		clientNet.startCellularCycle(r.URL.Query().Get("name"), now)
 		clientNet.start = now
 		clientNet.mu.Unlock()
 		serverNet.mu.Lock()
@@ -811,12 +828,27 @@ func run() error {
 				stats.commands["DATA_TAG_SERVER"] = tail.dataApplied[1].Load()
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"live": stats.live, "peak": stats.peak, "commands": stats.commands, "successful_logins": stats.logins, "appended_body_bytes": stats.appendBytes, "append_visibility_us_sum":stats.appendVisibilityUS,"append_tagged_us_sum":stats.appendTaggedUS,"append_service_samples":stats.appendServiceSamples, "append_sizes": stats.appendSizes, "append_by_class":stats.appendByClass, "connection_rejections": stats.failures, "client_wire_bytes": clientNet.link.Bytes.Load(), "server_wire_bytes": serverNet.link.Bytes.Load(), "client_peak_queued_bytes": clientNet.link.PeakBytes.Load(), "server_peak_queued_bytes": serverNet.link.PeakBytes.Load()})
+		metrics := map[string]any{"live": stats.live, "peak": stats.peak, "commands": stats.commands, "successful_logins": stats.logins, "appended_body_bytes": stats.appendBytes, "append_visibility_us_sum":stats.appendVisibilityUS,"append_tagged_us_sum":stats.appendTaggedUS,"append_service_samples":stats.appendServiceSamples, "append_sizes": stats.appendSizes, "append_by_class":stats.appendByClass, "connection_rejections": stats.failures, "client_wire_bytes": clientNet.link.Bytes.Load(), "server_wire_bytes": serverNet.link.Bytes.Load(), "client_peak_queued_bytes": clientNet.link.PeakBytes.Load(), "server_peak_queued_bytes": serverNet.link.PeakBytes.Load()}
+		if clientNet.cell != nil {
+			clientNet.mu.Lock()
+			origin := clientNet.cell.origin
+			clientNet.mu.Unlock()
+			if !origin.IsZero() {
+				metrics["cellular_cycle_start_ms"] = origin.UnixMilli()
+			}
+		}
+		_ = json.NewEncoder(w).Encode(metrics)
 	})
 	web := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
 	defer web.Close()
 	go web.Serve(control)
 	ready := map[string]any{"client_port": ports[0], "server_port": ports[1], "root": certPath, "key": keyPath, "metrics": "http://" + control.Addr().String() + "/metrics", "accounts": *accounts, "variable": *variable, "client_upload_mbps": *clientUpload, "client_download_mbps": *clientDownload, "client_shared_mbps": *clientMbps, "server_shared_mbps": 1000}
+	if clientNet.cell != nil {
+		delete(ready, "client_shared_mbps")
+		delete(ready, "client_upload_mbps")
+		delete(ready, "client_download_mbps")
+		ready["cellular_cycle"] = map[string]any{"step_ms": cellStep.Milliseconds(), "states": cellularStates}
+	}
 	if tail != nil {
 		ready["tail_source"] = tail.route
 		if tail.ordinal {

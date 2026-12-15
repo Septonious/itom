@@ -11,6 +11,7 @@ import (
 // sockets and both directions share this endpoint's finite serialization rate.
 // This models application-visible RTT/bandwidth, not radio loss or kernel cwnd.
 type network struct {
+	cell                                  *cellularCycle
 	mu                                    sync.Mutex
 	next                                  time.Time
 	start                                 time.Time
@@ -29,6 +30,9 @@ func (n *network) schedule(size int, outgoing bool) time.Time {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	now := time.Now()
+	if n.cell != nil {
+		return n.scheduleCellular(size, outgoing, now)
+	}
 	rate, next := n.bitsPerSecond, &n.next
 	if n.readBitsPerSecond > 0 && n.writeBitsPerSecond > 0 {
 		rate, next = n.readBitsPerSecond, &n.readNext
