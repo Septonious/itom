@@ -229,6 +229,9 @@ def paired(reports, candidate, revision, route, seconds, mode, holdout, timing, 
                     raise ValueError("inconsistent native verdict")
                 if label == "candidate" and not passed(report):
                     errors.append(f"{route} native screen failed")
+                    for gate in (("exit",) if full else ("strict", "latency")):
+                        for failure in report["failed_checks"].get(gate, []):
+                            errors.append(f"{route} {gate} — {failure}")
             measures[label] = rows
         except (KeyError, TypeError, ValueError, OverflowError, AttributeError) as err:
             errors.append(f"{label} invalid evidence: {err}")

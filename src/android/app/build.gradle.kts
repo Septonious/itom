@@ -9,7 +9,7 @@ android {
     defaultConfig {
         applicationId = "org.itom.client"
         minSdk = 29; targetSdk = 37
-        versionCode = 20039; versionName = "2.0.0-rc19"
+        versionCode = 20040; versionName = "2.0.0-rc20"
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "UI_BASELINE", "\"ui9-integrated\"")
         buildConfigField("int", "CONFIG_SCHEMA", "6")
@@ -28,7 +28,7 @@ android {
         debug {
             // Independently installable internal build. Only the signed
             // release variant may be published as the standard ITOM app.
-            applicationIdSuffix = ".rc19"
+            applicationIdSuffix = ".rc20"
 
             // Field-testing APK is not debuggable: R8 cannot optimize debuggable builds.
             isDebuggable = false
@@ -36,7 +36,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            resValue("string", "app_name", "ITOM RC19")
+            resValue("string", "app_name", "ITOM RC20")
             if (itomSigningStore != null) signingConfig = signingConfigs.getByName("itomField")
         }
         release { isDebuggable = false; isMinifyEnabled = true; isShrinkResources = true;
