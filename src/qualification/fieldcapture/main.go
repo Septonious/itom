@@ -33,7 +33,7 @@ const legacyFieldBuild = "itom-2-0-rc8"
 
 func supportedBuild(revision string) bool {
 	switch revision {
-	case legacyFieldBuild, "itom-2-0-rc9", "itom-2-0-rc10", "itom-2-0-rc11", "itom-2-0-rc12", "itom-2-0-rc13", "itom-2-0-rc14", "itom-2-0-rc15", "itom-2-0-rc16", "itom-2-0-rc17", "itom-2-0-rc18":
+	case legacyFieldBuild, "itom-2-0-rc9", "itom-2-0-rc10", "itom-2-0-rc11", "itom-2-0-rc12", "itom-2-0-rc13", "itom-2-0-rc14", "itom-2-0-rc15", "itom-2-0-rc16", "itom-2-0-rc17", "itom-2-0-rc18", "itom-2-0-rc19":
 		return true
 	}
 	return false

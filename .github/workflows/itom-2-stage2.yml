@@ -43,7 +43,7 @@ env:
   GOTOOLCHAIN: local
   PYTHONDONTWRITEBYTECODE: '1'
   # This is the protocol marker. The candidate must also match GITHUB_SHA.
-  REVISION: itom-2-0-rc18
+  REVISION: itom-2-0-rc19
 
 jobs:
   standalone:

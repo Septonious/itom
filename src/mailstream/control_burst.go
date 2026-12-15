@@ -5,12 +5,7 @@ import "time"
 // At 100 ms per APPEND, six independent short sends can occupy six
 // writers for an entire round. Share one slot during a measured slow
 // bulk epoch. An admission never extends the original cutoff.
-const (
-	controlBurst = 2 * time.Millisecond
-	// At 40 ms a turn costs at least twenty times the maximum gather wait.
-	// Even the quickest measured writers can serialize a whole packet train.
-	burstServiceFloor = 20 * controlBurst
-)
+const controlBurst = 2 * time.Millisecond
 
 type controlTurn struct {
 	session SessionID
@@ -27,7 +22,7 @@ func (a *mailAccountState) burstCutoff(now time.Time) time.Time {
 		return time.Time{}
 	}
 	bulk, at := l.recentFeedbackBulk(), a.controlServiceAt.Load()
-	if bulk <= 0 || at <= 0 || time.Duration(a.controlServiceMean.Load()) < burstServiceFloor ||
+	if bulk <= 0 || at <= 0 || time.Duration(a.controlServiceMean.Load()) < 60*time.Millisecond ||
 		!rc35Fresh(time.Unix(0, bulk), now, 300*time.Millisecond) || !rc35Fresh(time.Unix(0, at), now, 3*time.Second) {
 		return time.Time{}
 	}

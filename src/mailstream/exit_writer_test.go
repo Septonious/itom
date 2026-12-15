@@ -27,13 +27,13 @@ func exitWriters(t *testing.T) (*IMAPLink, [20]bool) {
 }
 
 func TestControlBurstMeasuredExitTrain(t *testing.T) {
-	for _, uniform := range []bool{false, true} {
-		t.Run(fmt.Sprintf("uniform=%t", uniform), func(t *testing.T) {
+	for _, uniform := range []time.Duration{0, 55 * time.Millisecond, 60 * time.Millisecond} {
+		t.Run(fmt.Sprintf("uniform=%v", uniform), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				l, _ := exitWriters(t)
-				if uniform {
+				if uniform != 0 {
 					for _, a := range l.accounts {
-						a.controlServiceMean.Store(int64(55 * time.Millisecond))
+						a.controlServiceMean.Store(int64(uniform))
 					}
 				}
 				start := time.Now()
@@ -51,17 +51,30 @@ func TestControlBurstMeasuredExitTrain(t *testing.T) {
 					}
 					records += len(a.interactive)
 				}
-				t.Logf("6 sends, %d writers, %d records", writers, records)
-				if writers != 1 || records != 6 {
-					t.Fatal("split short train")
+				if records != 6 {
+					t.Fatalf("queued %d records", records)
+				}
+				// Only a measured service time of at least 60 ms opens a
+				// gather window. The measured train starts on the 55 ms writer.
+				wantWriters, wantQueued, cutoff := 1, 6, 2*time.Millisecond
+				switch uniform {
+				case 0:
+					if len(l.accounts[1].interactive) != 1 || !(<-l.accounts[1].interactive).burstUntil.IsZero() {
+						t.Fatal("delayed the first fast writer")
+					}
+					wantWriters, wantQueued, cutoff = 2, 5, cutoff+200*time.Microsecond
+				case 55 * time.Millisecond:
+					if writers != 6 || !l.burst.until.IsZero() {
+						t.Fatal("gathered a fast train", writers, l.burst)
+					}
+					return
 				}
 				a := l.accounts[l.burst.index]
-				if !uniform && a != l.accounts[1] {
-					t.Fatal("missed fast writer")
+				if writers != wantWriters || len(a.interactive) != wantQueued {
+					t.Fatal("split slow train", writers, len(a.interactive))
 				}
-				work := <-a.interactive
-				a.waitBurst(work)
-				if elapsed := time.Since(start); elapsed != 2*time.Millisecond {
+				a.waitBurst(<-a.interactive)
+				if elapsed := time.Since(start); elapsed != cutoff {
 					t.Fatal("unexpected gather wait", elapsed)
 				}
 			})
@@ -79,6 +92,12 @@ func TestInteractiveMeasuredExitRotation(t *testing.T) {
 	for _, class := range []publicationClass{idleRecord, loadedRecord} {
 		for i := range 40 {
 			o := order(class, i%8, uint64(i))
+			if class == idleRecord && i%8 == 0 {
+				if o != nil {
+					t.Fatal("lost quiet exploration", o)
+				}
+				continue
+			}
 			if len(o) != 8 || o[0] != 1 {
 				t.Fatalf("class %d turn %d ranked %v", class, i, o)
 			}
@@ -105,13 +124,36 @@ func TestInteractiveMeasuredExitRotation(t *testing.T) {
 	}
 }
 
+func TestInteractiveExitWriterDispersion(t *testing.T) {
+	l, allowed := exitWriters(t)
+	// The alternating writer has a lower mean than the stable 62 ms
+	// writer. Charging its measured deviation reverses their order.
+	volatile := l.accounts[1]
+	for range 16 {
+		volatile.observeControlPublication(75 * time.Millisecond)
+		volatile.observeControlPublication(35 * time.Millisecond)
+	}
+	stable := l.accounts[0].controlServiceMean.Load()
+	mean, jitter := volatile.controlServiceMean.Load(), volatile.controlServiceJitter.Load()
+	if mean >= stable || mean+jitter <= stable {
+		t.Fatalf("expected the measured deviation to matter: %v + %v", time.Duration(mean), time.Duration(jitter))
+	}
+	var ranked [20]int
+	for _, class := range []publicationClass{idleRecord, loadedRecord} {
+		order := l.publicationOrder(class, 0, 1, allowed, nil, &ranked, time.Now())
+		if len(order) != 8 || order[0] != 0 || slices.Index(order, 1) <= 0 {
+			t.Fatalf("class %d lost stable preference or volatile fallback: %v", class, order)
+		}
+	}
+}
+
 func TestInteractiveReceiptKeepsExitFallback(t *testing.T) {
 	l, allowed := exitWriters(t)
 	var ranked [20]int
 	rank := func() []int { return l.publicationOrder(receiptBurst, 1, 1, allowed, nil, &ranked, time.Now()) }
 	l.accounts[6].controlServiceMean.Store(int64(250 * time.Millisecond))
-	if o := rank(); !slices.Equal(o, []int{2, 3, 4, 5, 7, 0, 1, 6}) {
-		t.Fatal("quick writer must remain ahead of stalled writer", o)
+	if o := rank(); !slices.Equal(o, []int{1, 2, 3, 4, 5, 7, 0, 6}) {
+		t.Fatal("keep rotation and demote only the stalled writer", o)
 	}
 	for _, a := range l.accounts {
 		a.controlServiceMean.Store(int64(65 * time.Millisecond))
@@ -135,21 +177,22 @@ func TestInteractiveExitJoinHasImmediateFallback(t *testing.T) {
 				want := open
 				switch kind {
 				case "available":
-					want = quick
+					// Prefer a usable open receipt over a faster empty writer.
 				case "busy":
-					want = l.accounts[0]
-					quick.controlWriter.interactiveTags <- struct{}{}
+					want = quick
+					open.controlWriter.interactiveTags <- struct{}{}
 				case "full":
-					quick.spent = prototypePhysicalBudget
+					want = quick
+					open.spent = prototypePhysicalBudget
 				case "stale":
-					quick.controlServiceAt.Store(now.Add(-4 * time.Second).UnixNano())
+					open.controlServiceAt.Store(now.Add(-4 * time.Second).UnixNano())
 				case "near-tie":
 					open.controlServiceMean.Store(int64(64 * time.Millisecond))
 				case "delayed":
-					want = l.accounts[0]
-					quick.controlServiceJitter.Store(int64(52 * time.Millisecond))
+					open.controlServiceJitter.Store(int64(52 * time.Millisecond))
 				case "replaced":
-					quick.id = SessionID{9}
+					want = quick
+					open.id = SessionID{9}
 				case "urgent":
 					l.burst = controlTurn{session: l.attached, index: 2, until: now.Add(controlBurst)}
 				}

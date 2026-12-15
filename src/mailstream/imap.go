@@ -612,22 +612,16 @@ func (l *IMAPLink) enqueueMail(ctx context.Context, body []byte, exclude *mailAc
 		rounds := l.delayedControlPaths(packetID, peerAllowed, time.Now())
 		delayed = combineReaderDelays(delayed, rounds, peerAllowed)
 	}
-	firstScan, joinScan := 0, -1
+	firstScan := 0
 	if join >= 0 && join < count {
 		firstScan = -1
-		// Swap only the first two attempts. Joining an urgent burst always
-		// goes first and every attempt retains the full admission checks.
-		if burst.until.IsZero() && emptyFirst && l.preferBeforeFeedback(join, order, time.Now()) {
-			joinScan = 0
-		}
 	}
 	for n := firstScan; n < scans; n++ {
-		joining := n == joinScan
 		index := (start + n) % count
-		if joining {
+		if n < 0 {
 			index = join
 		} else if order != nil {
-			index = order[max(n, 0)%count]
+			index = order[n%count]
 		}
 		idlePass := priority && n < scans-count
 		if idlePass && delayed[index] {
@@ -682,9 +676,9 @@ func (l *IMAPLink) enqueueMail(ctx context.Context, body []byte, exclude *mailAc
 		if negotiation {
 			available = available && independent
 		}
-		sharing := joining && !burst.until.IsZero()
-		if !available || joining && (!independent || !a.canJoinControlLocked(burst, sharing)) ||
-			!joining && idlePass && (!independent || !a.preferredControlWriterLocked(emptyPass)) ||
+		sharing := n < 0 && !burst.until.IsZero()
+		if !available || n < 0 && (!independent || !a.canJoinControlLocked(burst, sharing)) ||
+			n >= 0 && idlePass && (!independent || !a.preferredControlWriterLocked(emptyPass)) ||
 			nextFeedback && idlePass && !emptyPass && !a.feedbackNextLocked() {
 			a.mu.Unlock()
 			continue
@@ -716,7 +710,7 @@ func (l *IMAPLink) enqueueMail(ctx context.Context, body []byte, exclude *mailAc
 		}
 		if priority {
 			work.target = nil
-			work.joinFeedback = joining && !sharing
+			work.joinFeedback = n < 0 && !sharing
 			work.burstUntil = time.Time{}
 			q = a.fast
 			if independent {
@@ -725,7 +719,7 @@ func (l *IMAPLink) enqueueMail(ctx context.Context, body []byte, exclude *mailAc
 				// An urgent record can preempt an open feedback batch.
 				// Let simultaneous siblings share that same literal. Never
 				// move the original receipt deadline later.
-				if ordinary && exclude == nil && (!joining && emptyPass || work.joinFeedback) {
+				if ordinary && exclude == nil && (n >= 0 && emptyPass || work.joinFeedback) {
 					work.burstUntil = a.burstCutoff(work.queuedAt)
 					if work.joinFeedback && feedbackUntil.Before(work.burstUntil) {
 						work.burstUntil = feedbackUntil
