@@ -2,6 +2,8 @@
 
 **Packaging is frozen. RC18 was rejected.** The [active Stage II workflow](../../.github/workflows/itom-2-stage2.yml) on `work-2.0-stage2-development` has no automatic or manual packaging job. Passing offline checks cannot authorize an RC, field test or release. The [Stage I UI workflow](../../.github/workflows/itom-2-ui.yml) and the frozen application tree are unchanged.
 
+The owner requested [RC19](rc19.md) for controlled field testing. The [temporary workflow](https://github.com/Septonious/itom/blob/6a9da13b11d0ab5dc44a7f23cb6cf6750280e0c2/.github/workflows/itom-170-field.yml) checked out the reviewed source at 8378ce1d in both jobs. It was retired after that run. Routine packaging remains suspended.
+
 ## Current checks
 
 On a relevant push or pull request, the shared standalone suite and transport tests start independently. After transport checks pass, two runners measure Full and Direct separately. Each runs both 15 s and 60 s per direction on LITERAL−. These are distinct workloads. Stability requires repeated matched trials, including the reverse source order on the same runner. A newer run on the same ref cancels obsolete work. Treat interrupted or missing results as incomplete. Download evidence before the 30-day artifact expiry.
@@ -28,7 +30,7 @@ export GOWORK=off GOTOOLCHAIN=local PYTHONDONTWRITEBYTECODE=1 GOMAXPROCS=2 GOMEM
 (cd src/qualification && go mod download)
 out=$(mktemp -d)
 python3 src/qualification/compare_native.py "$out/full-15" \
-  --candidate "$(git rev-parse HEAD)" --revision itom-2-0-rc18 \
+  --candidate "$(git rev-parse HEAD)" --revision itom-2-0-rc19 \
   --rc17 ../rc17 --rc18 ../rc18 --route full --seconds 15
 ```
 

@@ -4,6 +4,10 @@
 
 ## Decision register
 
+### RC19 field comparison · 8378ce1d · 15 December 2026
+
+**Reject promotion.** [Field pair and checks](../rc19.md) · [Manifest](8378ce1dfdfd.json) · [Source comparisons](https://github.com/Septonious/itom/actions/runs/49511583840). Both simulated Full runs passed their absolute limits. At least one reference had lower p95 in 23/40 short and 28/40 long application or adaptive series. Both Direct controls failed their historical screen. Routine packaging remains suspended.
+
 ### Dispatch and paired replay · 02d1b34c · 15 December 2026
 
 **Hold packaging.** [Analysis and reproduction](../reliability-and-exit.md) · [Manifest](02d1b34c9d6e.json) · [Source](https://github.com/Septonious/itom/commit/02d1b34c9d6eba2d0746376ba755e10ff7f6d2c7) · [GitHub qualification](https://github.com/Septonious/itom/actions/runs/49493536053). The fixed-account dispatch test went from 12 failures to zero in 40 independent cases. All 19 standalone checks and the transport job passed. The Full short trial had higher p95 in 12/40 phases against RC17 and 17/40 against RC18. Invalid grant evidence on RC18 blocked the long comparison. In a valid local reverse comparison, application p95 reached 250.408 ms on the first light burst. All 32 application and adaptive series on paired field timings missed both exit latency targets. Neither writer experiment was adopted.

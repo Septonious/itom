@@ -7,6 +7,10 @@ Read [working rules](AGENTS.md), the [workflow](docs/stage2/workflow.md), the
 [results register](docs/stage2/results/README.md) and the [architecture plan](docs/ITOM-2.0-PLAN.md).
 The integration baseline remains `2.0-rework`.
 
+## Stage II · RC19 field test only · 15 December 2026
+
+[RC19 and measured results](docs/stage2/rc19.md) use the RC17 writer selection with the subsequent batch and probe fixes. The requested one-time build passed the Android 15 launch check. Full p95 worsened against at least one control in 23 of 40 series at 15 s and 28 of 40 at 60 s. Reject promotion. The temporary workflow is retired. Keep ordinary packaging suspended and retain both controls and the existing thresholds.
+
 ## Stage II · Reliability checkpoint · 15 December 2026
 
 [02d1b34c and matched results](docs/stage2/reliability-and-exit.md) cover fixed-account dispatch, probe coverage and paired replay. Keep the existing adaptive writer policy. The two ranking experiments were rejected. Both final GitHub Full workers passed individual thresholds, but the short comparison regressed in p95 and RC18 invalidated the long comparison. A separate, valid reverse-order run failed two light-traffic p95 checks. Four field-derived replays missed every median and p95 target. Keep packaging suspended. Correlate ordinary application delivery times with the first-row waits and service gaps before another writer experiment.
